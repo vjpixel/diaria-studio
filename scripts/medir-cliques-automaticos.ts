@@ -55,6 +55,7 @@ import {
   temComportamento,
   classificarTempo,
   type Nivel,
+  HORARIOS_MIN,
   type PessoaCliques,
   type ResultadoNivel,
 } from "./lib/cliques-automaticos.ts";
@@ -205,16 +206,27 @@ const TIMING_EDICOES_PADRAO = 20;
 export function motivoParaNaoGravar(
   consultas: readonly Consulta[],
   cache: Record<string, number | null>,
-  medida: { pessoas: readonly PessoaCliques[]; nivel: Nivel; timingEdicoes: number },
+  medida: { pessoas: readonly PessoaCliques[]; nivel: Nivel; timingEdicoes: number; janela: ReadonlySet<string> },
 ): string | null {
-  const { pessoas, nivel, timingEdicoes } = medida;
+  const { pessoas, nivel, timingEdicoes, janela } = medida;
   if (timingEdicoes < TIMING_EDICOES_PADRAO) return `--timing-edicoes abaixo do padrão (${TIMING_EDICOES_PADRAO})`;
   if (consultas.length === 0) return "nenhuma consulta de horário a fazer";
   const faltam = consultas.filter((q) => !(q.chave in cache)).length;
   if (faltam > 0) return `${faltam} de ${consultas.length} consulta(s) sem horário (rodar com --fetch)`;
   // `null` no cache é resposta do Kit sem horário utilizável, não medida.
-  const semMedida = pessoas.filter((p) => temComportamento(p, nivel) && classificarTempo(p, nivel) === "sem-medida").length;
-  if (semMedida > 0) return `${semMedida} frequente(s) sem horário medido (aumentar --timing-edicoes)`;
+  const semMedida = pessoas.filter((p) => temComportamento(p, nivel) && classificarTempo(p, nivel) === "sem-medida");
+  if (semMedida.length > 0) {
+    // Janela maior só ajuda quem tem cliques fora dela o bastante para chegar ao mínimo.
+    const naJanela = semMedida.filter(
+      (p) => p.minutos.size + [...p.clicadas].filter((e) => !janela.has(e)).length >= HORARIOS_MIN,
+    ).length;
+    const semKit = semMedida.length - naJanela;
+    const partes = [
+      naJanela > 0 ? `${naJanela} por faltarem edições na janela de horários (aumentar --timing-edicoes resolve)` : "",
+      semKit > 0 ? `${semKit} porque o Kit não informa o horário (aumentar --timing-edicoes não resolve)` : "",
+    ].filter(Boolean);
+    return `${semMedida.length} frequente(s) sem horário medido: ${partes.join("; ")}`;
+  }
   return marcar(pessoas, nivel).size === 0 ? "nenhum assinante marcado" : null;
 }
 
@@ -317,7 +329,7 @@ async function main(): Promise<void> {
 
   if (hasFlag(argv, "gravar-desconto")) {
     const nivel = NIVEIS.find((n) => n.nome === NIVEL_DO_DESCONTO)!;
-    const motivo = motivoParaNaoGravar(consultas, cache, { pessoas: c.pessoas, nivel, timingEdicoes });
+    const motivo = motivoParaNaoGravar(consultas, cache, { pessoas: c.pessoas, nivel, timingEdicoes, janela: recentes });
     if (motivo) {
       console.error(`[cliques-automaticos] desconto NÃO gravado: ${motivo}.`);
       process.exitCode = 1;

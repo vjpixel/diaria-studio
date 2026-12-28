@@ -131,10 +131,11 @@ describe("desconto nos consumidores (#17332)", () => {
         `2026-11-30,T,x,${wa},100,6,6,6.00,Outro,\n`,
     );
     let painel = "";
-    await saida(() => {
+    const log = await saida(() => {
       painel = JSON.stringify(buildTopClickedRecent(csv));
       assert.equal(cliquesDoArquivo(csv).get("261130"), 2);
     });
+    assert.match(log, /\[painel: mais clicados\] Cliques de verificador/);
     assert.match(painel, /"(total_)?(unique_verified_)?clicks":2\b/);
   });
 

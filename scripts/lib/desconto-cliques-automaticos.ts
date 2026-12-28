@@ -40,8 +40,6 @@ export interface ArtefatoDesconto {
   assinantes_marcados: number;
   /** Id do broadcast do Kit → desconto. Edição coberta sem marcado: `urls: {}`. */
   edicoes: Record<string, EdicaoDesconto>;
-  /** Broadcasts com clique abaixo de `URLS_MIN_EDICAO`: fora do critério, não são edição diária. */
-  fora_do_criterio: string[];
 }
 
 export function montarDesconto(input: {
@@ -54,9 +52,7 @@ export function montarDesconto(input: {
 }): ArtefatoDesconto {
   const edicoes: Record<string, EdicaoDesconto> = {};
   for (const [id, data] of input.datas) edicoes[id] = { data, urls: {} };
-  const fora = new Set<string>();
   for (const c of input.cliques) {
-    if (!input.datas.has(c.edicao)) fora.add(c.edicao);
     const e = edicoes[c.edicao];
     if (e && input.marcados.has(c.key)) e.urls[c.url] = (e.urls[c.url] ?? 0) + 1;
   }
@@ -66,7 +62,6 @@ export function montarDesconto(input: {
     nivel: input.nivel,
     assinantes_marcados: input.marcados.size,
     edicoes,
-    fora_do_criterio: [...fora].sort(),
   };
 }
 
@@ -80,7 +75,6 @@ export function carregarDesconto(path: string = DEFAULT_DESCONTO_PATH): CargaDes
   if (!existsSync(path)) return { ok: false, motivo: "artefato ausente" };
   try {
     const a = JSON.parse(readFileSync(path, "utf8")) as ArtefatoDesconto;
-    const fora = a?.fora_do_criterio ?? [];
     const valido =
       a?.versao === 1 &&
       typeof a.gerado_em === "string" &&
@@ -90,11 +84,9 @@ export function carregarDesconto(path: string = DEFAULT_DESCONTO_PATH): CargaDes
       a.edicoes !== null &&
       Object.values(a.edicoes).every(
         (e) => typeof e?.data === "string" && typeof e.urls === "object" && e.urls !== null && Object.values(e.urls).every(contagem),
-      ) &&
-      Array.isArray(fora) &&
-      fora.every((id) => typeof id === "string");
+      );
     return valido
-      ? { ok: true, artefato: { ...a, fora_do_criterio: fora } }
+      ? { ok: true, artefato: a }
       : { ok: false, motivo: "artefato em formato desconhecido" };
   } catch (e) {
     return { ok: false, motivo: `artefato ilegível (${e instanceof Error ? e.name : "erro"})` };
@@ -172,7 +164,7 @@ export function criarDesconto(carga: CargaDesconto = carregarDesconto()) {
     let ok = true;
     for (const e of edicoes) {
       const id = e.edicao === undefined ? undefined : String(e.edicao);
-      if (id !== undefined && (artefato.edicoes[id] || artefato.fora_do_criterio.includes(id))) continue;
+      if (id !== undefined && artefato.edicoes[id]) continue;
       if (!ehDiaria(e.linhas)) continue;
       bloqueadas.add(e.data ?? id ?? "sem data");
       ok = false;
@@ -298,10 +290,10 @@ export function descontarJanela<K, P extends PostComCliques>(
 /** Atalho para quem lê o CSV: desconta e avisa. `dataDir` = onde o artefato mora. */
 export function descontarCsv(
   raw: string,
-  opts: { dataDir?: string; desde?: string; ultimas?: number; avisar?: (linha: string) => void } = {},
+  opts: { dataDir?: string; desde?: string; ultimas?: number; rotulo?: string; avisar?: (linha: string) => void } = {},
 ): string {
   const d = criarDesconto(carregarDesconto(opts.dataDir ? caminhoDoDesconto(opts.dataDir) : undefined));
   const out = d.csv(raw, opts);
-  (opts.avisar ?? ((l: string) => console.error(l)))(d.resumo());
+  (opts.avisar ?? ((l: string) => console.error(l)))(opts.rotulo ? `[${opts.rotulo}] ${d.resumo()}` : d.resumo());
   return out;
 }

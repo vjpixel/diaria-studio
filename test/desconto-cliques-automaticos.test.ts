@@ -55,7 +55,6 @@ const diaCsv = (data: string) => Array.from({ length: 10 }, (_, i) => linhaCsv(d
 
 describe("desconto de cliques de verificador (#17332)", () => {
   it("o artefato só tem contagens por edição e URL", () => {
-    assert.deepEqual(artefato.fora_do_criterio, ["999"]);
     assert.deepEqual(artefato.edicoes, { "100": { data: "2026-12-01", urls: { [URL_A]: 2, [URL_B]: 1 } } });
     assert.doesNotMatch(JSON.stringify(artefato), /r1|r2|humano/);
   });
@@ -91,16 +90,26 @@ describe("desconto de cliques de verificador (#17332)", () => {
     }
   });
 
-  it("teste, aviso, zero clique e fora do critério não travam o desconto", () => {
+  it("teste, aviso e zero clique não travam o desconto", () => {
     const d = criarDesconto(carga);
     const [a] = d.posts([
       { broadcast_id: 100, stats: { clicks: [linha(URL_A, 5)] } },
       { broadcast_id: 101, stats: { clicks: [linha(URL_A, 1)] } },
       { broadcast_id: 102, stats: { clicks: diaria().map((c) => linha(c.url, 0)) } },
-      { broadcast_id: 999, stats: { clicks: diaria() } },
     ]);
     assert.equal(a.stats.clicks[0].email.unique_verified_clicks, 3);
     assert.doesNotMatch(d.resumo(), /NÃO|SEM/);
+  });
+
+  it("edição com poucos links na hora da medição que depois vira diária trava o desconto", () => {
+    // 999 tinha 1 URL no store quando o artefato foi montado.
+    const d = criarDesconto(carga);
+    const [a] = d.posts([
+      { broadcast_id: 100, publish_date: epoch("2026-12-01"), stats: { clicks: [linha(URL_A, 5)] } },
+      { broadcast_id: 999, publish_date: epoch("2026-12-02"), stats: { clicks: diaria() } },
+    ]);
+    assert.equal(a.stats.clicks[0].email.unique_verified_clicks, 5);
+    assert.match(d.resumo(), /NÃO descontados nesta comparação.*2026-12-02/);
   });
 
   it("carga distingue ausente, ilegível e formato errado", () => {
@@ -199,13 +208,19 @@ describe("desconto de cliques de verificador (#17332)", () => {
       links: new Map(eds.map((e) => [e, 8])),
       minutos: new Map(minutos.map((m, i) => [eds[i], m])),
     });
-    const m = (pessoa: PessoaCliques, timingEdicoes = 20) => ({ pessoas: [pessoa], nivel: NIVEIS[1], timingEdicoes });
+    const m = (pessoa: PessoaCliques, timingEdicoes = 20, janela = eds) => ({
+      pessoas: [pessoa],
+      nivel: NIVEIS[1],
+      timingEdicoes,
+      janela: new Set(janela),
+    });
     const ok = p([3, 3, 3]);
     assert.equal(motivoParaNaoGravar([q("a")], { a: 3 }, m(ok)), null);
     assert.match(motivoParaNaoGravar([q("a")], { a: 3 }, m(ok, 19))!, /abaixo do padrão/);
     assert.match(motivoParaNaoGravar([], {}, m(ok))!, /nenhuma consulta/);
     assert.match(motivoParaNaoGravar([q("a"), q("b")], { a: 1 }, m(ok))!, /1 de 2/);
-    assert.match(motivoParaNaoGravar([q("a")], { a: null }, m(p([])))!, /sem horário medido/);
+    assert.match(motivoParaNaoGravar([q("a")], { a: null }, m(p([])))!, /o Kit não informa.*não resolve/);
+    assert.match(motivoParaNaoGravar([q("a")], { a: 3 }, m(p([3]), 20, ["1"]))!, /faltarem edições.*\(aumentar --timing-edicoes resolve\)$/);
     assert.match(motivoParaNaoGravar([q("a")], { a: 99 }, m(p([99, 99, 99])))!, /nenhum assinante marcado/);
   });
 
@@ -236,7 +251,7 @@ describe("desconto de cliques de verificador (#17332)", () => {
       { encoding: "utf8" },
     );
     assert.equal(r.status, 1, r.stderr);
-    assert.match(r.stderr, /desconto NÃO gravado: 1 frequente\(s\) sem horário medido/);
+    assert.match(r.stderr, /desconto NÃO gravado: 1 frequente\(s\) sem horário medido: 1 porque o Kit não informa/);
     assert.equal(readFileSync(destino, "utf8"), JSON.stringify(artefato));
   });
 
