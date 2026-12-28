@@ -27,6 +27,8 @@ interface RunResult {
   ghCalls: string[];
   /** Corpo entregue ao `gh` por stdin. */
   body: string;
+  /** Conteúdo do FALLBACK_FILE ao fim da execução. */
+  fallbackBody: string;
 }
 
 /** Monta sandbox: stub `gh` primeiro no PATH + env overrides isolados. */
@@ -37,16 +39,21 @@ function runScript(opts: {
   depsCheckCmd?: string;
   /** Conteúdo do `tsx` falso do cenário saudável. */
   tsxScript?: string;
+  /** Reusa o sandbox (state e marcadores) entre execuções; quem passa, limpa. */
+  sandbox?: string;
 }): RunResult {
-  const sandbox = mkdtempSync(join(tmpdir(), "nmhc-test-"));
+  const sandbox = opts.sandbox ?? mkdtempSync(join(tmpdir(), "nmhc-test-"));
   // Cenários determinísticos: NUNCA depender do estado systemd real da máquina
   // (units diaria-* podem estar failed de verdade durante a run de teste).
   const failedUnitsCmd = opts.nodeModules === null
     ? "true" // saudável: nenhuma unit failed
     : "true"; // modo doente só pelo tsx ausente — isolado do estado systemd
   const bin = join(sandbox, "stub");
-  mkdirSync(bin);
+  mkdirSync(bin, { recursive: true });
   const ghLog = join(sandbox, "gh.log");
+  // O log do `gh` é por execução, mesmo com sandbox reusado.
+  writeFileSync(ghLog, "");
+  writeFileSync(`${ghLog}.body`, "");
   const stub = `#!/bin/sh
 echo "$@" >> "${ghLog}"
 case "$1 $2" in
@@ -72,8 +79,7 @@ exit 0
   if (opts.prefillStateWithNow) {
     // Alerta "agora mesmo" → cooldown cheio (default 4h) na mesma run seguinte
     const now = Math.floor(Date.now() / 1000);
-    mkdirSync(join(sandbox, "cache"), { recursive: true });
-    writeFileSync(state, String(now));
+    writeFileSync(state, `tsx ${now}\n`);
   }
 
   const env: NodeJS.ProcessEnv = {
@@ -82,7 +88,7 @@ exit 0
     DIARIA_HEALTH_STATE: state,
     DIARIA_HEALTH_FALLBACK: join(sandbox, "fallback"),
     // cooldown pequeno pro caso "alerta de novo após expirar"; grande pro caso cooldown ativo
-    DIARIA_ALERT_COOLDOWN_SECS: opts.prefillStateWithNow ? "14400" : "1",
+    DIARIA_ALERT_COOLDOWN_SECS: opts.prefillStateWithNow || opts.sandbox ? "14400" : "1",
     DIARIA_FAILED_UNITS_CMD: failedUnitsCmd,
     DIARIA_DEPS_CHECK_CMD: opts.depsCheckCmd ?? "true",
     DIARIA_CHECKOUT: sandbox,
@@ -99,8 +105,10 @@ exit 0
     ? readFileSync(ghLog, "utf8").trim().split("\n").filter(Boolean)
     : [];
   const body = existsSync(`${ghLog}.body`) ? readFileSync(`${ghLog}.body`, "utf8") : "";
-  rmSync(sandbox, { recursive: true, force: true });
-  return { status, ghCalls, body };
+  const fallback = join(sandbox, "fallback");
+  const fallbackBody = existsSync(fallback) ? readFileSync(fallback, "utf8") : "";
+  if (!opts.sandbox) rmSync(sandbox, { recursive: true, force: true });
+  return { status, ghCalls, body, fallbackBody };
 }
 
 /**
@@ -146,21 +154,67 @@ describe("node-modules-health-check.sh (#6030)", { skip: process.platform === "w
     );
   });
 
-  it("#17442: dependência defasada (exit 3) → alerta", () => {
-    const r = runScript({ nodeModules: null, depsCheckCmd: "echo 'unbash diferente'; exit 3" });
-    assert.equal(r.status, 0);
-    assert.match(r.body, /Dependências defasadas: unbash diferente/);
+  const alerted = (r: RunResult) => r.ghCalls.some((c) => c.startsWith("issue create"));
+  /** Executa `fn` com um sandbox que persiste entre execuções. */
+  const withSandbox = (fn: (sandbox: string) => void) => {
+    const sandbox = mkdtempSync(join(tmpdir(), "nmhc-test-"));
+    try {
+      fn(sandbox);
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true });
+    }
+  };
+  const stale = "echo 'unbash diferente'; exit 3";
+
+  it("#17442: dependência defasada (exit 3) só alarma se persistir na leitura seguinte", () => {
+    withSandbox((sandbox) => {
+      const first = runScript({ nodeModules: null, depsCheckCmd: stale, sandbox });
+      assert.equal(first.status, 0);
+      assert.deepEqual(first.ghCalls, []);
+      const second = runScript({ nodeModules: null, depsCheckCmd: stale, sandbox });
+      assert.match(second.body, /Dependências defasadas: unbash diferente/);
+    });
+  });
+
+  it("#17442: defasagem passageira zera a carência", () => {
+    withSandbox((sandbox) => {
+      for (const depsCheckCmd of [stale, "true", stale]) {
+        assert.deepEqual(runScript({ nodeModules: null, depsCheckCmd, sandbox }).ghCalls, []);
+      }
+    });
   });
 
   it("#17442: check de dependências quebrado também alerta", () => {
-    const r = runScript({ nodeModules: null, depsCheckCmd: "exit 1" });
-    assert.match(r.body, /não rodou \(exit 1\)/);
+    withSandbox((sandbox) => {
+      runScript({ nodeModules: null, depsCheckCmd: "exit 2", sandbox });
+      const r = runScript({ nodeModules: null, depsCheckCmd: "exit 2", sandbox });
+      assert.match(r.body, /não rodou \(exit 2\)/);
+    });
   });
 
   it("#17442: comando padrão do check 3 chama o script com --lockfile-only na raiz", () => {
     // `tsx` falso que devolve os argumentos e sai 3, para aparecerem no corpo.
-    const r = runScript({ nodeModules: null, depsCheckCmd: "", tsxScript: '#!/bin/sh\necho "$@"\nexit 3\n' });
-    assert.match(r.body, /scripts\/check-node-modules-integrity\.ts --lockfile-only --root \S+/);
+    withSandbox((sandbox) => {
+      const tsxScript = '#!/bin/sh\necho "$@"\nexit 3\n';
+      const opts = { nodeModules: null, depsCheckCmd: "", tsxScript, sandbox };
+      runScript(opts);
+      assert.match(runScript(opts).body, /scripts\/check-node-modules-integrity\.ts --lockfile-only --root \S+/);
+    });
+  });
+
+  it("#17442: cooldown da dependência defasada não cala o alarme de tsx ausente", () => {
+    withSandbox((sandbox) => {
+      runScript({ nodeModules: null, depsCheckCmd: stale, sandbox });
+      assert.ok(alerted(runScript({ nodeModules: null, depsCheckCmd: stale, sandbox })));
+
+      const repeated = runScript({ nodeModules: null, depsCheckCmd: stale, sandbox });
+      assert.deepEqual(repeated.ghCalls, [], "mesmo tipo segue em cooldown");
+      assert.match(repeated.fallbackBody, /Dependências defasadas/);
+
+      const broken = runScript({ nodeModules: "/caminho/que/nao/existe/nmhc-test", sandbox });
+      assert.ok(alerted(broken), JSON.stringify(broken.ghCalls));
+      assert.match(broken.body, /ausente ou não-executável/);
+    });
   });
 
   it("cooldown ativo (alerta recente) → NÃO chama gh de novo", () => {
