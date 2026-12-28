@@ -57,6 +57,7 @@ import {
 } from "./lib/intentional-error-scrub.ts";
 import { formatAAMMDD, parseAAMMDD, resolveWeeklyLinkedinCycle, weeklyLinkedinRelDir } from "./lib/weekly-linkedin-cycle.ts";
 import { matchPostsToWindow } from "./lib/weekly-linkedin-clicks.ts";
+import { caminhoDoDesconto, carregarDesconto, descontarJanela } from "./lib/desconto-cliques-automaticos.ts";
 import type { WeeklyRankedCandidate } from "./lib/weekly-linkedin-select.ts";
 import { loadUnifiedPostsForRanking } from "./select-linkedin-weekly.ts";
 import {
@@ -203,7 +204,7 @@ export function main(rootDirOverride?: string, argv: string[] = process.argv.sli
   if (found.length === 0) fail(1, `Nenhuma edição com 02-reviewed.md na janela ${contentWindow.join(", ")} — nada pra selecionar.`);
 
   const posts = loadUnifiedPostsForRanking(join(rootDir, "data/beehiiv-cache/posts"), join(rootDir, "data/kit-cache/broadcasts"));
-  const windowPosts = matchPostsToWindow(posts, contentWindow);
+  const windowPosts = descontarJanela(matchPostsToWindow(posts, contentWindow), carregarDesconto(caminhoDoDesconto(join(rootDir, "data"))));
   // Mesmo cálculo que os consumidores refazem no replay (buildSharedCandidates).
   const candidates: WeeklyRankedCandidate[] = buildSharedCandidates(found, windowPosts);
 

@@ -35,6 +35,7 @@
  * Output (push):    data/diaria-dashboard.json + KV key "dashboard"
  */
 
+import { descontarCsv } from "./lib/desconto-cliques-automaticos.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
 
@@ -329,7 +330,7 @@ function buildCtrSummary(
 
   let raw: string;
   try {
-    raw = readFileSync(csvPath, "utf8");
+    raw = descontarCsv(readFileSync(csvPath, "utf8"), { dataDir: dirname(csvPath), rotulo: "painel: resumo de CTR" });
   } catch {
     return null;
   }
@@ -578,7 +579,7 @@ function buildCtrIndexByUrl(csvPath: string): Map<string, { ctr_pct: number; uni
   if (!existsSync(csvPath)) return index;
   let raw: string;
   try {
-    raw = readFileSync(csvPath, "utf8");
+    raw = descontarCsv(readFileSync(csvPath, "utf8"), { dataDir: dirname(csvPath), rotulo: "painel: Use Melhor" });
   } catch {
     return index;
   }
@@ -884,7 +885,8 @@ export function buildTopClickedRecent(
 
   let raw: string;
   try {
-    raw = readFileSync(csvPath, "utf8");
+    // #17332: mesma janela de 20 datas abaixo.
+    raw = descontarCsv(readFileSync(csvPath, "utf8"), { dataDir: dirname(csvPath), rotulo: "painel: mais clicados", ultimas: 20 });
   } catch {
     return null;
   }

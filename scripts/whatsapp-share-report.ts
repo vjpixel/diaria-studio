@@ -22,8 +22,9 @@
  *
  * @uso-manual: leitura dos compartilhamentos por WhatsApp (#16231)
  */
+import { descontarCsv } from "./lib/desconto-cliques-automaticos.ts";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { resolve, dirname } from "node:path";
 import Papa from "papaparse";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
@@ -53,6 +54,11 @@ export function clicksByEdition(csv: string): Map<string, number | null> {
     else out.set(edition, (prev ?? 0) + n);
   }
   return out;
+}
+
+/** Cliques por edição, com o desconto (#17332) na janela do relatório. */
+export function cliquesDoArquivo(csvPath: string, desde?: string): Map<string, number | null> {
+  return clicksByEdition(descontarCsv(readFileSync(csvPath, "utf8"), { dataDir: dirname(csvPath), desde }));
 }
 
 export interface VisitCounter {
@@ -261,13 +267,15 @@ async function main(): Promise<number> {
 
   const root = resolve(import.meta.dirname, "..");
   const csvPath = values["csv"] ?? resolve(root, "data/link-ctr-table.csv");
-  const clicks = existsSync(csvPath) ? clicksByEdition(readFileSync(csvPath, "utf8")) : null;
+  const visits = visitsByEdition(counters);
+  const inicio = desde ? `20${desde.slice(0, 2)}-${desde.slice(2, 4)}-${desde.slice(4)}` : (visits.firstDay ?? undefined);
+  const clicks = existsSync(csvPath) ? cliquesDoArquivo(csvPath, inicio) : null;
   if (!clicks) console.error(`[whatsapp-share-report] ${csvPath} ausente: cliques como "?".`);
   const store = readSignups(values["db"] ?? DEFAULT_DB_PATH);
   if (!store) console.error('[whatsapp-share-report] store de assinantes ausente ou ilegível: cadastros como "?".');
 
   const signups = store ? signupsByEdition(store.rows) : null;
-  const report = buildReport(clicks, visitsByEdition(counters), signups, desde);
+  const report = buildReport(clicks, visits, signups, desde);
   if (flags.has("json")) console.log(JSON.stringify(report, null, 2));
   else {
     console.log(formatReport(report));

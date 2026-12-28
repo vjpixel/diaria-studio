@@ -83,6 +83,7 @@
  * existir, sem exigir mudança neste módulo.
  */
 
+import { descontarJanela, type CargaDesconto } from "./lib/desconto-cliques-automaticos.ts";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -728,6 +729,8 @@ export interface ResolveBoxesOpts {
    * 3 (comportamento de sempre).
    */
   destaqueCount?: number;
+  /** #17332: teste injeta; default = artefato em `data/`. */
+  desconto?: CargaDesconto;
 }
 
 export interface ResolveBoxesResult {
@@ -1218,6 +1221,14 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
       `[select-boxes-by-clicks] warn — tabela de valor por clique ilegível; a nota usa valor neutro (R$ 1) para todas: ${(e as Error).message} (#16310)\n`,
     );
   }
+  // #17332: desconto só se a janela de cliques inteira estiver medida.
+  const janela = descontarJanela(
+    new Map(aammddList.slice(0, autoCfg.lastN).flatMap((a) => {
+      const post = findPostForEdition(a, posts, readEditionBroadcastRef(dirsByAammdd.get(a)));
+      return post ? [[a, post] as const] : [];
+    })),
+    opts.desconto,
+  );
   const ranked = rankBoxesForEdition({
     aammdd: opts.aammdd,
     snippets: diariaSnippets,
@@ -1225,7 +1236,7 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     previousEditions: aammddList,
     clickWindow: autoCfg.lastN,
     readReviewedMd,
-    findPost: (aammdd) => findPostForEdition(aammdd, posts, readEditionBroadcastRef(dirsByAammdd.get(aammdd))),
+    findPost: (aammdd) => janela.get(aammdd) ?? null,
     values,
     rodizio,
     isEligible: isCandidate,

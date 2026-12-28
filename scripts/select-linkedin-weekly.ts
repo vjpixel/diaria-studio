@@ -61,6 +61,7 @@
  * do gate sai com exit 2; sem ela, só avisa (a prévia pré-gate é legítima).
  */
 
+import { caminhoDoDesconto, carregarDesconto, descontarJanela } from "./lib/desconto-cliques-automaticos.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { dirname } from "node:path";
@@ -288,7 +289,7 @@ export function main(rootDirOverride?: string) {
   // e foi o que mascarou o defeito de fusão corrigido no #7637: com as duas
   // origens populadas, quem vence a vaga da data passou a importar.
   const unifiedPosts = loadUnifiedPostsForRanking(beehiivPostsDir, kitBroadcastsDir);
-  const windowPostsUnified = matchPostsToWindow(unifiedPosts, contentWindow);
+  const windowPostsUnified = descontarJanela(matchPostsToWindow(unifiedPosts, contentWindow), carregarDesconto(caminhoDoDesconto(join(rootDir, "data"))));
 
   if (editionsFound.length === 0) {
     console.error(`Nenhuma edição encontrada na janela ${contentWindow.join(", ")} — nada pra selecionar.`);

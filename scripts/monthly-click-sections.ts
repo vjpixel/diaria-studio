@@ -64,6 +64,7 @@ import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isEditorial } from "./build-link-ctr.ts";
+import { criarDesconto, type CargaDesconto, type Desconto } from "./lib/desconto-cliques-automaticos.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import {
@@ -366,14 +367,19 @@ export function loadBeehiivClicks(prefix: string, dir: string = DEFAULT_BEEHIIV_
  * `stats.clicks[].unique_clicks` — já vem sem split email/web. `prefix` aqui
  * é o MESMO valor extraído do nome do raw-post (ver header do arquivo).
  * `dir` injetável pra teste, mesmo padrão de `loadBeehiivClicks`. */
-export function loadKitClicks(prefix: string, dir: string = DEFAULT_KIT_POSTS_DIR): Map<string, number> | null {
+export function loadKitClicks(
+  prefix: string,
+  dir: string = DEFAULT_KIT_POSTS_DIR,
+  desconto?: Desconto,
+): Map<string, number> | null {
   const file = join(dir, `kit_${prefix}.json`);
   if (!existsSync(file)) return null;
   const d = JSON.parse(readFileSync(file, "utf8"));
   const clicks = d?.stats?.clicks;
   const map = new Map<string, number>();
   if (!Array.isArray(clicks)) return map;
-  for (const c of clicks) {
+  // #17332: o prefixo de edição do Kit é o id do broadcast.
+  for (const c of desconto ? desconto.linhas<{ url?: string; unique_clicks?: number }>(prefix, clicks) : clicks) {
     if (!c?.url) continue;
     const b = baseUrl(c.url);
     map.set(b, (map.get(b) ?? 0) + (c?.unique_clicks ?? 0));
@@ -406,10 +412,13 @@ export function loadClicksWithSource(
   prefix: string,
   beehiivDir: string = DEFAULT_BEEHIIV_POSTS_DIR,
   kitDir: string = DEFAULT_KIT_POSTS_DIR,
+  desconto?: Desconto,
 ): LoadClicksResult {
   const beehiiv = loadBeehiivClicks(prefix, beehiivDir);
-  if (beehiiv !== null) return { clicks: beehiiv, source: "beehiiv" };
-  const kit = loadKitClicks(prefix, kitDir);
+  if (beehiiv !== null) {
+    return { clicks: beehiiv, source: "beehiiv" };
+  }
+  const kit = loadKitClicks(prefix, kitDir, desconto);
   if (kit !== null) return { clicks: kit, source: "kit" };
   return { clicks: new Map<string, number>(), source: "none" };
 }
@@ -523,6 +532,8 @@ export interface ComputeOpts {
   // Override do nº de links no Radar (default RADAR_COUNT = 7), mesmo padrão
   // do useMelhorCount — editor pode pedir outro número no gate da Etapa 1.
   radarCount?: number;
+  /** #17332: default = artefato em `data/`. */
+  desconto?: CargaDesconto;
 }
 
 export function compute(yymm: string, opts: ComputeOpts = {}) {
@@ -535,12 +546,27 @@ export function compute(yymm: string, opts: ComputeOpts = {}) {
   }
 
   const themes = themeUrls(yymm);
+  const desconto = criarDesconto(opts.desconto);
   const clicksByUrl = new Map<string, number>();
   const warnings: string[] = [];
   // Proveniência real dos cliques usados neste mês (#6642 review — o campo
   // `metric` do retorno não pode presumir Beehiiv-only; um mês pode
   // legitimamente misturar os dois backends).
   const clickSourcesUsed = new Set<ClickSource>();
+
+  // #17332: o mês inteiro é uma comparação só, desconto em todas ou em nenhuma.
+  const usar = desconto.aceita(
+    [...editions, ...(opts.useMelhorSource ?? [])].map(({ edition, prefix }) => {
+      const { clicks, source } = loadClicksWithSource(prefix);
+      return {
+        edicao: source === "kit" ? prefix : undefined,
+        data: `20${edition.slice(0, 2)}-${edition.slice(2, 4)}-${edition.slice(4)}`,
+        linhas: [...clicks].map(([url, n]) => ({ url, unique_clicks: n })),
+      };
+    }),
+  )
+    ? desconto
+    : undefined;
 
   // Coleta itens editoriais (com seção + edição) das edições do mês.
   const monthItems: LinkItem[] = [];
@@ -556,7 +582,7 @@ export function compute(yymm: string, opts: ComputeOpts = {}) {
       continue;
     }
     monthItems.push(...parseEdition(edition, readFileSync(revPath, "utf8")));
-    const { clicks, source } = loadClicksWithSource(prefix);
+    const { clicks, source } = loadClicksWithSource(prefix, undefined, undefined, usar);
     clickSourcesUsed.add(source);
     if (clicks.size === 0) warnings.push(`${edition}: sem per-link clicks no cache (contribui 0)`);
     for (const [b, n] of clicks) clicksByUrl.set(b, (clicksByUrl.get(b) ?? 0) + n);
@@ -576,7 +602,7 @@ export function compute(yymm: string, opts: ComputeOpts = {}) {
     sourceItems.push(
       ...parseEdition(edition, readFileSync(revPath, "utf8")).filter((it) => it.section === "use_melhor"),
     );
-    const { clicks, source } = loadClicksWithSource(prefix);
+    const { clicks, source } = loadClicksWithSource(prefix, undefined, undefined, usar);
     clickSourcesUsed.add(source);
     if (clicks.size === 0)
       warnings.push(`use-melhor-source ${edition}: sem per-link clicks no cache (contribui 0)`);
@@ -606,6 +632,7 @@ export function compute(yymm: string, opts: ComputeOpts = {}) {
     use_melhor_candidates: selected.use_melhor_candidates,
     radar: selected.radar,
     radar_candidates_count: selected.radar_candidates_count,
+    desconto_cliques_automaticos: desconto.resumo(),
     warnings,
   };
 }
@@ -883,6 +910,7 @@ function main() {
 
   console.log(`OK: Use Melhor ${result.use_melhor.length} | Radar ${result.radar.length} → ${outPath}`);
   console.log(`prioritized.md ${patched ? "atualizado (Outras Notícias → Use Melhor + Radar)" : "NÃO atualizado (seção não encontrada)"}`);
+  console.log(result.desconto_cliques_automaticos);
   console.log(`\nUse Melhor (top ${result.use_melhor.length} por cliques):`);
   for (const x of result.use_melhor) console.log(`  ${x.clicks}  ${x.title} [${x.editions.join(",")}]`);
   console.log(`\nRadar (top ${result.radar.length} por cliques):`);
