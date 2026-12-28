@@ -167,13 +167,14 @@ export async function scheduleDailyBrevo(
     const pastCheck = checkScheduledAtNotPast(scheduledAtIso, options.now, { minLeadMs: FINAL_GUARD_MIN_LEAD_MS });
     if (!pastCheck.ok) return { ok: false, code: 6, reason: pastCheck.reason };
   }
-  const pendingLists = [
-    ...(mainAgendada ? [] : [published.list_id]),
-    ...(published.terca_list_id !== undefined &&
+  const tercaPendente =
+    published.terca_list_id !== undefined &&
     typeof published.terca_campaign_id === "number" &&
-    !jaAgendada(published.terca_scheduled_at, tercaScheduledAt(scheduledAtIso))
-      ? [published.terca_list_id]
-      : []),
+    !jaAgendada(published.terca_scheduled_at, tercaScheduledAt(scheduledAtIso));
+  // Com a de terça no guard, a principal passa junto, mesmo já agendada.
+  const pendingLists = [
+    ...(mainAgendada && !tercaPendente ? [] : [published.list_id]),
+    ...(tercaPendente ? [published.terca_list_id!] : []),
   ];
   if (pendingLists.length > 0) {
     try {

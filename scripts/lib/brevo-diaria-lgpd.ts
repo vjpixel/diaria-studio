@@ -31,7 +31,7 @@ export interface ForgottenListDeps {
 
 export function brevoForgottenListDeps(apiKey: string): ForgottenListDeps {
   return {
-    listContacts: (id) => brevoListContacts(apiKey, id),
+    listContacts: (id) => brevoListContacts(apiKey, id, undefined, { requireContacts: true }),
     removeFromList: (id, emails) => brevoPost(apiKey, `/contacts/lists/${id}/contacts/remove`, { emails }),
   };
 }
@@ -77,6 +77,7 @@ export async function removeForgottenFromBrevoLists(
     if (left.length > 0) {
       throw new Error(`LGPD: ${left.length} contato(s) com pedido de exclusão seguem na lista Brevo ${listId}.${postError}`);
     }
+    if (postError) log(`LGPD (#16499): a remoção na lista ${listId} deu erro, mas a releitura veio limpa.${postError}`);
     removed += forgotten.length;
   }
   if (removed > 0) log(`LGPD (#16499): ${removed} contato(s) com pedido de exclusão tirado(s) da lista de envio.`);

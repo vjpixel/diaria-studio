@@ -1226,6 +1226,15 @@ export async function main(rootDirOverride?: string): Promise<void> {
     log(`AVISO: não foi possível ler a cota da conta Brevo (informativo nesta etapa): ${(e as Error).message}`);
   }
 
+  // #16499: registro ilegível ou sumido sai com 10 aqui, antes de o injetor tropeçar nele.
+  try {
+    loadForgetGuard();
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message} Nenhuma campanha criada nem atualizada.`);
+    process.exitCode = 10;
+    return;
+  }
+
   // #4517: popula o token opaco de voto (`POLL_TOKEN`) pra TODA a lista Brevo
   // ANTES de criar a campanha — paridade com a proteção Beehiiv do #4487.
   // Roda INLINE (não uma task agendada, diferente da Beehiiv). Histórico: a
@@ -1239,15 +1248,6 @@ export async function main(rootDirOverride?: string): Promise<void> {
   // return (#8190) — ela já rodou antes de qualquer `await` de rede desta
   // função, inclusive antes do guard de exclusão Kit-ativo; aqui só a
   // injeção de fato, que já sabe que as credenciais existem.
-  // #16499: registro ilegível ou sumido sai com 10 aqui, antes de o injetor tropeçar nele.
-  try {
-    loadForgetGuard();
-  } catch (e) {
-    log(`ERRO: ${(e as Error).message} Nenhuma campanha criada nem atualizada.`);
-    process.exitCode = 10;
-    return;
-  }
-
   const injectionResult = await injectPollTokenBrevo({
     dryRun: false,
     force: false,

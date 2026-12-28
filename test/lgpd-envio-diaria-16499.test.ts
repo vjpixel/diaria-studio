@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeForgottenFromBrevoLists, type ForgottenListDeps } from "../scripts/lib/brevo-diaria-lgpd.ts";
+import { brevoForgottenListDeps, removeForgottenFromBrevoLists, type ForgottenListDeps } from "../scripts/lib/brevo-diaria-lgpd.ts";
 import { appendForgetRequest, forgetSignalPath, loadForgetGuard, type ForgetGuard } from "../scripts/lib/lgpd-forget-ledger.ts";
 import { productionDeps, scheduleDailyBrevo, type ScheduleDailyBrevoDeps } from "../scripts/schedule-daily-brevo.ts";
 import type { BrevoDiariaPublished } from "../scripts/publish-daily-brevo.ts";
@@ -71,9 +71,29 @@ describe("removeForgottenFromBrevoLists (#16499)", () => {
     });
   }
 
-  it("POST que lança com a pessoa já fora: segue", async () => {
-    const { deps } = fakeDeps({ postError: "HTTP 400" });
-    assert.equal(await removeForgottenFromBrevoLists(deps, [7], () => {}), 1);
+  it("POST que lança com a pessoa já fora: segue e registra no log", async () => {
+    const { deps } = fakeDeps({ postError: `HTTP 400 para ${FORA}` });
+    const logs: string[] = [];
+    assert.equal(await removeForgottenFromBrevoLists(deps, [7], (m) => logs.push(m)), 1);
+    assert.match(logs.join("\n"), /deu erro, mas a releitura veio limpa.*HTTP 400/);
+    assert.ok(!logs.join("\n").includes(FORA));
+  });
+
+  // https://developers.brevo.com/reference/getcontactsfromlist (`contacts`, `count`)
+  it("releitura sem o array `contacts` não prova a saída: lança", async () => {
+    const savedFetch = globalThis.fetch;
+    let gets = 0;
+    globalThis.fetch = (async (_i: string | URL, init?: RequestInit) => {
+      const post = init?.method === "POST";
+      const body = post || ++gets > 1 ? {} : { contacts: [{ email: FORA }], count: 1 };
+      return new Response(JSON.stringify(body), { status: post ? 201 : 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    try {
+      const deps = { ...brevoForgottenListDeps("brevo_fake"), loadGuard: guard };
+      await assert.rejects(removeForgottenFromBrevoLists(deps, [7], () => {}), /não deu para reler.*sem o array/);
+    } finally {
+      globalThis.fetch = savedFetch;
+    }
   });
 
   it("releitura atrasada: espera e tenta uma vez mais", async () => {
@@ -163,7 +183,7 @@ describe("scheduleDailyBrevo × exclusão (#16499)", () => {
     const { result, calls } = await agendar(state, async () => {
       throw new Error("LGPD: falhou.");
     });
-    assert.deepEqual(calls, ["lgpd 8"]);
+    assert.deepEqual(calls, ["lgpd 7,8"]);
     assert.ok(!result.ok && /já estava agendada/.test(result.reason) && !/Nada agendado/.test(result.reason));
   });
 

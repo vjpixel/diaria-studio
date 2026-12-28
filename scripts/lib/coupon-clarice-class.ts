@@ -9,7 +9,7 @@
  * Sem nenhuma das duas datas → "antigo" (estava no store, não sabemos desde
  * quando), contado em `undatedAntigo` pra auditoria.
  */
-import { redemptionEpoch, type CouponUsageReport } from "./stripe-coupons.ts";
+import { LGPD_FORGOTTEN_EMAIL, redemptionEpoch, type CouponUsageReport } from "./stripe-coupons.ts";
 
 export const COUPON_CLARICE_CLASS_KV_KEY = "coupons:clarice-class";
 export const CLARICE_CLASS_GRACE_SECS = 7 * 24 * 3600;
@@ -65,6 +65,8 @@ export function buildClariceClasses(
   let undated = 0;
   for (const rep of Object.values(usage)) {
     for (const r of rep.redemptions) {
+      // #16499: sem e-mail não há o que procurar no store; fica sem classe.
+      if (r.customer_email === LGPD_FORGOTTEN_EMAIL) continue;
       const redeemed = redemptionEpoch(r);
       const { cls, undated: u } = classifyRedeemer(lookup(r.customer_email), redeemed);
       if (u) undated++;

@@ -303,6 +303,7 @@ describe("geradores de token (#16499)", () => {
     const r = await injetar([]);
     assert.equal(r.failed, 0);
     assert.equal(r.patched, 1);
+    assert.equal(r.forgotten_removal_failed, 1);
     assert.ok(deleted().length > 0);
     assert.match(logs.join("\n"), /AVISO: remoção LGPD pode ficar incompleta/);
     semEndereco();
