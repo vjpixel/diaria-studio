@@ -122,6 +122,8 @@ O comando tira o pedido desse registro e da lista de esquecimento da Clarice (ta
 
 Antes de enviar ou importar, estes caminhos consultam o registro e pulam quem pediu (registro ilegível interrompe o envio): onboarding (e-mails 1, 2 e 3, follow-ups e convite da base), reenvio de DOI e ativação da diária Brevo, syncs Brevo, tags de apoio e campo `apoio_nivel`, lembrete do voto do tema, importações da Clarice e a criação de assinante no Kit. Cadastro que a própria pessoa faz num formulário do site não é barrado.
 
+Os geradores de allowlist e de token em KV também consultam (#16499): `build-apoiador-allowlist.ts`, `apoiador-tokens.ts`, `apoio-gate-tokens.ts`, `apoio-preferencias-tokens.ts`, `voto-tema-open.ts` (cédula inclusive), o test-send do voto, `inject-poll-token-brevo.ts`, `sync-artigos-apoio-kv.ts`, `apoiador-nucleo-desde.ts` e `sync-cursos-subscribers-kv.ts`. O pedido vence o nível de apoio, e o que já estava no KV sai na rodada seguinte de cada um, desde que a fonte dele (apoia.se, Kit ou lista da Brevo) ainda mostre a pessoa: o registro guarda só o HMAC. Fora desta barreira: o relatório de cupons (`coupons:usage`), regravado pela CI sem acesso ao registro.
+
 ## Limites
 
 - A API v4 do Kit não apaga assinante: para apagar o registro inteiro, usar o painel.

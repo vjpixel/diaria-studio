@@ -66,6 +66,8 @@ import {
   type EpocaDe,
 } from "./lib/apoiador-credenciais.ts";
 import type { SelectableKitSubscriber } from "./lib/shared/kit-apoio-tag.ts";
+import { separarEsquecidos, makeRemoverChaves, type RemoverChaves } from "./lib/apoiador-esquecidos.ts";
+import { splitForgotten } from "./lib/lgpd-forget-ledger.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[apoio-gate-tokens]";
@@ -120,6 +122,8 @@ export function assertGateTokenFieldReady(fieldKeys: readonly string[]): void {
 export interface GateTokenDeps {
   /** Época de revogação da pessoa (#16386); ausente = 0 (nunca revogada). */
   epocaDe?: EpocaDe;
+  /** Apaga o que já estava no KV de quem pediu exclusão (#16499). */
+  removeForgotten?: RemoverChaves;
   putReverse: (token: ApoioGateToken, email: string) => Promise<void>;
   patchKit: (id: number, token: ApoioGateToken) => Promise<void>;
 }
@@ -144,8 +148,10 @@ export async function writeGateTokens(
 ): Promise<GateTokenRunResult> {
   let written = 0;
   let skipped = 0;
-  let failed = 0;
-  for (const m of members) {
+  // #16499: quem pediu exclusão não é gravado, nem com nível de apoio.
+  const lgpd = await separarEsquecidos(members, (m) => m.email, deps.removeForgotten, logFn);
+  let failed = lgpd.failed;
+  for (const m of lgpd.kept) {
     try {
       const token = await computeApoioGateToken(secret, m.email, (await deps.epocaDe?.(m.email)) ?? 0);
       await deps.putReverse(token, m.email);
@@ -173,7 +179,7 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   const subs = await listAllKitSubscribers(kit.config);
   const members = selectGateTokenMembers(subs);
   log(`níveis ${APOIO_GATE_TOKEN_NIVEIS.join("/")} → ${members.length} assinante(s) ativo(s).`);
-  for (const m of members) log(`  ${m.email}${m.currentToken ? " (já tem token)" : ""}`);
+  for (const m of splitForgotten(members, (m) => m.email).kept) log(`  ${m.email}${m.currentToken ? " (já tem token)" : ""}`);
 
   if (!push) {
     log("dry-run (default) — nada gravado. Use --push para gravar.");
@@ -188,6 +194,7 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   const kv = { kvNamespaceId: readRetrospectivaNamespaceId("ALLOWLIST") };
   const result = await writeGateTokens(members, secret, {
     epocaDe: makeEpocaReader(),
+    removeForgotten: makeRemoverChaves(),
     putReverse: (token, email) =>
       putTextToWorkerKV(apoioGateTokenKvKey(token), email, { ...kv, expirationTtl: APOIADOR_KV_TTL_SEGUNDOS }),
     patchKit: async (id, token) => {
