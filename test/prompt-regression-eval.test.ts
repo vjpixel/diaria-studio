@@ -445,13 +445,12 @@ describe("runAgentRepetitions (#8143 item 6 — default dry-run NUNCA spawna cla
         repetitions: 2,
         dryRun: false,
         model: "claude-sonnet-5-5",
+        tools: ["Read", "Write"],
         callClaudeCliFn: (_prompt, opts) => {
           calls++;
           assert.equal(opts.outputFormat, "json");
-          // #8405 2ª metade: só writer-destaque ganha o maxTurns elevado —
-          // social-writer segue no default de callClaudeCli (sem sinal de
-          // que esgota o teto de 20).
-          assert.equal(opts.maxTurns, undefined);
+          // #17360: o social-writer lê fonte e contexto, e 20 turnos (default) não bastam.
+          assert.equal(opts.maxTurns, 40);
           writeFileSync(producedPath, "## d1\n\nTexto curto, sem overflow.\n", "utf8");
           return JSON.stringify({ usage: { input_tokens: 100, output_tokens: 20 }, num_turns: 2, duration_ms: 500, result: "ok" });
         },
@@ -488,6 +487,7 @@ describe("runAgentRepetitions (#8143 item 6 — default dry-run NUNCA spawna cla
         repetitions: 1,
         dryRun: false,
         model: "claude-sonnet-5-5",
+        tools: ["Read", "Write"],
         callClaudeCliFn: (_prompt, opts) => {
           // #8405 2ª metade: writer-destaque roda com maxTurns elevado
           // (WRITER_DESTAQUE_REPLAY_MAX_TURNS = 40), não o default de 20
@@ -522,6 +522,7 @@ describe("runAgentRepetitions (#8143 item 6 — default dry-run NUNCA spawna cla
         repetitions: 2,
         dryRun: false,
         model: "claude-sonnet-5-5",
+        tools: ["Read", "Write"],
         callClaudeCliFn: (_prompt, opts) => {
           calls++;
           assert.equal(opts.outputFormat, "json");

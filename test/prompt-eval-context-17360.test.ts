@@ -7,14 +7,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { REQUIRED_READS } from "../.claude/hooks/require-writer-context-reads.mjs";
 import { findSourceText, materializeContext } from "../scripts/lib/prompt-eval-context.ts";
-import { extractAgentWarnings, runAgentRepetitions } from "../scripts/lib/prompt-regression-eval.ts";
-import { runPromptRegressionEval } from "../scripts/eval-prompt-regression.ts";
-import { renderAgentEvalPrReport } from "../scripts/run-agent-eval-for-pr.ts";
+import { extractAgentWarnings, readAgentModelSpecFromDisk, runAgentRepetitions } from "../scripts/lib/prompt-regression-eval.ts";
+import { ClaudeCliError, type ClaudeCliCallOptions } from "../scripts/lib/claude-cli-subprocess.ts";
+import { exitCodeFor, runPromptRegressionEval, summaryLines } from "../scripts/eval-prompt-regression.ts";
+import { agentEvalGateProblems, publishAgentEvalResult, renderAgentEvalPrReport } from "../scripts/run-agent-eval-for-pr.ts";
 
 const URLS = ["https://x.com/um", "https://x.com/dois", "https://x.com/tres"];
 const text = (tag: string): string => `${tag} `.repeat(1200);
@@ -71,9 +72,28 @@ function writeContext(root: string): void {
   write(join(root, "data", "past-editions-recent.md"), PAST);
 }
 
-const OK = JSON.stringify({ usage: { input_tokens: 1, output_tokens: 1 }, result: '{"warnings":["peer repetido"]}' });
+/**
+ * Envelope de `claude --print --output-format json` com o `result` na forma
+ * real "frase + cerca + JSON". Trechos copiados de `usage.resultText` de
+ * `data/prompt-eval/17240-writer-destaque.json` (edição 261215: baseline com a
+ * frase; braço Sonnet com `written: false`), com os `warnings` cortados.
+ */
+const realResult = (written: boolean, warning: string): string =>
+  JSON.stringify({
+    usage: { input_tokens: 1, output_tokens: 1 },
+    result: `Os dois arquivos estão gravados, mas o corpo do D1 ficou pendente por falta de fonte; segue o JSON final.\n\n\`\`\`json\n{\n  "out_path": "_internal/02-d1-draft.md",\n  "image_prompt_path": "_internal/02-d1-prompt.md",\n  "destaque_n": 1,\n  "char_count": 74,\n  "written": ${written},\n  "warnings": [\n    ${JSON.stringify(warning)}\n  ]\n}\n\`\`\``,
+  });
 
-function evaluate(root: string, agent: "writer-destaque" | "social-writer", call: (prompt: string, cwd: string) => string) {
+const OK = realResult(true, "peer repetido");
+
+const TOOLS = ["Read", "Write"];
+
+function evaluate(
+  root: string,
+  agent: "writer-destaque" | "social-writer",
+  call: (prompt: string, cwd: string, opts: ClaudeCliCallOptions) => string,
+  extra: Partial<Parameters<typeof runPromptRegressionEval>[0]> = {},
+) {
   return runPromptRegressionEval({
     agent,
     referenceEditions: ["261210"],
@@ -85,9 +105,10 @@ function evaluate(root: string, agent: "writer-destaque" | "social-writer", call
     rootDir: root,
     readAgentBodyFromDiskFn: () => "candidato",
     readAgentBodyAtGitRefFn: () => "baseline",
-    readAgentModelSpecFromDiskFn: () => ({ model: "m" }),
-    readAgentModelSpecAtGitRefFn: () => ({ model: "m" }),
-    callClaudeCliFn: (prompt, opts) => call(prompt, opts.cwd!),
+    readAgentModelSpecFromDiskFn: () => ({ model: "m", tools: TOOLS }),
+    readAgentModelSpecAtGitRefFn: () => ({ model: "m", tools: TOOLS }),
+    callClaudeCliFn: (prompt, opts) => call(prompt, opts.cwd, opts),
+    ...extra,
   });
 }
 
@@ -222,7 +243,7 @@ describe("runPromptRegressionEval com fonte e contexto (#17360)", () => {
       assert.equal(edition.comparable, false);
       assert.deepEqual(edition.missing.map((m) => m.what), ["d3"]);
       assert.deepEqual(report.summary?.not_comparable, ["261210"]);
-      assert.deepEqual(report.summary?.deltas, { regressed: 0, improved: 0, unchanged: 0, inconclusive: 0 });
+      assert.deepEqual(report.summary?.comparisons.map((c) => [c.label, c.editions]), [["candidato x baseline", 0]]);
 
       const md = renderAgentEvalPrReport({
         prNumber: 1,
@@ -261,6 +282,7 @@ describe("execução sem arquivo gravado (#17360)", () => {
         repetitions: 2,
         dryRun: false,
         model: "m",
+        tools: ["Read", "Write"],
         callClaudeCliFn: () => {
           if (calls++ === 0) writeFileSync(out, "## d1\n\ntexto\n", "utf8");
           return OK;
@@ -272,11 +294,354 @@ describe("execução sem arquivo gravado (#17360)", () => {
 });
 
 describe("extractAgentWarnings (#17360)", () => {
-  it("lê topo e posts[], com ou sem cerca; resposta sem JSON é null, não lista vazia", () => {
-    assert.deepEqual(extractAgentWarnings('```json\n{"warnings":["a"]}\n```'), ["a"]);
-    assert.deepEqual(extractAgentWarnings('{"posts":[{"destaque":"d2","warnings":["b"]}]}'), ["d2: b"]);
+  it("lê a forma real (frase + cerca + JSON) e posts[]; sem JSON é null, não lista vazia", () => {
+    assert.deepEqual(extractAgentWarnings(JSON.parse(realResult(true, "a")).result), ["a"]);
+    // Forma de `posts[]` de `data/prompt-eval/17240-social-writer.json`.
+    assert.deepEqual(
+      extractAgentWarnings('{"path":"_internal/03-social.tmp.md","written":true,"posts":[{"destaque":"d2","char_count":712,"warnings":["b"]}]}'),
+      ["d2: b"],
+    );
     assert.deepEqual(extractAgentWarnings('{"warnings":[]}'), []);
     assert.equal(extractAgentWarnings("feito"), null);
     assert.equal(extractAgentWarnings(null), null);
+  });
+});
+
+/** Grava a saída do writer-destaque pedida no input. */
+function produce(prompt: string, cwd: string, files: { out?: string; image?: string } = {}): string {
+  const input = replayInput(prompt);
+  write(join(cwd, input.out_path as string), files.out ?? "**DESTAQUE 1 | X**\n\ntexto\n");
+  const image = files.image ?? "prompt de imagem";
+  if (image) write(join(cwd, input.image_prompt_out_path as string), image);
+  return OK;
+}
+
+function withEdition(fn: (root: string, dir: string) => void): void {
+  withRoot((root) => {
+    writeContext(root);
+    const dir = writeEdition(root, "261210");
+    writeManifest(dir, URLS.map((url, i) => [i + 1, url, text(`fonte-${i}`)]));
+    fn(root, dir);
+  });
+}
+
+/** Ordem diferente do approved: o rótulo tem de casar pela URL, não pela posição. */
+const REVIEWED = [
+  "**DESTAQUE 1 | 📈 MERCADO**",
+  "",
+  `**[Publicado do dois](${URLS[1]})**`,
+  "",
+  "Corpo que só o harness pode ler.",
+  "",
+  "**DESTAQUE 2 | 🇧🇷 BRASIL**",
+  "",
+  `**[Publicado do um](${URLS[0]})**  `,
+  "",
+  "Outro corpo.",
+].join("\n");
+
+const triggering = [
+  { agent: "writer-destaque" as const, verdict: { agent: "writer-destaque" as const, bodyChanged: true, modelChanged: false, triggers: true, reason: "r" } },
+];
+
+describe("ferramentas do replay (#17360)", () => {
+  it("lê tools: do frontmatter dos agents reais e passa ao CLI por lado, sem MCP", () => {
+    const repo = join(import.meta.dirname, "..");
+    for (const agent of ["writer-destaque", "social-writer"] as const) {
+      assert.deepEqual(readAgentModelSpecFromDisk(repo, agent).tools, TOOLS);
+    }
+    withEdition((root) => {
+      const seen: unknown[] = [];
+      evaluate(
+        root,
+        "writer-destaque",
+        (prompt, cwd, opts) => {
+          seen.push([opts.tools, opts.strictMcpConfig]);
+          return produce(prompt, cwd);
+        },
+        { readAgentModelSpecAtGitRefFn: () => ({ model: "m", tools: ["Read"] }), arms: [{ model: "b" }] },
+      );
+      // baseline (ref), candidato (disco), braço (ferramentas do candidato)
+      assert.deepEqual(seen, [[["Read"], true], [TOOLS, true], [TOOLS, true]]);
+    });
+  });
+
+  it("frontmatter sem tools: é erro, nunca liberação total", () => {
+    withEdition((root) => {
+      let calls = 0;
+      assert.throws(
+        () =>
+          evaluate(root, "writer-destaque", () => (calls++, OK), {
+            readAgentModelSpecFromDiskFn: () => ({ model: "m" }),
+            readAgentModelSpecAtGitRefFn: () => ({ model: "m" }),
+          }),
+        /sem `tools:`/,
+      );
+      assert.equal(calls, 0);
+    });
+  });
+});
+
+describe("payload igual ao da produção (#17360)", () => {
+  it("article inteiro, source_url, rótulo publicado casado pela URL e pesquisa do YouTube", () => {
+    withEdition((root, dir) => {
+      const approved = JSON.parse(readFileSync(join(dir, "_internal", "01-approved.json"), "utf8"));
+      approved.highlights[0].article.published_at = "2026-12-09";
+      write(join(dir, "_internal", "01-approved.json"), JSON.stringify(approved));
+      write(join(dir, "02-reviewed.md"), REVIEWED);
+      write(join(dir, "_internal", "youtube-title-research.json"), JSON.stringify({ status: "ok", d1: { url: URLS[0] }, videos: [] }));
+      let calls = 0;
+      const report = evaluate(root, "writer-destaque", (prompt, cwd) => {
+        calls++;
+        const input = replayInput(prompt);
+        assert.equal((input.destaque as Record<string, unknown>).published_at, "2026-12-09");
+        assert.equal(input.source_url, URLS[0]);
+        assert.equal(input.category_label, "BRASIL");
+        assert.equal(input.youtube_title_research_path, "_internal/youtube-title-research.json");
+        assert.ok(existsSync(join(cwd, input.youtube_title_research_path as string)));
+        assert.ok(!existsSync(join(cwd, "02-reviewed.md")));
+        assert.doesNotMatch(prompt, /Publicado do|só o harness/);
+        return produce(prompt, cwd);
+      });
+      // asserção que lança dentro do mock vira "não executado"
+      assert.deepEqual([calls, report.summary?.not_executed], [2, 0]);
+    });
+  });
+
+  it("sem rótulo publicado e com d1.url de outra história: omite e avisa", () => {
+    withEdition((root, dir) => {
+      write(join(dir, "_internal", "youtube-title-research.json"), JSON.stringify({ status: "ok", d1: { url: URLS[2] } }));
+      const report = evaluate(root, "writer-destaque", (prompt, cwd) => {
+        assert.equal(replayInput(prompt).youtube_title_research_path, undefined);
+        assert.equal(replayInput(prompt).category_label, "NOTÍCIAS");
+        return produce(prompt, cwd);
+      });
+      assert.equal(report.summary?.not_executed, 0);
+      const notes = report.editions[0].context_notes.join("\n");
+      assert.match(notes, /category_label: rótulo publicado não encontrado/);
+      assert.match(notes, /youtube_title_research_path omitido \(d1\.url não casa/);
+    });
+  });
+
+  it("02-reviewed ausente na cópia de --editions-dir sai de data/editions", () => {
+    withEdition((root, dir) => {
+      const copy = join(root, "copia", "261210");
+      cpSync(dir, copy, { recursive: true });
+      write(join(dir, "02-reviewed.md"), REVIEWED);
+      const labels: unknown[] = [];
+      evaluate(
+        root,
+        "writer-destaque",
+        (prompt, cwd) => {
+          labels.push(replayInput(prompt).category_label);
+          return produce(prompt, cwd);
+        },
+        { editionsRootDir: join(root, "copia") },
+      );
+      assert.deepEqual(labels, ["BRASIL", "BRASIL"]);
+    });
+  });
+
+  it("social-writer recebe use_melhor_post_path e a fonte um", () => {
+    withEdition((root, dir) => {
+      write(
+        join(dir, "_internal", "use-melhor-post.json"),
+        JSON.stringify({ enabled: true, item: { source_text_path: "_internal/use-melhor-source.txt" } }),
+      );
+      write(join(dir, "_internal", "use-melhor-source.txt"), text("um"));
+      const report = evaluate(root, "social-writer", (prompt, cwd) => {
+        const input = replayInput(prompt);
+        assert.equal(input.use_melhor_post_path, "_internal/use-melhor-post.json");
+        assert.equal((input.source_text_paths as Record<string, string>).um, "_internal/use-melhor-source.txt");
+        assert.equal(input.approved_json_path, "_internal/01-approved-capped.json");
+        assert.ok(existsSync(join(cwd, "_internal", "use-melhor-source.txt")));
+        return OK;
+      });
+      assert.equal(report.summary?.not_executed, 0);
+    });
+  });
+});
+
+describe("erro do CLI (#17360)", () => {
+  const cliError = (maxTurnsExhausted: boolean): ClaudeCliError =>
+    new ClaudeCliError(maxTurnsExhausted ? "max-turns esgotado" : "claude CLI falhou (status 1)", {
+      status: 1,
+      stdout: "",
+      stderr: maxTurnsExhausted ? "" : "limite de uso",
+      command: "claude",
+      maxTurnsExhausted,
+    });
+
+  it("max-turns é falha do lado; o resto é não executado; a rodada continua e grava o parcial", () => {
+    withEdition((root, dir) => {
+      cpSync(dir, join(root, "data", "editions", "261211"), { recursive: true });
+      const partials: number[] = [];
+      let calls = 0;
+      const report = evaluate(
+        root,
+        "writer-destaque",
+        (prompt, cwd) => {
+          calls++;
+          if (calls === 1) throw cliError(true);
+          if (calls === 2) throw cliError(false);
+          return produce(prompt, cwd);
+        },
+        { referenceEditions: ["261210", "261211"], onEdition: (p) => partials.push(p.editions.length) },
+      );
+      assert.equal(calls, 4);
+      assert.deepEqual(partials, [1, 2]);
+      const [first] = report.editions;
+      assert.equal(first.baseline.outcomes[0].failure?.kind, "max-turns");
+      assert.match(first.candidate.outcomes[0].notExecuted ?? "", /limite de uso/);
+      assert.equal(first.candidate.outcomes[0].failure, undefined);
+      assert.equal(report.summary?.not_executed, 1);
+      assert.equal(exitCodeFor(report), 1);
+      // a edição com não executado fica fora dos deltas
+      assert.equal(report.summary?.comparisons[0].editions, 1);
+      const lines = summaryLines(report.summary!).join("\n");
+      assert.match(lines, /NÃO EXECUTADO \(candidate\): 1 de 2/);
+      assert.match(lines, /sem arquivo gravado \(baseline\): 1 de 2/);
+    });
+  });
+});
+
+describe("material idêntico entre os lados (#17360)", () => {
+  it("edição alterada no meio da rodada não chega ao candidato", () => {
+    withEdition((root, dir) => {
+      const seen: string[] = [];
+      evaluate(root, "writer-destaque", (prompt, cwd) => {
+        seen.push(readFileSync(join(cwd, replayInput(prompt).source_text_path as string), "utf8"));
+        seen.push(readFileSync(join(cwd, "context", "editorial-rules.md"), "utf8"));
+        writeManifest(dir, [[1, URLS[0], text("mudou")]]);
+        write(join(root, "context", "editorial-rules.md"), "mudou\n");
+        return produce(prompt, cwd);
+      });
+      assert.equal(seen.length, 4);
+      assert.equal(seen[2], seen[0]);
+      assert.equal(seen[3], seen[1]);
+    });
+  });
+});
+
+describe("resumo por lado (#17360)", () => {
+  it("uma linha de deltas para o candidato e uma para cada braço", () => {
+    withEdition((root) => {
+      const report = evaluate(root, "writer-destaque", (p, c) => produce(p, c), { arms: [{ model: "claude-sonnet-5-6", effort: "medium" }] });
+      const lines = summaryLines(report.summary!).join("\n");
+      assert.match(lines, /deltas candidato x baseline \(1 edição/);
+      assert.match(lines, /deltas claude-sonnet-5-6:medium x baseline \(1 edição/);
+    });
+  });
+});
+
+describe("saída inválida (#17360)", () => {
+  const cases: Array<[string, (p: string, c: string) => string, RegExp]> = [
+    ["arquivo vazio", (p, c) => produce(p, c, { out: "  \n" }), /arquivo de saída vazio/],
+    ["prompt de imagem ausente", (p, c) => produce(p, c, { image: "" }), /02-d1-prompt\.md ausente/],
+    ["written: false", (p, c) => (produce(p, c), realResult(false, "Nenhum arquivo gravado: o destaque não tem base factual.")), /written: false/],
+  ];
+  for (const [name, call, reason] of cases) {
+    it(name, () => {
+      withEdition((root) => {
+        const report = evaluate(root, "writer-destaque", call);
+        const [o] = report.editions[0].candidate.outcomes;
+        assert.equal(o.failure?.kind, "invalid-output");
+        assert.match(o.failure!.reason, reason);
+        assert.ok(o.verdicts.every((v) => !v.evaluable));
+        assert.match(summaryLines(report.summary!).join("\n"), /saída inválida \(candidate\): 1 de 1/);
+      });
+    });
+  }
+});
+
+describe("título publicado no material (#17360)", () => {
+  // Caso real da 261224: o título publicado está em context/editorial-rules.md.
+  const title = "Agentes da Anthropic poderiam sabotá-la sem ser pegos";
+  const reviewed = `**DESTAQUE 1 | 🛡️ SEGURANÇA**\n\n**[${title}](${URLS[0]})**\n\nCorpo.\n`;
+
+  it("no contexto copiado ou no corpo do agent: não comparável, com o motivo", () => {
+    withEdition((root, dir) => {
+      write(join(dir, "02-reviewed.md"), reviewed);
+      write(join(root, "context", "editorial-rules.md"), `  | Teste burla a vigilância | ${title} |\n`);
+      const report = evaluate(root, "writer-destaque", (p, c) => produce(p, c), { readAgentBodyFromDiskFn: () => `ex: ${title}` });
+      assert.equal(report.editions[0].comparable, false);
+      assert.deepEqual(
+        report.editions[0].missing.map((m) => [m.kind, m.what]),
+        [
+          ["leak", "context/editorial-rules.md"],
+          ["leak", ".claude/agents/writer-destaque.md"],
+        ],
+      );
+    });
+  });
+});
+
+describe("selo agent-eval:passed (#17360)", () => {
+  function fakeRunner(calls: string[]) {
+    return (_cmd: string, args: string[]) => {
+      calls.push(args.join(" "));
+      return { status: 0, stdout: "agent-eval:passed\n", stderr: "" };
+    };
+  }
+
+  it("sem edição comparável com saída nos dois lados: publica sem a label", () => {
+    withEdition((root) => {
+      // candidato nunca grava
+      let calls = 0;
+      const report = evaluate(root, "writer-destaque", (p, c) => (++calls === 1 ? produce(p, c) : OK));
+      const problems = agentEvalGateProblems(triggering, { "writer-destaque": report });
+      assert.equal(problems.length, 1);
+      const reportPath = join(root, "pr-1.md");
+      write(reportPath, "relatório");
+      const gh: string[] = [];
+      assert.deepEqual(publishAgentEvalResult({ prNumber: "1", reportPath, problems, runner: fakeRunner(gh) }), { labeled: false });
+      assert.equal(gh.length, 1);
+      assert.match(gh[0], /^pr comment 1/);
+    });
+  });
+
+  it("com medição nos dois lados aplica a label; comentário acima do teto é cortado", () => {
+    withEdition((root) => {
+      const report = evaluate(root, "writer-destaque", (p, c) => produce(p, c));
+      assert.deepEqual(agentEvalGateProblems(triggering, { "writer-destaque": report }), []);
+      assert.equal(agentEvalGateProblems(triggering, {}).length, 1);
+      const reportPath = join(root, "pr-1.md");
+      write(reportPath, "x".repeat(70_000));
+      const gh: string[] = [];
+      assert.deepEqual(publishAgentEvalResult({ prNumber: "1", reportPath, problems: [], runner: fakeRunner(gh) }), { labeled: true });
+      assert.match(gh.at(-1)!, /pr-1\.comment\.md$/);
+      assert.ok(readFileSync(join(root, "pr-1.comment.md"), "utf8").length <= 65_536);
+    });
+  });
+});
+
+describe("faltas que antes saíam caladas (#17360)", () => {
+  it("fonte do history[] do registro", () => {
+    withRoot((root) => {
+      const dir = writeEdition(root, "261210");
+      writeInputs(dir, [[1, URLS[0], text("antiga")]]);
+      const path = join(dir, "_internal", "02-writer-inputs.json");
+      const old = JSON.parse(readFileSync(path, "utf8"));
+      write(path, JSON.stringify({ schema_version: 1, destaques: [], history: [old] }));
+      const found = findSourceText(dir, URLS[0]);
+      assert.ok(found.ok);
+      assert.equal(found.text.toString(), text("antiga"));
+    });
+  });
+
+  it("fonte bloqueada dá o motivo, entrada null não derruba, approved sem destaques não é comparável", () => {
+    withRoot((root) => {
+      writeContext(root);
+      const dir = writeEdition(root, "261210");
+      write(
+        join(dir, "_internal", "fact-check-sources", "manifest.json"),
+        JSON.stringify([null, { destaque: 1, url: URLS[0], status: "blocked", erro: "403" }]),
+      );
+      const found = findSourceText(dir, URLS[0]);
+      assert.ok(!found.ok);
+      assert.match(found.reason, /blocked \(403\)/);
+      write(join(dir, "_internal", "01-approved.json"), JSON.stringify({ highlights: [] }));
+      assert.equal(evaluate(root, "social-writer", () => OK).editions[0].comparable, false);
+    });
   });
 });
