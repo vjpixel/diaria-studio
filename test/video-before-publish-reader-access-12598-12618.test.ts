@@ -78,7 +78,7 @@ describe("#12598: link pronto, mas o vídeo pode não abrir para o leitor", () =
     );
   });
 
-  it("agendado DEPOIS do post do D1 (projeto auditado) → link-may-not-open", () => {
+  it("agendado DEPOIS do envio da newsletter e do post do D1 → link-may-not-open", () => {
     withDir(
       {
         "_internal/05-video-url.txt": `${LINK}\n`,
@@ -87,7 +87,7 @@ describe("#12598: link pronto, mas o vídeo pode não abrir para o leitor", () =
       (dir) => {
         const r = assessVideoBeforePublish(dir, "261111", { now: NOW, d1SlotAt: D1_SLOT });
         assert.equal(r.status, "link-may-not-open");
-        assert.match(r.warning ?? "", /DEPOIS do post do D1/);
+        assert.match(r.warning ?? "", /DEPOIS do envio da newsletter do D1/);
       },
     );
   });

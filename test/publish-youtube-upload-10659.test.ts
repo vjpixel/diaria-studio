@@ -341,7 +341,7 @@ describe("upload real — falhas", () => {
 });
 
 describe("releitura do estado (#573)", () => {
-  it("sem auditoria o YouTube trava em private sem publishAt → 'draft', nunca 'published'", async () => {
+  it("pediu publishAt e a releitura veio private sem ele → 'draft' e [erro] (#15227)", async () => {
     const plan = buildPlan(dir);
     const { deps } = mockDeps(
       happyRoutes({
@@ -353,8 +353,9 @@ describe("releitura do estado (#573)", () => {
     );
     const { outcome, logs } = await run(deps, plan);
     assert.equal(outcome.record!.state, "draft");
-    assert.equal(outcome.record!.audit_blocked, true);
-    assert.match(logs.join("\n"), /auditoria do YouTube API Services/);
+    assert.equal(outcome.record!.audit_blocked, false);
+    assert.equal(outcome.exitCode, 0);
+    assert.match(logs.join("\n"), /\[erro\] agendamento NÃO confirmado/);
   });
 
   it("releitura falhando vira 'unknown' + aviso, sem desfazer o registro", async () => {

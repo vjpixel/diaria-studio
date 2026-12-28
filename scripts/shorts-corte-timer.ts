@@ -7,8 +7,8 @@
  * AVULSO (`publish-shorts.ts --corte SLUG`, `data/cortes/{slug}/`) cuja API
  * não agenda: `linkedin_profile`, `threads_profile` e `instagram` (e, desde o
  * #15227, o `youtube_shorts` com `publishing.shorts.corte_youtube_via_timer`:
- * upload `public` na 1ª execução depois do `--at`, sem `publishAt`, que no
- * projeto não auditado segue sem prova). Os timers da
+ * upload `public` na 1ª execução depois do `--at`, sem `publishAt`, porque o
+ * mesmo timer posta o comentário). Os timers da
  * edição (#10982, #11265, #11410) procuram a pasta da edição e não enxergam o
  * corte; em 01/11/2026 o corte "Tratar IA como humano" saiu com um
  * `systemd-run` feito à mão no 300, que não alertava em falha (o resultado só

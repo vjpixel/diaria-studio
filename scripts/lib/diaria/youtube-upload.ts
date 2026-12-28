@@ -19,10 +19,8 @@
  *      `thumbnail.ok = false` no resultado;
  *   5. releitura de `videos.list?part=status` e normalização por
  *      `resolveYouTubeState` (#573) — o estado relatado é o RELIDO, nunca o
- *      pedido. Sem a auditoria do YouTube API Services o vídeo PODE sair
- *      travado em `private` (restrição de 28/07/2020 no revision history; a
- *      página atual de `videos.insert` diz o contrário — o 1º upload real
- *      confirma pela releitura, que mostra `draft` ou `scheduled`).
+ *      pedido. `draft` depois de pedir `publishAt` = agendamento não aceito
+ *      (#15227).
  *
  * Quota (determine_quota_cost, conferido em 22/10/2026): `videos.insert`
  * custa 1 unidade no balde próprio "Video Uploads", limite 100 chamadas/dia;
@@ -1034,9 +1032,8 @@ export const YOUTUBE_STATE_REREAD_WARNING = "estado relido";
 
 /**
  * Explica o estado relido para o editor (nunca diz "publicado" sem `published`).
- * `auditBlocked`: projeto GCP sem auditoria — o agendamento pode não tornar o
- * vídeo público (restrição de 2020; a página atual de `videos.insert` diz o
- * contrário, então só o horário confirma).
+ * `auditBlocked`: só registro antigo, gravado com a premissa de que o
+ * agendamento podia não tornar o vídeo público (#15227).
  */
 export function describeYouTubeState(state: PublishState, opts: { auditBlocked?: boolean } = {}): string {
   switch (state) {
@@ -1047,7 +1044,7 @@ export function describeYouTubeState(state: PublishState, opts: { auditBlocked?:
         ? "agendado (privado até o publishAt) — projeto GCP sem auditoria: o agendamento pode não tornar o vídeo público (restrição de 2020); confira no Studio depois do horário"
         : "agendado (privado até o publishAt)";
     case "draft":
-      return "privado sem agendamento — sem a auditoria do YouTube API Services o upload via API pode sair travado em private (restrição de 2020); publique ou agende à mão no Studio";
+      return "privado sem agendamento — o leitor não abre; publique ou agende à mão no Studio";
     default:
       return "estado não confirmado na releitura — confira no YouTube Studio antes de afirmar qualquer coisa";
   }

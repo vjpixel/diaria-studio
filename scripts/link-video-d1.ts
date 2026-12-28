@@ -18,10 +18,11 @@
  *     `publish-youtube.ts --upload`);
  *   - recusa (exit 1, nada gravado) vídeo que o leitor não abre (#10858): se o
  *     registro do upload é deste vídeo e o estado relido é privado sem
- *     agendamento, indeterminado, ou agendado para depois do post do D1. Sem
- *     a auditoria do YouTube API Services, o agendado até o envio da
- *     newsletter do D1 (06:00 BRT, ou o `scheduled_at` do broadcast) grava com
- *     `[aviso]`, sem `--assume-public` (#11548); depois do envio, recusa. O
+ *     agendamento, indeterminado, ou agendado para depois do envio da
+ *     newsletter do D1 (06:00 BRT, ou o `scheduled_at` do broadcast) ou do
+ *     post do D1, o que vier antes (#15227). Registro antigo com
+ *     `audit_blocked: true`: o agendado até o envio grava com `[aviso]`, sem
+ *     `--assume-public` (#11548). O
  *     estado do registro é o da releitura no upload — se o editor publicou à
  *     mão no Studio depois, `--assume-public` libera;
  *   - #12655 (A4): com registro do upload DESTE vídeo, relê antes o estado na

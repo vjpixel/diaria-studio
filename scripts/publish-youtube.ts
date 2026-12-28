@@ -71,7 +71,7 @@ import { cleanupPublishedVideo } from "./lib/diaria/published-video-cleanup.ts";
  * guarda o registro anterior em `previous_uploads`.
  *
  * Com o vídeo enviado, grava também `_internal/05-video-url.txt` (link do
- * vídeo no D1, #10772), inclusive privado/sem auditoria (#10960).
+ * vídeo no D1, #10772), inclusive privado (#10960).
  * A disponibilidade pública gera aviso, sem impedir a gravação do link.
  *
  * Antes do PUT dos bytes o mesmo arquivo recebe um marcador
@@ -85,11 +85,10 @@ import { cleanupPublishedVideo } from "./lib/diaria/published-video-cleanup.ts";
  * YOUTUBE_REFRESH_TOKEN e YOUTUBE_CHANNEL_ID (gravados por
  * `scripts/youtube-oauth-setup.ts`, PR #10757). Ausentes → exit 1.
  *
- * **Sem a auditoria do YouTube API Services, o upload via API pode sair
- * `private`** mesmo pedindo `public` ou `publishAt` (restrição de 2020 no
- * revision history; a página atual de `videos.insert` diz o contrário — o 1º
- * upload real confirma pela releitura). A releitura mostra o estado real
- * (`draft` ou `scheduled`); se ficar privado, publicar à mão no Studio.
+ * **`public` e `publishAt` valem sem a auditoria do YouTube API Services**
+ * (#15227). A releitura continua mandando: se o pedido era agendar e o vídeo
+ * voltar privado sem `publishAt`, sai `[erro] agendamento NÃO confirmado`
+ * (exit 0, o vídeo está no canal) e é preciso agendar à mão no Studio.
  *
  * Saída: exit 0 = vídeo enviado (inclusive quando só a capa falhou — vira
  * `[aviso]`); exit 1 = nada enviado (sem credencial, sem vídeo, erro de API
@@ -218,7 +217,7 @@ import {
   type PodcastPlaylistResult,
 } from "./lib/diaria/youtube-podcast-playlist.ts";
 import { logEvent, type RunLogEvent } from "./lib/run-log.ts";
-import { d1SocialSlotAtFromConfig, videoLinkEligibility } from "./lib/diaria/youtube-video-link-gate.ts";
+import { d1SocialSlotAtFromConfig, newsletterSendAt, videoLinkEligibility } from "./lib/diaria/youtube-video-link-gate.ts";
 import { coverPrerequisites } from "./lib/diaria/video-env-check.ts";
 import { clearPendingApproval, writePendingApproval } from "./lib/diaria/youtube-pending-approval.ts";
 import {
@@ -263,7 +262,7 @@ export interface YouTubePublishPlanInput {
     /** #13212: a cópia é a legenda da montagem (sem `--from-final`): não sobe, o plano pede o comando do export. */
     fromMontage?: boolean;
   };
-  /** Projeto GCP auditado? Default `YOUTUBE_API_PROJECT_AUDITED` (false). */
+  /** O `publishAt` vale? Default `YOUTUBE_API_PROJECT_AUDITED` (#15227). */
   projectAudited?: boolean;
   /** Modo do CLI — muda só o texto dos avisos. Default `dry-run`. */
   mode?: "dry-run" | "upload";
@@ -570,6 +569,8 @@ export function writeD1VideoUrlAfterUpload(
     publishAt: record.rereadStatus?.publishAt ?? null,
     d1SlotAt,
     projectAudited,
+    // #15227: limita o agendado ao envio da newsletter; o caminho antigo (`false`) segue avisando.
+    newsletterSendAt: projectAudited ? newsletterSendAt(editionDir, record.aammdd).at : null,
   });
   const urlFile = join(editionDir, D1_VIDEO_URL_FILE);
   // Upload forçado troca o link de um upload anterior, inclusive privado
@@ -1091,6 +1092,18 @@ async function runYouTubeUploadCore(deps: YouTubeUploadDeps, input: RunUploadInp
       `[ok] vídeo enviado: ${result.url} — estado relido: ${result.state} ` +
         `(${describeYouTubeState(result.state, { auditBlocked: plan.effective.auditBlocked })})`,
     );
+  }
+  // #15227: pediu `publishAt` e a releitura veio privada sem ele = não vai ao ar sozinho.
+  if (!failed && plan.effective.publishAt && result.state === "draft") {
+    const message =
+      `agendamento NÃO confirmado: pedido publishAt ${plan.effective.publishAt}, mas a releitura de ${result.url} ` +
+      "veio privada sem publishAt — agende ou publique à mão no Studio";
+    log(`[erro] ${message}`);
+    try {
+      input.logRunEvent?.({ edition: plan.aammdd, stage: null, agent: "publish-youtube", level: "error", message });
+    } catch (e) {
+      log(`[aviso] run-log não gravado: ${(e as Error).message}`);
+    }
   }
 
   try {
@@ -1696,7 +1709,7 @@ async function main(): Promise<number> {
     console.error(
       modes > 1
         ? "publish-youtube: --dry-run, --upload, --captions-only, --captions-list e --thumbnail-only são exclusivos."
-        : "publish-youtube: escolha o modo — --dry-run (só o plano), --upload (envio real; sem a auditoria do YouTube API Services o vídeo sai private, #10659), --captions-only (só a legenda do vídeo registrado, #11384, ou do --video-id sem registro, #12429; com --dry-run, só o plano), --captions-list (só confere as faixas de legenda, #12429) ou --thumbnail-only (só a capa, #12134).",
+        : "publish-youtube: escolha o modo — --dry-run (só o plano), --upload (envio real), --captions-only (só a legenda do vídeo registrado, #11384, ou do --video-id sem registro, #12429; com --dry-run, só o plano), --captions-list (só confere as faixas de legenda, #12429) ou --thumbnail-only (só a capa, #12134).",
     );
     console.error(USAGE);
     return 2;

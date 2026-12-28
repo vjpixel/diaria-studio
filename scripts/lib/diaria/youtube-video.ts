@@ -435,15 +435,13 @@ export function resolveYouTubeSchedule(
 }
 
 /**
- * Sem a auditoria do projeto GCP (pendência do #10659), o vídeo enviado via
- * `videos.insert` PODE sair travado em `private` — restrição de 28/07/2020 no
- * revision history; a página atual de `videos.insert` diz o contrário ("not
- * restricted to private viewing mode"), e o 1º upload real confirma pela
- * releitura. Enquanto não confirmado, o plano trata o pedido como rebaixável
- * (`public` ignorado, `publishAt` sem efeito). Virar `true` depois da
- * auditoria aprovada ou da releitura mostrar que a restrição não vale.
+ * O projeto GCP pode enviar `public` e agendar com `publishAt`? Sim, mesmo sem
+ * a auditoria do YouTube API Services (#15227: vídeo `2CIYCzVtzz4`, subido
+ * `private` + `publishAt`, público no horário em 24/12/2026). O nome ficou da
+ * premissa antiga. `false` (passado por parâmetro, ou registro antigo com
+ * `audit_blocked: true`) mantém o caminho do pedido rebaixado para `private`.
  */
-export const YOUTUBE_API_PROJECT_AUDITED = false;
+export const YOUTUBE_API_PROJECT_AUDITED: boolean = true;
 
 export interface YouTubeEffectiveVisibility {
   /** O que o vídeo de fato fica após o upload (não o que o request pede). */
