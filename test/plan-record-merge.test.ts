@@ -223,6 +223,7 @@ describe('PR aberta gravada em unidade retida ou em draft (#17302)', () => {
   });
 });
 
+// Forma do `gh` falso: `gh pr view --json number,headRefName,mergedAt,state`, conferida na PR #17486.
 describe('#17438 ensaio: a rodada assume PR aberta de pr-em-voo sem tirar o pr', () => {
   it('check antes e depois do dispatch, e merge registrado ao fim', { skip: FAKE_GH_SKIP_WIN32 }, () => {
     const dir = mkdtempSync(join(tmpdir(), 'plan-17438-'));

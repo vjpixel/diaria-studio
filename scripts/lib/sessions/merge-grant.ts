@@ -38,12 +38,7 @@ import {
   writeJsonSafeWithCas,
 } from "./store.ts";
 import { listActiveSessions } from "./registry.ts";
-import {
-  mergeGrantIdentityKey,
-  readMergeGrantConsumptions,
-  recordMergeGrantConsumption,
-  withLedgerConsumption,
-} from "./merge-grant-ledger.ts";
+import { readMergeGrantConsumptions, recordMergeGrantConsumption, withLedgerConsumption } from "./merge-grant-ledger.ts";
 
 // ─── Concessão de janela de merge (#6296) ──────────────────────────────────
 
@@ -260,7 +255,7 @@ export function grantMergeWindow(
     now?: string;
     force?: boolean;
     /**
-     * #17449: chaves (`mergeGrantIdentityKey`) de concessões que o chamador
+     * #17449: chaves de identidade (ver `merge-grant-ledger.ts`) de concessões que o chamador
      * PROVOU gastas fora deste disco (D1 ou PR mergeada). Elas deixam de
      * contar como vivas nas duas recusas abaixo, e em mais nada.
      */
