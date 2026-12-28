@@ -103,14 +103,18 @@ export async function alertLinkedInDocumentFallback(
 export async function alertInstagramVideoFallback(
   env: Pick<Env, "ALERT_WEBHOOK_URL">,
   key: string,
-  entry: Pick<QueueEntry, "destaque">,
+  entry: Pick<QueueEntry, "destaque" | "channel">,
   reason: string,
 ): Promise<boolean> {
   try {
+    const threads = entry.channel === "threads"; // #16582
+    const what = threads
+      ? "o vídeo do Threads falhou e o post saiu com a reserva (imagens ou texto)"
+      : "os vídeos do carrossel do Instagram falharam e o post saiu com os slides parados";
     const text =
-      `[video-fallback] diar.ia.br: os vídeos do carrossel do Instagram falharam e o post saiu com os slides parados ` +
+      `[video-fallback] diar.ia.br: ${what} ` +
       `(key=${key}, destaque=${entry.destaque}). Motivo: ${reason.slice(0, 300)}.`;
-    return await sendAlert(env, text, { kind: "instagram-video-fallback", key, destaque: entry.destaque });
+    return await sendAlert(env, text, { kind: `${threads ? "threads" : "instagram"}-video-fallback`, key, destaque: entry.destaque });
   } catch (e) {
     console.error(`[video-fallback] alerta falhou: ${(e as Error).message}`);
     return false;

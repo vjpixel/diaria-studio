@@ -105,7 +105,7 @@ export function selectTmpOccupants(all: readonly TmpOccupant[]): TmpOccupant[] {
 export function formatTmpOccupants(occupants: readonly TmpOccupant[]): string[] {
   return occupants.map((o) => {
     const path = o.path.replace(/[^/]*@[^/]*/g, "[nome com @]");
-    const git = o.hasGit ? " (tem .git: a limpeza diária preserva se houver trabalho só ali)" : "";
+    const git = o.hasGit ? " (tem .git: a limpeza diária pode preservar, inteira ou em parte)" : "";
     return `- ${(o.bytes / 1024 ** 3).toFixed(2)} GiB ${path}${git}`;
   });
 }

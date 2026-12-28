@@ -106,7 +106,8 @@ export function planDestaqueReschedule(
   for (const p of scheduled) {
     const oldMs = Date.parse(p.scheduled_at ?? "");
     if (Number.isNaN(oldMs)) throw new Error(`${label(p)} sem scheduled_at legível.`);
-    if (BUFFER_PLATFORMS.includes(p.platform)) {
+    // #16582: o Short do destaque (`youtube`) também se move à mão, no Studio.
+    if (BUFFER_PLATFORMS.includes(p.platform) || p.platform === "youtube" || p.route === "linkedin_guiado") {
       manual.push(p);
       continue;
     }

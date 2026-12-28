@@ -57,8 +57,8 @@ describe("prev-social-status — o falso alarme diário (#5756)", () => {
     assert.equal(r.total, 15);
   });
 
-  it("#6152 — Twitter não é mais exceção; #14859 — só o TikTok (sem reconciliador) é terminal por desenho", () => {
-    assert.deepEqual([...FIRE_AND_FORGET_PLATFORMS], ["tiktok"]);
+  it("#6152 — Twitter não é mais exceção; #14859 — só canal sem reconciliador (TikTok; Short do #16582) é terminal por desenho", () => {
+    assert.deepEqual([...FIRE_AND_FORGET_PLATFORMS], ["tiktok", "youtube"]);
   });
 
   it("REGRESSÃO #14859: carrossel do TikTok vencido em 'scheduled' não vira alarme falso diário", () => {

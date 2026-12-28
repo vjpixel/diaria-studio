@@ -27,16 +27,24 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { runCliInProcess } from "./lib/cli-in-process.ts";
 import { recordScriptUsage } from "./lib/script-usage.ts";
 import { registerInProcessHandler } from "./lib/stage-run-inprocess.ts";
+import { main as applyStage2CapsMain } from "./apply-stage2-caps.ts";
+import { main as checkHumanizerSocialMain } from "./check-humanizer-social.ts";
 import { runFindLastEditionWithFbCli } from "./find-last-edition-with-fb.ts";
 import { runHaltBannerSync } from "./render-halt-banner.ts";
 import { runInsertTituloSubtituloCli } from "./insert-titulo-subtitulo.ts";
+import { main as lintSocialMdMain } from "./lint-social-md.ts";
+import { main as lintSocialNumbersMain } from "./lint-social-numbers.ts";
 import { runMeasureHighlightsCli } from "./measure-highlights.ts";
+import { main as mergeSocialMdMain } from "./merge-social-md.ts";
 import { runNormalizeNewsletterCli } from "./normalize-newsletter.ts";
 import { runResolveClariceInputCli } from "./resolve-clarice-input.ts";
 import { runSingularizeMdSectionsCli } from "./singularize-md-sections.ts";
 import { runStripEmdashesReviewedCli } from "./strip-emdashes-reviewed.ts";
+import { main as syncCoverageLineMain } from "./sync-coverage-line.ts";
 import { runSyncEiaBlockCli } from "./sync-eia-block.ts";
+import { main as validateDomainsMain } from "./validate-domains.ts";
 import { runValidateFrontmatterYamlCli } from "./validate-frontmatter-yaml.ts";
+import { main as validateLancamentosMain } from "./validate-lancamentos.ts";
 import { runValidateSectionStructureCli } from "./validate-section-structure.ts";
 import { runValidateStage2OutputsCli } from "./validate-stage-2-outputs.ts";
 import { runVerifyAgentOutputsCli } from "./verify-agent-outputs.ts";
@@ -93,14 +101,22 @@ export function registerFbLookupInProcess(): void {
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 export const STAGE2_LOCAL_CLIS: Record<string, (argv: string[]) => void> = {
+  "scripts/apply-stage2-caps.ts": applyStage2CapsMain,
+  "scripts/check-humanizer-social.ts": checkHumanizerSocialMain,
   "scripts/insert-titulo-subtitulo.ts": runInsertTituloSubtituloCli,
+  "scripts/lint-social-md.ts": lintSocialMdMain,
+  "scripts/lint-social-numbers.ts": lintSocialNumbersMain,
   "scripts/measure-highlights.ts": runMeasureHighlightsCli,
+  "scripts/merge-social-md.ts": mergeSocialMdMain,
   "scripts/normalize-newsletter.ts": runNormalizeNewsletterCli,
   "scripts/resolve-clarice-input.ts": runResolveClariceInputCli,
   "scripts/singularize-md-sections.ts": runSingularizeMdSectionsCli,
   "scripts/strip-emdashes-reviewed.ts": runStripEmdashesReviewedCli,
+  "scripts/sync-coverage-line.ts": syncCoverageLineMain,
   "scripts/sync-eia-block.ts": runSyncEiaBlockCli,
+  "scripts/validate-domains.ts": validateDomainsMain,
   "scripts/validate-frontmatter-yaml.ts": runValidateFrontmatterYamlCli,
+  "scripts/validate-lancamentos.ts": validateLancamentosMain,
   "scripts/validate-section-structure.ts": runValidateSectionStructureCli,
   "scripts/validate-stage-2-outputs.ts": runValidateStage2OutputsCli,
   "scripts/verify-agent-outputs.ts": runVerifyAgentOutputsCli,

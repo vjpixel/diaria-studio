@@ -65,7 +65,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 export { FB_MIN_LEAD_SEC };
 
-export const RETRACT_CHANNELS = ["facebook", "linkedin", "instagram", "threads", "twitter"] as const;
+export const RETRACT_CHANNELS = ["facebook", "linkedin", "instagram", "threads", "twitter", "youtube"] as const;
 export type RetractChannel = (typeof RETRACT_CHANNELS)[number];
 
 export type TargetAction = "worker" | "facebook" | "manual" | "skip";
@@ -95,6 +95,11 @@ export function planRetraction(posts: readonly PostEntry[], destaque: string, ch
         identifier: null,
         reason: `envio não confirmado (send_unknown): conferir na Buffer (dueAt ${entry.scheduled_at ?? "?"}) e apagar se existir`,
       });
+    } else if (entry.platform === "youtube" && (entry.status === "scheduled" || entry.status === "send_unknown")) {
+      // #16582: o Short do destaque não tem cancelamento por aqui.
+      out.push({ entry, action: "manual", identifier: typeof entry.url === "string" ? entry.url : null, reason: "Short: apagar ou despublicar no YouTube Studio" });
+    } else if (entry.route === "linkedin_guiado" && entry.status === "scheduled") {
+      out.push({ entry, action: "manual", identifier: null, reason: "vídeo agendado à mão: apagar no compositor da página do LinkedIn" });
     } else if (entry.status !== "scheduled") {
       out.push({ entry, action: "skip", identifier: key ?? fbId, reason: `status ${entry.status} — só agendado é cancelável aqui` });
     } else if (entry.platform === "twitter") {
@@ -244,7 +249,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const dirArg = values["edition-dir"];
   const destaque = values["destaque"];
   if (!dirArg || !destaque || !/^(d[123]|um)$/.test(destaque)) {
-    console.error("uso: retract-social-destaque.ts --edition-dir DIR --destaque d1|d2|d3|um [--channels facebook,linkedin,instagram,threads,twitter] [--confirm]");
+    console.error("uso: retract-social-destaque.ts --edition-dir DIR --destaque d1|d2|d3|um [--channels facebook,linkedin,instagram,threads,twitter,youtube] [--confirm]");
     return 2;
   }
   const channels = values["channels"] ? values["channels"].split(",").map((c) => c.trim()).filter(Boolean) : [...RETRACT_CHANNELS];
