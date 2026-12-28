@@ -39,6 +39,15 @@ import {
 } from "node:fs";
 import { resolve } from "node:path";
 import { fmtTimeBrt, fmtDuration } from "./format.ts";
+import { isKitReviewStatus } from "./kit-review-record.ts";
+import {
+  KIT_PUBLISHED_FILE,
+  KIT_REVIEW_FILE,
+  KIT_STATE_UNREADABLE,
+  loadKitPublished,
+  loadKitReview,
+} from "./newsletter-publish-state.ts";
+import { editionAammddFromDir } from "./edition-scheduled-at.ts";
 import { getMachineId } from "./machine-id.ts"; // #3119: tageia o doc com a máquina que iniciou a run
 import type { SessionFilterReason } from "./session-transcript.ts"; // #6170
 import type { ModelUsageMap, TurnStats } from "./usage-breakdown.ts"; // #14115
@@ -614,79 +623,157 @@ export function readStepCheckpointEnds(
 // ---------------------------------------------------------------------------
 
 /**
+ * Primeira edição real com `05-review-kit.json` (#17493, medido em `data/editions`).
+ * Antes dela o Kit publicava sem registrar o review; a falta ali é aviso.
+ */
+export const KIT_REVIEW_REQUIRED_SINCE = "261008";
+
+export interface StageDoneGate {
+  /** Motivo da recusa, ou `null` quando a transição é permitida. */
+  block: string | null;
+  /** Condições não verificáveis: não recusam, mas quem chama tem que mostrar. */
+  warnings: string[];
+}
+
+/** `--skip newsletter` (manual) ou `none` (skipped): o e-mail não é do pipeline. */
+function newsletterOptOut(editionDir: string): boolean {
+  try {
+    const consent = JSON.parse(
+      readFileSync(resolve(editionDir, "_internal", "05-publish-consent.json"), "utf8"),
+    ) as { newsletter?: string } | null;
+    return consent?.newsletter === "manual" || consent?.newsletter === "skipped";
+  } catch {
+    return false;
+  }
+}
+
+/** Etapas 5 e 6 sobre `_internal/newsletter-kit-published.json` (#17493). */
+function kitStageGate(editionDir: string, stage: 5 | 6): StageDoneGate {
+  const warnings: string[] = [];
+  const loadOpts = { logTag: "update-stage-status", warn: (m: string) => warnings.push(m) };
+  const allow: StageDoneGate = { block: null, warnings };
+
+  const kit = loadKitPublished(editionDir, loadOpts);
+  if (!kit || kit.status === KIT_STATE_UNREADABLE) return allow;
+  const status = kit.status?.toLowerCase().trim();
+  if (status === "skipped") return allow;
+
+  let problem: string;
+  if (stage === 5) {
+    // No Kit o resultado do review vive em arquivo próprio (`record-kit-review.ts`).
+    const review = loadKitReview(editionDir, loadOpts);
+    if (review?.unreadable) return allow;
+    if (isKitReviewStatus(review?.review_status)) return allow;
+    problem =
+      `Stage 5 cannot be marked done without review-test-email loop ` +
+      `(${KIT_REVIEW_FILE}: review_status=${review?.review_status ?? "missing"}). ` +
+      `Run Agent(review-test-email), then scripts/record-kit-review.ts.`;
+    const aammdd = editionAammddFromDir(editionDir);
+    if (aammdd && aammdd < KIT_REVIEW_REQUIRED_SINCE) {
+      warnings.push(`edição anterior ao registro do review (${KIT_REVIEW_REQUIRED_SINCE}): ${problem}`);
+      return allow;
+    }
+  } else {
+    // "published"/"sent": envio imediato anotado à mão, sem horário agendado.
+    if (kit.scheduled_at || status === "published" || status === "sent") return allow;
+    problem =
+      `Stage 6 cannot be marked done without scheduled_at in ${KIT_PUBLISHED_FILE} ` +
+      `(status=${kit.status ?? "missing"}). Run scripts/schedule-newsletter-kit.ts first. ` +
+      `If Kit already shows the broadcast scheduled or sent, the local record is stale: ` +
+      `fix status/scheduled_at there.`;
+  }
+
+  if (newsletterOptOut(editionDir)) {
+    warnings.push(`newsletter fora do pipeline nesta edição (consent), não recusado: ${problem}`);
+    return allow;
+  }
+  return { block: problem, warnings };
+}
+
+/**
+ * Registro legado da Beehiiv (`05-published.json`), só para edição sem registro
+ * do Kit.
+ */
+function legacyStageBlockReason(publishedPath: string, stage: 5 | 6): string | null {
+  try {
+    const pub = JSON.parse(readFileSync(publishedPath, "utf8")) as {
+      review_completed?: boolean;
+      review_status?: string;
+      scheduled_at?: string;
+      status?: string;
+    };
+    if (stage === 6) {
+      // "published" = envio imediato, válido sem scheduled_at.
+      if (pub.scheduled_at || pub.status === "published") return null;
+      return (
+        `Stage 6 cannot be marked done without scheduled_at in 05-published.json ` +
+        `(status=${pub.status ?? "missing"}). Run the Beehiiv Schedule step first.`
+      );
+    }
+    // Aceita review_completed=true OU review_status terminal. Bloqueia "pending"
+    // (loop não rodou). #2525: status "skipped" (newsletter não publicada)
+    // também fecha — não há e-mail de teste pra revisar.
+    const normalizedStatus = typeof pub.status === "string" ? pub.status.toLowerCase().trim() : undefined;
+    const explicitTerminal =
+      pub.review_status === "issues_unfixable" ||
+      pub.review_status === "inconclusive" ||
+      normalizedStatus === "skipped";
+    if (pub.review_completed || explicitTerminal) return null;
+    return (
+      `Stage 5 cannot be marked done without review-test-email loop ` +
+      `(05-published.json: review_completed=${pub.review_completed ?? "missing"}, ` +
+      `review_status=${pub.review_status ?? "missing"}). Run Agent(review-test-email) first.`
+    );
+  } catch {
+    // Corrupted JSON — outro check pega; não bloqueia transition aqui.
+    return null;
+  }
+}
+
+/**
  * Pre-conditions checked before marking a stage as `done`. Centralized so
  * that BOTH the CLI (`update-stage-status --status done`) and the sentinel
  * auto-update path (`pipeline-sentinel write` via #1563) enforce the same
- * gate. Returns `null` if the transition is allowed, or a string reason.
+ * gate.
+ *
+ * #1577 (Etapa 5): exige o loop de review do e-mail de teste. #1694 (Etapa 6):
+ * exige `edition-report.html` e a newsletter agendada. O registro do Kit vale
+ * primeiro (#17493); sem ele, o legado; sem nenhum, aviso.
  */
+export function evaluateStageDoneGate(editionDir: string, stage: number): StageDoneGate {
+  if (stage !== 5 && stage !== 6) return { block: null, warnings: [] };
+
+  if (stage === 6) {
+    const reportPath = resolve(editionDir, "_internal", "edition-report.html");
+    if (!existsSync(reportPath)) {
+      return { block: `Stage 6 cannot be marked done without edition report (missing ${reportPath})`, warnings: [] };
+    }
+  }
+
+  if (existsSync(resolve(editionDir, "_internal", KIT_PUBLISHED_FILE))) {
+    return kitStageGate(editionDir, stage);
+  }
+  const legacyPath = resolve(editionDir, "_internal", "05-published.json");
+  if (existsSync(legacyPath)) {
+    return { block: legacyStageBlockReason(legacyPath, stage), warnings: [] };
+  }
+  if (newsletterOptOut(editionDir)) return { block: null, warnings: [] };
+  return {
+    block: null,
+    warnings: [
+      `Stage ${stage} sem registro da newsletter (_internal/${KIT_PUBLISHED_FILE} ausente): ` +
+        `não deu pra conferir ${stage === 5 ? "o review do e-mail de teste" : "o agendamento"}. ` +
+        `Confira no Kit antes de dar a edição por fechada.`,
+    ],
+  };
+}
+
+/** Só o veredito de `evaluateStageDoneGate`: `null` = transição permitida. */
 export function blockReasonForMarkingStageDone(
   editionDir: string,
   stage: number,
 ): string | null {
-  // #1577: Stage 5 done exige review_completed=true em 05-published.json.
-  // Orchestrator escapava marcando done sem rodar o loop verify→fix do test
-  // email (caso 260529: review_completed=false, review_status=pending mas
-  // stage marked done). edition-report.html foi movido para Stage 6 (#1694).
-  if (stage === 5) {
-    const publishedPath = resolve(editionDir, "_internal", "05-published.json");
-    if (existsSync(publishedPath)) {
-      try {
-        const pub = JSON.parse(readFileSync(publishedPath, "utf8")) as {
-          review_completed?: boolean;
-          review_status?: string;
-        };
-        // Aceita review_completed=true OU review_status explícito
-        // ("issues_unfixable" / "inconclusive") — orchestrator declarou
-        // resultado terminal. Bloqueia "pending" (loop não rodou).
-        // #2525: também aceita status:"skipped" (newsletter não publicada,
-        // ex: Chrome MCP indisponível, degradação #2495) — sem newsletter,
-        // não há email de teste pra revisar; stage deve poder fechar como done.
-        const rawStatus = (pub as { status?: string }).status;
-        const normalizedStatus = typeof rawStatus === "string" ? rawStatus.toLowerCase().trim() : undefined;
-        const explicitTerminal =
-          pub.review_status === "issues_unfixable" ||
-          pub.review_status === "inconclusive" ||
-          normalizedStatus === "skipped"; // newsletter skipped (#2525, normalized to tolerate typos like "Skipped")
-        if (!pub.review_completed && !explicitTerminal) {
-          return (
-            `Stage 5 cannot be marked done without review-test-email loop ` +
-            `(05-published.json: review_completed=${pub.review_completed ?? "missing"}, ` +
-            `review_status=${pub.review_status ?? "missing"}). Run Agent(review-test-email) first.`
-          );
-        }
-      } catch {
-        // Corrupted JSON — outro check pega; não bloqueia transition aqui.
-      }
-    }
-  }
-  // Stage 6 done requires edition-report.html — blocks closing without auto-reporter + report email.
-  // (#1694: auto-reporter moved from Stage 5 to Stage 6)
-  if (stage === 6) {
-    const reportPath = resolve(editionDir, "_internal", "edition-report.html");
-    if (!existsSync(reportPath)) {
-      return `Stage 6 cannot be marked done without edition report (missing ${reportPath})`;
-    }
-    // Stage 6 done also requires scheduled_at in 05-published.json
-    // (unless status is "published" — immediate send detected, still valid)
-    const publishedPath = resolve(editionDir, "_internal", "05-published.json");
-    if (existsSync(publishedPath)) {
-      try {
-        const pub = JSON.parse(readFileSync(publishedPath, "utf8")) as {
-          scheduled_at?: string;
-          status?: string;
-        };
-        if (!pub.scheduled_at && pub.status !== "published") {
-          return (
-            `Stage 6 cannot be marked done without scheduled_at in 05-published.json ` +
-            `(status=${pub.status ?? "missing"}). Run the Beehiiv Schedule step first.`
-          );
-        }
-      } catch {
-        // Corrupted JSON — another check catches; don't block transition here.
-      }
-    }
-  }
-  return null;
+  return evaluateStageDoneGate(editionDir, stage).block;
 }
 
 // ---------------------------------------------------------------------------
