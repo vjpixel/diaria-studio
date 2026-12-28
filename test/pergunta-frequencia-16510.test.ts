@@ -18,6 +18,7 @@ import { coletarVotos, type ResultadoDeps } from "../scripts/pergunta-frequencia
 import { renderHTML } from "../scripts/lib/newsletter-render-html.ts";
 import { buildArchivePageHtml } from "../scripts/lib/site-archive-pages.ts";
 import site from "../workers/site/src/index.ts";
+import { editionLinkFromFeed, VER_EDICOES_TEXTO, VOLTAR_EDICAO_TEXTO } from "../scripts/lib/shared/frequencia-voltar.ts";
 
 const cfg = { enabled: true, first_edition: "261224", editions: 5 };
 
@@ -269,4 +270,74 @@ test("Worker: serve os arquivos reais de public/frequencia e 404 para opção de
     assert.ok((await res.text()).includes(`Voto registrado: ${o.label}.`));
   }
   assert.equal((await get("/frequencia/nunca")).status, 404);
+});
+
+const FEED = `<rss><channel>
+<item><link>https://diar.ia.br/p/edicao-nova</link><pubDate>Mon, 28 Dec 2026 09:00:00 GMT</pubDate></item>
+<item><link>https://diar.ia.br/p/edicao-da-vespera-de-natal</link><pubDate>Thu, 24 Dec 2026 09:00:00 GMT</pubDate></item>
+<item><link>https://exemplo.com/p/fora</link><pubDate>Wed, 23 Dec 2026 09:00:00 GMT</pubDate></item>
+</channel></rss>`;
+
+/** Pede a página ao Worker com o HTML real commitado e um feed de fixture (#17333). */
+async function getComFeed(path: string, feed: string | null = FEED, init?: RequestInit) {
+  const env = {
+    ASSETS: {
+      fetch: async (req: Request) => {
+        const { pathname } = new URL(req.url);
+        if (pathname === "/feed.xml") {
+          if (feed === null) throw new Error("feed fora");
+          return new Response(feed);
+        }
+        return new Response(readFileSync(publicFile(pathname), "utf8"), { headers: { ETag: '"x"' } });
+      },
+    },
+  };
+  return site.fetch(new Request(`https://diar.ia.br${path}`, init), env as never, { waitUntil() {} } as never);
+}
+
+const utm = "utm_source=diaria-frequencia&amp;utm_medium=site&amp;utm_campaign=voltar-edicao";
+const linkHome = `<a href="https://diar.ia.br/?${utm}">${VER_EDICOES_TEXTO}</a>`;
+
+test("volta: edição válida leva o link para a /p/ daquela data, nas três páginas", async () => {
+  for (const { slug } of FREQUENCIA_OPCOES) {
+    const res = await getComFeed(`/frequencia/${slug}?ed=261224&utm_source=q`);
+    const html = await res.text();
+    assert.equal(res.status, 200);
+    assert.ok(html.includes(`<a href="https://diar.ia.br/p/edicao-da-vespera-de-natal?${utm}">${VOLTAR_EDICAO_TEXTO}</a>`), slug);
+    assert.ok(!html.includes(VER_EDICOES_TEXTO));
+    assert.equal(res.headers.get("ETag"), null);
+    assert.equal(res.headers.get("Cache-Control"), "no-cache");
+    assert.doesNotMatch(html, /[→←]/);
+  }
+  const head = await getComFeed("/frequencia/os-dois?ed=261224", FEED, { method: "HEAD" });
+  assert.equal(await head.text(), "");
+});
+
+test("volta: valor malicioso ou desconhecido nunca entra na página e cai na home", async () => {
+  const ruins = [
+    '"><script>alert(1)</script>',
+    "https://exemplo.com/",
+    "//exemplo.com",
+    "261224x",
+    "261224/../x",
+    "261225", // sem edição nessa data
+    "261223", // link do feed fora de diar.ia.br/p/
+  ];
+  for (const ed of ruins) {
+    const res = await getComFeed(`/frequencia/todo-dia?ed=${encodeURIComponent(ed)}`);
+    const html = await res.text();
+    assert.equal(res.status, 200, ed);
+    assert.equal(html, buildFrequenciaPageHtml("todo-dia").replace(/\n/g, html.includes("\r\n") ? "\r\n" : "\n"), ed);
+  }
+  assert.equal(editionLinkFromFeed(FEED, "261224"), "https://diar.ia.br/p/edicao-da-vespera-de-natal");
+});
+
+test("volta: sem parâmetro ou com feed fora, a página estática já traz o link para a home", async () => {
+  assert.ok(buildFrequenciaPageHtml("os-dois").includes(linkHome), "vale sem JavaScript e sem Worker");
+  assert.doesNotMatch(buildFrequenciaPageHtml("os-dois"), /<script/);
+  for (const [path, feed] of [["/frequencia/os-dois", FEED], ["/frequencia/os-dois?ed=261224", null]] as const) {
+    const res = await getComFeed(path, feed);
+    assert.equal(res.status, 200);
+    assert.ok((await res.text()).includes(linkHome), path);
+  }
 });
