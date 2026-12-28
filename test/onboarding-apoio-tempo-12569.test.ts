@@ -23,7 +23,7 @@ import {
   type FollowupPerson,
   type FollowupSnippets,
 } from "../scripts/lib/onboarding-followup.ts";
-import { claimFollowupLot, readOriginalSignups, runFollowupRound, type FollowupRoundDeps } from "../scripts/onboarding-followup-run.ts";
+import { claimFollowupLot, readOriginalSignups, runFollowupRound, stampFollowupRun, type FollowupRoundDeps } from "../scripts/onboarding-followup-run.ts";
 import { openDiariaSubscribersDb } from "../scripts/lib/diaria-subscribers-db.ts";
 import { emptyStore, readStore, writeStore } from "../scripts/lib/onboarding-store.ts";
 
@@ -200,6 +200,47 @@ describe("#12569 executor", () => {
     await k.round("2027-01-29T12:05:00Z");
     await k.round("2027-01-30T12:05:00Z");
     assert.deepEqual(k.sent.flatMap((s) => s.ids).sort(), ["1", "2", "3"]);
+  });
+
+  it("lote pendente com duas pessoas no mesmo tempo em que uma muda: o antigo é cancelado (#17319)", async () => {
+    const k = setup();
+    k.deps.listActiveSubscribers = async () => [
+      { kit_subscriber_id: 1, email: "1@x.com", cadastro_at: "2026-11-28T10:00:00Z" },
+      { kit_subscriber_id: 2, email: "2@x.com", cadastro_at: "2026-12-10T10:00:00Z" },
+    ];
+    k.deps.loadOriginalSignups = async () => new Map();
+    const run = k.deps.runLot;
+    k.deps.runLot = async () => { throw new Error("429"); };
+    await k.round("2027-01-25T12:05:00Z"); // as duas com um mês (t1)
+    const antigos = Object.values(readStore(k.storePath).store.followup!.lots);
+    assert.deepEqual(antigos.map((l) => [l.status, l.recipient_subscription_ids]), [["pending", ["1", "2"]]]);
+    k.deps.runLot = run;
+    await k.round("2027-01-29T12:05:00Z"); // a 1 passa de 60 dias; a 2 segue com um mês
+    const lots = readStore(k.storePath).store.followup!.lots;
+    assert.equal(lots[antigos[0]!.lot_id]!.status, "cancelled");
+    assert.deepEqual(Object.values(lots).filter((l) => l.status === "pending"), []);
+    assert.ok(!k.sent.some((s) => s.lot === antigos[0]!.lot_id), "o lote antigo (tag com as duas) não sai");
+    assert.deepEqual(k.sent.map((s) => [s.ids, s.subject]).sort(), [[["1"], "Dois meses de diar.ia.br"], [["2"], "Um mês de diar.ia.br"]]);
+  });
+
+  it("falhas de leitura espaçadas não acumulam; só as de rodadas seguidas contam (#17319)", async () => {
+    const k = setup();
+    const ok = k.deps.getSubscriber;
+    const nok = async () => { throw new Error("HTTP 503"); };
+    const list = k.deps.listActiveSubscribers;
+    const run = async (d: string, read: FollowupRoundDeps["getSubscriber"] | null) => {
+      // `null`: rodada em que a pessoa não é consultada.
+      k.deps.listActiveSubscribers = read ? list : async () => [];
+      k.deps.getSubscriber = read ?? ok;
+      const r = await k.round(`${d}T12:05:00Z`);
+      stampFollowupRun(k.storePath, r.run);
+      return r.run.lookups_failed;
+    };
+    const fails: number[] = [];
+    for (const [d, read] of [["2026-12-28", nok], ["2026-12-29", null], ["2026-12-30", nok], ["2026-12-31", null], ["2027-01-01", nok], ["2027-01-02", nok], ["2027-01-03", nok]] as const) {
+      fails.push(await run(d, read));
+    }
+    assert.deepEqual(fails, [0, 0, 0, 0, 0, 0, 1]);
   });
 
   it("claim: a mesma pessoa não entra em dois lotes simultâneos de tempos diferentes", () => {
