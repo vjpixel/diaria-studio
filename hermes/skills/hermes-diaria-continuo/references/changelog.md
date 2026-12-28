@@ -13,6 +13,8 @@ corrente no frontmatter (`version:`) e o comportamento ATUAL/operacional;
 este arquivo é o "porquê" de cada mudança — para quem investiga uma decisão
 passada, não para quem está rodando um tick.
 
+- 0.5.26 (28/12/2026): #17545 — o `tsc` do TypeScript 7 é nativo: sai o
+  `NODE_OPTIONS` do prompt do worker; o `run-heavy --max 6G` continua.
 - 0.5.25 (25/12/2026): #16960 — §3a cobre `exit 1` sem JSON e `137`; worker
   confere o typecheck pelo `run-heavy.ts` antes do `gh pr create`.
 - 0.5.24 (24/12/2026): #16803/#16805 — guard de memória antes de delegar

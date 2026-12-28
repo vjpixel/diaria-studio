@@ -531,6 +531,8 @@ export function runTypecheck(cwd, spawnFn = spawnSync, uptimeMs = () => process.
   // muda nada: o `tsc` já resolve sem instalar.
   // #16747: com o `tsc` achado, sem shell. O estouro (ou a morte deste hook)
   // alcança o próprio `tsc`; via `npx` no Windows morria só o `cmd.exe`.
+  // #17545: no TypeScript 7 isso vale só fora do Windows (`execve`). No Windows o
+  // `bin/tsc` lança o `tsc.exe`, que sobra solto até terminar (segundos): aceito.
   const [cmd, args] = tscBin ? [process.execPath, [tscBin, "--noEmit"]] : ["npx", ["--no-install", "tsc", "--noEmit"]];
   const result = spawnFn(cmd, args, {
     cwd,

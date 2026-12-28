@@ -1062,9 +1062,9 @@ Como a espera passa do limite do Bash do agente (2 min por padrão, 10 no
 máximo), **rodar em segundo plano** (`run_in_background`). O pico impresso é o
 `memory.peak` do scope e inclui page cache. A transcrição
 (`scripts/video/transcribe_words.py`) ainda não passa pelo run-heavy.
-Comando Node (`tsc`) sob o teto precisa de
-`NODE_OPTIONS=--max-old-space-size=4608` no ambiente, senão o heap cai para
-~2 GB e aborta com 134 (#16805).
+Comando Node que use mais de ~2 GB sob o teto precisa de
+`NODE_OPTIONS=--max-old-space-size=4608` no ambiente, senão aborta com 134
+(#16805). O `tsc` não: desde o TypeScript 7 é nativo e ignora a flag (#17545).
 
 `scripts/setup-rembg.py --input` já se reexecuta pelo run-heavy no Linux. O
 guard `.claude/hooks/block-heavy-model-outside-run-heavy.mjs` nega, no Linux, o
