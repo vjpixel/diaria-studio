@@ -690,16 +690,19 @@ function wholeCommandShellEntries(command) {
 let tokenizerMemo = { command: null, result: null };
 
 function parserEntriesUncached(command) {
-  // O `unbash` 4.0.3 fica quadrático com milhares de heredocs na mesma linha
-  // (`cat <<A <<A …`: 4000 levam ~25 ms, contra ~1,5 ms com 1000). Acima do
-  // teto, só o tokenizador, que é linear nessa forma.
+  // O `unbash` (6.0.6, como o 4.0.3 antes) fica quadrático com milhares de
+  // heredocs na mesma linha (`cat <<A <<A …`: 4000 levam ~60 ms e 16000 ~1 s,
+  // contra ~12 ms com 1000). Acima do teto, só o tokenizador, que é linear
+  // nessa forma.
   if (countHeredocOperators(command) > MAX_AST_HEREDOCS) return null;
+  if (countUnclosedSubstitutions(command) > MAX_AST_UNCLOSED) return null;
   const first = astEntriesOf(command);
   if (first !== null && !first.degraded) return first.entries;
   // A 1ª leitura já gastou todas as tentativas de recomeço: a leitura
   // reparada abaixo gastaria outras tantas sobre o mesmo texto.
   if (first !== null && first.exhausted) return first.entries;
-  // `unbash` 4.0.3 lê errado `\'` dentro de `$'…'` em `${ … }`
+  // O `unbash` 4.0.3 lia errado (o 6.0.6 lê certo; a releitura fica de rede
+  // para a leitura degradada) `\'` dentro de `$'…'` em `${ … }`
   // (`${x:-$'\''}` engole o resto do comando, o que a conferência de
   // `checkAstPartText` e o fim do statement acusam). Nova tentativa com o
   // `\'` trocado pelo equivalente `\x27`, que o ANSI-C lê igual e o `unbash`
@@ -733,6 +736,16 @@ function countHeredocOperators(command) {
   return count;
 }
 
+/** Teto de `$(`/`<(`/`>(` sem `)` para ler a AST: o `unbash` 6.0.6 leva
+ * ~200 ms para recusar 5000 deles (`$(a $(a …`), contra menos de 1 ms no
+ * 4.0.3. É o mesmo teto de aninhamento do parser (`MAX_SYNTAX_NESTING`). */
+const MAX_AST_UNCLOSED = 256;
+
+/** Aberturas de substituição menos `)`, no texto cru (ver `MAX_AST_UNCLOSED`). */
+function countUnclosedSubstitutions(command) {
+  return (command.match(/[$<>]\(/g)?.length ?? 0) - (command.match(/\)/g)?.length ?? 0);
+}
+
 /** `$'…'` (ver `parserEntries`). Sem ambiguidade: custo linear. */
 const ANSI_C_STRING_RE = /\$'(?:[^'\\]|\\[\s\S])*'/g;
 
@@ -743,11 +756,13 @@ const ANSI_C_STRING_RE = /\$'(?:[^'\\]|\\[\s\S])*'/g;
  */
 function astEntriesOf(source) {
   try {
-    const ast = parseShellScript(source);
+    const ast = parseShellScript(source, true);
     if (ast === null) return null;
     const out = [];
-    const state = { degraded: false, resyncs: 0 };
+    const state = { degraded: false, resyncs: 0, recovered: false };
     emitAstTopLevel(ast, source, out, state);
+    // Erro sem statement nenhum e sem ponto de recomeço: nada veio da AST.
+    if (ast.commands.length === 0 && ast.errors?.length > 0 && !state.recovered) return null;
     return { entries: out, degraded: state.degraded, exhausted: state.resyncs >= MAX_AST_RESYNCS };
   } catch (err) {
     // `ShellAstUnsupported` fora de um statement (posição ausente na AST) e
@@ -794,8 +809,8 @@ function astStatementEndsCleanly(src, st) {
 
 /** Statements de topo: cada um pela AST, com o tokenizador no lugar do que
  * não é modelado (ver `parserEntries`). */
-function emitAstTopLevel(ast, src, out, state) {
-  const ctx = { src, depth: 0 };
+function emitAstTopLevel(ast, src, out, state, depth = 0) {
+  const ctx = { src, depth };
   const sts = ast.commands;
   const bodies = topLevelHeredocBodies(ast, src);
   // Texto antes do 1º statement (ou o script inteiro, sem statement) que não
@@ -805,17 +820,21 @@ function emitAstTopLevel(ast, src, out, state) {
   if (/[^\s;&|]/.test(src.slice(0, firstPos).replace(/(^|\s)#[^\n]*/g, "$1"))) {
     state.degraded = true;
     if (sts.length === 0) {
-      emitAstResync(src, 0, 0, bodies, out, state);
+      emitAstResync(src, 0, 0, bodies, out, state, depth);
       return;
     }
     out.push(...shellEntries(src.slice(0, firstPos)));
   }
+  // Erro de sintaxe (o unbash 6 o reporta onde o 4.0.3 calava): os statements
+  // que terminam antes dele seguem pela AST, e do atingido em diante vale o
+  // mesmo recomeço da leitura interrompida.
+  const errPos = firstErrorPos(ast);
   for (let k = 0; k < sts.length; k++) {
     const st = astSpan(sts[k]);
     const last = k === sts.length - 1;
-    if (last && !astStatementEndsCleanly(src, st)) {
+    if (st.end >= errPos || (last && !astStatementEndsCleanly(src, st))) {
       state.degraded = true;
-      emitAstResync(src, st.pos, st.end, bodies, out, state);
+      emitAstResync(src, st.pos, st.end, bodies, out, state, depth, errPos === Infinity ? 0 : errPos);
       return;
     }
     const tmp = [];
@@ -829,14 +848,20 @@ function emitAstTopLevel(ast, src, out, state) {
     }
     out.push(...tmp);
   }
+  // O erro vem depois do último statement: o resto do texto recomeça dali.
+  if (errPos !== Infinity && sts.length > 0) {
+    state.degraded = true;
+    const end = sts[sts.length - 1].end;
+    emitAstResync(src, end, end, bodies, out, state, depth, errPos);
+  }
 }
 
 /**
  * Corpos dos heredocs de topo (fora de substituição), em ordem: `pos` do
- * operador, `start`/`end` do corpo com a linha do delimitador. O `unbash`
- * só dá a posição do corpo quando ele tem expansão (`r.body`); aqui ela sai
- * da ordem do bash: os corpos dos heredocs de uma linha vêm um depois do
- * outro, a partir da linha seguinte.
+ * operador, `start`/`end` do corpo com a linha do delimitador. A posição
+ * sai da ordem do bash, não de `body.pos`/`closing` do `unbash`: os corpos
+ * dos heredocs de uma linha vêm um depois do outro, a partir da linha
+ * seguinte.
  */
 function topLevelHeredocBodies(ast, src) {
   const reds = [];
@@ -846,9 +871,15 @@ function topLevelHeredocBodies(ast, src) {
       for (const x of n) walk(x);
       return;
     }
-    if (AST_HEREDOC_OPS.has(n.operator) && typeof n.pos === "number") reds.push(n);
-    // `script`: substituição (o corpo de um heredoc ali fica dentro dela).
-    for (const k of Object.keys(n)) if (k !== "script" && k !== "body" && k !== "target") walk(n[k]);
+    if (n.type === "HereDoc") {
+      if (typeof n.pos !== "number") throw new ShellAstUnsupported("heredoc sem posição");
+      reds.push(n);
+      return;
+    }
+    // `script`: substituição (o corpo de um heredoc ali fica dentro dela). No
+    // unbash 6, `body` também é o corpo do comando composto, e o redirect da
+    // função mora dentro dele (`Redirected`): é percorrido.
+    for (const k of Object.keys(n)) if (k !== "script") walk(n[k]);
   };
   walk(ast.commands);
   reds.sort((a, b) => a.pos - b.pos);
@@ -861,7 +892,8 @@ function topLevelHeredocBodies(ast, src) {
       const nl = src.indexOf("\n", r.end);
       start = nl === -1 ? src.length : nl + 1;
     }
-    const delim = typeof r.target?.value === "string" ? r.target.value : "";
+    const delim = r.delimiter?.value;
+    if (typeof delim !== "string") throw new ShellAstUnsupported("heredoc sem delimitador");
     const dash = r.operator === "<<-";
     let i = start;
     let end = src.length;
@@ -1003,10 +1035,11 @@ function ansiCEnd(src, i) {
  * recomeço (ou depois de `MAX_AST_RESYNCS` parses), o texto inteiro fica com
  * o tokenizador.
  */
-function emitAstResync(src, start, end, bodies, out, state) {
+function emitAstResync(src, start, end, bodies, out, state, depth = 0, minAfter = 0) {
   // O resto não pode começar antes do fim de um corpo de heredoc aberto por
-  // um statement anterior: a AST o leria como comando.
-  let minCut = end;
+  // um statement anterior (a AST o leria como comando), nem antes do erro de
+  // sintaxe (`minAfter`).
+  let minCut = Math.max(end, minAfter);
   for (const h of bodies) if (h.pos < start && h.end > minCut) minCut = h.end;
   for (const cut of resyncCuts(src, end, minCut)) {
     if (state.resyncs >= MAX_AST_RESYNCS) break;
@@ -1014,8 +1047,9 @@ function emitAstResync(src, start, end, bodies, out, state) {
     const rest = src.slice(cut);
     const ast = parseShellScript(rest);
     if (ast === null) continue;
+    state.recovered = true;
     out.push(...shellEntries(statementText(src, start, cut, bodies)));
-    emitAstTopLevel(ast, rest, out, state);
+    emitAstTopLevel(ast, rest, out, state, depth);
     return;
   }
   out.push(...shellEntries(statementText(src, start, src.length, bodies)));
@@ -1030,25 +1064,39 @@ class ShellAstUnsupported extends Error {}
  * próprio (`MAX_SUBST_DEPTH`). */
 const MAX_AST_DEPTH = 64;
 
-/** AST do `unbash` para `source`, ou `null` com erro de sintaxe. */
-function parseShellScript(source) {
+/** AST do `unbash` para `source`, ou `null` com erro de sintaxe. Com
+ * `keepErrors`, a AST com erro volta: o chamador confia só no que vem antes
+ * do 1º erro (`emitAstTopLevel`). */
+function parseShellScript(source, keepErrors = false) {
   const ast = shellParse(source);
   if (!ast || ast.type !== "Script" || !Array.isArray(ast.commands)) return null;
-  if (Array.isArray(ast.errors) && ast.errors.length > 0) return null;
+  if (ast.errors?.length > 0 && !keepErrors) return null;
   return ast;
+}
+
+/** Posição do 1º erro de sintaxe da AST, ou `Infinity`. Erro sem posição
+ * vale desde o começo. */
+function firstErrorPos(ast) {
+  let first = Infinity;
+  for (const e of ast.errors ?? []) first = Math.min(first, typeof e?.pos === "number" ? e.pos : 0);
+  return first;
 }
 
 /** Script de dentro de uma substituição/heredoc: já parseado pelo `unbash`
  * ou parseado aqui a partir do texto. Erro de sintaxe lá dentro manda o
- * comando inteiro para o tokenizador. */
+ * comando inteiro para o tokenizador. `script.source` (crase com escapes) é
+ * o texto que as posições de dentro indexam. */
 function nestedScript(script, inner, ctx) {
   if (ctx.depth + 1 > MAX_AST_DEPTH) throw new ShellAstUnsupported("depth");
   if (script && script.type === "Script" && Array.isArray(script.commands)) {
     if (Array.isArray(script.errors) && script.errors.length > 0) throw new ShellAstUnsupported("nested errors");
-    return { ast: script, ctx: { src: ctx.src, depth: ctx.depth + 1 } };
+    const src = typeof script.source === "string" ? script.source : ctx.src;
+    return { ast: script, ctx: { src, depth: ctx.depth + 1 } };
   }
   if (typeof inner !== "string") throw new ShellAstUnsupported("script sem texto");
-  const ast = parseShellScript(inner);
+  // Script lido do texto (heredoc/here-string dado a um shell, crase): o bash
+  // roda as linhas anteriores ao erro, então a AST com erro também serve.
+  const ast = parseShellScript(inner, true);
   if (ast === null) throw new ShellAstUnsupported("nested parse");
   return { ast, ctx: { src: inner, depth: ctx.depth + 1 } };
 }
@@ -1057,7 +1105,12 @@ function nestedScript(script, inner, ctx) {
 function emitAstSubshellScript(script, inner, out, ctx) {
   const nested = nestedScript(script, inner, ctx);
   out.push({ type: "open" });
-  emitAstStatements(nested.ast.commands, out, nested.ctx);
+  if (nested.ast.errors?.length > 0) {
+    const state = { degraded: false, resyncs: 0, recovered: false };
+    emitAstTopLevel(nested.ast, inner, out, state, nested.ctx.depth);
+  } else {
+    emitAstStatements(nested.ast.commands, out, nested.ctx);
+  }
   out.push({ type: "close" });
 }
 
@@ -1066,20 +1119,54 @@ function emitAstStatements(statements, out, ctx, pipeShell = false) {
   for (const st of statements) emitAstNode(st, out, ctx, [], pipeShell);
 }
 
+// Daqui para baixo, campo que a AST deveria trazer e não traz lança
+// `ShellAstUnsupported` (o statement vai para o tokenizador): um formato novo
+// do `unbash` não pode fazer um trecho sumir da leitura em silêncio.
+
+/** Lista obrigatória da AST. */
+function astList(value, what) {
+  if (!Array.isArray(value)) throw new ShellAstUnsupported(`lista ${what}`);
+  return value;
+}
+
+/** Palavra obrigatória de um nó. */
+function astRequiredWord(word) {
+  if (!word) throw new ShellAstUnsupported("palavra ausente");
+  return word;
+}
+
 /** Texto de uma palavra como o tokenizador o devolveria: sem aspas, com o
- * texto de `$…`/crase preservado. */
+ * texto de `$…`/crase preservado. Atribuição em argumento (`export A="x y"`)
+ * sai como `A=x y`. */
 function astWordValue(word) {
-  if (!word) return "";
-  return typeof word.value === "string" ? word.value : typeof word.text === "string" ? word.text : "";
+  if (word?.type === "Assignment") {
+    if (typeof word.text !== "string") throw new ShellAstUnsupported("atribuição sem texto");
+    const value = word.value?.type === "Word" ? word.value : null;
+    if (value === null || typeof value.text !== "string" || !word.text.endsWith(value.text)) return word.text;
+    return word.text.slice(0, word.text.length - value.text.length) + astWordValue(value);
+  }
+  if (typeof word?.value === "string") return word.value;
+  if (typeof word?.text === "string") return word.text;
+  throw new ShellAstUnsupported("palavra sem texto");
+}
+
+/** Nós de redirecionamento, que no `unbash` 6 vêm misturados às palavras em
+ * `prefix`/`suffix`. */
+function isAstRedirect(node) {
+  return node?.type === "Redirect" || node?.type === "HereString" || node?.type === "HereDoc";
 }
 
 /** Palavras do comando simples (atribuições, nome, argumentos), sem os
  * redirecionamentos. */
 function astCommandWords(cmd) {
   const words = [];
-  for (const a of cmd.prefix ?? []) words.push(typeof a.text === "string" ? a.text : "");
+  for (const a of astList(cmd.prefix, "prefix")) {
+    if (isAstRedirect(a)) continue;
+    if (a?.type !== "Assignment" || typeof a.text !== "string") throw new ShellAstUnsupported("prefixo");
+    words.push(a.text);
+  }
   if (cmd.name) words.push(astWordValue(cmd.name));
-  for (const s of cmd.suffix ?? []) words.push(astWordValue(s));
+  for (const s of astList(cmd.suffix, "suffix")) if (!isAstRedirect(s)) words.push(astWordValue(s));
   return words;
 }
 
@@ -1087,25 +1174,24 @@ function astRunsShell(node) {
   return node?.type === "Command" && segmentRunsShell(astCommandWords(node));
 }
 
-const AST_HEREDOC_OPS = new Set(["<<", "<<-"]);
-
 /** Índice de array (`${a[…]}`, `x[…]=1`) que o `unbash` devolve só como
  * texto: com substituição dentro (`$(`, `${`, crase), o statement fica com o
  * tokenizador; `$i` é só valor (#14913, A). */
 const AST_INDEX_SUBST_RE = /[`]|\$[({]/;
 
-/** Redirecionamento que lê o stdin (fd ausente ou 0). */
+/** Redirecionamento que lê o stdin (fd ausente ou 0; `{var}<<` conta). */
 function astReadsStdin(r) {
-  return r.fileDescriptor === undefined || r.fileDescriptor === null || r.fileDescriptor === 0;
+  return r.descriptor?.type !== "FileDescriptor" || r.descriptor.value === 0;
 }
 
 /**
  * Delimitador do heredoc lido do texto cru, a partir do operador (#14913,
- * E): o `unbash` 4.0.3 não marca `heredocQuoted` quando a aspa cobre só
- * parte da palavra (`<<E'x'`, `<<E"O"F`, `<<EO\F`) e lê `<<"E"x` como `E`.
+ * E): o `unbash` 4.0.3 não marcava como citado o delimitador com aspa em só
+ * parte da palavra (`<<E'x'`, `<<E"O"F`, `<<EO\F`) e lia `<<"E"x` como `E`.
+ * O 6.0.6 lê essas formas certo; a conferência fica de segunda opinião.
  * O bash trata qualquer aspa ou `\` na palavra como delimitador com aspas
  * (corpo é texto), então a AST expandiria um corpo que o bash não expande.
- * Só passam as formas que o `unbash` lê certo: palavra sem aspas, ou a
+ * Só passam as formas conferidas: palavra sem aspas, ou a
  * palavra inteira entre `'…'`/`"…"`, ou com um `\` só no início; o resto
  * lança `ShellAstUnsupported` e o statement fica com o tokenizador.
  */
@@ -1134,31 +1220,51 @@ function checkAstHeredocDelimiter(r, ctx) {
       i++;
     }
   }
-  const target = typeof r.target?.value === "string" ? r.target.value : null;
+  const { value, quoted } = r.delimiter ?? {};
+  if (typeof value !== "string" || typeof quoted !== "boolean") throw new ShellAstUnsupported("heredoc sem delimitador");
   if (!/['"\\]/.test(raw)) {
-    if (r.heredocQuoted || target !== raw) throw new ShellAstUnsupported("delimitador");
+    if (quoted || value !== raw) throw new ShellAstUnsupported("delimitador");
     return;
   }
   const whole = /^'([^']*)'$/.exec(raw) ?? /^"([^"\\$`]*)"$/.exec(raw) ?? /^\\([^'"\\]+)$/.exec(raw);
-  if (!whole || !r.heredocQuoted || target !== whole[1]) throw new ShellAstUnsupported("delimitador com aspas em parte");
+  if (!whole || !quoted || value !== whole[1]) throw new ShellAstUnsupported("delimitador com aspas em parte");
 }
 
 /** Substituições dos redirecionamentos (alvo e corpo de heredoc sem aspas,
  * #14910) vão para `pre`; o script de heredoc/here-string lido por shell
  * vai para `post`. */
 function emitAstRedirects(redirects, pre, post, ctx, runsShell) {
-  for (const r of redirects ?? []) {
-    if (!r || typeof r !== "object") throw new ShellAstUnsupported("redirect");
-    const heredoc = AST_HEREDOC_OPS.has(r.operator);
-    if (heredoc) checkAstHeredocDelimiter(r, ctx);
-    if (!heredoc && r.target) emitAstWordExpansions(r.target, pre, ctx);
-    if (heredoc && !r.heredocQuoted) {
-      if (r.body) emitAstWordExpansions(r.body, pre, ctx);
-      else if (typeof r.content === "string" && /[`$]/.test(r.content)) throw new ShellAstUnsupported("heredoc sem corpo");
+  for (const r of redirects) {
+    if (!isAstRedirect(r)) throw new ShellAstUnsupported("redirect");
+    if (r.type === "HereDoc") {
+      checkAstHeredocDelimiter(r, ctx);
+      const text = r.body?.text;
+      if (typeof text !== "string") throw new ShellAstUnsupported("heredoc sem corpo");
+      if (!r.delimiter.quoted) {
+        const parts = r.body.parts;
+        if (parts !== undefined) for (const p of astList(parts, "corpo")) emitAstPartExpansions(p, pre, ctx);
+        else if (/[`$]/.test(text)) throw new ShellAstUnsupported("heredoc sem partes");
+      }
+      if (runsShell && astReadsStdin(r)) emitAstSubshellScript(undefined, text, post, ctx);
+      continue;
     }
-    if (!runsShell || !astReadsStdin(r)) continue;
-    if (heredoc && typeof r.content === "string") emitAstSubshellScript(undefined, r.content, post, ctx);
-    else if (r.operator === "<<<" && r.target) emitAstSubshellScript(undefined, astWordValue(r.target), post, ctx);
+    if (r.target) emitAstWordExpansions(r.target, pre, ctx);
+    if (r.type === "HereString" && r.target && runsShell && astReadsStdin(r)) {
+      emitAstSubshellScript(undefined, astWordValue(r.target), post, ctx);
+    }
+  }
+}
+
+/** Atribuição (prefixo, ou argumento de `declare`/`export`): substituições do
+ * valor. No prefixo, índice com substituição fica com o tokenizador (#14913,
+ * A); no argumento, o `unbash` 6 o estrutura e ele é lido como palavra. */
+function emitAstAssignmentExpansions(a, out, ctx, argument = false) {
+  if (argument) emitAstWordExpansions(a.index, out, ctx);
+  else if (a.index && AST_INDEX_SUBST_RE.test(a.index.text ?? "$(")) throw new ShellAstUnsupported("índice");
+  if (a.value?.type === "ArrayValue") {
+    for (const w of astList(a.value.elements, "array")) emitAstWordExpansions(w, out, ctx);
+  } else if (a.value) {
+    emitAstWordExpansions(a.value, out, ctx);
   }
 }
 
@@ -1171,30 +1277,39 @@ function emitAstNode(node, out, ctx, extraRedirects, pipeShell) {
       // para o resto da cadeia.
       const bg = node.background === true;
       if (bg) out.push({ type: "open" });
-      emitAstNode(node.command, out, ctx, node.redirects ?? [], pipeShell);
+      emitAstNode(node.command, out, ctx, extraRedirects, pipeShell);
       if (bg) out.push({ type: "close" });
       return;
     }
     case "Command": {
       const pre = [];
       const post = [];
-      for (const a of node.prefix ?? []) {
-        if (a.value) emitAstWordExpansions(a.value, pre, ctx);
-        for (const w of a.array ?? []) emitAstWordExpansions(w, pre, ctx);
-        if (typeof a.index === "string" && AST_INDEX_SUBST_RE.test(a.index)) throw new ShellAstUnsupported("índice");
+      const redirects = [];
+      const words = astCommandWords(node);
+      for (const a of node.prefix) {
+        if (isAstRedirect(a)) redirects.push(a);
+        else emitAstAssignmentExpansions(a, pre, ctx);
       }
       if (node.name) emitAstWordExpansions(node.name, pre, ctx);
-      for (const s of node.suffix ?? []) emitAstWordExpansions(s, pre, ctx);
-      const words = astCommandWords(node);
+      for (const s of node.suffix) {
+        if (isAstRedirect(s)) redirects.push(s);
+        else if (s.type === "Assignment") emitAstAssignmentExpansions(s, pre, ctx, true);
+        else emitAstWordExpansions(s, pre, ctx);
+      }
       const runsShell = pipeShell || segmentRunsShell(words);
-      emitAstRedirects([...(node.redirects ?? []), ...extraRedirects], pre, post, ctx, runsShell);
+      emitAstRedirects([...redirects, ...extraRedirects], pre, post, ctx, runsShell);
       out.push(...pre);
       if (words.length > 0) out.push({ type: "seg", words, sep: "" });
       out.push(...post);
       return;
     }
+    // Comando composto com redirecionamento (`{ …; } <<E`): os redirects
+    // descem para o caso do comando de dentro.
+    case "Redirected":
+      emitAstNode(node.command, out, ctx, [...astList(node.redirects, "redirects"), ...extraRedirects], pipeShell);
+      return;
     case "Pipeline": {
-      const cmds = node.commands ?? [];
+      const cmds = astList(node.commands, "pipeline");
       // Mesma regra do `keepShellHeredocBodies`: basta um comando do
       // pipeline ser shell para o heredoc do pipeline ser script.
       const runs = pipeShell || cmds.some(astRunsShell);
@@ -1208,7 +1323,7 @@ function emitAstNode(node, out, ctx, extraRedirects, pipeShell) {
       return;
     }
     case "AndOr":
-      for (const c of node.commands ?? []) emitAstNode(c, out, ctx, [], pipeShell);
+      for (const c of astList(node.commands, "and/or")) emitAstNode(c, out, ctx, [], pipeShell);
       emitAstCompoundRedirects(extraRedirects, out, ctx, pipeShell);
       return;
     case "CompoundList":
@@ -1232,6 +1347,10 @@ function emitAstNode(node, out, ctx, extraRedirects, pipeShell) {
       emitAstCompoundRedirects(extraRedirects, out, ctx, pipeShell);
       emitAstNode(node.clause, out, ctx, [], pipeShell);
       emitAstNode(node.then, out, ctx, [], pipeShell);
+      for (const elif of astList(node.elif, "elif")) {
+        emitAstNode(elif.clause, out, ctx, [], pipeShell);
+        emitAstNode(elif.then, out, ctx, [], pipeShell);
+      }
       if (node.else) emitAstNode(node.else, out, ctx, [], pipeShell);
       return;
     case "While":
@@ -1252,10 +1371,10 @@ function emitAstNode(node, out, ctx, extraRedirects, pipeShell) {
       return;
     case "Case":
       emitAstCompoundRedirects(extraRedirects, out, ctx, pipeShell);
-      emitAstWordExpansions(node.word, out, ctx);
-      for (const item of node.items ?? []) {
+      emitAstWordExpansions(astRequiredWord(node.word), out, ctx);
+      for (const item of astList(node.items, "case")) {
         // O padrão também é expandido (no ramo que o bash chega a testar).
-        for (const p of item.pattern ?? []) emitAstWordExpansions(p, out, ctx);
+        for (const p of astList(item.pattern, "padrão")) emitAstWordExpansions(p, out, ctx);
         emitAstNode(item.body, out, ctx, [], pipeShell);
       }
       return;
@@ -1263,18 +1382,19 @@ function emitAstNode(node, out, ctx, extraRedirects, pipeShell) {
       // Corpo de função roda no shell CORRENTE quando ela é chamada (#14913
       // D): entra onde é definido, sem `open`/`close`, e o `cd` de dentro
       // vaza, como no tokenizador (ver `parserEntries`).
-      emitAstCompoundRedirects([...(node.redirects ?? []), ...extraRedirects], out, ctx, pipeShell);
-      emitAstNode(node.body, out, ctx, [], false);
+      emitAstNode(emitAstBodyRedirects(node.body, extraRedirects, out, ctx, pipeShell), out, ctx, [], false);
       return;
-    case "Coproc":
+    case "Coproc": {
       // `coproc`: processo filho em background.
-      emitAstCompoundRedirects([...(node.redirects ?? []), ...extraRedirects], out, ctx, pipeShell);
+      const body = emitAstBodyRedirects(node.body, extraRedirects, out, ctx, pipeShell);
       out.push({ type: "open" });
-      emitAstNode(node.body, out, ctx, [], false);
+      emitAstNode(body, out, ctx, [], false);
       out.push({ type: "close" });
       return;
+    }
     case "TestCommand":
       emitAstCompoundRedirects(extraRedirects, out, ctx, pipeShell);
+      if (!node.expression) throw new ShellAstUnsupported("teste sem expressão");
       emitAstTestExpansions(node.expression, out, ctx);
       return;
     case "ArithmeticCommand":
@@ -1287,9 +1407,20 @@ function emitAstNode(node, out, ctx, extraRedirects, pipeShell) {
   }
 }
 
+/** Redirecionamentos do corpo de função e de `coproc` (e os herdados), lidos
+ * com o `pipeShell` de fora. Devolve o corpo sem eles. */
+function emitAstBodyRedirects(body, extraRedirects, out, ctx, pipeShell) {
+  if (body?.type !== "Redirected") {
+    emitAstCompoundRedirects(extraRedirects, out, ctx, pipeShell);
+    return body;
+  }
+  emitAstCompoundRedirects([...astList(body.redirects, "redirects"), ...extraRedirects], out, ctx, pipeShell);
+  return body.command;
+}
+
 /** Redirecionamentos de comando composto (`{ …; } <<E`, `done < <(…)`). */
 function emitAstCompoundRedirects(redirects, out, ctx, runsShell) {
-  if (!redirects || redirects.length === 0) return;
+  if (redirects.length === 0) return;
   const post = [];
   emitAstRedirects(redirects, out, post, ctx, runsShell);
   out.push(...post);
@@ -1307,7 +1438,52 @@ function emitAstArithmeticHeader(node, exprs, bodyPos, out, ctx) {
  * aspas duplas, de `${ … }` e de aritmética), cada uma como subshell. */
 function emitAstWordExpansions(word, out, ctx, inDq = false) {
   if (!word) return;
-  for (const part of word.parts ?? []) emitAstPartExpansions(part, out, ctx, inDq);
+  if (word.parts === undefined) {
+    // Sem `parts`, a palavra não pode ter substituição (fora de escape).
+    if (/`|[$<>]\(/.test((word.text ?? "$(").replace(/\\[\s\S]/g, ""))) throw new ShellAstUnsupported("palavra sem partes");
+    return;
+  }
+  for (const part of astList(word.parts, "partes")) emitAstPartExpansions(part, out, ctx, inDq);
+}
+
+/** Glob com `[…]`, extglob e chaves: partes, ou texto sem expansão nenhuma. */
+function emitAstContainerParts(part, out, ctx, inDq) {
+  if (part.parts === undefined) {
+    if (/[`$]|[<>]\(/.test(part.text ?? "$")) throw new ShellAstUnsupported(`${part.type} sem partes`);
+    return;
+  }
+  for (const p of astList(part.parts, part.type)) emitAstPartExpansions(p, out, ctx, inDq);
+}
+
+/** Operandos de `${ … }`. */
+function emitAstParameterOperation(part, out, ctx, inDq) {
+  const op = part.operation;
+  const word = (w) => emitAstWordExpansions(astRequiredWord(w), out, ctx, inDq);
+  switch (op?.type) {
+    case undefined:
+      if (/`|\$\(|[<>]\(/.test(part.text ?? "$(")) throw new ShellAstUnsupported("${} sem operação");
+      return;
+    case "Default":
+    case "Remove":
+    case "Transform":
+      word(op.operand);
+      return;
+    case "CaseModification":
+      if (op.operand) word(op.operand);
+      return;
+    case "Replace":
+      word(op.pattern);
+      word(op.replacement);
+      return;
+    case "Slice":
+      word(op.offset);
+      if (op.length) word(op.length);
+      return;
+    case "Names":
+      return;
+    default:
+      throw new ShellAstUnsupported(`operação ${op.type}`);
+  }
 }
 
 /**
@@ -1337,20 +1513,22 @@ function emitAstPartExpansions(part, out, ctx, inDq = false) {
     case "SingleQuoted":
     case "AnsiCQuoted":
     case "SimpleExpansion":
+      return;
+    case "Glob":
+      // `?` e `*` não têm partes; `[…]` tem.
+      if (part.kind !== "star" && part.kind !== "question") emitAstContainerParts(part, out, ctx, inDq);
+      return;
     case "ExtendedGlob":
     case "BraceExpansion":
+      emitAstContainerParts(part, out, ctx, inDq);
       return;
     case "DoubleQuoted":
     case "LocaleString":
-      for (const p of part.parts ?? []) emitAstPartExpansions(p, out, ctx, true);
+      for (const p of astList(part.parts, "aspas")) emitAstPartExpansions(p, out, ctx, true);
       return;
     case "ParameterExpansion":
-      if (typeof part.index === "string" && AST_INDEX_SUBST_RE.test(part.index)) throw new ShellAstUnsupported("índice");
-      emitAstWordExpansions(part.operand, out, ctx, inDq);
-      emitAstWordExpansions(part.slice?.offset, out, ctx, inDq);
-      emitAstWordExpansions(part.slice?.length, out, ctx, inDq);
-      emitAstWordExpansions(part.replace?.pattern, out, ctx, inDq);
-      emitAstWordExpansions(part.replace?.replacement, out, ctx, inDq);
+      if (part.index && AST_INDEX_SUBST_RE.test(part.index.text ?? "$(")) throw new ShellAstUnsupported("índice");
+      emitAstParameterOperation(part, out, ctx, inDq);
       return;
     case "CommandExpansion":
       // Crase: o corpo sai com as regras de barra do bash (`\$`, `` \` ``,
@@ -1361,10 +1539,10 @@ function emitAstPartExpansions(part, out, ctx, inDq = false) {
         emitAstSubshellScript(undefined, backtickBody(part.text.slice(1, -1), inDq), out, ctx);
         return;
       }
-      emitAstSubshellScript(part.script, part.inner, out, ctx);
+      emitAstSubshellScript(part.script, undefined, out, ctx);
       return;
     case "ProcessSubstitution":
-      emitAstSubshellScript(part.script, part.inner, out, ctx);
+      emitAstSubshellScript(part.script, undefined, out, ctx);
       return;
     case "ArithmeticExpansion":
       if (part.expression) emitAstArithmeticExpansions(part.expression, out, ctx);
@@ -1399,7 +1577,7 @@ function emitAstArithmeticExpansions(e, out, ctx) {
       if (/[`]|\$[({[]/.test(e.value ?? "")) throw new ShellAstUnsupported("palavra aritmética");
       return;
     case "ArithmeticCommandExpansion":
-      emitAstSubshellScript(e.script, e.inner, out, ctx);
+      emitAstSubshellScript(e.script, undefined, out, ctx);
       return;
     default:
       throw new ShellAstUnsupported(`aritmética ${e.type}`);
@@ -1417,8 +1595,7 @@ function emitAstTestExpansions(e, out, ctx) {
       emitAstWordExpansions(e.right, out, ctx);
       return;
     case "TestLogical":
-      emitAstTestExpansions(e.left, out, ctx);
-      emitAstTestExpansions(e.right, out, ctx);
+      for (const x of astList(e.operands, "teste")) emitAstTestExpansions(x, out, ctx);
       return;
     case "TestNot":
       emitAstTestExpansions(e.operand, out, ctx);
