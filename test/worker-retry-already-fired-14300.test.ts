@@ -29,7 +29,7 @@ import {
   workerRetryAlreadyFiredFailure,
 } from "../scripts/lib/daily-worker-enqueue.ts";
 import { decideResumeOrRetry } from "../scripts/lib/social-retry.ts";
-import { decideThreadsDispatch, threadsSendUnknownWarnings } from "../scripts/publish-threads.ts";
+import { decideThreadsDispatch, enqueueThreadsPost, threadsSendUnknownWarnings } from "../scripts/publish-threads.ts";
 import { sendUnknownInstagramHint } from "../scripts/publish-instagram.ts";
 import { weeklySendUnknownHint, weeklyWorkerRetryAlreadyFiredEntry } from "../scripts/publish-weekly-social.ts";
 import type { PostEntry } from "../scripts/lib/social-published-store.ts";
@@ -124,10 +124,27 @@ describe("#14300 — --retry sobre chave já disparada não grava scheduled", ()
     }
   });
 
+  it("vídeo do Threads sobre chave já disparada: recovered, sem reserva e tratado como send_unknown (#16582)", async () => {
+    const worker = fakeWorker409("already_fired");
+    try {
+      const key = dailyWorkerQueueIdempotencyKey("threads", "261127", "d2");
+      let sends = 0;
+      const { response } = await enqueueThreadsPost(
+        { text: "t", image_url: null, scheduled_at: "2026-11-27T15:00:00.000Z", destaque: "d2", channel: "threads", idempotency_key: key },
+        { url: "https://img.example/v.mp4" },
+        (p) => (sends++, enqueueDailyWorkerPost("https://worker.test", "tok", p, { logPrefix: "test", log: () => {} })),
+      );
+      assert.equal(sends, 1);
+      assert.equal(isRetryOverFiredKey(response, true), true);
+    } finally {
+      worker.restore();
+    }
+  });
+
   it("os quatro enqueues checam o --retry antes de gravar scheduled", () => {
     const daily = [
       ["../scripts/publish-instagram.ts", "await enqueueDailyWorkerPost(workerUrl, workerToken, {"],
-      ["../scripts/publish-threads.ts", "await enqueueDailyWorkerPost(workerUrl, workerToken, {"],
+      ["../scripts/publish-threads.ts", "await enqueueThreadsPost("], // #16582: vídeo e reserva
     ] as const;
     for (const [file, anchor] of daily) {
       const src = readFileSync(new URL(file, import.meta.url), "utf8");

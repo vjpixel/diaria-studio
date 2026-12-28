@@ -286,7 +286,9 @@ describe("#10823 Reels: validação no enqueue", () => {
     ["REELS com cover_url http", { cover_url: "http://x.test/c.jpg" }, /cover_url requires REELS/],
     ["REELS com video_url http", { video_url: "http://x.test/v.mp4" }, /public https URL/],
     ["REELS com image_url", { image_url: "https://x.test/a.jpg" }, /does not take image_url/],
-    ["media_type desconhecido", { media_type: "VIDEO" }, /media_type must be 'REELS'/],
+    ["media_type desconhecido", { media_type: "STORIES" }, /media_type must be 'REELS'/],
+    // #16582: `VIDEO` é do Threads; no Instagram segue recusado.
+    ["VIDEO fora do Threads", { media_type: "VIDEO" }, /requires channel='threads'/],
     ["video_url sem REELS", { media_type: undefined, image_url: "https://x.test/a.jpg" }, /video_url requires media_type/],
     ["mais de 3 collaborators", { collaborators: ["a", "b", "c", "d"] }, /max of 3/],
     ["collaborator inválido", { collaborators: ["@diar.ia.br"] }, /Instagram usernames/],
