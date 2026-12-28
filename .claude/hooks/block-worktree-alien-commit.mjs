@@ -620,8 +620,10 @@ export function shellEntries(rawCommand) {
 /**
  * Entradas de `shellEntries` derivadas da AST do `unbash` (#14909), no mesmo
  * formato do tokenizador (`seg`/`open`/`close`), ou `null` quando o parser
- * não carregou, lançou ou reportou erro de sintaxe. No `null` o chamador
- * usa o tokenizador: nunca falha aberta por causa do parser.
+ * não carregou, lançou, o comando passa de um dos tetos ou há erro de sintaxe
+ * sem nada aproveitável. No `null` o chamador usa o tokenizador: nunca falha
+ * aberta por causa do parser. Com erro de sintaxe e statements antes dele,
+ * esses vêm da AST e o resto passa pelo recomeço (#17369).
  *
  * Fallback por statement de topo (#14913): um statement que este conversor
  * não modela (`ShellAstUnsupported`) entra pelas entradas do tokenizador
@@ -1487,7 +1489,7 @@ function emitAstParameterOperation(part, out, ctx, inDq) {
 }
 
 /**
- * Conferências da leitura do `unbash` (#14909): ele lê errado, sem reportar
+ * Conferências da leitura do `unbash` (#14909): o 4.0.3 lia errado, sem reportar
  * erro, um `)` dentro de `${…}` dentro de `$( … )` (fecha o `$(` cedo) e um
  * `${` sem `}` (engole o resto do comando). Nos dois casos sobra uma
  * expansão de parâmetro que não termina em `}`, ou uma substituição que não
@@ -3132,10 +3134,10 @@ function entriesHaveGitCommit(entries) {
  * `unbash` (`parserEntries`), que lê a gramática do bash; a 2ª é o
  * tokenizador próprio (`shellEntries`), o caminho de antes. O tokenizador
  * segue rodando como segunda opinião, não só quando o import falha: o
- * `unbash` 4.0.3 lê errado, SEM reportar erro, algumas formas que o bash
- * aceita (`$(echo ${y#)}; git commit)` fecha o `$(` no `)` do `${…}`,
- * `time -p -- case …`, `${` sem `}` engolindo o resto). Com as duas, a troca
- * para o parser nunca deixa passar um commit que o guard já via.
+ * parser pode ler errado, SEM reportar erro, formas que o bash aceita (o
+ * 4.0.3 fazia isso com `$(echo ${y#)}; git commit)` e `time -p -- case …`).
+ * Com as duas, a troca para o parser nunca deixa passar um commit que o
+ * tokenizador já via.
  */
 export function commandHasGitCommit(command) {
   const ast = parserEntries(command);

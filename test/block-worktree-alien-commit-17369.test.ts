@@ -19,13 +19,11 @@ type Entry = { type: string; words?: string[] };
 const {
   commandHasGitCommit,
   parserEntries,
-  shellEntries,
   isGitCommitCommand,
   setShellParserForTest,
 }: {
   commandHasGitCommit: (command: string) => boolean;
   parserEntries: (command: string) => Entry[] | null;
-  shellEntries: (command: string) => Entry[];
   isGitCommitCommand: (words: string[]) => boolean;
   setShellParserForTest: (parse: unknown) => unknown;
 } = await import(pathToFileURL(HOOK).href);
@@ -95,28 +93,26 @@ describe("#17369: campo ausente na AST cai no tokenizador, não some", () => {
     };
     return strip(parse(source));
   };
+  // O commit fica DENTRO da construção afetada: se o conversor a pulasse em
+  // silêncio, as entradas sairiam sem ele.
   const cases: [string, string, string][] = [
-    ["If", "elif", `if a; then b; fi; echo`],
-    ["If", "then", `if a; then b; fi`],
-    ["Command", "suffix", `echo a`],
-    ["Command", "prefix", `echo a`],
-    ["Word", "value", `echo a`],
-    ["HereDoc", "delimiter", `cat <<E\nx\nE`],
-    ["HereDoc", "body", `cat <<E\nx\nE`],
-    ["TestLogical", "operands", `[[ a && b ]]`],
-    ["DoubleQuoted", "parts", `echo "a"`],
-    ["CommandExpansion", "script", `echo $(a)`],
+    ["If", "elif", `if a; then b; elif ${C}; then :; fi`],
+    ["If", "then", `if a; then ${C}; fi`],
+    ["Command", "suffix", C],
+    ["Command", "prefix", `X=1 ${C}`],
+    ["Word", "value", C],
+    ["HereDoc", "delimiter", `bash <<E\n${C}\nE`],
+    ["HereDoc", "body", `bash <<E\n${C}\nE`],
+    ["TestLogical", "operands", `[[ a && ${S} ]]`],
+    ["DoubleQuoted", "parts", `echo "${S}"`],
+    ["CommandExpansion", "script", `echo ${S}`],
   ];
-  for (const [type, key, head] of cases) {
+  for (const [type, key, command] of cases) {
     it(`${type}.${key}`, () => {
-      const command = `${head}\n${C}`;
       const previous = setShellParserForTest(without(type, key));
       try {
-        const entries = parserEntries(command);
-        // Ou a AST é descartada, ou o statement afetado veio do tokenizador:
-        // em nenhum caso o commit some.
-        if (entries !== null) assert.ok(astCommits(command) >= 1, JSON.stringify(entries));
-        else assert.ok(shellEntries(command).length > 0);
+        // AST descartada (`null`) ou statement lido pelo tokenizador.
+        if (parserEntries(command) !== null) assert.ok(astCommits(command) >= 1, JSON.stringify(parserEntries(command)));
         assert.equal(commandHasGitCommit(command), true);
       } finally {
         setShellParserForTest(previous);
