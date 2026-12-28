@@ -63,7 +63,7 @@ import { imageKeyFromPath, serveKvImage, type R2ImageStore } from "../../../scri
 import { DS_COLORS, DS_FONTS } from "./ds-tokens.generated";
 export { VoteDedup } from "./vote-dedup";
 export { StatsCounter } from "./stats-counter";
-import { isValidReconcileTriple } from "./stats-counter"; // #17331
+import { subtractStats } from "./stats-counter"; // #17331
 import type { StatsCounterData } from "./stats-counter"; // #4563
 export { ScoreCounter } from "./score-counter";
 
@@ -934,6 +934,7 @@ async function handleAdminCorrect(url: URL, env: Env, brand: Brand = "diaria", r
         // Sucesso — limpa uma marca stale de uma correção ANTERIOR que
         // tivesse falhado (self-healing; delete de chave ausente é no-op).
         await env.POLL.delete(staleFlagKey).catch(() => {});
+        await env.POLL.delete(`stats-do-pending:${edition}`).catch(() => {}); // #17331
       }
     } catch (e) {
       console.error(JSON.stringify({ event: "stats_counter_adjust_correct_error", edition, error: String(e) }));
@@ -1140,50 +1141,77 @@ async function handleAdminPurgeScoreDo(request: Request, env: Env): Promise<Resp
 // ── /admin/stats-resync ──────────────────────────────────────────────────────
 
 /**
- * #17331: grava no DO `StatsCounter` o agregado corrigido depois de uma remoção
- * de votos (scripts/lib/stats-do-resync.ts). `sig` assina
- * `stats-resync:{brand}:{edition}:{total}:{voted_a}:{voted_b}:{correct_count}`
- * com `ADMIN_SECRET`. A validação dos números é a do `/adjust-correct` do DO.
+ * #17331: lê, desconta ou regrava o DO `StatsCounter` depois de uma remoção de
+ * votos, e mantém o espelho KV (scripts/lib/stats-do-resync.ts). Body
+ * `{ payload, sig }`: `sig` assina `stats-resync:{payload}` com `ADMIN_SECRET`.
+ * Repetir o mesmo pedido é inofensivo: `subtract` tem `opId` e `set` exige o
+ * estado anterior.
  */
 async function handleAdminStatsResync(request: Request, env: Env): Promise<Response> {
-  let body: Record<string, unknown>;
+  let payload = "";
+  let sig = "";
+  let req: Record<string, unknown>;
   try {
-    body = ((await request.json()) ?? {}) as Record<string, unknown>;
+    const body = (await request.json()) as { payload?: unknown; sig?: unknown };
+    payload = String(body.payload ?? "");
+    sig = String(body.sig ?? "");
+    req = (JSON.parse(payload) ?? {}) as Record<string, unknown>;
   } catch {
     return json({ error: "invalid json body" }, 400, env);
   }
-  const edition = typeof body.edition === "string" ? body.edition : "";
-  const brand = parseBrandParam(typeof body.brand === "string" ? body.brand : null);
-  const sig = typeof body.sig === "string" ? body.sig : "";
-  const { total, voted_a, voted_b, correct_count } = body;
-
-  if (!sig || !isValidVoteEditionFormat(edition) || !isValidReconcileTriple(total, voted_a, voted_b)) {
+  if (!sig || !(await hmacVerify(env.ADMIN_SECRET, `stats-resync:${payload}`, sig))) {
+    return json({ error: "invalid signature" }, 403, env);
+  }
+  const edition = typeof req.edition === "string" ? req.edition : "";
+  const brand = parseBrandParam(typeof req.brand === "string" ? req.brand : null);
+  const action = req.action;
+  if (!isValidVoteEditionFormat(edition) || (action !== "read" && action !== "subtract" && action !== "set")) {
     return json({ error: "invalid params" }, 400, env);
   }
-  const valid = await hmacVerify(env.ADMIN_SECRET, `stats-resync:${brand}:${edition}:${total}:${voted_a}:${voted_b}:${correct_count}`, sig);
-  if (!valid) return json({ error: "invalid signature" }, 403, env);
-
   if (!env.STATS_COUNTER) {
     return json({ ok: false, error: "STATS_COUNTER binding indisponível" }, 503, env);
   }
+  const kv = brandedEnv(env, brand).POLL;
+  const statsKey = `stats:${edition}`;
   try {
     const doStub = env.STATS_COUNTER.get(env.STATS_COUNTER.idFromName(`${brand}:${edition}`));
-    const doResp = await doStub.fetch("https://internal/adjust-correct", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ correct_count, total, voted_a, voted_b }),
-    });
-    if (!doResp.ok) {
-      console.error(JSON.stringify({ event: "admin_stats_resync_error", brand, edition, status: doResp.status }));
-      return json({ ok: false, error: "stats_counter_do_rejected" }, doResp.status, env);
+    const post = (path: string, body: unknown) =>
+      doStub.fetch(`https://internal/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    if (action === "read") {
+      const res = await doStub.fetch("https://internal/raw", { method: "GET" });
+      if (!res.ok) return json({ ok: false, error: "stats_counter_do_rejected" }, res.status, env);
+      return json({ ok: true, stats: ((await res.json()) as { stats: StatsCounterData | null }).stats }, 200, env);
     }
+
+    if (action === "subtract") {
+      const delta = req.delta as StatsCounterData;
+      const kvStats = safeParseKv<StatsCounterData>(await kv.get(statsKey), "admin_stats_resync_kv_parse_error", edition);
+      const res = await post("subtract", { opId: req.opId, delta, kvBaseline: kvStats });
+      if (!res.ok) return json({ ok: false, error: "stats_counter_do_rejected" }, res.status, env);
+      const { stats, applied } = (await res.json()) as { stats: StatsCounterData | null; applied: boolean };
+      // Com pendência antiga o DO ainda está inflado: desconta do KV em vez de espelhar o DO.
+      const stale = await kv.get(`stats-do-stale:${edition}`);
+      const mirror = stale ? (applied && kvStats ? subtractStats(kvStats, delta) : null) : stats;
+      if (mirror) await kv.put(statsKey, JSON.stringify(mirror));
+      return json({ ok: true }, 200, env);
+    }
+
+    const stats = (req.stats ?? {}) as StatsCounterData;
+    const res = await post("adjust-correct", { ...stats, expected: req.expected ?? null });
+    if (!res.ok) return json({ ok: false, error: "stats_counter_do_rejected" }, res.status, env);
+    await kv.put(statsKey, JSON.stringify(((await res.json()) as { stats: StatsCounterData }).stats));
+    await kv.delete(`stats-do-stale:${edition}`);
+    await kv.delete(`stats-do-pending:${edition}`);
+    return json({ ok: true }, 200, env);
   } catch (e) {
-    console.error(JSON.stringify({ event: "admin_stats_resync_error", brand, edition, error: String(e) }));
-    return json({ ok: false, error: "stats_counter_do_unreachable" }, 502, env);
+    console.error(JSON.stringify({ event: "admin_stats_resync_error", brand, edition, action, error: String(e) }));
+    return json({ ok: false, error: "stats_resync_failed" }, 502, env);
   }
-  // Fail-soft: com o DO já certo, a marca que sobrar só faz o /stats ler o espelho KV.
-  await brandedEnv(env, brand).POLL.delete(`stats-do-stale:${edition}`).catch(() => {});
-  return json({ ok: true, edition }, 200, env);
 }
 
 // ── Vote page HTML ────────────────────────────────────────────────────────────

@@ -10,7 +10,8 @@
  * newsletter) inflado.
  *
  * O `/stats` fica com o maior total entre o KV e o DO `StatsCounter`, então
- * `--execute` também grava o agregado no DO (#17331, exige ADMIN_SECRET).
+ * `--execute` grava o agregado no DO e no KV (#17331, exige ADMIN_SECRET), e é
+ * o que apaga a pendência `stats-do-pending` deixada por uma purga.
  *
  * Caso real (260603): editor votou pra testar + deletou; counters
  * `stats:260601`/`stats:260602` ficaram inflados (14/9) vs votos reais (8/7),
@@ -27,11 +28,12 @@
  * Exit codes:
  *   0 = OK (counter já batia, ou foi reconstruído com --execute)
  *   1 = drift detectado em dry-run (current != rebuilt) — rode com --execute
- *   2 = erro de uso (env/args ausentes) ou contador do DO não acertado
+ *   2 = erro de uso, erro de KV, contador do DO não acertado, voto no meio da
+ *       recontagem (rodar de novo) ou zero votos sem --allow-zero
  */
 
 import "dotenv/config";
-import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 // #3297: isValidVoteEditionFormat é a mesma validação (AAMMDD legado OU ciclo
 // Clarice YYMM-MM) usada pelo Worker `poll` em handleVote/handleStats — este
@@ -41,7 +43,12 @@ import { runCli } from "./lib/cli-exit.ts";
 // usado por scripts/migrate-nickname-index.ts).
 import { isValidVoteEditionFormat, type Brand } from "./lib/shared/poll-core.ts";
 import { createKvRestOps, type KvOps } from "./lib/cloudflare-kv-rest.ts";
-import { resyncStatsDo, type StatsResyncTarget } from "./lib/stats-do-resync.ts";
+import {
+  markStatsDoPending,
+  readStatsDo,
+  setStatsDo,
+  type StatsResyncTarget,
+} from "./lib/stats-do-resync.ts";
 import { dohFetch } from "./lib/doh-fetch.ts";
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts";
 
@@ -87,7 +94,7 @@ export function statsEqual(a: StatsRecord, b: StatsRecord): boolean {
 
 const NAMESPACE_ID = "72784da4ae39444481eb422ebac357c6"; // POLL namespace
 
-function parseArgs(argv: string[]): { edition: string | null; brand: Brand | null; execute: boolean } {
+function parseArgs(argv: string[]): { edition: string | null; brand: Brand | null; execute: boolean; allowZero: boolean } {
   // #2834: extração via parseArgs canônico; caller (mainCli) valida `edition`
   // contra isValidVoteEditionFormat logo em seguida — qualquer divergência de
   // borda (ex: "--edition" sem valor seguido de "--execute") resulta em
@@ -96,7 +103,7 @@ function parseArgs(argv: string[]): { edition: string | null; brand: Brand | nul
   const { values, flags } = parseArgsLib(argv);
   const rawBrand = values["brand"] ?? (flags.has("brand") ? "" : "diaria");
   const brand = rawBrand === "diaria" || rawBrand === "clarice" || rawBrand === "web" ? rawBrand : null;
-  return { edition: values["edition"] ?? null, brand, execute: flags.has("execute") };
+  return { edition: values["edition"] ?? null, brand, execute: flags.has("execute"), allowZero: flags.has("allow-zero") };
 }
 
 /**
@@ -118,12 +125,25 @@ export interface RebuildStatsDeps {
   execute: boolean;
   ops: Pick<KvOps, "list" | "get" | "put">;
   /** Obrigatório com `execute`: acerta o DO `StatsCounter` (#17331). */
-  doTarget: Omit<StatsResyncTarget, "put"> | null;
+  doTarget: StatsResyncTarget | null;
+  /** Aceita gravar zero por cima de um contador maior que zero. */
+  allowZero?: boolean;
 }
 
-/** Exit codes do cabeçalho. Erro de KV propaga como exceção. */
-export async function rebuildStats({ edition, brand, execute, ops, doTarget }: RebuildStatsDeps): Promise<number> {
+/** Exit codes do cabeçalho. */
+export async function rebuildStats(deps: RebuildStatsDeps): Promise<number> {
+  try {
+    return await rebuild(deps);
+  } catch (e) {
+    console.error(`[rebuild-stats] ERRO: ${(e as Error).message}`);
+    return 2;
+  }
+}
+
+async function rebuild({ edition, brand, execute, ops, doTarget, allowZero }: RebuildStatsDeps): Promise<number> {
   const bp = brand === "diaria" ? "" : `${brand}:`;
+  // O estado do DO é lido ANTES de listar os votos: voto no meio faz o DO recusar a gravação.
+  const before = execute ? await readStatsDo(brand, edition, doTarget!) : null;
   const voteKeys = await ops.list(`${bp}vote:${edition}:`);
 
   const votes: VoteRecord[] = [];
@@ -150,38 +170,57 @@ export async function rebuildStats({ edition, brand, execute, ops, doTarget }: R
   const matches = current !== null && statsEqual(current, rebuilt);
   if (!execute) {
     if (matches) {
-      console.log("[rebuild-stats] KV já bate. O contador do DO só é regravado com --execute.");
+      console.log("[rebuild-stats] KV já bate. O contador do DO só é conferido com --execute.");
       return 0;
     }
     console.log("[rebuild-stats] DRIFT detectado — rode com --execute pra reconstruir.");
     return 1;
   }
 
-  if (!matches) {
-    await ops.put(sKey, JSON.stringify(rebuilt));
-    console.log(`[rebuild-stats] ${sKey} reconstruído → ${JSON.stringify(rebuilt)}`);
-  }
-
-  // Sempre, mesmo com o KV batendo: o DO pode ter ficado com o total antigo.
-  const failure = await resyncStatsDo(brand, edition, rebuilt, { ...doTarget!, put: ops.put });
-  if (failure) {
-    console.error(`[rebuild-stats] ERRO: ${failure}. Rodar de novo depois de corrigir.`);
+  const counted = Math.max(current?.total ?? 0, before?.ok ? (before.stats?.total ?? 0) : 0);
+  if (rebuilt.total === 0 && counted > 0 && !allowZero) {
+    console.error(
+      `[rebuild-stats] ERRO: nenhum voto encontrado e o contador atual é ${counted}. ` +
+        "Conferir --edition/--brand; para zerar de fato, repetir com --allow-zero.",
+    );
     return 2;
   }
-  console.log("[rebuild-stats] contador do DO acertado.");
-  return 0;
+
+  // Sempre chama o DO, mesmo com o KV batendo: ele pode ter ficado com o total antigo.
+  const outcome = before!.ok
+    ? await setStatsDo(brand, edition, rebuilt, before!.stats, doTarget!)
+    : ({ result: "failed", error: before!.error } as const);
+  if (outcome.result === "ok") {
+    console.log(`[rebuild-stats] contador do DO e ${sKey} gravados → ${JSON.stringify(rebuilt)}`);
+    return 0;
+  }
+  if (outcome.result === "conflict") {
+    console.error("[rebuild-stats] ERRO: entrou voto durante a recontagem, nada foi gravado. Rode de novo.");
+    return 2;
+  }
+  await ops.put(sKey, JSON.stringify(rebuilt));
+  console.error(`[rebuild-stats] ERRO: ${await markStatsDoPending(brand, edition, ops.put, outcome.error)}`);
+  return 2;
 }
 
 async function mainCli(): Promise<number> {
+  // #16789: flag errada aqui grava no lugar errado (`--brnd web` cairia na diaria).
+  const cliExit = applyCliAction(process.argv.slice(2), {
+    script: "scripts/rebuild-stats.ts",
+    booleans: ["execute", "allow-zero"],
+    values: ["edition", "brand"],
+    errorExit: 2,
+  });
+  if (cliExit !== null) return cliExit;
   const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID;
   const API_TOKEN = process.env.CLOUDFLARE_API_TOKEN;
   if (!ACCOUNT_ID || !API_TOKEN) {
     console.error("Erro: CLOUDFLARE_ACCOUNT_ID e CLOUDFLARE_API_TOKEN obrigatórios no env");
     return 2;
   }
-  const { edition, brand, execute } = parseArgs(process.argv.slice(2));
+  const { edition, brand, execute, allowZero } = parseArgs(process.argv.slice(2));
   if (!isValidRebuildStatsEdition(edition) || brand === null) {
-    console.error("Uso: rebuild-stats.ts --edition AAMMDD|YYMM-MM [--brand diaria|clarice|web] [--execute]");
+    console.error("Uso: rebuild-stats.ts --edition AAMMDD|YYMM-MM [--brand diaria|clarice|web] [--execute] [--allow-zero]");
     return 2;
   }
   const secret = process.env.ADMIN_SECRET ?? process.env.POLL_ADMIN_SECRET;
@@ -194,6 +233,7 @@ async function mainCli(): Promise<number> {
     edition,
     brand,
     execute,
+    allowZero,
     ops: createKvRestOps({ accountId: ACCOUNT_ID, token: API_TOKEN, namespaceId: NAMESPACE_ID }),
     doTarget: secret
       ? { secret, workerUrl: process.env.POLL_WORKER_URL ?? DIARIA_EIA_URL, fetchFn: dohFetch }

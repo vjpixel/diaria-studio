@@ -328,7 +328,6 @@
  "push-clarice-hour-test-kv.ts",
  "push-link-sections-kv.ts",
  "push-link-titles-kv.ts",
- "rebuild-stats.ts",
  "reconcile-intentional-errors.ts",
  "reconcile-overnight-report.ts",
  "reconcile-published-videos.ts",

@@ -116,7 +116,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { buildPurgePlan, type PurgeKvOps } from "./lib/purge-leaderboard-plan.ts";
 import { purgeScoreCounterDo } from "./lib/purge-score-counter-do.ts"; // #4474
-import { resyncStatsDo } from "./lib/stats-do-resync.ts"; // #17331
+import { listStatsDoPending, subtractStatsDo } from "./lib/stats-do-resync.ts"; // #17331
 import { dohFetch } from "./lib/doh-fetch.ts"; // #4474
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #4474
 import { summarizePurgeDoResults, type PurgeDoStepResult } from "./lib/purge-leaderboard-do-summary.ts"; // #4477 achado 1
@@ -455,7 +455,7 @@ async function main(): Promise<void> {
 
   if (plan.matchedEmails.length === 0) {
     console.log(`[purge] nada pra apagar — ${target} não existe no KV`);
-    recordEmailResult(true, 0, null);
+    await finish(0, []);
     return;
   }
 
@@ -490,7 +490,7 @@ async function main(): Promise<void> {
 
   if (totalKeys === 0) {
     console.log("[purge] nada pra apagar.");
-    recordEmailResult(true, 0, null);
+    await finish(0, []);
     return;
   }
 
@@ -527,17 +527,15 @@ async function main(): Promise<void> {
     plan.plans.flatMap((p) => p.voteKeys),
     BP,
     (line) => console.log(line),
-    async (edition, stats) => {
-      const failure = await resyncStatsDo(BRAND, edition, stats, {
+    async (edition, delta) => {
+      const failure = await subtractStatsDo(BRAND, edition, delta, {
         secret: ADMIN_SECRET!,
         workerUrl: POLL_WORKER_URL,
         fetchFn: dohFetch,
         put: kvPut,
       });
-      if (!failure) return;
-      const brandFlag = BRAND === "diaria" ? "" : ` --brand ${BRAND}`;
-      console.error(`  [warn] ${failure} — refazer com: rebuild-stats.ts --edition ${edition}${brandFlag} --execute`);
-      statsDoFailures.push(edition);
+      if (failure) statsDoFailures.push(failure);
+      return !failure;
     },
   );
 
@@ -581,6 +579,7 @@ async function main(): Promise<void> {
   // olhando o leaderboard, nunca lendo warnings no meio do output, e o
   // cenário que o #4474 existe pra fechar (identidade purgada ressuscita
   // voto) continuaria acontecendo silenciosamente.
+  const reasons: string[] = [];
   if (doSummary.shouldFailExitCode) {
     console.error(
       `\n[purge] ERRO: a purga do storage do DO ScoreCounter FALHOU para ${doSummary.failures.length} de ` +
@@ -592,22 +591,22 @@ async function main(): Promise<void> {
     for (const email of doSummary.failures) {
       console.error(`  [FALHOU] DO score-counter ${BRAND}:${email}`);
     }
-    recordEmailResult(
-      false,
-      totalKeys,
-      `KV limpo, mas a purga do DO ScoreCounter falhou para ${doSummary.failures.length} identidade(s)`,
-    );
-    process.exitCode = 1;
-  } else if (statsDoFailures.length === 0) {
-    recordEmailResult(true, totalKeys, null);
+    reasons.push(`KV limpo, mas a purga do DO ScoreCounter falhou para ${doSummary.failures.length} identidade(s)`);
   }
+  await finish(totalKeys, [...reasons, ...statsDoFailures]);
+}
 
-  if (statsDoFailures.length > 0) {
-    const motivo = `KV limpo, mas o contador do DO StatsCounter não foi acertado nas edições ${statsDoFailures.join(", ")}`;
-    console.error(`\n[purge] ERRO: ${motivo} — rodar rebuild-stats.ts --edition <edição> --execute em cada uma.`);
-    recordEmailResult(false, totalKeys, motivo);
-    process.exitCode = 1;
+/** #17331: só registra sucesso sem contador por acertar, desta rodada ou de uma anterior. */
+async function finish(totalKeys: number, reasons: string[]): Promise<void> {
+  const pending = execute ? await listStatsDoPending(BRAND, kvList) : [];
+  const all = [...reasons, ...pending.filter((p) => !reasons.some((r) => r.includes(p.command))).map((p) => p.message)];
+  if (all.length === 0) {
+    recordEmailResult(true, totalKeys, null);
+    return;
   }
+  for (const reason of all) console.error(`[purge] ERRO: ${reason}`);
+  recordEmailResult(false, totalKeys, all.join("; "));
+  process.exitCode = 1;
 }
 
 (checkAuthOnly ? checkAuth() : main()).catch((e) => {

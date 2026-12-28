@@ -1497,7 +1497,20 @@ async function updateStatsCounter(
       body: JSON.stringify({ choice, correct, kvBaseline }),
     });
     if (doResp.ok) {
-      const { stats } = await doResp.json() as { ok: true; stats: StatsCounterData };
+      const { stats: doStats } = await doResp.json() as { ok: true; stats: StatsCounterData };
+      let stats = doStats;
+      // #17331: com o DO marcado como defasado, soma o voto no KV em vez de espelhar o DO por cima.
+      if (await env.POLL.get(`stats-do-stale:${edition}`)) {
+        const current = safeParseKv<StatsCounterData>(await env.POLL.get(statsKey), "stats_kv_stale_parse_error", edition);
+        if (current) {
+          stats = {
+            total: current.total + 1,
+            voted_a: current.voted_a + (choice === "A" ? 1 : 0),
+            voted_b: current.voted_b + (choice === "B" ? 1 : 0),
+            correct_count: current.correct_count + (correct === true ? 1 : 0),
+          };
+        }
+      }
       // Espelha no KV para compat com leitores externos (não-autoritativo).
       // Falha do espelho não propaga — o DO é a fonte de verdade.
       try {
