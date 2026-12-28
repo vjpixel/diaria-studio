@@ -9,7 +9,17 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import {
+  API,
+  ModuleDetectionKind,
+  ModuleKind,
+  ModuleResolutionKind,
+  ScriptTarget,
+  flattenDiagnosticMessage,
+} from "typescript/sync";
+import { serverFS } from "typescript/fs";
+import { parseSource } from "../scripts/lib/ts-ast.ts";
 import { escapeHtml, escapeHtmlOrEmpty } from "../scripts/studio-ui/public/html-escape.js";
 // @ts-expect-error -- módulo de browser sem .d.ts
 import { previewSandboxFor } from "../scripts/studio-ui/public/revisao-guards.js";
@@ -21,30 +31,42 @@ const PUBLIC = resolve(import.meta.dirname, "..", "scripts", "studio-ui", "publi
 const CODES = new Set([2304, 2552, 2580, 2581, 2582, 2583, 2584, 2591, 2592, 2593, 2662, 2663, 18004, 2305, 2307, 2614]);
 
 function undeclaredNames(files: string[], extra: Record<string, string> = {}): string[] {
-  const options: ts.CompilerOptions = {
+  // O programa roda no processo nativo: os arquivos virtuais chegam por callback.
+  using api = new API({
+    fs: {
+      readFile: (f) => extra[f] ?? serverFS.useOS,
+      fileExists: (f) => f in extra || serverFS.useOS,
+      directoryExists: (d) => Object.keys(extra).some((f) => f.startsWith(`${d}/`)) || serverFS.useOS,
+      getAccessibleEntries: serverFS.useOS,
+      realpath: serverFS.useOS,
+      stat: serverFS.useOS,
+      writeFile: serverFS.useOS,
+      removeFile: serverFS.useOS,
+    },
+  });
+  using program = api.createProgram([...files, ...Object.keys(extra)], {
     allowJs: true,
     checkJs: true,
     noEmit: true,
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    target: ScriptTarget.ES2022,
+    module: ModuleKind.ESNext,
+    moduleResolution: ModuleResolutionKind.Bundler,
     // Cada arquivo é um módulo: sem isto, função de um script sem import vira global dos outros.
-    moduleDetection: ts.ModuleDetectionKind.Force,
+    moduleDetection: ModuleDetectionKind.Force,
     lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
     types: [],
-  };
-  const host = ts.createCompilerHost(options);
-  const { fileExists, readFile } = host;
-  host.fileExists = (f) => f in extra || fileExists(f);
-  host.readFile = (f) => extra[f] ?? readFile(f);
-  const program = ts.createProgram([...files, ...Object.keys(extra)], options, host);
+  });
   for (const f of files) assert.ok(program.getSourceFile(f), `fora do programa: ${f}`);
-  return ts
-    .getPreEmitDiagnostics(program)
+  return [
+    ...program.getProgramDiagnostics(),
+    ...program.getGlobalDiagnostics(),
+    ...program.getSyntacticDiagnostics(),
+    ...program.getSemanticDiagnostics(),
+  ]
     .filter((d) => CODES.has(d.code))
     .map((d) => {
-      const line = d.file ? d.file.getLineAndCharacterOfPosition(d.start ?? 0).line + 1 : 0;
-      return `${d.file?.fileName.split("/").pop()}:${line} ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`;
+      const line = (d.startPosition?.line ?? -1) + 1;
+      return `${d.fileName?.split("/").pop()}:${line} ${flattenDiagnosticMessage(d, " ")}`;
     });
 }
 
@@ -82,7 +104,7 @@ describe("front do Studio: nome não declarado (#16484)", () => {
 describe("revisão: erro da prévia aparece escapado (#16484)", () => {
   it("showPreviewError escreve a mensagem escapada no iframe", () => {
     const src = readFileSync(join(PUBLIC, "revisao.js"), "utf8");
-    const sf = ts.createSourceFile("revisao.js", src, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    const sf = parseSource("revisao.js", src, ts.ScriptKind.JS);
     const declaracao = (nome: string) => {
       const fn = sf.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === nome);
       assert.ok(fn, nome);

@@ -180,7 +180,7 @@ export function runRatchet(argv: readonly string[], deps: RatchetDeps = {}): num
     const tail = run.output.trim().split("\n").slice(-15).join("\n");
     console.error(
       `${LOG_PREFIX} FALHOU — ${assessment.reason}. Resultado descartado: baseline não comparada nem regravada. ` +
-        `Rode 'npx tsc -p ${TSCONFIG} --noEmit' com memória suficiente (ex.: NODE_OPTIONS=--max-old-space-size=8192) para ver o erro.`,
+        `Rode 'npx tsc -p ${TSCONFIG} --noEmit' para ver o erro.`,
     );
     if (tail) console.error(`${LOG_PREFIX} fim da saída do tsc:\n${tail}`);
     return 2;
