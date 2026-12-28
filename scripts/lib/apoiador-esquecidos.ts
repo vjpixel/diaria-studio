@@ -14,6 +14,29 @@ import { resolveApoioPrefKvConfig } from "./apoio-preferencias-store.ts";
 import { deleteTextFromWorkerKV, type CloudflareKVConfig } from "./cloudflare-kv-upload.ts";
 import { readRetrospectivaNamespaceId } from "./shared/retrospectiva-kv-namespaces.ts";
 
+/** A mensagem de erro sem e-mail nem token. */
+export function erroSemDadoPessoal(e: unknown): string {
+  return (e as Error).message.replace(/[^\s'"]+@[^\s'"]+|[0-9a-f]{24,64}/gi, "***");
+}
+
+/**
+ * DELETE das remoções por LGPD. O erro só leva o status: o de
+ * `deleteTextFromWorkerKV` cita a chave, e o token dela segue válido. 404 é
+ * sucesso (chave que já não está; a documentação do KV não diz o que o DELETE
+ * responde nesse caso).
+ */
+export async function apagarChaveKv(key: string, cfg: CloudflareKVConfig, fetchImpl?: typeof fetch): Promise<void> {
+  try {
+    await deleteTextFromWorkerKV(key, cfg, fetchImpl);
+  } catch (e) {
+    const message = (e as Error).message;
+    const status = /falhou \((\d{3})\)/.exec(message)?.[1];
+    if (status === "404") return;
+    if (status) throw new Error(`KV delete falhou (HTTP ${status})`);
+    throw new Error(erroSemDadoPessoal(new Error(message.replaceAll(key, "***"))));
+  }
+}
+
 /** Apaga as entradas KV que dão acesso em nome do endereço. */
 export type RemoverChaves = (email: string) => Promise<void>;
 
@@ -34,8 +57,8 @@ export function makeRemoverChaves(
     const chaves = await chavesDeToken(secrets, normalized, await epocaDe(normalized));
     const poll = opts.poll ?? resolveApoioPrefKvConfig();
     const allowlist = { kvNamespaceId: readRetrospectivaNamespaceId("ALLOWLIST") };
-    for (const key of chaves.poll) await deleteTextFromWorkerKV(key, poll, opts.fetchImpl);
-    for (const key of chaves.allowlist) await deleteTextFromWorkerKV(key, allowlist, opts.fetchImpl);
+    for (const key of chaves.poll) await apagarChaveKv(key, poll, opts.fetchImpl);
+    for (const key of chaves.allowlist) await apagarChaveKv(key, allowlist, opts.fetchImpl);
   };
 }
 

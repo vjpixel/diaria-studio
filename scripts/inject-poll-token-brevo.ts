@@ -237,8 +237,15 @@ export async function run(args: {
     },
   );
 
+  // Segredos: todos os de `resolveApoiadorSecrets()`, não só o do token de voto.
+  const apagarChaves = makeRemoverChaves({ poll: kvConfig, epocaDe: async (email) => (await epocaDe(email)) ?? 0 });
   const removeForgotten =
-    args.removeForgotten ?? makeRemoverChaves({ poll: kvConfig, secrets: { todos: [secret] }, epocaDe: async (email) => (await epocaDe(email)) ?? 0 });
+    args.removeForgotten ??
+    (async (email: string) => {
+      const epoca = await epocaDe(email);
+      await apagarChaves(email);
+      if (epoca === null) throw new Error("remoção incompleta: época de revogação desconhecida, só a 0 foi apagada");
+    });
   let skippedForgotten = 0;
 
   if (!dryRun) {

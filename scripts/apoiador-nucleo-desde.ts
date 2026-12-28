@@ -33,8 +33,8 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadContacts, normalizeEmailList } from "./lib/apoio-contacts-store.ts";
-import { deleteTextFromWorkerKV, putTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
-import { separarContatosEsquecidos } from "./lib/apoiador-esquecidos.ts";
+import { putTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
+import { apagarChaveKv, separarContatosEsquecidos } from "./lib/apoiador-esquecidos.ts";
 import { apoioDesdeKvKey, parseApoioDesde } from "./lib/shared/apoiador-meses.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -119,14 +119,22 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   const namespaceId = readApoioNivelNamespaceId(readFileSync(resolve(rootDir, "workers", "apoiador", "wrangler.toml"), "utf8"));
   if (!namespaceId) throw new ApoiadorNucleoDesdeError("namespace ARTIGOS_APOIO_NIVEL não resolvido em workers/apoiador/wrangler.toml.");
   // O prefixo nunca é varrido por outro sync: a remoção é daqui.
+  let naoApagadas = 0;
+  let causa = "";
   for (const email of normalizeEmailList(lgpd.emails)) {
-    await deleteTextFromWorkerKV(await apoioDesdeKvKey(email), { kvNamespaceId: namespaceId });
+    try {
+      await apagarChaveKv(await apoioDesdeKvKey(email), { kvNamespaceId: namespaceId });
+    } catch (e) {
+      naoApagadas++;
+      causa = (e as Error).message;
+    }
   }
+  if (naoApagadas > 0) log(`FALHA ao apagar ${naoApagadas} chave(s) de quem pediu exclusão: ${causa}`);
   const result = await writeNucleoDesde(rows, {
     put: (key, value) => putTextToWorkerKV(key, value, { kvNamespaceId: namespaceId }),
   });
   log(`concluído: ${result.written} gravada(s), ${result.failed} falha(s).`);
-  if (result.failed > 0) process.exit(1);
+  if (result.failed > 0 || naoApagadas > 0) process.exitCode = 1;
 }
 
 if (isMainModule(import.meta.url)) {

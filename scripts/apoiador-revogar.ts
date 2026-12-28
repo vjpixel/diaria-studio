@@ -31,6 +31,8 @@ import {
   type CredenciaisKv,
 } from "./lib/apoiador-credenciais.ts";
 import { chavesDeToken } from "./lib/apoiador-chaves.ts";
+import { erroSemDadoPessoal } from "./lib/apoiador-esquecidos.ts";
+export { erroSemDadoPessoal };
 
 const USAGE = "uso: apoiador-revogar.ts [--dry-run | --push]  (o e-mail vem pela entrada padrão)";
 const EMAIL_RE = /^[a-z0-9._+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
@@ -174,11 +176,6 @@ async function readEmail(): Promise<string> {
   let data = "";
   for await (const chunk of process.stdin) data += chunk;
   return data;
-}
-
-/** A mensagem de erro sem e-mail nem token. */
-export function erroSemDadoPessoal(e: unknown): string {
-  return (e as Error).message.replace(/[^\s'"]+@[^\s'"]+|[0-9a-f]{24,64}/gi, "***");
 }
 
 export async function main(argv: string[] = process.argv.slice(2), deps?: { input: string; revogar: RevogarDeps }): Promise<number> {

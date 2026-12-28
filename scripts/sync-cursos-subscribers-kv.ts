@@ -61,8 +61,8 @@
  * (`scripts/lib/scheduled-tasks.ts`, via `scripts/run-task.ts`). Segue
  * funcionando standalone/manual também (uso abaixo).
  */
-import { splitForgotten } from "./lib/lgpd-forget-ledger.ts";
 import "dotenv/config";
+import { splitForgotten } from "./lib/lgpd-forget-ledger.ts";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";

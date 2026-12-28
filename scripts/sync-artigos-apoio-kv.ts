@@ -121,18 +121,26 @@ export function withEditorRows(
 
 /**
  * #16499: monta o que o sync grava, sem quem pediu exclusão (o contato inteiro,
- * editor incluído). `forgottenKeys` são apagadas mesmo com as remoções bloqueadas.
+ * editor incluído). `forgottenKeys` são apagadas mesmo com as remoções
+ * bloqueadas; endereço dividido com contato mantido fica.
  */
 export async function buildSyncPlan(desired: readonly DesiredApoioLevel[], editors: readonly string[]) {
   const contatos = separarContatosEsquecidos(desired);
   const editores = splitForgotten(editors, (e) => e);
   const { rows, protectedEmails } = rowsFromDesiredLevels(contatos.kept);
   const forgotten = [...new Set([...contatos.emails, ...editores.forgotten])];
+  const entries = await buildKvBulkEntries(withEditorRows(rows, editores.kept));
+  // Quem pediu exclusão nunca está no conjunto mantido: o contato dele saiu inteiro.
+  const mantidas = new Set([
+    ...entries.map((e) => e.key),
+    ...(await Promise.all(protectedEmails.map((e) => apoioLevelKvKey(e)))),
+  ]);
+  const forgottenKeys = await Promise.all(forgotten.map((e) => apoioLevelKvKey(e)));
   return {
-    entries: await buildKvBulkEntries(withEditorRows(rows, editores.kept)),
+    entries,
     protectedEmails,
     editors: editores.kept,
-    forgottenKeys: new Set(await Promise.all(forgotten.map((e) => apoioLevelKvKey(e)))),
+    forgottenKeys: new Set(forgottenKeys.filter((k) => !mantidas.has(k))),
   };
 }
 

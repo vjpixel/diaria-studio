@@ -286,6 +286,11 @@ async function runUnlocked(options: RunOptions): Promise<void> {
   // #16499: fora dos tokens e do eleitorado (o hash sai do endereço).
   const lgpd = await separarEsquecidos(members, (m) => m.email, makeRemoverChaves(), log);
   const eleitorado = lgpd.kept;
+  if (eleitorado.length === 0) {
+    throw new VotoTemaGuardError(
+      `todos os ${members.length} apoiador(es) da tag pediram exclusão de dados (LGPD); cédula não gravada.`,
+    );
+  }
 
   // #16386: lidas antes de qualquer escrita; falha aqui aborta (nunca época 0
   // por engano, que devolveria a vida ao token revogado).

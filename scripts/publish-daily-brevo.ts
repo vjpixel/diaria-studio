@@ -1282,7 +1282,8 @@ export async function main(rootDirOverride?: string): Promise<void> {
 
   log(
     `tokens de voto (#4517): ${injectionResult.patched} patcheado(s), ` +
-      `${injectionResult.skipped_already_correct} já corretos, ${injectionResult.total_contacts} contato(s) na lista.`,
+      `${injectionResult.skipped_already_correct} já corretos, ${injectionResult.skipped_forgotten} fora por LGPD, ` +
+      `${injectionResult.total_contacts} contato(s) na lista.`,
   );
 
   // #8194: token assinado do botão "Confirmar" (clique vale como confirmação,

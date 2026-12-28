@@ -3,9 +3,17 @@
  * consultam o registro de exclusões. Fixtures em pasta temporária, `fetch`
  * falso no lugar do Kit, da Brevo e do KV.
  *
- * Formatos imitados: KV REST https://developers.cloudflare.com/api/resources/kv/
- * e listas do Kit v4 (`pagination.has_next_page`)
- * https://developers.kit.com/api-reference/pagination
+ * Formas do `fetch` falso, conferidas na documentação em 28/12/2026
+ * (só os campos que o código lê):
+ * - KV, DELETE: https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/delete/
+ * - Brevo, contatos da lista: https://developers.brevo.com/reference/getcontactsfromlist
+ * - Brevo, atributos: https://developers.brevo.com/reference/getattributes-1
+ * - Brevo, atualizar contato (204): https://developers.brevo.com/reference/updatecontact
+ * - Kit, tags: https://developers.kit.com/api-reference/tags/list-tags
+ * - Kit, inscritos da tag: https://developers.kit.com/api-reference/tags/list-subscribers-for-a-tag
+ * - Kit, inscritos: https://developers.kit.com/api-reference/subscribers/list-subscribers
+ * - Kit, atualizar inscrito: https://developers.kit.com/api-reference/subscribers/update-a-subscriber
+ * - Kit, custom fields: https://developers.kit.com/api-reference/custom-fields/list-custom-fields
  */
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -14,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendForgetRequest, forgetSignalPath } from "../scripts/lib/lgpd-forget-ledger.ts";
 import { makeRemoverChaves } from "../scripts/lib/apoiador-esquecidos.ts";
+import { apoiadorEpocaKvKey } from "../scripts/lib/apoiador-credenciais.ts";
 import { chavesDeToken } from "../scripts/lib/apoiador-chaves.ts";
 import { writeApoiadorTokens, main as apoiadorMain } from "../scripts/apoiador-tokens.ts";
 import { writeGateTokens, main as gateMain } from "../scripts/apoio-gate-tokens.ts";
@@ -44,11 +53,12 @@ const savedConsole = { error: console.error, log: console.log, stderr: process.s
 let logs: string[] = [];
 let kv: Array<{ method: string; key: string; value?: string }> = [];
 let brevoPuts: string[] = [];
+let deleteStatus = 200;
 let subscribers: Array<Record<string, unknown>> = [];
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const page = { has_next_page: false, end_cursor: null };
+const page = { has_previous_page: false, has_next_page: false, start_cursor: null, end_cursor: null, per_page: 500 };
 
 async function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const url = new URL(String(input instanceof Request ? input.url : input));
@@ -57,7 +67,8 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
   if (kvValue) {
     const key = decodeURIComponent(kvValue[1]);
     kv.push({ method, key, value: typeof init?.body === "string" ? init.body : undefined });
-    return method === "GET" ? json({ errors: [] }, 404) : json({ success: true });
+    if (method === "DELETE" && deleteStatus !== 200) return json({ success: false, errors: [], messages: [] }, deleteStatus);
+    return method === "GET" ? json({ errors: [] }, 404) : json({ success: true, errors: [], messages: [] });
   }
   if (url.pathname.endsWith("/keys")) return json({ success: true, result: [], result_info: {} });
   if (url.hostname === "api.kit.com") {
@@ -75,7 +86,7 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
       brevoPuts.push(decodeURIComponent(url.pathname));
       return new Response(null, { status: 204 });
     }
-    if (url.pathname.endsWith("/attributes")) return json({ attributes: [{ name: "POLL_TOKEN" }] });
+    if (url.pathname.endsWith("/attributes")) return json({ attributes: [{ name: "POLL_TOKEN", category: "normal", type: "text" }] });
     const contacts = [FORA, FICA].map((email) => ({ email, attributes: {} }));
     return json({ contacts: url.searchParams.get("offset") === "0" ? contacts : [], count: 2 });
   }
@@ -102,6 +113,8 @@ beforeEach(() => {
   logs = [];
   kv = [];
   brevoPuts = [];
+  deleteStatus = 200;
+  delete process.env.APOIADOR_TOKEN_SECRET;
   subscribers = [FORA, FICA].map((email_address, i) => ({
     id: i + 1,
     email_address,
@@ -201,6 +214,61 @@ describe("geradores de token (#16499)", () => {
     assert.deepEqual(deleted().sort(), [...esperado.poll, ...esperado.allowlist].sort());
   });
 
+  it("erro do KV na remoção: só o status, sem token nem endereço na saída", async () => {
+    deleteStatus = 500;
+    process.argv = ["node", "apoio-gate-tokens", "--push"];
+    const exitAntes = process.exit;
+    let saida: number | undefined;
+    process.exit = ((code?: number) => void (saida = code)) as typeof process.exit;
+    try {
+      await gateMain(dir);
+    } finally {
+      process.exit = exitAntes;
+    }
+    assert.equal(saida, 1);
+    const texto = logs.join("\n");
+    assert.match(texto, /KV delete falhou \(HTTP 500\)/);
+    const chaves = await chavesDeToken({ todos: [SECRET] }, FORA, 0);
+    for (const k of [...chaves.poll, ...chaves.allowlist]) assert.ok(!texto.includes(k.split(":")[1]));
+    semEndereco();
+  });
+
+  it("DELETE de chave ausente (404) não é falha", async () => {
+    deleteStatus = 404;
+    await makeRemoverChaves()(FORA);
+    assert.ok(deleted().length > 0);
+  });
+
+  const injetar = (epocas: Array<[string, string | null]>) =>
+    injectBrevo({
+      dryRun: false,
+      force: false,
+      apiOpts: { apiKey: "brevo_fake", listId: 7 },
+      secret: SECRET,
+      kvConfig: { accountId: "conta", token: "token", kvNamespaceId: "ns" },
+      putKv: async () => {},
+      epocasKv: {
+        list: async () => epocas.map(([k]) => k),
+        get: async (key) => epocas.find(([k]) => k === key)?.[1] ?? null,
+      },
+    });
+
+  it("Brevo: apaga também os tokens do segredo próprio do apoiador", async () => {
+    const proprio = "segredo_proprio_do_apoiador_com_32_caracteres";
+    process.env.APOIADOR_TOKEN_SECRET = proprio;
+    await injetar([]);
+    const chaves = await chavesDeToken({ todos: [proprio] }, FORA, 0);
+    for (const k of chaves.poll) assert.ok(deleted().includes(k));
+  });
+
+  it("Brevo: época ilegível registra remoção incompleta sem segurar o envio", async () => {
+    const r = await injetar([[await apoiadorEpocaKvKey(FORA), null]]);
+    assert.equal(r.failed, 0);
+    assert.ok(deleted().length > 0);
+    assert.match(logs.join("\n"), /remoção incompleta/);
+    semEndereco();
+  });
+
   for (const [nome, main] of [["apoiador-tokens", apoiadorMain], ["apoio-gate-tokens", gateMain]] as const) {
     it(`${nome} --push: apaga do KV e não lista o endereço`, async () => {
       process.argv = ["node", nome, "--push"];
@@ -266,6 +334,22 @@ describe("voto do tema (#16499)", () => {
     assert.deepEqual((JSON.parse(cedula.value) as BallotTema).eleitores, [await eleitorHash(FICA)]);
     assert.ok(!puts().some((c) => c.value === FORA));
     assert.ok(deleted().length > 0);
+    semEndereco();
+  });
+
+  it("abertura: todos fora por LGPD recusa a cédula", async () => {
+    subscribers = subscribers.slice(0, 1);
+    const dataDir = join(dir, "data-voto-vazio");
+    mkdirSync(join(dataDir, "artigo-especial", "votacao", "2611"), { recursive: true });
+    writeFileSync(
+      join(dataDir, "artigo-especial", "votacao", "2611", "ballot.json"),
+      JSON.stringify({ titulo: "Tema", prazo, opcoes: [1, 2].map((n) => ({ n, titulo: `T${n}`, descricao: "d" })) }),
+    );
+    await assert.rejects(
+      abrirVotacao({ ciclo: "2611", dataDir, dryRun: false, force: true, log: (m) => logs.push(m) }),
+      /cédula não gravada/,
+    );
+    assert.ok(!puts().some((c) => c.key.startsWith("tema:ballot:")));
     semEndereco();
   });
 
@@ -350,6 +434,27 @@ describe("allowlists e níveis (#16499)", () => {
     assert.ok(plan.forgottenKeys.has(await apoioLevelKvKey(FORA)));
   });
 
+  it("artigos: endereço dividido com contato mantido fica; o pedido e o resto do contato saem", async () => {
+    const dividido = "dividido@example.com";
+    const sozinho = "so-da-pessoa@example.com";
+    const desired = [
+      { emails: [FORA, dividido, sozinho], level: "patrono", unresolved: false },
+      { emails: [dividido, FICA], level: "apoiador", unresolved: false },
+    ];
+    const plan = await buildSyncPlan(desired as never, []);
+    const chave = async (e: string) => apoioLevelKvKey(e);
+    const kvArtigos = new Map<string, string>(
+      await Promise.all([FORA, dividido, sozinho, FICA].map(async (e) => [await chave(e), "antigo"] as [string, string])),
+    );
+    syncKvKeys(plan.entries, "ns", "conta", {
+      put: (entries) => entries.forEach((e) => kvArtigos.set(e.key, e.value)),
+      listApoio: () => [...kvArtigos.keys()],
+      bulkDelete: (keys) => keys.forEach((k) => kvArtigos.delete(k)),
+    }, { forgottenKeys: plan.forgottenKeys, decide: () => ({ allowed: false }) });
+    assert.deepEqual([...kvArtigos.keys()].sort(), [await chave(dividido), await chave(FICA)].sort());
+    assert.equal(kvArtigos.get(await chave(dividido)), "apoiador");
+  });
+
   it("cursos: não monta a chave de quem pediu exclusão; registro sumido lança", async () => {
     const entries = await buildKvBulkEntries([FORA, FICA]);
     assert.deepEqual(entries.map((e) => e.key), [await subscriberKvKey(FICA)]);
@@ -357,7 +462,7 @@ describe("allowlists e níveis (#16499)", () => {
     await comRegistroSumido(() => buildKvBulkEntries([FICA]));
   });
 
-  it("início no Núcleo: não grava e apaga a chave antiga", async () => {
+  async function rodarNucleo(): Promise<void> {
     const root = join(dir, "nucleo");
     mkdirSync(join(root, "data", "apoia-se"), { recursive: true });
     cpSync("workers/apoiador/wrangler.toml", join(root, "workers", "apoiador", "wrangler.toml"));
@@ -369,8 +474,27 @@ describe("allowlists e níveis (#16499)", () => {
     );
     process.argv = ["node", "apoiador-nucleo-desde", "--push"];
     await nucleoMain(root);
+  }
+
+  it("início no Núcleo: não grava e apaga a chave antiga", async () => {
+    await rodarNucleo();
     assert.deepEqual(puts().map((c) => c.key), [await apoioDesdeKvKey(FICA)]);
     assert.deepEqual(deleted(), [await apoioDesdeKvKey(FORA)]);
+    semEndereco();
+  });
+
+  it("início no Núcleo: remoção que falha conta, grava os demais e sai 1", async () => {
+    deleteStatus = 500;
+    const antes = process.exitCode;
+    try {
+      await rodarNucleo();
+      assert.equal(process.exitCode, 1);
+    } finally {
+      process.exitCode = antes;
+    }
+    assert.deepEqual(puts().map((c) => c.key), [await apoioDesdeKvKey(FICA)]);
+    assert.match(logs.join("\n"), /HTTP 500/);
+    assert.ok(!logs.join("\n").includes((await apoioDesdeKvKey(FORA)).split(":")[1]));
     semEndereco();
   });
 });
