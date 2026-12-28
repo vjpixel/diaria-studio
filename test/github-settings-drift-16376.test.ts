@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  EXPECTED_SETTINGS,
   evaluateGithubSettings,
   readGithubSettings,
   type GhRead,
@@ -17,12 +18,13 @@ import { loadAlarmIssuesState, saveAlarmIssuesState } from "../scripts/lib/alarm
 
 const R = "repos/vjpixel/diaria-studio";
 
-// Estados atuais (enabled, 204, pull_request): respostas reais da API em 25/12/2026 (GET).
+// Estados atuais (enabled, 204, pull_request): respostas reais da API em 25/12/2026 (GET);
+// `required_status_checks` e Actions sem aprovar PR: em 28/12/2026, na forma de
+// https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch
 // Não capturados, montados pela forma documentada:
-// - `required_status_checks`: https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch
 // - 404 de `vulnerability-alerts`: https://docs.github.com/en/rest/repos/repos#check-if-vulnerability-alerts-are-enabled-for-a-repository
 // - status `disabled`: https://docs.github.com/en/rest/repos/repos#get-a-repository
-function fakeGh(over: { pushProtection?: string; admin?: boolean; alerts?: "on" | "off" | "erro"; checks?: string[] } = {}): GhRead {
+function fakeGh(over: { pushProtection?: string; admin?: boolean; alerts?: "on" | "off" | "erro"; checks?: string[]; approvePr?: boolean } = {}): GhRead {
   const ok = (body: unknown) => ({ status: 0, stdout: JSON.stringify(body), stderr: "" });
   return (args) => {
     const path = args[1];
@@ -47,16 +49,17 @@ function fakeGh(over: { pushProtection?: string; admin?: boolean; alerts?: "on" 
     if (path === `${R}/private-vulnerability-reporting`) return ok({ enabled: true });
     if (path === `${R}/rules/branches/master`) {
       const rules: unknown[] = [{ type: "pull_request", parameters: {} }];
-      if (over.checks) {
+      const checks = over.checks ?? ["test"];
+      if (checks.length > 0) {
         rules.push({
           type: "required_status_checks",
-          parameters: { required_status_checks: over.checks.map((context) => ({ context })) },
+          parameters: { required_status_checks: checks.map((context) => ({ context, integration_id: 15368 })) },
         });
       }
       return ok(rules);
     }
     if (path === `${R}/actions/permissions/workflow`) {
-      return ok({ default_workflow_permissions: "read", can_approve_pull_request_reviews: true });
+      return ok({ default_workflow_permissions: "read", can_approve_pull_request_reviews: over.approvePr ?? false });
     }
     throw new Error(`GET inesperado: ${path}`);
   };
@@ -67,11 +70,11 @@ const read = (gh: GhRead) => readGithubSettings(gh, undefined, noSleep);
 const evaluate = (gh: GhRead) => evaluateGithubSettings(read(gh).reading);
 
 describe("alarme de configurações do GitHub (#16376)", () => {
-  it("estado atual do repo não alarma; ruleset e Actions ficam como pendentes", () => {
+  it("estado atual do repo não alarma; nada fica pendente", () => {
     const e = evaluate(fakeGh());
     assert.deepEqual(e.findings, []);
     assert.deepEqual(e.unmeasured, []);
-    assert.deepEqual(e.pending, ["required-check-test", "actions-approve-pr-off"]);
+    assert.deepEqual(e.pending, []);
   });
 
   it("push protection desligada e Dependabot desligado viram achados", () => {
@@ -92,9 +95,23 @@ describe("alarme de configurações do GitHub (#16376)", () => {
     assert.equal(erro.errors.length, 1);
   });
 
-  it("check `test` aplicado no ruleset pede para ligar a cobrança", () => {
-    const e = evaluate(fakeGh({ checks: ["test"] }));
+  it("check `test` fora do ruleset e Actions aprovando PR viram achados", () => {
+    const e = evaluate(fakeGh({ checks: [], approvePr: true }));
+    assert.deepEqual(
+      e.findings.map((f) => f.fingerprint),
+      ["github-settings:required-check-test", "github-settings:actions-approve-pr-off"],
+    );
+    const outro = evaluate(fakeGh({ checks: ["markdown-guards"] }));
+    assert.deepEqual(outro.findings.map((f) => f.fingerprint), ["github-settings:required-check-test"]);
+  });
+
+  it("item decidido e já aplicado, mas ainda não cobrado, pede para ligar a cobrança", () => {
+    const expected = structuredClone(EXPECTED_SETTINGS);
+    expected["required-check-test"].enforced = false;
+    const e = evaluateGithubSettings(read(fakeGh()).reading, expected);
     assert.deepEqual(e.findings.map((f) => f.fingerprint), ["github-settings:exigir-required-check-test"]);
+    const pendente = evaluateGithubSettings(read(fakeGh({ checks: [] })).reading, expected);
+    assert.deepEqual(pendente.pending, ["required-check-test"]);
   });
 
   it("falha passageira é repetida; persistente e 404 continuam como antes", () => {

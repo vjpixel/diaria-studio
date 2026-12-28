@@ -58,12 +58,12 @@ export const EXPECTED_SETTINGS: Record<SettingId, SettingExpectation> = {
   },
   "required-check-test": {
     label: `Check \`test\` obrigatório no ${SETTINGS_BRANCH}`,
-    enforced: false,
+    enforced: true,
     fix: "Settings > Rules > Rulesets > Protect main branch > Require status checks (`test`).",
   },
   "actions-approve-pr-off": {
     label: "Actions sem permissão de criar e aprovar PR",
-    enforced: false,
+    enforced: true,
     fix: "Settings > Actions > General > desmarcar Allow GitHub Actions to create and approve pull requests.",
   },
 };
