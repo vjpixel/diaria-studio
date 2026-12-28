@@ -42,6 +42,11 @@ agendado (08/12: o envio da Clarice das 6h saiu com o box antigo).
    mudança não vale.
 5. Links e boxes: no corpo do teste, confira o destino e o UTM dos links
    mudados. Link com cara de quebrado no dump: seguir o guard K11 do agent.
+   - No Kit, o corpo do teste traz quase todos os links como rastreio
+     (`*.click.kit-mail3.com`), sem destino nem UTM. Confira neles só o texto do
+     link e do box; destino e UTM saem do HTML enviado
+     (`_internal/newsletter-final-kit.html` na diária). Não siga o link
+     rastreado: conta como clique.
 
 Fora do alcance do script: rascunhos, sequências e automações do Kit, e
 e-mail disparado por Worker (confirmação, boas-vindas). Para esses, ler no
