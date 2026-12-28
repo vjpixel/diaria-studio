@@ -25,9 +25,6 @@ updates:
       # principal (`createSourceFile`, `forEachChild`). Tirar ao migrar os scripts.
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
-      # Fixado em 4.0.3: o guard de commit alheio lê a AST, que mudou no v6, e
-      # até a 4.0.12 reprova testes dele. Tirar com a #17369.
-      - dependency-name: "unbash"
     groups:
       npm:
         applies-to: version-updates
