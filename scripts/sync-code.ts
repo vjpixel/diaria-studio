@@ -138,6 +138,13 @@ export function main(deps: SyncCodeCliDeps = {}): void {
         `${goesOn}; rode 'npm install' no checkout principal.`,
     );
   }
+  // #17434: fora do Neo ninguém instala; sem o aviso, o código novo roda com o pacote antigo.
+  if (dependencies?.stale) {
+    result.warnings.push(
+      `[sync-code] WARN (#17434): dependências defasadas — ${dependencies.detail}. ` +
+        `${goesOn}; rode 'npm install' no checkout principal.`,
+    );
+  }
   // #16418: o lock só é consultado com o `node_modules` defasado; processo morto
   // no meio da instalação o deixa preso até `LOCK_STALE_MS`, e o skip era calado.
   if (dependencies?.blockedByLock) {

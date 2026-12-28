@@ -78,6 +78,12 @@ if (process.env.DIARIA_ALIEN_COMMIT_NO_PARSER !== "1") {
   try {
     ({ parse: shellParse } = await import("unbash"));
     if (typeof shellParse !== "function") throw new Error("unbash sem `parse`");
+    // #17434: pacote de outra major importa sem erro, mas o heredoc e o
+    // here-string somem da leitura. Sonda num formato que o hook lê.
+    const probe = shellParse("cat <<E\nx\nE")?.commands?.[0]?.command;
+    if (!probe?.suffix?.some((n) => n?.type === "HereDoc")) {
+      throw new Error("formato da AST inesperado: versão instalada diferente da do package.json");
+    }
   } catch (err) {
     shellParse = null;
     // Import que falhou fora do teste (`npm ci` pendente no checkout,
@@ -85,7 +91,7 @@ if (process.env.DIARIA_ALIEN_COMMIT_NO_PARSER !== "1") {
     // #14910. Aviso curto no stderr para o defeito não ficar invisível
     // (#14913, F).
     try {
-      process.stderr.write(`[block-worktree-alien-commit] aviso: parser de shell (unbash) não carregou (${err?.message ?? err}); só o tokenizador.\n`);
+      process.stderr.write(`[block-worktree-alien-commit] aviso: parser de shell (unbash) não carregou (${err?.message ?? err}); só o tokenizador. Instale as dependências no checkout principal (npm install).\n`);
     } catch {
       // stderr fechado: nada a fazer.
     }
