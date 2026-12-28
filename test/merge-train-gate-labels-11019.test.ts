@@ -212,6 +212,8 @@ describe("runMergeTrain — PR-trem recebe a label antes do polling de CI (cená
     const ciPass = JSON.stringify({ statusCheckRollup: [{ __typename: "CheckRun", name: "test", conclusion: "SUCCESS", status: "COMPLETED" }] });
     const r = new Fake()
       .on("git", () => true, () => ok())
+      // #17376: o commit integrado de cada unidade é o mesmo que o `headRefOid` abaixo.
+      .on("git", (a) => a[0] === "rev-parse" && a[1] === "FETCH_HEAD", () => ok(`${"c".repeat(40)}\n`))
       .on("npx", (a) => a.includes("merge-lock-acquire") || a.includes("merge-lock-release"), () => ok())
       .on("npx", (a) => a.includes("scripts/check-pr-session-claims.ts"), (a) => {
         order.push(`claims:${a[a.indexOf("--pr") + 1]}`);
