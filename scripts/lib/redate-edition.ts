@@ -487,7 +487,8 @@ export function recoverySteps(plan: RedatePlan, error: RedateApplyError): string
  *   - `correct:{AAMMDD}`          gabarito (chave crua, compartilhada pelas marcas);
  *   - `eiameta:{AAMMDD}`          descrição/crédito da imagem (chave crua);
  *   - `stats:{AAMMDD}`, `web:stats:{AAMMDD}`                  espelho do agregado;
- *   - `stats-do-stale:{AAMMDD}`, `web:stats-do-stale:{AAMMDD}` marca de DO defasado.
+ *   - `stats-do-stale:{AAMMDD}`, `web:stats-do-stale:{AAMMDD}` marca de DO defasado;
+ *   - `stats-do-pending:{AAMMDD}`, `web:stats-do-pending:{AAMMDD}` contador por acertar (#17331).
  * Ver `handleAdminCorrect`/`handleAdminEiaMeta` em workers/poll/src/index.ts.
  */
 export function planKvCleanup(aammdd: string): string[] {
@@ -498,6 +499,8 @@ export function planKvCleanup(aammdd: string): string[] {
     `web:stats:${aammdd}`,
     `stats-do-stale:${aammdd}`,
     `web:stats-do-stale:${aammdd}`,
+    `stats-do-pending:${aammdd}`,
+    `web:stats-do-pending:${aammdd}`,
   ];
 }
 

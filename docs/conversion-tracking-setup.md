@@ -115,6 +115,17 @@ usando Claude in Chrome.
   isso o Performance Max não consegue licitar por essa meta).
 - **Google Ads tag:** `AW-17790097065`.
 
+### Gateway da Conversions API do dataset (conferido em 27/12/2026, #17320)
+
+Além de `www.facebook.com`, o pixel envia os eventos a
+`2c-1138a2e087744ef69e662051fe044c44.ecs.us-west-1.on.aws` e
+`cvw425zxroht.cloud.run`, endereços que vêm da configuração do pixel na Meta, não
+do nosso código. No Gerenciador de Eventos, o dataset "Diar.ia" tem a API de
+Conversões com a Meta ativa e só três integrações, todas da Meta (Conversions API
+Gateway, Conversions API e Meta Pixel), sem parceiro de terceiro. Os dois
+servidores são compatíveis com o Conversions API Gateway da própria Meta. O
+painel não mostra os endereços, então essa ligação é inferida, não lida.
+
 ## Verificação ao vivo (17/08/2026)
 
 Confirmado por três caminhos independentes:

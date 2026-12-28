@@ -175,6 +175,16 @@ export interface AdjustCorrectPayload {
   total?: number;
   voted_a?: number;
   voted_b?: number;
+  /** #17331: estado lido antes; presente e diferente do gravado → 409. `null` = nunca inicializado. */
+  expected?: StatsCounterData | null;
+}
+
+/** #17331: desconta votos removidos, sem passar de zero e com total = a + b. */
+export function subtractStats(s: StatsCounterData, delta: StatsCounterData): StatsCounterData {
+  const voted_a = Math.max(0, s.voted_a - delta.voted_a);
+  const voted_b = Math.max(0, s.voted_b - delta.voted_b);
+  const total = voted_a + voted_b;
+  return { total, voted_a, voted_b, correct_count: Math.min(total, Math.max(0, s.correct_count - delta.correct_count)) };
 }
 
 /**
@@ -217,6 +227,8 @@ export interface StatsCounterData {
  *   POST /increment       — body: IncrementPayload    → { ok: true; stats: StatsCounterData }
  *   POST /adjust-correct  — body: AdjustCorrectPayload → { ok: true; stats: StatsCounterData }
  *   GET  /stats           → { ok: true; stats: StatsCounterData }
+ *   GET  /raw             → { ok: true; stats: StatsCounterData | null } (null = nunca inicializado)
+ *   POST /subtract        — { opId, delta, kvBaseline } → { ok: true; applied; stats | null }
  */
 export class StatsCounter {
   private state: DurableObjectState;
@@ -231,6 +243,15 @@ export class StatsCounter {
 
     if (path === "/stats" && request.method === "GET") {
       return this.handleGetStats();
+    }
+
+    if (path === "/raw" && request.method === "GET") {
+      const stats = (await this.state.storage.get<StatsCounterData>("stats")) ?? null;
+      return Response.json({ ok: true, stats });
+    }
+
+    if (path === "/subtract" && request.method === "POST") {
+      return this.handleSubtract(request);
     }
 
     if (path === "/increment" && request.method === "POST") {
@@ -315,6 +336,29 @@ export class StatsCounter {
     });
   }
 
+  /** #17331: idempotente por `opId`; DO nunca inicializado parte do KV, como o increment. */
+  private async handleSubtract(request: Request): Promise<Response> {
+    return await this.state.blockConcurrencyWhile(async () => {
+      const { opId, delta, kvBaseline } = (await request.json()) as {
+        opId?: string;
+        delta?: StatsCounterData;
+        kvBaseline?: StatsCounterData | null;
+      };
+      if (!opId || !isValidStatsCounterData(delta)) {
+        return Response.json({ error: "invalid subtract payload" }, { status: 400 });
+      }
+      const stored = await this.state.storage.get<StatsCounterData>("stats");
+      const current = stored ?? (isValidStatsCounterData(kvBaseline) ? kvBaseline : null);
+      if (await this.state.storage.get(`op:${opId}`)) {
+        return Response.json({ ok: true, applied: false, stats: current });
+      }
+      const stats = current ? subtractStats(current, delta) : null;
+      // Um put só: o desconto e a marca do opId valem juntos.
+      await this.state.storage.put(stats ? { stats, [`op:${opId}`]: true } : { [`op:${opId}`]: true });
+      return Response.json({ ok: true, applied: true, stats });
+    });
+  }
+
   /**
    * Ajusta `correct_count` (e, opcionalmente, reconcilia `total`/`voted_a`/
    * `voted_b`) para os valores passados pelo handleAdminCorrect.
@@ -379,6 +423,13 @@ export class StatsCounter {
       }
 
       const stored = await this.state.storage.get<StatsCounterData>("stats");
+      const { expected } = payload;
+      if (expected !== undefined) {
+        const same = expected === null || stored === undefined
+          ? expected === null && stored === undefined
+          : (["total", "voted_a", "voted_b", "correct_count"] as const).every((k) => stored[k] === expected[k]);
+        if (!same) return Response.json({ error: "stats_changed" }, { status: 409 });
+      }
       const stats: StatsCounterData = stored ?? { total: 0, voted_a: 0, voted_b: 0, correct_count: 0 };
 
       stats.correct_count = correct_count;

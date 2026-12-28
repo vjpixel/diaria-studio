@@ -16,7 +16,7 @@ npx wrangler kv key list --namespace-id 72784da4ae39444481eb422ebac357c6 --prefi
 2. Apagar as chaves (as de `planKvCleanup`, em `scripts/lib/redate-edition.ts`). Chave inexistente pode ser ignorada.
 
 ```bash
-for k in correct eiameta stats web:stats stats-do-stale web:stats-do-stale; do
+for k in correct eiameta stats web:stats stats-do-stale web:stats-do-stale stats-do-pending web:stats-do-pending; do
   npx wrangler kv key delete "$k:AAMMDD" --namespace-id 72784da4ae39444481eb422ebac357c6 --remote
 done
 ```
