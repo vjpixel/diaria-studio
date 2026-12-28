@@ -17,6 +17,8 @@
  * um SVG ou a cor mudar, e commitar os PNGs junto:
  *
  *   npx tsx scripts/gen-social-invite-icons.ts
+ *
+ * @uso-manual: regenerar os PNGs quando um SVG ou a cor mudar
  */
 import { readFileSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

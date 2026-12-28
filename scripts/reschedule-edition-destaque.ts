@@ -10,6 +10,8 @@
  *
  * X e TikTok moram no Buffer: mover lá primeiro e passar `--registrar-buffer`
  * para o registro local refletir o novo horário (o script não chama o Buffer).
+ *
+ * @uso-manual: mover o horário de um destaque já agendado
  */
 
 import { readFileSync, existsSync } from "node:fs";

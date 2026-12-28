@@ -17,7 +17,9 @@
  * Em código TS/JS só LITERAL de string conta (import é um literal), via AST:
  * comentário e docstring não armam ninguém (mesma razão do #7137).
  *
- * Exceção declarada no cabeçalho do script: `@uso-manual: <motivo>`.
+ * Exceções declaradas no cabeçalho do script: `@uso-manual: <motivo>` e
+ * `@one-off-validity` permanente ou ainda no prazo (#17321; vencido volta a
+ * ser candidato, em qualquer prefixo de nome).
  *
  * Nome montado em runtime (`publish-${canal}.ts`, `$canal.sh`, `{canal}` em
  * doc): o script que só casa com o molde sai em `dinamicos` (chamador dinâmico
@@ -31,6 +33,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript";
 import { KNOWN_INDIRECT_INVOCATIONS, listPrimaryCorpusFiles } from "./guard-never-invoked.ts";
+import { checkOneOffScriptValidity, isExpiredMarker } from "./one-off-script-validity.ts";
 
 const SCRIPT_EXT = /\.(ts|mts|mjs|js|cjs|sh|py|ps1)$/;
 const DECLARATION_FILE = /\.d\.[mc]?ts$/;
@@ -48,6 +51,8 @@ const HISTORICAL_DOC = /^docs\/(archive\/|.*historic)|^docs\/README\.md$/;
 /** No começo da linha de comentário e com motivo: menção em prosa ao marcador
  * (como a deste arquivo) não declara nada. */
 const USO_MANUAL = /^[ \t]*(?:\/\*\*?|\*|\/\/|#)?[ \t]*@uso-manual:[ \t]*(?!\*\/)\S/m;
+
+const VALIDITY_LINE = /^[ \t]*(?:\/\*\*?|\*|\/\/|#)?[ \t]*@one-off-validity:.*$/m;
 
 function walk(root: string, rel: string): string[] {
   const dir = join(root, rel);
@@ -75,6 +80,13 @@ export function headerOf(relPath: string, source: string): string {
 
 export function hasUsoManual(relPath: string, source: string): boolean {
   return USO_MANUAL.test(headerOf(relPath, source));
+}
+
+export function hasValidOneOffMarker(relPath: string, source: string, now: Date = new Date()): boolean {
+  const line = headerOf(relPath, source).match(VALIDITY_LINE)?.[0];
+  if (!line) return false;
+  const result = checkOneOffScriptValidity(posix.basename(relPath), line, () => true);
+  return result.status === "valid" && !isExpiredMarker(result.marker, now);
 }
 
 /** Texto onde procurar referência: literais (TS/JS) ou o arquivo sem linhas
@@ -132,7 +144,7 @@ export interface ScriptsSemChamadorReport {
   usoManual: string[];
 }
 
-export function findScriptsSemChamador(root: string): ScriptsSemChamadorReport {
+export function findScriptsSemChamador(root: string, now: Date = new Date()): ScriptsSemChamadorReport {
   const allScriptsDir = walk(root, "scripts");
   const scripts = allScriptsDir.filter((f) => SCRIPT_EXT.test(f) && !DECLARATION_FILE.test(f));
   const scriptSet = new Set(scripts);
@@ -198,10 +210,11 @@ export function findScriptsSemChamador(root: string): ScriptsSemChamadorReport {
   };
 
   for (const s of scripts) {
-    if (hasUsoManual(s, read(s))) {
+    const source = read(s);
+    if (hasUsoManual(s, source)) {
       usoManual.push(s);
       reach(s);
-    } else if (KNOWN_INDIRECT_INVOCATIONS[posix.basename(s).replace(SCRIPT_EXT, "")]) {
+    } else if (hasValidOneOffMarker(s, source, now) || KNOWN_INDIRECT_INVOCATIONS[posix.basename(s).replace(SCRIPT_EXT, "")]) {
       reach(s);
     }
   }

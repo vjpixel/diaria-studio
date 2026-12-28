@@ -15,6 +15,8 @@
  *
  * Uso:
  *   npx tsx scripts/refresh-site-nav.ts [--root workers] [--dry-run]
+ *
+ * @uso-manual: propagar mudança do menu às páginas já publicadas
  */
 
 import { readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";

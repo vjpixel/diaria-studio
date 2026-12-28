@@ -1,8 +1,9 @@
 [Unit]
-Description=diar.ia.br: health-check SHELL PURO do checkout (tsx presente? units diaria-* failed?) (#6030)
+Description=diar.ia.br: health-check em shell do checkout (tsx presente? units diaria-* failed? dependências x lockfile?) (#6030, #17442)
 # Motivo de existir: no incidente 260824 o node_modules foi esvaziado e TODOS
 # os alarmes (todos tsx no mesmo checkout) morreram junto. Este check roda
-# fora de node_modules de propósito — só sh/coreutils/gh.
+# fora de node_modules de propósito — só sh/coreutils/gh, exceto o check de
+# dependências (#17442), que roda em tsx quando ele existe.
 
 [Service]
 Type=oneshot
