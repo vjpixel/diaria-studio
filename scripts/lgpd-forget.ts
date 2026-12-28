@@ -297,7 +297,11 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   // O registro vem antes de apagar, para nenhum sync recriar o contato no meio.
   const registry = await run("registro", () => {
     if (!key) return { status: "falhou", detail: "sem LGPD_FORGET_KEY nem POLL_SECRET: o pedido não foi registrado" };
-    if (!execute) return { status: "ok", detail: "o pedido seria registrado (só o hash)" };
+    if (!execute) {
+      // Consulta o registro: sumido ou de outra chave falha já na simulação.
+      const known = [...subject.keys].filter((e) => hasForgetRequest(ledger, e, key)).length;
+      return { status: "ok", detail: known === subject.keys.size ? "já registrado" : "o pedido seria registrado (só o hash)" };
+    }
     let added = 0;
     for (const e of subject.keys) if (appendForgetRequest(ledger, e, key, startedAt, "lgpd-forget")) added++;
     return { status: "ok", detail: added ? `${added} hash(es) registrado(s)` : "já registrado" };

@@ -181,7 +181,7 @@ describe("ingestAccount depois de meses parado", () => {
 
   it("quem pediu exclusão não reaparece no store", async () => {
     const { root, dbPath } = makeStore();
-    const ledger = join(root, "forget-ledger.jsonl");
+    const ledger = join(root, "lgpd", "forget-ledger.jsonl");
     const saved = { path: process.env.LGPD_FORGET_LEDGER_PATH, key: process.env.LGPD_FORGET_KEY };
     process.env.LGPD_FORGET_LEDGER_PATH = ledger;
     process.env.LGPD_FORGET_KEY = "chave-de-teste";
