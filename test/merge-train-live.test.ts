@@ -1329,6 +1329,134 @@ describe("runMergeTrain — máquina de estados de ponta a ponta", () => {
     assert.equal(trainHasRealFailure(outcomes), true);
   });
 
+  describe("#17345 — label refaz os checks de uma PR do lote no mesmo commit", () => {
+    const check = (status: string, conclusion: string | null, minute: string, name = "test") => ({
+      __typename: "CheckRun",
+      name,
+      status,
+      conclusion,
+      startedAt: `2026-12-28T${minute}:00Z`,
+    });
+    const green = check("COMPLETED", "SUCCESS", "00:40");
+    const rerunning = [green, check("IN_PROGRESS", null, "01:29")];
+    const rerunGreen = [green, check("COMPLETED", "SUCCESS", "01:29")];
+    const rerunRed = [green, check("COMPLETED", "FAILURE", "01:29")];
+    const WAIT_JSON = "statusCheckRollup,headRefOid,mergeable";
+
+    /** PR `pr` com checks em rerun; `reads` roteiriza cada leitura da espera
+     * (a última se repete). A revalidação vê o mesmo rollup da última leitura. */
+    function rerunRunner(pr: number, reads: { rollup: unknown[]; head?: string; mergeable?: string }[]) {
+      const runner = fullRunner();
+      runner.advanceMs = 30_000;
+      let current: unknown[] = rerunning;
+      let i = 0;
+      const state = { waitReads: 0, rollupAtMerge: undefined as unknown[] | undefined };
+      runner.on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/9001\n"));
+      runner.on("gh", isRollupFor(pr), () => ok(JSON.stringify({ statusCheckRollup: current })));
+      runner.on("gh", (a) => a[0] === "pr" && a[1] === "view" && a[2] === String(pr) && a.includes(WAIT_JSON), () => {
+        const read = reads[Math.min(i++, reads.length - 1)];
+        state.waitReads++;
+        current = read.rollup;
+        return ok(JSON.stringify({ statusCheckRollup: read.rollup, headRefOid: read.head ?? headShaOf(pr), mergeable: read.mergeable ?? "MERGEABLE" }));
+      });
+      runner.on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => {
+        state.rollupAtMerge = current;
+        return ok();
+      });
+      return { runner, state };
+    }
+    const run = (runner: FakeTrainRunner, prs: number[]) =>
+      runMergeTrain(runner, { prs }, prInfos3.slice(0, prs.length), {
+        sessionId: "s",
+        kind: "develop",
+        mainCwd: MAIN_CWD,
+        ciTimeoutMs: 120_000,
+        ciPollIntervalMs: 30_000,
+      });
+    const merged = (runner: FakeTrainRunner) => runner.calls.some((c) => c.cmd === "gh" && c.args[0] === "pr" && c.args[1] === "merge");
+
+    it("sem commit novo: espera fechar verde e mergeia o lote, nunca com check pendente", async () => {
+      const { runner, state } = rerunRunner(101, [{ rollup: rerunning }, { rollup: rerunGreen }]);
+      const outcomes = await run(runner, [100, 101]);
+      assert.deepEqual(outcomes.map((o) => o.status), ["merged"]);
+      assert.equal(state.waitReads, 2);
+      assert.deepEqual(state.rollupAtMerge, rerunGreen);
+    });
+
+    it("PR solo também espera o rerun", async () => {
+      const { runner, state } = rerunRunner(100, [{ rollup: rerunning }, { rollup: rerunGreen }]);
+      const outcomes = await run(runner, [100]);
+      assert.deepEqual(outcomes.map((o) => o.status), ["solo-merged"]);
+      assert.deepEqual(state.rollupAtMerge, rerunGreen);
+    });
+
+    it("rerun que reprova derruba o lote", async () => {
+      const { runner } = rerunRunner(101, [{ rollup: rerunRed }]);
+      const outcomes = await run(runner, [100, 101]);
+      assert.deepEqual(outcomes.map((o) => o.status), ["lock-blocked"]);
+      assert.match(outcomes[0].detail, /rodada nova reprovou/);
+      assert.equal(merged(runner), false);
+    });
+
+    it("prazo estourado derruba o lote", async () => {
+      const { runner, state } = rerunRunner(101, [{ rollup: rerunning }]);
+      const outcomes = await run(runner, [100, 101]);
+      assert.deepEqual(outcomes.map((o) => o.status), ["gate2-pendente"]);
+      assert.match(outcomes[0].detail, /prazo estourado/);
+      assert.equal(state.waitReads, 4, "120s de prazo / 30s de intervalo");
+      assert.equal(merged(runner), false);
+    });
+
+    it("commit novo na PR derruba na 1ª leitura, mesmo com o CI dele verde", async () => {
+      const { runner, state } = rerunRunner(101, [{ rollup: rerunGreen, head: "c".repeat(40) }]);
+      const outcomes = await run(runner, [100, 101]);
+      assert.deepEqual(outcomes.map((o) => o.status), ["lock-blocked"]);
+      assert.match(outcomes[0].detail, /commit novo/);
+      assert.equal(state.waitReads, 1);
+      assert.equal(merged(runner), false);
+    });
+
+    it("commit novo em OUTRA PR do lote durante a espera derruba o lote", async () => {
+      const { runner } = rerunRunner(101, [{ rollup: rerunGreen }]);
+      let headReads = 0;
+      runner.on("gh", (a) => a[0] === "pr" && a[1] === "view" && a[2] === "100" && a.includes("headRefOid"), () => {
+        headReads++;
+        return ok(JSON.stringify({ headRefOid: "c".repeat(40) }));
+      });
+      const outcomes = await run(runner, [100, 101]);
+      assert.equal(headReads, 1);
+      assert.match(outcomes[0].detail, /PR #100 mudou de commit/);
+      assert.equal(merged(runner), false);
+    });
+
+    it("conflito durante a espera derruba na hora", async () => {
+      const { runner, state } = rerunRunner(101, [{ rollup: rerunning, mergeable: "CONFLICTING" }]);
+      const outcomes = await run(runner, [100, 101]);
+      assert.match(outcomes[0].detail, /conflito/);
+      assert.equal(state.waitReads, 1);
+      assert.equal(merged(runner), false);
+    });
+
+    it("retenção aplicada durante a espera tira a PR na hora", async () => {
+      const { runner, state } = rerunRunner(101, [{ rollup: rerunning }]);
+      runner.on("gh", isRetidoView(101), () => ok(retidoJson()));
+      const outcomes = await run(runner, [100, 101]);
+      assert.ok(outcomes.some((o) => o.status === "retido" && o.batch.prs[0] === 101));
+      assert.equal(state.waitReads, 1);
+    });
+
+    it("check pendente que nunca tinha passado neste commit não é esperado", async () => {
+      const { runner, state } = rerunRunner(101, [{ rollup: rerunning }]);
+      runner.on("gh", isRollupFor(101), () =>
+        ok(JSON.stringify({ statusCheckRollup: [green, check("IN_PROGRESS", null, "01:29", "Check novo")] })),
+      );
+      const outcomes = await run(runner, [100, 101]);
+      assert.deepEqual(outcomes.map((o) => o.status), ["gate2-pendente"]);
+      assert.equal(state.waitReads, 0);
+      assert.equal(merged(runner), false);
+    });
+  });
+
   it("#14814: CI VERMELHO (não pendente) do PR original na revalidação segue no rótulo genérico, sem 'gate2-pendente'", async () => {
     const runner = fullRunner();
     runner.on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/9001\n"));
