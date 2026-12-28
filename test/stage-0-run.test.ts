@@ -335,6 +335,21 @@ describe("runStage0 --phase preflight", () => {
     assert.equal(result.cloudflareTokenOk, false);
   });
 
+  it("#17306: pasta real de data/ não liberada só avisa, e o runner nunca aplica", async () => {
+    const run = async (code: number) => {
+      const { exec, calls } = makeFakeExec({
+        "find-current-edition.ts": () => ({ code: 0, stdout: "data/editions/2604/260423\n", stderr: "" }),
+        "setup-data-permission.ts": () => ({ code, stdout: "", stderr: code ? "X não está liberada" : "" }),
+      });
+      const result = await runStage0(["--edition", "260423"], baseDeps({ exec }));
+      assert.equal(result.code, 0);
+      assert.deepEqual(calls.filter((c) => c.script.includes("setup-data-permission")).map((c) => c.args), [["--check"]]);
+      return result.notes.some((n) => n.includes("X não está liberada"));
+    };
+    assert.equal(await run(1), true);
+    assert.equal(await run(0), false);
+  });
+
   it("sonda o MCP clarice pelo headersHelper e sinaliza clariceMcp=false com REST saudável (#11312)", async () => {
     const { exec, calls } = makeFakeExec({
       "find-current-edition.ts": () => ({ code: 0, stdout: "data/editions/2604/260423\n", stderr: "" }),

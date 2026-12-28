@@ -869,6 +869,14 @@ async function runPhaseA(deps: Stage0RunDeps, opts: Stage0RunOptions, report: Re
     if (persist) logEvent(deps, opts.edition, "warn", "preflight-external-locks: trava(s) bloqueante(s) detectada(s)", { details: locksResult.result.stdout.trim() });
   }
 
+  // #17306: só avisa; aplicar amplia permissão e é do editor.
+  const dataPermission = deps.exec("scripts/setup-data-permission.ts", ["--check"]);
+  if (dataPermission.code !== 0) {
+    const detail = dataPermission.stderr.trim();
+    report.note(`⚠️  0c — gravar em data/ pode pedir aprovação: ${detail}`);
+    if (persist) logEvent(deps, opts.edition, "warn", "setup-data-permission: pasta real de data/ não liberada", { details: detail });
+  }
+
   const cfResult = deps.exec("scripts/check-cloudflare-token.ts", []);
   const cloudflareTokenOk = cfResult.code === 0;
   if (!cloudflareTokenOk && persist) {
