@@ -15,7 +15,7 @@
  * idempotente), não o incidente histórico específico.
  */
 
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import {
   RETROSPECTIVA_WORKER_SCRIPT_NAME,
@@ -23,7 +23,7 @@ import {
   syncRetrospectivaWorkerSecret,
   verifyRetrospectivaWorkerSecret,
 } from "../scripts/lib/retrospectiva-worker-secret-sync.ts";
-import { maskSecretPreview } from "../scripts/sync-retrospectiva-worker-secret.ts";
+import { main, maskSecretPreview, type SyncSecretDeps } from "../scripts/sync-retrospectiva-worker-secret.ts";
 
 type FetchFn = typeof fetch;
 
@@ -196,4 +196,113 @@ describe("constantes exportadas (#8046)", () => {
     assert.equal(RETROSPECTIVA_WORKER_SCRIPT_NAME, "retrospectiva");
     assert.equal(RETROSPECTIVA_WORKER_SECRET_NAME, "KIT_API_KEY");
   });
+});
+
+describe("CLI --secret (#16508)", () => {
+  const BREVO_KEY = "fixture-diaria-000000";
+  const CLARICE_KEY = "fixture-clarice-111111";
+  const KIT_KEY = "kit_fixture_1234567890";
+  const SENDER = "remetente@example.com";
+  const CF = { CLOUDFLARE_ACCOUNT_ID: "acc", CLOUDFLARE_WORKERS_TOKEN: "cf-token-fixture" };
+  const ENV = { ...CF, KIT_API_KEY: KIT_KEY, BREVO_DIARIA_API_KEY: BREVO_KEY, BREVO_CLARICE_API_KEY: CLARICE_KEY };
+
+  async function run(t: TestContext, argv: string[], opts: { deps?: SyncSecretDeps; status?: number; body?: unknown } = {}) {
+    const lines: string[] = [];
+    for (const m of ["log", "warn", "error"] as const) {
+      t.mock.method(console, m, (...args: unknown[]) => lines.push(args.join(" ")));
+    }
+    const calls: { method: string; body: Record<string, unknown> | null }[] = [];
+    const fetchFn = mockFetch(opts.status ?? 200, opts.body ?? { result: [] }, {
+      captureRequest: (_url, init) =>
+        calls.push({ method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null }),
+    });
+    const code = await main(argv, {
+      env: ENV,
+      readPlatformConfig: () => ({ onboarding: { sender_email: SENDER } }),
+      fetchFn,
+      ...opts.deps,
+    });
+    return { code, calls, out: lines.join("\n") };
+  }
+
+  function assertNoValue(out: string) {
+    for (const v of [BREVO_KEY, BREVO_KEY.slice(0, 12), CLARICE_KEY, KIT_KEY, SENDER, CF.CLOUDFLARE_WORKERS_TOKEN]) {
+      assert.equal(out.includes(v), false, `saída contém ${v}`);
+    }
+  }
+
+  for (const [argv, name, text] of [
+    [["--push"], "KIT_API_KEY", KIT_KEY],
+    [["--secret", "KIT_API_KEY", "--push"], "KIT_API_KEY", KIT_KEY],
+    [["--secret", "BREVO_API_KEY", "--push"], "BREVO_API_KEY", BREVO_KEY],
+    [["--secret=BREVO_SENDER_EMAIL", "--push"], "BREVO_SENDER_EMAIL", SENDER],
+  ] as const) {
+    it(`${argv.join(" ")} grava ${name} com a origem certa`, async (t) => {
+      const r = await run(t, [...argv]);
+      assert.equal(r.code, 0);
+      assert.deepEqual(r.calls, [{ method: "PUT", body: { name, text, type: "secret_text" } }]);
+      if (name !== "KIT_API_KEY") assertNoValue(r.out);
+      else assert.equal(r.out.includes(KIT_KEY), false);
+    });
+  }
+
+  it("origem vazia recusa o --push sem rede, mesmo com a key da Clarice presente", async (t) => {
+    const env = { ...CF, BREVO_CLARICE_API_KEY: CLARICE_KEY, BREVO_API_KEY: CLARICE_KEY };
+    const r = await run(t, ["--secret", "BREVO_API_KEY", "--push"], { deps: { env } });
+    assert.equal(r.code, 1);
+    assert.equal(r.calls.length, 0);
+    assert.match(r.out, /BREVO_DIARIA_API_KEY ausente/);
+    assertNoValue(r.out);
+  });
+
+  it("sender_email vazio no config recusa o --push sem rede", async (t) => {
+    const r = await run(t, ["--secret", "BREVO_SENDER_EMAIL", "--push"], {
+      deps: { readPlatformConfig: () => ({ onboarding: { sender_email: "  " } }) },
+    });
+    assert.equal(r.code, 1);
+    assert.equal(r.calls.length, 0);
+  });
+
+  it("ensaio não chama a rede nem mostra valor", async (t) => {
+    const r = await run(t, ["--secret", "BREVO_API_KEY"]);
+    assert.equal(r.code, 0);
+    assert.equal(r.calls.length, 0);
+    assertNoValue(r.out);
+  });
+
+  it("--verify confere o nome pedido, só com GET", async (t) => {
+    const r = await run(t, ["--secret", "BREVO_SENDER_EMAIL", "--verify"], {
+      body: { result: [{ name: "BREVO_SENDER_EMAIL" }] },
+    });
+    assert.equal(r.code, 0);
+    assert.deepEqual(r.calls, [{ method: "GET", body: null }]);
+    assertNoValue(r.out);
+  });
+
+  it("erro da API que ecoa o valor sai redigido", async (t) => {
+    const r = await run(t, ["--secret", "BREVO_API_KEY", "--push"], {
+      status: 400,
+      body: { errors: [{ message: `bad value ${BREVO_KEY}` }] },
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /\[oculto\]/);
+    assertNoValue(r.out);
+  });
+
+  for (const argv of [
+    ["--secret", "BREVO_CLARICE_API_KEY", "--push"],
+    ["--secret", "--push"],
+    ["--secret=", "--push"],
+    ["--secret", "BREVO_API_KEY", "--secret", "KIT_API_KEY", "--push"],
+    ["--push=1"],
+    ["--push", "1"],
+    ["--psuh"],
+    ["--push", "--verify"],
+  ]) {
+    it(`erro de uso, sem rede: ${argv.join(" ")}`, async (t) => {
+      const r = await run(t, argv);
+      assert.equal(r.code, 2);
+      assert.equal(r.calls.length, 0);
+    });
+  }
 });
