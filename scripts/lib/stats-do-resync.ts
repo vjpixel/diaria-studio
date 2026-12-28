@@ -6,7 +6,9 @@
  * assinada `POST /admin/stats-resync`: a remoção manda o DESCONTO (idempotente
  * por `opId`); o rebuild manda o valor absoluto junto do estado que leu antes,
  * e o DO recusa se ele mudou. Falha marca `stats-do-stale` e grava
- * `stats-do-pending`, que só um rebuild (ou `/admin/correct`) apaga.
+ * `stats-do-pending`, que só um rebuild (ou `/admin/correct`) apaga. A remoção
+ * também grava a pendência antes de apagar votos e a retira com o desconto
+ * confirmado (#17399, `purge-vote-stats.ts`).
  */
 
 import { createHmac, randomUUID } from "node:crypto";
@@ -37,6 +39,10 @@ export type StatsResyncRequest = { brand: Brand; edition: string } & (
 );
 
 const prefix = (brand: Brand) => (brand === "diaria" ? "" : `${brand}:`);
+
+export function statsDoPendingKey(brand: Brand, edition: string): string {
+  return `${prefix(brand)}stats-do-pending:${edition}`;
+}
 
 export function recoveryCommand(brand: Brand, edition: string): string {
   const flag = brand === "diaria" ? "" : ` --brand ${brand}`;
@@ -82,7 +88,7 @@ export async function markStatsDoPending(
   let message = `contador do É IA? de ${brand}:${edition} não foi acertado (${reason}). Rodar: ${recoveryCommand(brand, edition)}`;
   for (const [key, value] of [
     [`${prefix(brand)}stats-do-stale:${edition}`, "1"],
-    [`${prefix(brand)}stats-do-pending:${edition}`, JSON.stringify({ at: new Date().toISOString(), reason })],
+    [statsDoPendingKey(brand, edition), JSON.stringify({ at: new Date().toISOString(), reason })],
   ]) {
     try {
       await put(key, value);
@@ -93,13 +99,21 @@ export async function markStatsDoPending(
   return message;
 }
 
-/** Pendências de qualquer rodada anterior, uma mensagem por edição. */
+/**
+ * Pendências de qualquer rodada anterior, uma mensagem por edição. A listagem do
+ * KV atrasa até ~60 s, então cada chave listada é relida: a já retirada não
+ * conta (#17399). Releitura que falha conta como pendente.
+ */
 export async function listStatsDoPending(
   brand: Brand,
-  list: (p: string) => Promise<string[]>,
+  ops: { list: (p: string) => Promise<string[]>; get: (k: string) => Promise<string | null> },
 ): Promise<Array<{ command: string; message: string }>> {
-  const keyPrefix = `${prefix(brand)}stats-do-pending:`;
-  return (await list(keyPrefix)).map((key) => {
+  const keyPrefix = statsDoPendingKey(brand, "");
+  const keys: string[] = [];
+  for (const key of await ops.list(keyPrefix)) {
+    if ((await ops.get(key).catch(() => "?")) !== null) keys.push(key);
+  }
+  return keys.map((key) => {
     const edition = key.slice(keyPrefix.length);
     const command = recoveryCommand(brand, edition);
     return { command, message: `contador do É IA? de ${brand}:${edition} pendente. Rodar: ${command}` };

@@ -163,10 +163,10 @@ describe("purga: desconto no DO StatsCounter (#17331)", () => {
     // Um desconto posterior bem-sucedido não espelha o DO ainda inflado.
     await s.purge([voteKey("b@x.com")]);
     assert.equal(await s.total(), 2);
-    const [pending] = await listStatsDoPending("diaria", s.ops.list);
+    const [pending] = await listStatsDoPending("diaria", s.ops);
     assert.match(pending.message, /rebuild-stats\.ts --edition 260613 --execute/);
     assert.equal(await s.rebuild(), 0);
-    assert.deepEqual(await listStatsDoPending("diaria", s.ops.list), []);
+    assert.deepEqual(await listStatsDoPending("diaria", s.ops), []);
     assert.equal(await s.doTotal(), 2);
   });
 });
@@ -190,11 +190,11 @@ describe("voto com a marca e recuperação zerada", () => {
     const s = setup();
     await s.vote("a@x.com");
     await s.purge([voteKey("a@x.com")], "", "diaria", { ...s.target, fetchFn: s.down });
-    const [pending] = await listStatsDoPending("diaria", s.ops.list);
+    const [pending] = await listStatsDoPending("diaria", s.ops);
     assert.ok(!pending.command.includes("--allow-zero"));
     assert.equal(await s.rebuild(), 0);
     assert.equal(await s.doTotal(), 0);
-    assert.deepEqual(await listStatsDoPending("diaria", s.ops.list), []);
+    assert.deepEqual(await listStatsDoPending("diaria", s.ops), []);
   });
 
   it("recontagem ignora choice fora de A/B", () => {
@@ -253,7 +253,7 @@ describe("rebuild-stats", () => {
     await s.ops.delete(voteKey("a@x.com"));
     assert.equal(await s.rebuild({ doTarget: { ...s.target, fetchFn: s.down } }), 2);
     assert.equal(await s.total(), 2);
-    assert.equal((await listStatsDoPending("diaria", s.ops.list)).length, 1);
+    assert.equal((await listStatsDoPending("diaria", s.ops)).length, 1);
   });
 
   it("zero votos com contador > 0 exige allowZero; erro de KV sai 2", async () => {
@@ -353,6 +353,121 @@ describe("esquecimento LGPD com stats semeado (#17331)", () => {
       assert.equal(r.status, "nao_verificado");
       assert.match(r.detail, /rebuild-stats\.ts --edition 260613 --execute/);
     }
+    assert.equal(await s.total(), 2);
+  });
+});
+
+describe("purga interrompida entre o DELETE e o desconto (#17399)", () => {
+  const pendingKey = `stats-do-pending:${EDITION}`;
+
+  /** Purga que para no desconto e nunca volta, como um processo morto ali. */
+  async function crash(s: ReturnType<typeof setup>, keys: string[], before: () => Promise<void> = async () => {}) {
+    await new Promise<void>((died) => {
+      void deleteVotesAndAdjustStats(s.ops, keys, "", undefined, async () => {
+        await before();
+        died();
+        return new Promise<boolean>(() => {});
+      });
+    });
+  }
+
+  it("a execução seguinte acusa a pendência com o rebuild-stats, que acerta o total", async () => {
+    const s = setup();
+    await threeVotes(s);
+    await crash(s, [voteKey("a@x.com")]);
+    assert.equal(await s.total(), 3, "o estrago: voto apagado, total alto");
+
+    await s.purge([voteKey("a@x.com")]); // repetição: o voto já não está lá
+    const [pending] = await listStatsDoPending("diaria", s.ops);
+    assert.match(pending?.message ?? "", /rebuild-stats\.ts --edition 260613 --execute/);
+
+    assert.equal(await s.rebuild(), 0);
+    assert.equal(await s.total(), 2);
+    assert.deepEqual(await listStatsDoPending("diaria", s.ops), []);
+  });
+
+  it("morte depois do desconto: o rebuild não desconta de novo", async () => {
+    const s = setup();
+    await threeVotes(s);
+    await crash(s, [voteKey("a@x.com")], async () => {
+      assert.equal(await subtractStatsDo("diaria", EDITION, one, s.target), null);
+    });
+    assert.equal((await listStatsDoPending("diaria", s.ops)).length, 1);
+    assert.equal(await s.rebuild(), 0);
+    assert.equal(await s.total(), 2);
+  });
+
+  it("marca de execução anterior sobrevive a uma purga bem-sucedida depois", async () => {
+    const s = setup();
+    await threeVotes(s);
+    await crash(s, [voteKey("a@x.com")]);
+    await s.purge([voteKey("b@x.com")]);
+    assert.equal((await listStatsDoPending("diaria", s.ops)).length, 1);
+  });
+
+  it("purga completa não deixa marca, mesmo com a listagem do KV atrasada", async () => {
+    const s = setup();
+    await threeVotes(s);
+    await s.purge([voteKey("a@x.com")]);
+    assert.equal(await s.ops.get(pendingKey), null);
+    const list = async () => [pendingKey]; // listagem ainda mostra a chave já retirada
+    assert.deepEqual(await listStatsDoPending("diaria", { ...s.ops, list }), []);
+  });
+
+  it("sem voto a apagar, nenhuma marca é gravada", async (t) => {
+    const s = setup();
+    const put = t.mock.method(s.ops, "put");
+    await s.purge([]);
+    await s.purge([voteKey("ninguem@x.com")]);
+    assert.equal(put.mock.callCount(), 0);
+  });
+
+  it("sem sync, o desconto no KV retira a marca", async () => {
+    const s = setup();
+    await s.seed("diaria", EDITION, emails);
+    await deleteVotesAndAdjustStats(s.ops, [voteKey("a@x.com")], "");
+    assert.equal(await s.ops.get(pendingKey), null);
+  });
+
+  it("marca que não grava: o voto não é apagado", async () => {
+    const s = setup();
+    await threeVotes(s);
+    const put = async () => { throw new Error("KV put 500"); };
+    await assert.rejects(
+      () => deleteVotesAndAdjustStats({ ...s.ops, put }, [voteKey("a@x.com")], ""),
+      /KV put 500/,
+    );
+    assert.notEqual(await s.ops.get(voteKey("a@x.com")), null);
+  });
+
+  it("DELETE que falha mantém a marca: pode ter valido no servidor", async () => {
+    const s = setup();
+    await threeVotes(s);
+    const del = async (k: string) => {
+      await s.ops.delete(k);
+      if (k === voteKey("b@x.com")) throw new Error("resposta perdida");
+    };
+    await assert.rejects(
+      () => deleteVotesAndAdjustStats({ ...s.ops, delete: del }, [voteKey("a@x.com"), voteKey("b@x.com")], ""),
+      /resposta perdida/,
+    );
+    assert.equal((await listStatsDoPending("diaria", s.ops)).length, 1);
+  });
+
+  it("marca que não sai depois do desconto: aviso com rebuild, sem mandar descontar à mão", async (t) => {
+    const s = setup();
+    await threeVotes(s);
+    const warn = t.mock.method(console, "warn", () => {});
+    const del = async (k: string) => {
+      if (k === pendingKey) throw new Error("KV delete 500");
+      await s.ops.delete(k);
+    };
+    await deleteVotesAndAdjustStats({ ...s.ops, delete: del }, [voteKey("a@x.com")], "", undefined, async (edition, delta) =>
+      (await subtractStatsDo("diaria", edition, delta, s.target)) === null);
+    const text = String(warn.mock.calls.at(-1)?.arguments[0]);
+    assert.match(text, /JÁ foi descontado/);
+    assert.match(text, /NÃO descontar à mão; rodar: .*rebuild-stats\.ts --edition 260613 --execute/);
+    assert.equal(await s.rebuild(), 0);
     assert.equal(await s.total(), 2);
   });
 });

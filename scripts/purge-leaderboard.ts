@@ -598,7 +598,7 @@ async function main(): Promise<void> {
 
 /** #17331: só registra sucesso sem contador por acertar, desta rodada ou de uma anterior. */
 async function finish(totalKeys: number, reasons: string[]): Promise<void> {
-  const pending = execute ? await listStatsDoPending(BRAND, kvList) : [];
+  const pending = execute ? await listStatsDoPending(BRAND, { list: kvList, get: kvGet }) : [];
   const all = [...reasons, ...pending.filter((p) => !reasons.some((r) => r.includes(p.command))).map((p) => p.message)];
   if (all.length === 0) {
     recordEmailResult(true, totalKeys, null);
