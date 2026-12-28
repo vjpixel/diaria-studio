@@ -65,7 +65,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, applyCliAction, type CliSpec, parseArgs } from "./lib/cli-args.ts";
 import { isSyncConflictCopyName } from "./lib/sync-conflict-copy.ts";
 import {
   endSession,
@@ -295,29 +295,42 @@ export function sweepContinuoOrphanSessions(
   return { ended, plan, errors };
 }
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/sweep-continuo-orphan-sessions.ts",
+  booleans: ["dry-run"],
+  values: ["job", "exclude", "cron-output-dir"],
+  usage: [
+    "uso: npx tsx scripts/sweep-continuo-orphan-sessions.ts [--dry-run] [--job <valor>] [--exclude <valor>] [--cron-output-dir <valor>] [--help | -h]",
+    "--job é obrigatório. Sem --dry-run encerra registros de sessão órfãos.",
+  ].join("\n"),
+};
+
 if (isMainModule(import.meta.url)) {
   const argv = process.argv.slice(2);
-  const arg = (flag: string): string | undefined => {
-    const i = argv.indexOf(flag);
-    return i >= 0 ? argv[i + 1] : undefined;
-  };
-  const jobId = arg("--job");
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) process.exitCode = exit;
+  else runCliSweep(argv);
+}
+
+function runCliSweep(argv: string[]): void {
+  const { values, flags } = parseArgs(argv);
+  const jobId = values["job"];
   if (!jobId) {
     console.error("sweep-continuo-orphan-sessions: --job é obrigatório");
     process.exitCode = 1;
   } else {
     const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-    const cronOutputDir = arg("--cron-output-dir");
+    const cronOutputDir = values["cron-output-dir"];
     const r = sweepContinuoOrphanSessions(repoRoot, {
       jobId,
-      excludeSessionId: arg("--exclude"),
+      excludeSessionId: values["exclude"],
       deadTickSessionIds: cronOutputDir ? readDeadTickSessionIds(cronOutputDir, jobId) : undefined,
-      dryRun: argv.includes("--dry-run"),
+      dryRun: flags.has("dry-run"),
     });
     const toEnd = r.plan.filter((c) => c.action === "end").length;
     console.log(
       `sweep-continuo-orphan-sessions: ${r.ended.length} encerrada(s) de ${toEnd} candidata(s)` +
-        (argv.includes("--dry-run") ? " (dry-run)" : "") +
+        (flags.has("dry-run") ? " (dry-run)" : "") +
         (r.errors.length ? `; ${r.errors.length} erro(s): ${r.errors.join("; ")}` : ""),
     );
   }

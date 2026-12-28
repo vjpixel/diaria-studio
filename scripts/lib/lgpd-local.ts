@@ -15,7 +15,15 @@ import { openClariceDb, recomputeDerived } from "./clarice-db.ts";
 import { archiveText, isArchiveFormat } from "./lgpd-archive.ts";
 import { normalizeBuyerEmail } from "./shared/hotmart-vendas.ts";
 import { assertNotRealDataDb } from "./test-context-guard.ts";
-import { forgetBrevoTargets, forgetInStore, readForgetLedger, removeForgetFromLedger, removeForgetFromStore } from "./clarice-forget.ts";
+import {
+  forgetBrevoTargets,
+  forgetInStore,
+  ledgerHasForget,
+  readForgetLedger,
+  removeForgetFromLedger,
+  removeForgetFromStore,
+  storeHasForget,
+} from "./clarice-forget.ts";
 import { decodeEmail, emailsIn, maskEmail, normalizeForgetEmail, redactEmails, replaceEmails } from "./lgpd-forget-ledger.ts";
 import { LGPD_STORES, MASK_RUN_LOG, storeSpec } from "./lgpd-stores.ts";
 
@@ -208,6 +216,23 @@ export function removeClariceForget(dataDir: string, emails: Iterable<string>): 
   const ledger = join(dataDir, "clarice-subscribers/forget-requests.jsonl");
   for (const e of list) if (removeForgetFromLedger(ledger, e) > 0 || inStores.has(e)) removed++;
   return removed;
+}
+
+/** Simulação da retirada: de quantos endereços há pedido na lista da Clarice. Só leitura. */
+export function previewClariceForget(dataDir: string, emails: Iterable<string>): number {
+  const list = [...emails];
+  const found = new Set<string>();
+  for (const file of dbFiles(join(dataDir, "clarice-subscribers"), "clarice-users")) {
+    const db = openRead(file);
+    try {
+      for (const e of list) if (storeHasForget(db, e)) found.add(e);
+    } finally {
+      db.close();
+    }
+  }
+  const ledger = join(dataDir, "clarice-subscribers/forget-requests.jsonl");
+  for (const e of list) if (ledgerHasForget(ledger, e)) found.add(e);
+  return found.size;
 }
 
 /** Descoberta (somente leitura): variantes de endereço e ids do Kit nos stores locais. */

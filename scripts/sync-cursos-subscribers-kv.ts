@@ -69,7 +69,7 @@ import { spawnSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isMainModule, hasFlag } from "./lib/cli-args.ts";
+import { isMainModule, hasFlag, applyCliAction, type CliSpec, getArg } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { sha256Hex, subscriberKvKey } from "./lib/shared/subscriber-verify.ts";
 import {
@@ -511,13 +511,24 @@ export function evaluateKvEmptyGuard(
   return { ok: true };
 }
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/sync-cursos-subscribers-kv.ts",
+  booleans: ["dry-run", "force-empty-guard"],
+  values: ["namespace-id"],
+  usage: [
+    "uso: npx tsx scripts/sync-cursos-subscribers-kv.ts [--dry-run] [--force-empty-guard] [--namespace-id <valor>] [--help | -h]",
+    "Sem --dry-run escreve e apaga chaves no KV.",
+  ].join("\n"),
+};
+
 export async function main(rootDirOverride?: string): Promise<number | void> {
-  const rootDir = rootDirOverride ?? ROOT;
   const argv = process.argv.slice(2);
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) return exit;
+  const rootDir = rootDirOverride ?? ROOT;
   const dryRun = argv.includes("--dry-run");
   const forceEmptyGuard = hasFlag(argv, "force-empty-guard");
-  const nsIdx = argv.indexOf("--namespace-id");
-  const namespaceId = nsIdx >= 0 ? argv[nsIdx + 1] : process.env.CURSOS_KV_NAMESPACE_ID;
+  const namespaceId = getArg(argv, "namespace-id") || process.env.CURSOS_KV_NAMESPACE_ID;
 
   // #7338/#16428: só o Kit; "beehiiv" na config é recusado.
   const backend = resolveNewsletterSubscriberBackend();

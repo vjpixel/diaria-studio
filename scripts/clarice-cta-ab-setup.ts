@@ -35,6 +35,7 @@
  *   npx tsx scripts/clarice-cta-ab-setup.ts --apply --envio 8
  */
 
+import { dropForgottenEmails } from "./lib/clarice-forget.ts"; // #16499
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -349,7 +350,11 @@ async function processEnvio(cfg: EnvioCfg, apply: boolean, outDir: string): Prom
 
   // 3. Split + listas novas + import (não-destrutivo; lista original fica intacta)
   const emails = await fetchListEmails(cfg.srcListId, total);
-  const { a, b, reused } = loadOrCreateSplit(outDir, cfg.envio, emails, EDITOR_COPY_EMAIL);
+  const split = loadOrCreateSplit(outDir, cfg.envio, emails, EDITOR_COPY_EMAIL);
+  const { reused } = split;
+  // #16499: o split pode vir do disco, anterior ao pedido de exclusão.
+  const a = dropForgottenEmails(split.a);
+  const b = dropForgottenEmails(split.b);
   console.error(
     `  split: ${a.length} (A) / ${b.length} (B), QA ${EDITOR_COPY_EMAIL} nos dois` +
       (reused ? " [reusado do disco — idempotente]" : " [novo, persistido]"),

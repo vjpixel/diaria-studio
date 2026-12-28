@@ -46,7 +46,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import { logEvent } from "./lib/run-log.ts";
 import {
@@ -136,8 +136,23 @@ function buildAlarmEmail(result: KvImageSmokeResult): { subject: string; body: s
   };
 }
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/check-kv-image-binding.ts",
+  booleans: ["dry-run"],
+  values: ["to"],
+  usage: [
+    "uso: npx tsx scripts/check-kv-image-binding.ts [--dry-run] [--to <valor>] [--help | -h]",
+    "Sem --dry-run persiste o estado e alarma por e-mail.",
+  ].join("\n"),
+};
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) {
+    process.exitCode = exit;
+    return;
+  }
   const dryRun = hasFlag(argv, "dry-run");
   const toOverride = getArg(argv, "to");
 

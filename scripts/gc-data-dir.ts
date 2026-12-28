@@ -107,7 +107,7 @@
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, getStringArg, hasFlag, isMainModule, applyCliAction, type CliSpec, refuseDryRun } from "./lib/cli-args.ts";
 import { sentinelExists } from "./lib/pipeline-state.ts";
 import {
   type GcCandidate,
@@ -433,12 +433,32 @@ function formatBytes(n: number): string {
  *  test/stage4-capture-state.test.ts). Produção sempre usa o `rmSync` real. */
 export type RmFn = (path: string, opts: { recursive: boolean; force: boolean }) => void;
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/gc-data-dir.ts",
+  booleans: ["apply", "json", "dry-run"],
+  values: ["data-root", "include-bucket", "db-backup-keep", "db-backup-min-age-days", "beehiiv-keep"],
+  errorExit: 2,
+  usage: [
+    "uso: npx tsx scripts/gc-data-dir.ts [--apply] [--json] [--dry-run] [--data-root <valor>] [--include-bucket <valor>] [--db-backup-keep <valor>] [--db-backup-min-age-days <valor>] [--beehiiv-keep <valor>] [--help | -h]",
+    "Sem --apply só lista; com --apply REMOVE arquivos de data/.",
+  ].join("\n"),
+};
+
 export function main(
   argv: string[] = process.argv.slice(2),
   rmFn: RmFn = rmSync,
   /** Só teste (#9732): idade das cópias-irmãs — ver `SiblingTimestampFn`. */
   siblingTimestamp: SiblingTimestampFn = conservativeTimestampMs,
 ): void {
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) {
+    process.exitCode = exit;
+    return;
+  }
+  if (refuseDryRun(argv, "gc-data-dir", ["apply"])) {
+    process.exitCode = 2;
+    return;
+  }
   const apply = hasFlag(argv, "apply");
   const asJson = hasFlag(argv, "json");
   const dataRoot = getArg(argv, "data-root") || DEFAULT_DATA_ROOT;

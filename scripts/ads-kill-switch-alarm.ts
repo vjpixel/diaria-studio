@@ -46,7 +46,7 @@ import { existsSync, readFileSync, appendFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, getStringArg, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { notifyEditor, type NotifyEditorFinding, type NotifyEditorResult } from "./lib/editor-notify.ts";
 import { resolveEditorEmail } from "./lib/inbox-stats.ts";
 import { detectExecMode } from "./lib/exec-mode.ts";
@@ -116,10 +116,25 @@ function defaultDeps(argv: string[]): AdsKillSwitchAlarmDeps {
   };
 }
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/ads-kill-switch-alarm.ts",
+  booleans: ["dry-run", "execute-pause"],
+  values: ["to", "run-state-path", "clicks-csv-path", "pause-events-log-path", "as-of-date"],
+  usage: [
+    "uso: npx tsx scripts/ads-kill-switch-alarm.ts [--dry-run] [--execute-pause] [--to <valor>] [--run-state-path <valor>] [--clicks-csv-path <valor>] [--pause-events-log-path <valor>] [--as-of-date <valor>] [--help | -h]",
+    "Sem --dry-run envia o alarme e grava o log de eventos.",
+  ].join("\n"),
+};
+
 export async function main(
   argv: string[] = process.argv.slice(2),
   depsOverride: Partial<AdsKillSwitchAlarmDeps> = {},
 ): Promise<void> {
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) {
+    process.exitCode = exit;
+    return;
+  }
   loadProjectEnv(ROOT);
 
   const isDryRun = hasFlag(argv, "dry-run");

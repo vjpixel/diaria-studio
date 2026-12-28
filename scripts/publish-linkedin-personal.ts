@@ -46,7 +46,7 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
@@ -343,6 +343,16 @@ function readConfig(): unknown {
   }
 }
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/publish-linkedin-personal.ts",
+  booleans: ["check", "arm", "fire-due", "dry-run"],
+  values: ["edition-dir"],
+  usage: [
+    "uso: npx tsx scripts/publish-linkedin-personal.ts [--check] [--arm] [--fire-due] [--dry-run] [--edition-dir <valor>] [--help | -h]",
+    "--arm e --fire-due (sem --dry-run) gravam intenção ou publicam.",
+  ].join("\n"),
+};
+
 /**
  * Devolve o exit code em vez de chamar `process.exit` (#9884). No Windows,
  * com Node 24, `process.exit()` logo depois de um `fetch` cai no assert do
@@ -359,6 +369,9 @@ function readConfig(): unknown {
  * gravam intenção ou publicam. Teste em processo só com caminhos sem rede.
  */
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
+  const exit = applyCliAction(argv, CLI_SPEC);
+  // Aqui 1 quer dizer "nada a armar" (ARM_EXIT): argv inválido sai como erro.
+  if (exit !== null) return exit === 0 ? 0 : ARM_EXIT.error;
   loadProjectEnv(ROOT);
   const { flags, values } = parseArgs([...argv]);
   const env = process.env as Env;

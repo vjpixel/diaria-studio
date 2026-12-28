@@ -52,7 +52,7 @@ import { fileURLToPath } from "node:url";
 
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { loadBeehiivConfig, type BeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, applyCliAction, type CliSpec, parseArgs as parseCliArgs } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 import { coverageSummary, type EngagementManifest, type EngagementCoverageSummary } from "./lib/beehiiv-engagement-manifest.ts";
 
@@ -526,11 +526,8 @@ export async function backupBeehiiv(opts: BackupOpts): Promise<Manifest> {
 }
 
 function parseArgs(argv: string[]): BackupOpts {
-  const get = (flag: string): string | undefined => {
-    const i = argv.indexOf(flag);
-    return i >= 0 ? argv[i + 1] : undefined;
-  };
-  const limitRaw = get("--posts-limit");
+  const { flags, values } = parseCliArgs(argv);
+  const limitRaw = values["posts-limit"];
   let postsLimit: number | null = null;
   if (limitRaw !== undefined) {
     const n = parseInt(limitRaw, 10);
@@ -541,17 +538,31 @@ function parseArgs(argv: string[]): BackupOpts {
     postsLimit = n;
   }
   return {
-    date: get("--date") ?? isoDate(new Date()),
-    outDir: get("--out"),
-    subscribers: !argv.includes("--no-subscribers"),
-    content: !argv.includes("--no-content"),
+    date: values["date"] ?? isoDate(new Date()),
+    outDir: values["out"],
+    subscribers: !flags.has("no-subscribers"),
+    content: !flags.has("no-content"),
     postsLimit,
-    dryRun: argv.includes("--dry-run"),
+    dryRun: flags.has("dry-run"),
   };
 }
 
-async function main(): Promise<void> {
-  const manifest = await backupBeehiiv(parseArgs(process.argv.slice(2)));
+const CLI_SPEC: CliSpec = {
+  script: "scripts/backup-beehiiv.ts",
+  booleans: ["dry-run", "no-subscribers", "no-content"],
+  values: ["date", "out", "posts-limit"],
+  errorExit: 2,
+  usage: [
+    "uso: npx tsx scripts/backup-beehiiv.ts [--dry-run] [--no-subscribers] [--no-content] [--date <valor>] [--out <valor>] [--posts-limit <valor>] [--help | -h]",
+    "Sem --dry-run lê a API Beehiiv e grava o backup.",
+  ].join("\n"),
+};
+
+async function main(): Promise<number | void> {
+  const argv = process.argv.slice(2);
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) return exit;
+  const manifest = await backupBeehiiv(parseArgs(argv));
   console.log(JSON.stringify(manifest, null, 2));
   if (manifest.totals.error > 0) {
     process.stderr.write(`[backup-beehiiv] ⚠ ${manifest.totals.error} endpoint(s) com erro — ver manifest.\n`);
