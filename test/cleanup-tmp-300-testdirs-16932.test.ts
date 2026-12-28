@@ -97,7 +97,7 @@ describe("#16932 — collectStaleTestDirs", () => {
     assert.deepEqual(got.sort(), [run, stale].sort());
   });
 
-  it("pathsInUse enxerga o cwd de um processo vivo", { skip: process.platform !== "linux" }, () => {
+  it("pathsInUse enxerga o cwd de um processo vivo", { skip: process.platform !== "linux" && "simula /proc com symlinks e alvos com / (só Linux)" }, () => {
     const root = tempDir("cleanup-16932-proc-");
     const proc = join(root, "proc");
     mkdirSync(join(proc, "123", "fd"), { recursive: true });
@@ -144,7 +144,7 @@ describe("#16932 — execução de teste não deixa sobra", () => {
     assert.equal(existsSync(leaked), false);
   });
 
-  it("gh falso é symlink do node, não cópia", { skip: process.platform === "win32" }, () => {
+  it("gh falso é symlink do node, não cópia", { skip: process.platform === "win32" && "no Windows o gh falso não é symlink do node" }, () => {
     const gh = join(tempDir("cleanup-16932-gh-"), "gh");
     linkNodeAsGh(gh);
     assert.ok(lstatSync(gh).isSymbolicLink());

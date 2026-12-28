@@ -316,6 +316,11 @@ export function pathsInUse(root: string, procDir: string = "/proc"): string[] {
   return readPathsInUse(root, procDir) ?? [];
 }
 
+/** `true` se algum de `paths` é `dir` ou está dentro dele. `separator` entra por parâmetro para o teste do Windows. */
+export function hasPathAtOrUnder(paths: readonly string[], dir: string, separator: string = sep): boolean {
+  return paths.some((p) => p === dir || p.startsWith(dir + separator));
+}
+
 export interface ShortDirInspection {
   /** mtime mais recente dentro da pasta (do próprio link, nunca do alvo). */
   newestMs: number;
@@ -477,7 +482,7 @@ export function planShortDirs(
     const entry = { path, bytes: info.bytes };
     if (activeNames.has(basename(path))) plan.active.push(entry);
     else if (info.newestMs > now - SESSION_DIR_MIN_AGE_MS) plan.young.push(entry);
-    else if (inUse?.some((p) => p === path || p.startsWith(`${path}/`))) plan.inUse.push(entry);
+    else if (inUse && hasPathAtOrUnder(inUse, path)) plan.inUse.push(entry);
     else if (inUse === null || !info.complete) plan.unverified.push(entry);
     else {
       // Fora do clone comum, preserva a pasta inteira: apagar um lado quebra o outro.
@@ -546,7 +551,7 @@ export function collectStaleTestDirs(
     } catch {
       return [];
     }
-    if (inUse.some((p) => p === path || p.startsWith(`${path}/`))) return [];
+    if (hasPathAtOrUnder(inUse, path)) return [];
     // O TMPDIR de uma execução de teste contém repos git de fixture.
     return isAbandoned(path, now - TEST_TMP_MIN_AGE_MS, prefix !== RUN_TMPDIR_PREFIX) ? [path] : [];
   });
@@ -563,7 +568,7 @@ export function collectStaleFallback(dir: string, now: number, inUse: readonly s
     return []; // a reserva só existe se a cota já estourou alguma vez.
   }
   return names.map((name) => join(dir, name)).filter((path) => {
-    if (inUse.some((p) => p === path || p.startsWith(path + sep))) return false;
+    if (hasPathAtOrUnder(inUse, path)) return false;
     try {
       const st = lstatSync(path);
       return st.isDirectory() ? isAbandoned(path, cutoff, true) : st.mtimeMs < cutoff;
