@@ -15,6 +15,8 @@
  * (`/tmp/claude-{uid}/<projeto>/<sessionId>/`) e os arquivos `.output` de
  * tarefas em background dentro deles.
  *
+ * Cobre também as pastas curtas `/tmp/claude-{uid}/s/{número}` (#17384).
+ *
  * Mesmo molde do resto do repo: decisão PURA aqui, testável sem tocar
  * disco; I/O (readdir/stat/rm real, consulta ao `session-registry.ts`) fica
  * em `scripts/cleanup-tmp-300.ts`.
@@ -32,6 +34,8 @@
  *    pausada por horas ainda deve sobreviver a uma execução diária do
  *    cleanup) ou `OUTPUT_FILE_MIN_AGE_MS` (1 dia, `.output` files).
  */
+
+import { createHash } from "node:crypto";
 
 /** 2 dias — nunca remover diretório de sessão mais novo que isso, mesmo que
  *  a sessão não conste como ativa no registro (proteção contra corrida
@@ -124,6 +128,20 @@ export function planTmpCleanup(
  *  (o caller pode reportar contagem de diretórios separadamente). */
 export function planFreedOutputBytes(plan: TmpCleanupPlan): number {
   return plan.outputFilesToRemove.reduce((sum, f) => sum + f.sizeBytes, 0);
+}
+
+// ─── Pastas curtas `s/{número}` (#17384) ───────────────────────────────────
+
+/**
+ * Número da pasta `claude-{uid}/s/{número}` de uma sessão: os 8 primeiros bytes
+ * do sha256 do session_id, módulo 1e12, com 12 dígitos. Formato interno do
+ * harness, não documentado (observado no Claude Code 2.1.354). Serve SÓ para
+ * proteger a sessão ativa: se o harness mudar a fórmula, sobram idade e
+ * processo vivo, e nada passa a ser apagado por causa disso.
+ */
+export function shortSessionDirName(sessionId: string): string {
+  const head = createHash("sha256").update(sessionId).digest().readBigUInt64BE(0);
+  return (head % 1_000_000_000_000n).toString().padStart(12, "0");
 }
 
 // ─── Diretórios de teste em /tmp (#16932) ──────────────────────────────────
