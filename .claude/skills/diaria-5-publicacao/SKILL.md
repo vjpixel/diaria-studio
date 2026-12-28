@@ -91,6 +91,8 @@ npx tsx scripts/sync-code.ts --edition-dir {EDITION_DIR}
 
 **Fail-soft, igual ao Passo 0 da diária**: qualquer falha (offline, divergência, conflito de stash) vira warning — nunca bloqueia esta skill. Parsear o JSON do stdout (`outcome`, `branch_before`, `warnings`) e logar via `log-event.ts` com `--informational` (mesmos níveis da tabela do Passo 0 de `/diaria-edicao` — info pros 3 outcomes de sucesso, warn pros demais).
 
+**Dependência defasada (#17434, #17442).** Se `warnings` trouxer `WARN (#17434)`, repasse a linha ao editor no texto da resposta, antes de publicar: o `node_modules` do checkout não bate com o lockfile e, fora do Neo, ninguém instala sozinho.
+
 **Por que aqui e não só dentro de `publish-edition-site-page.ts`:** o `--worktree-dir` default do script (#8636) já isola o COMMIT/PUSH de um checkout divergente, e o script agora também tenta um `git fetch origin master` best-effort antes de criar esse worktree (#8684) — mas nenhum dos dois cobre o CÓDIGO do próprio script estar desatualizado no disco: `npx tsx` executa o que já está no checkout no momento da chamada, não o que está em `origin/master`. Só sincronizar a SESSÃO (este passo) antes de rodar qualquer script garante que toda a Etapa 5/6 — não só este script — rode com a versão mais recente do pipeline.
 
 ## Passo -3b — Sessão nova, não a do gate 4 (#14038)
