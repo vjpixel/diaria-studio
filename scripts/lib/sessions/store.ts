@@ -16,6 +16,7 @@ import { basename, dirname, join } from "node:path";
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { writeFileAtomic } from "../atomic-write.ts";
+import { withoutReleasedClaims } from "./claim-releases.ts";
 import { tryStealOrphan, withFileLock } from "../file-lock.ts";
 import { conflictCopyBelongsToStem, isSyncConflictCopyName, rcloneConflictOriginalName } from "../sync-conflict-copy.ts";
 // #12547: mesma sonda que o guard de merge usa pra separar "data/sessions
@@ -158,7 +159,8 @@ export function readJsonSafe<T>(path: string): T | null {
     return null;
   }
   try {
-    return JSON.parse(raw) as T;
+    // #17445: ponto único de leitura — claim solta não volta por cópia antiga.
+    return withoutReleasedClaims(path, JSON.parse(raw) as T);
   } catch {
     // JSON malformado — comportamento pré-existente preservado (silencioso):
     // não é uma falha de I/O, é conteúdo genuinamente inválido.

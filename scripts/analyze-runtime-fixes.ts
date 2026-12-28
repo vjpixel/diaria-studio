@@ -21,6 +21,9 @@
  * Output: tabela markdown em stdout (ou JSON com `--json`), ordenada por
  * `edition_count` desc. Sem `--json`, também imprime uma seção com o total
  * de fixes por severity, pra visão geral rápida.
+ *
+ * @uso-manual: relatório de fixes recorrentes, sob demanda do editor
+ * @one-off-validity: permanente motivo="relatório recorrente sobre o run-log, re-rodado sob demanda do editor; não responde uma pergunta única"
  */
 
 import { existsSync, readFileSync } from "node:fs";

@@ -71,7 +71,7 @@ describe("trem de merge: conflito no snapshot do orchestrator (#16792)", () => {
   it("conflito só no snapshot: regenera a partir do playbook mergeado e segue", () => {
     const { root, main, git } = makeRepo();
     try {
-      const res = buildIntegrationBranch(createRealTrainRunner(main), { prs: [2] }, [info], { baseBranch: "master", branchName: "merge-train/x", mainCwd: main });
+      const res = buildIntegrationBranch(createRealTrainRunner(main, process.platform, spawnSync, join(root, "copias")), { prs: [2] }, [info], { baseBranch: "master", branchName: "merge-train/x", mainCwd: main });
       assert.equal(res.ok, true, res.error);
       const merged = git("show", `merge-train/x:${PLAYBOOK}`);
       assert.ok(merged.includes("linha 1 A") && merged.includes("linha 10 B"));
@@ -85,7 +85,7 @@ describe("trem de merge: conflito no snapshot do orchestrator (#16792)", () => {
   it("conflito também em outro arquivo: continua sendo conflito da PR", () => {
     const { root, main, git } = makeRepo({ conflictingFile: true });
     try {
-      const res = buildIntegrationBranch(createRealTrainRunner(main), { prs: [2] }, [info], { baseBranch: "master", branchName: "merge-train/y", mainCwd: main });
+      const res = buildIntegrationBranch(createRealTrainRunner(main, process.platform, spawnSync, join(root, "copias")), { prs: [2] }, [info], { baseBranch: "master", branchName: "merge-train/y", mainCwd: main });
       assert.equal(res.ok, false);
       assert.equal(res.conflictOnPr, 2);
       git("worktree", "remove", "--force", res.worktreePath);

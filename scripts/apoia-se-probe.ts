@@ -22,6 +22,8 @@
  * (BRT) em `data/apoia-se/{campaign}/{YYYY-MM}.json` (`--cache-dir` só pra
  * apontar pra outro lugar — testes usam isso pra nunca tocar o `data/` real),
  * então re-rodar o probe pro mesmo e-mail no mesmo mês não gasta uma 2ª chamada.
+ *
+ * @uso-manual: conferência de credencial da apoia.se ao vivo
  */
 
 import { loadProjectEnv } from "./lib/env-loader.ts";

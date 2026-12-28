@@ -62,6 +62,8 @@
  *   1 = wrong-platform-layout (achado da #7189 — nomeia a causa real)
  *   2 = missing (postinstall genuinamente não rodou)
  *   3 = unknown-platform / não foi possível localizar o install
+ *
+ * @uso-manual: investigação do erro de binário nativo do Claude
  */
 import { existsSync, readdirSync } from "node:fs";
 import { dirname } from "node:path";

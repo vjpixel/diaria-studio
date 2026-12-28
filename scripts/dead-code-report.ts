@@ -100,7 +100,7 @@ export function runKnipSemTestes(root: string, knipBin = join(ROOT, "node_module
 }
 
 export function collect(root: string = ROOT, now: Date = new Date()): DeadCodeData {
-  const scan = findScriptsSemChamador(root);
+  const scan = findScriptsSemChamador(root, now);
   const oneOff = readReportedOneOffScripts(join(root, "scripts"));
   const semValidade = Object.entries(oneOff)
     .filter(([name, source]) => {

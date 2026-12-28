@@ -10,6 +10,8 @@
  *   npx tsx scripts/apoia-se-gmail-drain.ts
  *
  * Output (stdout): JSON com { notifications[], most_recent_iso, skipped, ... }
+ *
+ * @uso-manual: depuração do drain de notificações da apoia.se
  */
 
 import { resolve } from "node:path";

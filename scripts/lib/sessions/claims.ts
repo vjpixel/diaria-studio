@@ -37,6 +37,7 @@ import {
   writeJsonSafe,
   writeJsonSafeWithCas,
 } from "./store.ts";
+import { claimStampAfterReleases, writeClaimReleases } from "./claim-releases.ts";
 import { heartbeat, listActiveSessions, registerSession } from "./registry.ts";
 import { readSessionLifecycleLog } from "../session-lifecycle-io.ts";
 
@@ -320,6 +321,8 @@ function claimIssueCheckAndSetLocked(
     }
   }
 
+  const stamp = claimStampAfterReleases(dirname(path), sessionId, target.legacy ?? target.foreignKey!, now);
+
   // #6952: CAS em vez de read-modify-write solto. O beacon (mesmo arquivo)
   // pode reescrever o record enquanto este claim tenta gravar, e um
   // `...current` congelado apagaria os campos dele (merge_grant,
@@ -330,7 +333,7 @@ function claimIssueCheckAndSetLocked(
       if (!current) throw new Error("claimIssueCheckAndSet: sessão sumiu entre a leitura e a escrita");
       // #10618: `withClaimAdded` grava em `claimed_issues` (repo default) ou
       // `claimed_foreign_issues` (outro repo) — mesma regra #6436 do timestamp.
-      return { ...withClaimAdded(current, target, now), lastHeartbeat: now };
+      return { ...withClaimAdded(current, target, stamp), lastHeartbeat: now };
     },
     (onDisk) => onDisk?.lastHeartbeat === now && recordHoldsClaim(onDisk, target),
   );
@@ -620,7 +623,10 @@ function claimIssuesCheckAndSetLocked(
       (fresh) => {
         if (!fresh) throw new Error("claimIssuesCheckAndSet: sessão sumiu entre a leitura e a escrita");
         let record = fresh;
-        for (const target of toAdd) record = withClaimAdded(record, target, now);
+        for (const target of toAdd) {
+          const issue = target.legacy ?? target.foreignKey!;
+          record = withClaimAdded(record, target, claimStampAfterReleases(dirname(path), sessionId, issue, now));
+        }
         return { ...record, lastHeartbeat: now };
       },
       (onDisk) => onDisk?.lastHeartbeat === now && toAdd.every((t) => recordHoldsClaim(onDisk, t)),
@@ -1476,6 +1482,10 @@ export function unclaimIssues(
     toRemove.push(target);
   }
   if (toRemove.length === 0) return { ok: false, writes: 0, entries };
+  // #17445: carimbos lidos antes de a remoção os apagar.
+  const copies = [path, ...sessionGroupBackupPaths(repoRoot, path)]
+    .map((p) => readJsonSafe<SessionRecord>(p))
+    .filter((r): r is SessionRecord => r !== null);
   const removeAll = (record: SessionRecord): SessionRecord => {
     let out = record;
     for (const target of toRemove) out = withClaimRemoved(out, target);
@@ -1543,6 +1553,20 @@ export function unclaimIssues(
       // backup que ainda carregue a issue faz a união preferir "reivindicada",
       // que é a direção segura, e a próxima execução retenta.
     }
+  }
+
+  // #17445: o marcador vem DEPOIS das reescritas. Gravado antes, a leitura já
+  // filtraria a claim e os `holdsAny` acima pulariam as cópias em disco.
+  // Falha aqui não pode lançar: a claim já saiu do disco, e a exceção deixaria
+  // o marcador do GitHub para trás sem que repetir o comando o alcançasse.
+  const released = toRemove.map((t) => t.legacy ?? t.foreignKey!);
+  try {
+    writeClaimReleases(sessionsDir(repoRoot), sessionId, released, copies, now);
+  } catch (e) {
+    process.stderr.write(
+      `session-registry: claim solta, mas não gravei o marcador de liberação (${(e as Error).message}) — ` +
+        `issue(s) ${released.join(", ")} podem reaparecer depois do sync de data/ (#17445).\n`,
+    );
   }
 
   return { ok: entries.every((e) => e.ok), writes: 1, entries };

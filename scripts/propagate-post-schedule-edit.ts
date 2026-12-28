@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { isMainModule, parseArgs } from './lib/cli-args.ts';
 import { loadProjectEnv } from './lib/env-loader.ts';
 import { getBroadcast } from './lib/kit-client.ts';
-import { updateBroadcast } from './lib/kit-broadcasts.ts';
+import { updateBroadcast, KitCorruptedTextError } from './lib/kit-broadcasts.ts';
 import { loadPlatformConfig, readPublishedState, renderKitPayload } from './publish-newsletter-kit.ts';
 import { sitePageRepublishArgs } from './video-d1-link-watch.ts';
 
@@ -60,7 +60,11 @@ export async function propagatePostScheduleEdit(apply: boolean, deps: PropagateD
     `Kit: ${why}. O broadcast pode estar DESAGENDADO e a edição não sai no horário. Reagendar AGORA: ${rescheduleCommand(deps.editionDir, sendAt)}. Site não atualizado.`,
   );
   const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
-  try { await deps.update({ content: html, send_at: sendAt }); } catch (e) { throw desagendado(`PATCH falhou (${msg(e)})`); }
+  try { await deps.update({ content: html, send_at: sendAt }); } catch (e) {
+    // #17412: recusa local, antes do PATCH — o broadcast segue agendado.
+    if (e instanceof KitCorruptedTextError) throw new Error(`${e.message} Nada foi alterado; o envio segue em ${sendAt}. Site não atualizado.`);
+    throw desagendado(`PATCH falhou (${msg(e)})`);
+  }
   let after: Snapshot;
   try { after = await deps.get(); } catch (e) { throw desagendado(`releitura pós-PATCH falhou (${msg(e)})`); }
   if (!after.send_at) {
