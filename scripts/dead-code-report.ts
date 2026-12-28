@@ -52,6 +52,7 @@ export interface DeadCodeData {
   /** Nome casa com molde montado em runtime: não é contado como morto. */
   dinamicos: string[];
   usoManual: number;
+  oneOffValidity: number;
   /** `null` = o knip falhou: "não medido", nunca zero. */
   knip: KnipSemTestes | null;
   knipError?: string;
@@ -123,6 +124,7 @@ export function collect(root: string = ROOT, now: Date = new Date()): DeadCodeDa
     soDocs: scan.soDocs,
     dinamicos: scan.dinamicos,
     usoManual: scan.usoManual.length,
+    oneOffValidity: scan.oneOffValidity.length,
     knip,
     knipError,
     expired: findExpiredOneOffScripts(oneOff, now),
@@ -153,7 +155,7 @@ export function renderBody(data: DeadCodeData, date: string): string {
     `A varredura não vê: nome montado por concatenação, timer instalado só numa máquina (fora do repo) e uso manual pelo editor. ` +
     `Antes de remover qualquer item, conferir os timers do \`300\` (\`systemctl --user list-timers\`) e o relatório de uso de scripts (#16535).\n\n` +
     `Caso a caso: ligar num chamador, declarar \`@uso-manual: motivo\` no cabeçalho do script ou, por último, apagar. ` +
-    `${data.totalScripts} scripts varridos, ${data.usoManual} com \`@uso-manual\`. ` +
+    `${data.totalScripts} scripts varridos, ${data.usoManual} com \`@uso-manual\`, ${data.oneOffValidity} com \`@one-off-validity\` em vigor. ` +
     `Lista completa: \`npx tsx scripts/dead-code-report.ts\`.\n`;
   const knipSections = data.knip
     ? [

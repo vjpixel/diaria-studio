@@ -88,7 +88,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveWorktreeRemoval } from "./lib/worktree-remove.ts"; // #8209
 import { listProcessesStrict } from "./lib/list-processes.ts"; // #14335
 import { describeRescue, makeOrphanRescuer } from "./lib/orphan-rescue.ts"; // #14335
@@ -236,6 +236,16 @@ interface WorktreeDecisionRow extends WorktreeCleanupDecision {
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
+  // #17443: `--push --help` apagava em vez de mostrar o uso.
+  const exit = applyCliAction(argv, {
+    script: "scripts/branch-cleanup.ts",
+    booleans: ["push", "skip-worktrees", "confirm-shared", "dry-run"],
+    usage: "uso: npx tsx scripts/branch-cleanup.ts [--push] [--skip-worktrees] [--confirm-shared] [--dry-run] [--help | -h]\nSó com --push apaga branches e worktrees.",
+  });
+  if (exit !== null || refuseDryRun(argv, "branch-cleanup", ["push"])) {
+    process.exitCode = exit ?? 1;
+    return;
+  }
   const push = hasFlag(argv, "push");
   const skipWorktrees = hasFlag(argv, "skip-worktrees");
   const confirmShared = hasFlag(argv, "confirm-shared");

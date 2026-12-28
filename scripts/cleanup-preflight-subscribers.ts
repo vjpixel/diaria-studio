@@ -50,7 +50,7 @@
  * isso manualmente como último passo da passada.
  */
 import "dotenv/config";
-import { getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, isMainModule, applyCliAction, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { getKitSubscriberByEmail, unsubscribeKitSubscriber } from "./lib/kit-subscribers.ts";
 import { buildPreflightPlan, DEFAULT_PREFLIGHT_BASE_EMAIL } from "./lib/preflight-utm-arms.ts";
@@ -124,6 +124,16 @@ export function formatResultsTable(results: CleanupResult[], push: boolean): str
 
 if (isMainModule(import.meta.url)) {
   const argv = process.argv.slice(2);
+  // #17443: `--push --help` descadastrava em vez de mostrar o uso.
+  const exit = applyCliAction(argv, {
+    script: "scripts/cleanup-preflight-subscribers.ts",
+    booleans: ["push", "dry-run"],
+    values: ["campaign", "email", "base-email"],
+    errorExit: 2,
+    usage: "uso: npx tsx scripts/cleanup-preflight-subscribers.ts (--campaign <c> | --email <e>) [--base-email <e>] [--push] [--help | -h]\nSó com --push descadastra no Kit.",
+  });
+  if (exit !== null) process.exit(exit);
+  if (refuseDryRun(argv, "cleanup-preflight-subscribers", ["push"])) process.exit(2);
   const campaign = getStringArg(argv, "campaign", { example: "preflight-2608" });
   const adhocEmail = getStringArg(argv, "email", { example: "vjpixel+preflightgoogle@gmail.com" });
 

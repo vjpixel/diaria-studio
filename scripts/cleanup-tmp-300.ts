@@ -95,6 +95,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpat
 import { basename, join, resolve, sep } from "node:path";
 import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
 import { resolveRepoRoot, listActiveSessions } from "./lib/session-registry.ts";
+import { applyCliAction } from "./lib/cli-args.ts";
 import {
   planTmpCleanup,
   planFreedOutputBytes,
@@ -690,8 +691,20 @@ async function main(): Promise<void> {
 }
 
 if (isMainModule(import.meta.url)) {
-  main().catch((e) => {
-    console.error(`${LOG_PREFIX} erro:`, e);
-    process.exitCode = 1;
+  // #17443: `--help` e flag desconhecida param aqui, antes de qualquer remoção.
+  const exit = applyCliAction(process.argv.slice(2), {
+    script: "scripts/cleanup-tmp-300.ts",
+    booleans: ["dry-run"],
+    values: ["claude-dir", "tmp-root"],
+    usage: [
+      "uso: npx tsx scripts/cleanup-tmp-300.ts [--dry-run] [--claude-dir <dir>] [--tmp-root <dir>] [--help | -h]",
+      "Sem --dry-run REMOVE as sobras paradas em /tmp (é o que a task Diaria-Tmp-Cleanup faz).",
+    ].join("\n"),
   });
+  if (exit !== null) process.exitCode = exit;
+  else
+    main().catch((e) => {
+      console.error(`${LOG_PREFIX} erro:`, e);
+      process.exitCode = 1;
+    });
 }
