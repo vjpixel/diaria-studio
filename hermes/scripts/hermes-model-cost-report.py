@@ -16,6 +16,8 @@ allowlist de modelos pagos intencionais (excecoes: rotas de assinatura,
 `stealth/*` e o roteador gratuito `openrouter/free` quando custo real e
 estimado sao 0, #15400). A rota de assinatura e reconhecida pelo proprio
 registro de billing (#16214, `_is_subscription_route`), sem depender do id.
+A rota do provedor Google (`_is_google_route`, #17031) tambem nao e acusada,
+mas o custo dela sai em bloco proprio, com destaque se o real passar de 0.
 
 Nao instrumenta nada: le `session_model_usage` do state.db, que o proprio
 Hermes ja preenche (model, billing_provider, actual/estimated_cost_usd).
@@ -225,6 +227,25 @@ def _is_codex_auxiliary_route(provider: str | None, base_url: str | None,
     )
 
 
+# #17031: uso do Gemini pela API do Google e intencional (decisao do editor,
+# 28/12/2026). A isencao e do PROVEDOR, nunca do nome do modelo. Nada aqui
+# supoe chave gratuita: o custo continua no relatorio. Vertex fica de fora.
+GOOGLE_PROVIDER = "gemini"
+GOOGLE_BASE_URL_PREFIX = "https://generativelanguage.googleapis.com/"
+
+
+def _is_google_route(provider: str | None, url_kind: str | None) -> bool:
+    """`url_kind` vem de `_google_url_kind_sql`: "google", "empty" ou outro.
+
+    Provider "gemini" vale sem base_url gravada; "main" (tarefa auxiliar) so
+    vale com o endpoint do Google provado. Qualquer outro provider, nao.
+    """
+    prov = (provider or "").lower()
+    if prov == GOOGLE_PROVIDER:
+        return url_kind in ("google", "empty")
+    return prov == AUXILIARY_PROVIDER and url_kind == "google"
+
+
 def _is_subscription_route(provider: str | None, billing_mode: str | None,
                            actual_cost: float | None, est_cost: float | None) -> bool:
     """True so com os 4 sinais juntos; qualquer um ausente e fail-closed.
@@ -243,7 +264,8 @@ def _is_subscription_route(provider: str | None, billing_mode: str | None,
 
 def _is_leak(model: str, provider: str, actual_cost: float | None = None,
              est_cost: float | None = None, billing_mode: str | None = None,
-             base_url: str | None = None) -> bool:
+             base_url: str | None = None,
+             google_url_kind: str | None = None) -> bool:
     """True para id pago fora da allowlist (candidato a cobranca indevida).
 
     FAIL-CLOSED em provider desconhecido (finding P2 do review do PR #6446):
@@ -272,6 +294,8 @@ def _is_leak(model: str, provider: str, actual_cost: float | None = None,
     if _is_subscription_route(provider, billing_mode, actual_cost, est_cost):
         return False
     if _is_codex_auxiliary_route(provider, base_url, actual_cost, est_cost):
+        return False
+    if _is_google_route(provider, google_url_kind):  # #17031: com ou sem custo
         return False
     # stealth/* rodou gratuito durante a janela de preview (ox-alpha, ate
     # 26/08/2026). Sem sufixo :free, mas nunca cobrou.
@@ -334,6 +358,19 @@ def _codex_base_url_sql(con: sqlite3.Connection) -> str:
     )
 
 
+# #17031: classe de endpoint do grupo para o `_is_google_route`. Grupo com
+# linhas misturadas vira "other" (fail-closed).
+def _google_url_kind_sql(con: sqlite3.Connection) -> str:
+    columns = {r[1] for r in con.execute("PRAGMA table_info(session_model_usage)")}
+    if "billing_base_url" not in columns:
+        return "'empty'"
+    url = "COALESCE(u.billing_base_url, '')"
+    return (
+        f"CASE WHEN SUM({url} LIKE '{GOOGLE_BASE_URL_PREFIX}%') = COUNT(*) THEN 'google' "
+        f"WHEN SUM({url} = '') = COUNT(*) THEN 'empty' ELSE 'other' END"
+    )
+
+
 def collect(days: int) -> list[dict]:
     cutoff = (dt.datetime.now() - dt.timedelta(days=days)).timestamp()
     con = _connect()
@@ -349,7 +386,8 @@ def collect(days: int) -> list[dict]:
                {ACTUAL_COST_SQL},
                SUM(u.estimated_cost_usd),
                {_billing_mode_sql(con)},
-               {_codex_base_url_sql(con)}
+               {_codex_base_url_sql(con)},
+               {_google_url_kind_sql(con)}
           FROM session_model_usage u
          WHERE u.first_seen > ?
          GROUP BY dia, u.model, u.billing_provider
@@ -360,7 +398,7 @@ def collect(days: int) -> list[dict]:
     con.close()
 
     out = []
-    for dia, model, prov, calls, tin, tout, known, actual, est, mode, base_url in rows:
+    for dia, model, prov, calls, tin, tout, known, actual, est, mode, base_url, gkind in rows:
         model = model or "?"
         out.append(
             {
@@ -375,7 +413,8 @@ def collect(days: int) -> list[dict]:
                 "custo_estimado": round(est or 0, 6),
                 # #15493: custo cru — None (custo nao informado) tem de chegar
                 # ao _is_leak para o fail-closed do roteador gratuito valer.
-                "vazamento_pago": _is_leak(model, prov or "", actual, est, mode, base_url),
+                "vazamento_pago": _is_leak(model, prov or "", actual, est, mode, base_url, gkind),
+                "rota_google": _is_google_route(prov, gkind),
             }
         )
     return out
@@ -441,7 +480,10 @@ def collect_tick_composition(days: int) -> list[dict]:
                     THEN '{SUBSCRIPTION_ROUTE_PROVIDER}' END,
                {_billing_mode_sql(con)},
                CASE WHEN SUM(COALESCE(u.billing_provider, '') = '{AUXILIARY_PROVIDER}') = COUNT(*)
-                    THEN {_codex_base_url_sql(con)} END
+                    THEN {_codex_base_url_sql(con)} END,
+               CASE WHEN MIN(COALESCE(u.billing_provider, '')) = MAX(COALESCE(u.billing_provider, ''))
+                    THEN MIN(u.billing_provider) END,
+               {_google_url_kind_sql(con)}
           FROM session_model_usage u
          WHERE u.first_seen > ?
            AND (u.session_id LIKE ? ESCAPE '\\' OR u.session_id LIKE ?)
@@ -453,7 +495,7 @@ def collect_tick_composition(days: int) -> list[dict]:
     con.close()
 
     ticks: dict[str, dict] = {}
-    for session_id, dia, model, calls, actual, est, prov, mode, aux_url in rows:
+    for session_id, dia, model, calls, actual, est, prov, mode, aux_url, only_prov, gkind in rows:
         model = model or "?"
         calls = calls or 0
         t = ticks.setdefault(
@@ -469,6 +511,7 @@ def collect_tick_composition(days: int) -> list[dict]:
             t["local_fallback_calls"] += calls
         elif (not _is_subscription_route(prov, mode, actual, est)  # #16214
               and not _is_codex_auxiliary_route(AUXILIARY_PROVIDER, aux_url, actual, est)  # #17031
+              and not _is_google_route(only_prov, gkind)  # #17031
               and _is_leak(model, "", actual, est)):  # #15493: custo cru, sem `or 0`
             # #10431: provider vazio = fail-closed do _is_leak (pago, a menos
             # que :free/stealth/rota de assinatura/hint de modelo local/
@@ -514,6 +557,8 @@ def render(rows: list[dict], days: int) -> None:
             print()
         dia_atual = r["dia"]
         flag = "  <-- PAGO FORA DA ALLOWLIST" if r["vazamento_pago"] else ""
+        if r.get("rota_google"):
+            flag = "  [Google]" + ("  <-- CUSTO REAL > 0" if r["custo_real"] > 0 else "")
         print(
             f"{r['dia']:11} {r['modelo'][:40]:40} {r['chamadas']:>6} "
             f"{r['tokens_in']:>9} {r['tokens_out']:>8} "
@@ -532,6 +577,15 @@ def render(rows: list[dict], days: int) -> None:
     pct = 100 * local / total_calls
     print(f"Chamadas no modelo LOCAL: {local}/{total_calls} ({pct:.1f}%)"
           f"{'   <-- degradacao alta, checar balde free' if pct > 40 else ''}")
+
+    google = [r for r in rows if r.get("rota_google")]
+    if google:
+        g_real = sum(r["custo_real"] for r in google)
+        g_est = sum(r["custo_estimado"] for r in google)
+        marca = "!! CUSTO REAL NA " if g_real > 0 else ""
+        print(f"\n{marca}Rota Google (uso intencional, #17031): "
+              f"real ${g_real:.6f}  estimado ${g_est:.6f}")
+        print("   'real' e o que o Hermes gravou, nao a fatura do Google.")
 
     leaks = [r for r in rows if r["vazamento_pago"]]
     if leaks:

@@ -266,6 +266,30 @@ else
   note "[watch] custo ok (sem vazamento pago em 24h)"
 fi
 
+# ── 4b. custo da rota Google (#17031) ───────────────────────────────────────
+# Uso intencional: nao abre issue, mas o valor fica no log e, com custo real
+# acima de zero, vai no stdout (Telegram).
+GOOGLE_NOTE=""
+GOOGLE=$(python3 /home/vjpixel/.hermes/scripts/hermes-model-cost-report.py --days 1 --json 2>/dev/null | python3 -c "
+import sys, json
+try:
+    rows = [r for r in json.load(sys.stdin) if r.get('rota_google')]
+    real = sum(float(r.get('custo_real') or 0) for r in rows)
+    est = sum(float(r.get('custo_estimado') or 0) for r in rows)
+    print(('REAL ' if real > 0 else 'ZERO ') + 'real=\$%.6f est=\$%.6f' % (real, est))
+except Exception:
+    print('__ERR__')" 2>/dev/null || echo "__ERR__")
+case "$GOOGLE" in
+  *__ERR__*|"")
+    echo "[watch] custo Google: INDETERMINADO (cost-report falhou)" >&2
+    FAILS=$((FAILS + 1)) ;;
+  "REAL "*)
+    GOOGLE_NOTE="[watch] ATENÇÃO: custo REAL na rota Google em 24h: ${GOOGLE#REAL }"
+    note "$GOOGLE_NOTE" ;;
+  *)
+    note "[watch] rota Google (24h): ${GOOGLE#ZERO }" ;;
+esac
+
 # ── item 5 REMOVIDO (#6798, 01/09/2026) ─────────────────────────────────────
 # "adoção da convenção de branch" (`[watch-continuo] PRs sem prefixo de
 # trilha`) cortado pela auditoria da camada de alarmes: informational por
@@ -1131,6 +1155,10 @@ note "[watch] varredura concluída (checagens indeterminadas/falhas de infra: $F
 if [ "$ISSUES_CREATED" -gt 0 ]; then
   echo "[watch] $ISSUES_CREATED issue(s) de saúde do contínuo aberta(s):"
   printf '%s' "$ISSUES_CREATED_TITLES"
+fi
+# #17031: custo real do Google aparece mesmo sem issue aberta.
+if [ -n "$GOOGLE_NOTE" ]; then
+  printf '%s\n' "$GOOGLE_NOTE"
 fi
 # #10074: pausa/retomada do contínuo é "algo aconteceu" — entrega o aviso.
 if [ -n "$RATELIMIT_NOTES" ]; then
