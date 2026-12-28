@@ -20,7 +20,10 @@ import { runFollowupRound, type FollowupRoundDeps } from "../scripts/onboarding-
 import { parseFollowupSnippet, resolveFollowupConfig } from "../scripts/lib/onboarding-followup.ts";
 import { emptyStore, writeStore } from "../scripts/lib/onboarding-store.ts";
 import { runKitApoioTagSync, type KitApoioTagSyncDeps } from "../scripts/lib/kit-apoio-tag-sync.ts";
-import { dropForgottenWrites } from "../scripts/sync-apoio-nivel-kit.ts";
+import { computeAlarmDiffInput, diffApoioTags } from "../scripts/lib/apoio-nivel-sync.ts";
+import { APOIO_OPT_IN_KINDS, prefEmailHash } from "../scripts/lib/shared/apoio-preferencias.ts";
+import { buildCellCsv } from "../scripts/clarice-split-cells.ts";
+import { assertImportUsable, prepareRampImport } from "../scripts/clarice-schedule-ramp.ts";
 
 const EMAIL = "leitora@example.com";
 const OUTRA = "outra@example.com";
@@ -77,7 +80,7 @@ describe("lote do onboarding: última barreira antes do Kit", () => {
   it("aprovação do e-mail 3 não agenda", async () => {
     await assert.rejects(
       approveProductionEmail3Lot(untouchable, lot({ tag_id: 1, broadcast_id: 2, status: "created" }), { sendAt: "2027-01-01T09:00:00Z", forgetGuard: guardFor(EMAIL) }),
-      /pediram exclusão/,
+      /pediram exclusão.*próximo --send.*--cancel-lot pilot-x/,
     );
   });
 
@@ -157,10 +160,41 @@ describe("tags e campo de apoio", () => {
     assert.deepEqual(await sync({}), { added: [OUTRA], removed: ["antiga@example.com"] });
   });
 
-  it("campo apoio_nivel: não grava valor, mas limpa", () => {
-    const e = (email: string, toLevel: "apoiador" | null) => ({ contactId: "c", contactName: "n", email, subscriptionId: "1", fromLevel: null, toLevel });
-    const r = dropForgottenWrites([e(EMAIL, "apoiador"), e(EMAIL, null), e(OUTRA, "apoiador")], guardFor(EMAIL));
-    assert.deepEqual(r.kept, [e(EMAIL, null), e(OUTRA, "apoiador")]);
+  it("diff do apoio_nivel (sync e alarme): sem adição nem cobrança, mas limpa", () => {
+    const desired = (contactId: string, email: string, level: "apoiador" | null) => ({ contactId, contactName: contactId, emails: [email], level, unresolved: false });
+    const sub = (email: string, apoioNivel: string) => ({ email, subscriptionId: "1", apoioNivel });
+    const guard = guardFor(EMAIL, "fora@example.com", "limpar@example.com");
+    const input = [desired("a", EMAIL, "apoiador"), desired("b", OUTRA, "apoiador"), desired("c", "fora@example.com", "apoiador"), desired("d", "limpar@example.com", null)];
+    const current = [sub(EMAIL, ""), sub(OUTRA, ""), sub("limpar@example.com", "apoiador")];
+    for (const diff of [
+      diffApoioTags(input as never, current as never, [], guard),
+      computeAlarmDiffInput({ desired: input as never, current: current as never, pastSnapshots: [], currentMonth: "2026-12", dataError: null, forgetGuard: guard }).diff,
+    ]) {
+      assert.deepEqual(diff.toApply.map((e) => e.email), [OUTRA]);
+      assert.deepEqual(diff.toRemove.map((e) => e.email), ["limpar@example.com"]);
+      assert.deepEqual(diff.notSubscribed, []);
+    }
+  });
+
+  it("prévia com a tag inexistente em modo only: o opt-in filtra, o opt-out não", async () => {
+    const preview = async (kind: string) => {
+      const r = await runKitApoioTagSync({
+        tagName: "t", niveis: ["apoiador"], push: false, forceBlastRadius: false, log: () => {},
+        optOutMode: "only", forgetGuard: guardFor(EMAIL),
+        optOut: { kind, hashes: new Set([await prefEmailHash(EMAIL), await prefEmailHash(OUTRA)]) } as never,
+        deps: {
+          findTagId: async () => null,
+          createTag: async () => assert.fail("dry-run não cria tag"),
+          fetchTagMembers: async () => [],
+          fetchDesiredMembers: async () => [{ id: 1, email: EMAIL }, { id: 2, email: OUTRA }],
+          applyAdd: async () => {},
+          applyRemove: async () => {},
+        },
+      });
+      return [...r.diff.toAdd].sort();
+    };
+    assert.deepEqual(await preview(APOIO_OPT_IN_KINDS[0]), [OUTRA]);
+    assert.deepEqual(await preview("diaria"), [EMAIL, OUTRA]);
   });
 });
 
@@ -185,6 +219,25 @@ describe("importação na Clarice", () => {
   it("CSV sem coluna de e-mail e registro ilegível recusam a importação", () => {
     assert.throws(() => dropForgottenCsvRows("NOME\nA\n", opts()), /sem coluna de e-mail/);
     assert.throws(() => dropForgottenCsvRows(`EMAIL\n${OUTRA}\n`, { ...opts(), loadGuard: unreadable }), /ilegível/);
+  });
+});
+
+describe("contagens e CSV depois do filtro", () => {
+  const opts = () => ({ ledgerPath: join(tmp(), "forget-requests.jsonl"), loadGuard: guardFor(EMAIL), log: () => {} });
+
+  it("o CSV da célula já vai a disco sem quem pediu", () => {
+    const csv = buildCellCsv([{ email: EMAIL, NOME: "A", TIER: "1" }, { email: OUTRA, NOME: "B", TIER: "1" }], opts());
+    assert.ok(!csv.includes(EMAIL), csv);
+    assert.ok(csv.includes(OUTRA));
+  });
+
+  it("ramp: o esperado desconta só quem saiu, e a mensagem usa o esperado", () => {
+    assert.equal(prepareRampImport(`email\n${EMAIL}\n${OUTRA}\n`, 2, opts()).expected, 1);
+    assert.equal(prepareRampImport(`email\n${OUTRA}\n`, 1, opts()).expected, 1);
+    assert.throws(
+      () => assertImportUsable({ key: "w1", status: "import_incomplete", count: 2, expectedCount: 1, importedCount: 0 }, false),
+      /esperado 1,/,
+    );
   });
 });
 

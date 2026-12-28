@@ -633,7 +633,13 @@ export async function approvePilotEmail3Lot(
 ): Promise<PilotScheduleResult> {
   assertPilotLotPrefix(lot);
   assertLotRecipientsInAllowlist(lot.recipient_emails, opts.recipients);
-  assertNoneForgotten(lot.recipient_emails, `[onboarding-kit-pilot] lote ${lot.lot_id}`, opts.forgetGuard); // #16499
+  // #16499
+  assertNoneForgotten(
+    lot.recipient_emails,
+    `[onboarding-kit-pilot] lote ${lot.lot_id}`,
+    opts.forgetGuard,
+    `O piloto não refaz o lote sozinho: --cancel-lot ${lot.lot_id} --pilot`,
+  );
   if (lot.kind !== "email3") throw new Error(`[onboarding-kit-pilot] lote "${lot.lot_id}" não é email3.`);
   if (lot.tag_id == null || lot.broadcast_id == null) {
     throw new Error(`[onboarding-kit-pilot] lote "${lot.lot_id}" sem tag/broadcast — nada a aprovar.`);

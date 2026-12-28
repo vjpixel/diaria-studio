@@ -239,9 +239,9 @@ export function splitForgotten<T>(
 }
 
 /** Última barreira antes de um lote sair: recusa o lote inteiro, sem citar endereço. */
-export function assertNoneForgotten(emails: readonly string[], where: string, loadGuard?: () => ForgetGuard): void {
+export function assertNoneForgotten(emails: readonly string[], where: string, loadGuard?: () => ForgetGuard, hint?: string): void {
   const n = splitForgotten(emails, (e) => e, loadGuard).forgotten.length;
-  if (n > 0) throw new Error(`${where}: ${n} destinatário(s) pediram exclusão de dados (LGPD); nada foi enviado`);
+  if (n > 0) throw new Error(`${where}: ${n} destinatário(s) pediram exclusão de dados (LGPD); nada foi enviado${hint ? `. ${hint}` : ""}`);
 }
 
 /** Só leitura: há pedido para o endereço? Outra chave LANÇA, como na retirada. */

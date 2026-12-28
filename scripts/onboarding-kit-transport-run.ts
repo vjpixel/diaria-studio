@@ -1694,7 +1694,13 @@ export async function approveProductionEmail3Lot(
   if (lot.tag_id == null) throw new Error(`[onboarding-kit-transport] lote "${lot.lot_id}" sem tag_id — recusando agendar sem poder conferir/reenviar o filtro.`);
   if (lot.status !== "created") throw new Error(`[onboarding-kit-transport] lote "${lot.lot_id}" está "${lot.status}" — só um rascunho ("created") pode ser aprovado.`);
   if (Number.isNaN(Date.parse(opts.sendAt))) throw new Error(`[onboarding-kit-transport] --send-at "${opts.sendAt}" não é um ISO válido.`);
-  assertNoneForgotten(lot.recipient_emails, `[onboarding-kit-transport] lote ${lot.lot_id}`, opts.forgetGuard); // #16499
+  // #16499
+  assertNoneForgotten(
+    lot.recipient_emails,
+    `[onboarding-kit-transport] lote ${lot.lot_id}`,
+    opts.forgetGuard,
+    `O próximo --send apaga este rascunho e replaneja sem a pessoa (quem ainda estiver na janela); para cancelar já: --cancel-lot ${lot.lot_id}`,
+  );
   const st = newLotScheduleSafety();
   try {
     await assertPilotTagAudience(deps, lot, lot.recipient_emails, opts.tagCheckAttempts, opts.tagCheckDelayMs);

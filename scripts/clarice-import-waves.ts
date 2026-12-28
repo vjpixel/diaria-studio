@@ -1073,7 +1073,8 @@ export function buildPlan(
     const raw = readFileSync(path, "utf-8");
     // #3455: injeta o editor como destinatário determinístico de TODA wave/grupo
     // criado — count reflete só os contatos reais (não conta a linha do editor).
-    const csv = ensureEditorCopyRow(dropForgottenCsvRows(normalizeImportCsv(raw))); // #16499
+    const reais = dropForgottenCsvRows(normalizeImportCsv(raw)); // #16499
+    const csv = ensureEditorCopyRow(reais);
     const columns = (csv.split(/\r?\n/)[0] ?? "").split(",");
     // #4471: braço com célula do --group usa groupCellListNameFor (formato
     // exigido por parseAbcAudienceCampaign); tudo mais usa listNameFor — ver
@@ -1081,7 +1082,7 @@ export function buildPlan(
     plans.push({
       wave,
       listName: resolveListName(wave, label, cycle, group),
-      count: countRows(raw),
+      count: countRows(reais),
       csv,
       columns,
       sentCount: countRows(csv), // #4577: reais + cópias do editor — o que de fato vai no POST

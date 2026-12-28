@@ -111,7 +111,7 @@
  * os CSVs de wave sob um tmpdir isolado em vez do disco de produção.
  */
 
-import { dropForgottenCsvRows } from "./lib/clarice-forget.ts"; // #16499
+import { dropForgottenCsvRows, type ImportForgetOpts } from "./lib/clarice-forget.ts"; // #16499
 import { allRows } from "./lib/sqlite-rows.ts";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -969,6 +969,7 @@ export interface RampWaveEntry {
   desc: string;
   volume: number; // budget planejado
   count: number; // linhas reais escritas no CSV (audiência + extras)
+  expectedCount?: number; // #16499: `count` sem quem pediu exclusão (gravado pelo --import)
   listId?: number;
   listName?: string;
   importedCount?: number;
@@ -1069,6 +1070,15 @@ export function resolveImportStatus(matched: boolean, skipVerify: boolean): "imp
 }
 
 /**
+ * #16499: o CSV da wave pode ser anterior ao pedido de exclusão. Devolve o CSV
+ * filtrado e a contagem que a lista deve atingir.
+ */
+export function prepareRampImport(raw: string, count: number, opts?: ImportForgetOpts): { csv: string; expected: number } {
+  const csv = dropForgottenCsvRows(raw, opts);
+  return { csv, expected: csv === raw ? count : count - (countRows(raw) - countRows(csv)) };
+}
+
+/**
  * #3643 bug 2: guard que `--create`/`--schedule` chamam antes de prosseguir
  * com uma wave — recusa avançar se o import não foi confirmado
  * (`status === "import_incomplete"`), a menos que `--force` seja passado
@@ -1085,14 +1095,14 @@ export function resolveImportStatus(matched: boolean, skipVerify: boolean): "imp
  * não concluído" — mesmo a wave já tendo passado da fase de import há muito.
  */
 export function assertImportUsable(
-  entry: Pick<RampWaveEntry, "key" | "status" | "count" | "importedCount">,
+  entry: Pick<RampWaveEntry, "key" | "status" | "count" | "expectedCount" | "importedCount">,
   force: boolean,
 ): void {
   if (hasPassedImportPhase(entry.status)) return;
   if (entry.status === "import_incomplete") {
     if (force) return;
     throw new Error(
-      `${entry.key}: import não confirmado (esperado ${entry.count}, visto ${entry.importedCount ?? "?"} contatos) — ` +
+      `${entry.key}: import não confirmado (esperado ${entry.expectedCount ?? entry.count}, visto ${entry.importedCount ?? "?"} contatos) — ` +
       `rode --import novamente pra tentar reconfirmar, ou use --force pra prosseguir mesmo assim.`,
     );
   }
@@ -1494,9 +1504,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       const csvPath = resolve(rampDir, w.file);
       if (!existsSync(csvPath)) throw new Error(`CSV faltando: ${csvPath}`);
       const raw = readFileSync(csvPath, "utf8");
-      // #16499: o CSV pode ser anterior ao pedido de exclusão; a contagem esperada acompanha.
-      const csv = dropForgottenCsvRows(raw);
-      const expected = entry.count - (csv === raw ? 0 : countRows(raw) - countRows(csv));
+      const { csv, expected } = prepareRampImport(raw, entry.count);
+      entry.expectedCount = expected;
 
       // #3643 bug 1: reusa a lista já criada num retry em vez de recriar
       // (entry.listId sobrevive a um `status` intermediário/import_incomplete).

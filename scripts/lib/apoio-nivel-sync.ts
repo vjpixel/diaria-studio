@@ -42,6 +42,7 @@
 import { maskForLog } from "./shared/email-mask.ts";
 import { type ApoioNivel, isApoioNivel } from "./shared/apoio-nivel-types.ts";
 import { previousMonthKey } from "./apoio-month-key.ts";
+import { splitForgotten, type ForgetGuard } from "./lgpd-forget-ledger.ts";
 import { findEmailMatchCandidates, type EmailMatchCandidate } from "./apoio-email-heuristics.ts";
 import { computeRewardGroup } from "./reward-tier-thresholds.ts";
 import { applyApoioOverrides, type ApoioOverrideEntry } from "./apoio-overrides.ts";
@@ -253,6 +254,8 @@ export function diffApoioTags(
   desired: DesiredApoioLevel[],
   current: ApoioSubscriberSnapshot[],
   expiredOverrides: readonly ApoioOverrideEntry[] = [],
+  /** #16499: registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. */
+  forgetGuard?: () => ForgetGuard,
 ): ApoioTagDiffResult {
   const currentByEmail = new Map<string, ApoioSubscriberSnapshot>();
   for (const s of current) currentByEmail.set(s.email, s);
@@ -324,7 +327,19 @@ export function diffApoioTags(
     });
   }
 
-  return { toApply, toRemove, unchanged, skippedUnresolved, notSubscribed };
+  // #16499: quem pediu exclusão não vira adição nem "apoiador sem assinante"
+  // (o sync e o alarme cobrariam para sempre). Limpar o campo segue.
+  const candidates = [...toApply.map((e) => e.email), ...notSubscribed.flatMap((d) => d.emails)];
+  const gone = new Set(splitForgotten(candidates, (e) => e, forgetGuard).forgotten);
+  if (gone.size > 0) process.stderr.write(`[apoio-nivel] ${gone.size} e-mail(s) fora do diff por LGPD\n`);
+
+  return {
+    toApply: toApply.filter((e) => !gone.has(e.email)),
+    toRemove,
+    unchanged,
+    skippedUnresolved,
+    notSubscribed: notSubscribed.filter((d) => !d.emails.some((e) => gone.has(e))),
+  };
 }
 
 /**
@@ -515,8 +530,10 @@ export function computeAlarmDiffInput(args: {
   dataError: string | null;
   /** Overrides vencidos (#16044): a remoção deles entra no diff do alarme. */
   expiredOverrides?: readonly ApoioOverrideEntry[];
+  /** #16499: registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. */
+  forgetGuard?: () => ForgetGuard;
 }): { diff: ApoioTagDiffResult; input: DiffAlarmInput; guardWarnings: DiffAlarmGuardWarnings } {
-  const diff = diffApoioTags(args.desired, [...args.current], args.expiredOverrides);
+  const diff = diffApoioTags(args.desired, [...args.current], args.expiredOverrides, args.forgetGuard);
   const summarize = (e: ApoioTagDiffEntry) => ({ email: e.email, contactName: e.contactName, fromLevel: e.fromLevel, toLevel: e.toLevel });
   const blast = evaluateBlastRadiusGuard(diff.toRemove.length, args.current, false);
   const partial = shouldBlockRemovals(args.dataError, diff, false, {

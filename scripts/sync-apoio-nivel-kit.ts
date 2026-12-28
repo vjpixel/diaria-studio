@@ -62,7 +62,6 @@
  * Uso:
  *   npx tsx scripts/sync-apoio-nivel-kit.ts [--push] [--allow-partial] [--force-blast-radius]
  */
-import { splitForgotten, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts"; // #16499
 import { maskForLog } from "./lib/shared/email-mask.ts";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -142,11 +141,6 @@ export async function fetchCurrentKitState(config?: KitConfig): Promise<ApoioLev
  * RELEITURA (`GET /subscribers/{id}`) — nunca confia só no status 2xx. Lança se
  * a releitura não confirmar o valor esperado.
  */
-/** #16499: separa as entradas que gravariam valor para quem pediu exclusão. */
-export function dropForgottenWrites(entries: readonly ApoioTagDiffEntry[], forgetGuard?: () => ForgetGuard) {
-  return splitForgotten(entries, (e) => (e.toLevel === null ? "" : e.email), forgetGuard);
-}
-
 export async function applyApoioTagEntryKit(
   entry: ApoioTagDiffEntry,
   config?: KitConfig,
@@ -306,9 +300,7 @@ async function main(): Promise<void> {
     );
   }
 
-  // #16499: quem pediu exclusão não recebe valor de volta; limpar o campo segue.
-  const { kept: toApplyNow, forgotten } = dropForgottenWrites(plan.entries);
-  if (forgotten.length > 0) process.stderr.write(`${LOG_PREFIX} ${forgotten.length} fora por LGPD.\n`);
+  const toApplyNow = plan.entries;
   process.stderr.write(`${LOG_PREFIX} --push: aplicando ${toApplyNow.length} mutação(ões)…\n`);
 
   let applied = 0;

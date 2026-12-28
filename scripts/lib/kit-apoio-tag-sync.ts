@@ -211,6 +211,11 @@ function dropForgotten<T extends string>(emails: T[], guard: (() => ForgetGuard)
   return kept;
 }
 
+/** `false` só na tag de opt-out ("only" sem opt-in), que exclui do envio. */
+function tagGrantsAudience(o: Pick<KitApoioTagSyncOptions, "optOutMode" | "optOut">): boolean {
+  return o.optOutMode !== "only" || (o.optOut != null && isApoioOptInKind(o.optOut.kind));
+}
+
 export async function runKitApoioTagSync(options: KitApoioTagSyncOptions): Promise<KitApoioTagSyncResult> {
   const { tagName, niveis, push, forceBlastRadius, config } = options;
   // #16392: e-mail mascarado no log, salvo `--show-emails`.
@@ -246,7 +251,7 @@ export async function runKitApoioTagSync(options: KitApoioTagSyncOptions): Promi
           `${desired.length} membro(s). Nada aplicado (dry-run).`,
       );
       const diff = diffTagMembership(desired.map((m) => m.email), []);
-      if (options.optOutMode !== "only") diff.toAdd = dropForgotten(diff.toAdd, options.forgetGuard, log);
+      if (tagGrantsAudience(options)) diff.toAdd = dropForgotten(diff.toAdd, options.forgetGuard, log);
       logDiff(diff, log);
       return { tagId: null, diff, applied: 0, failed: 0, aborted: false, blastRadiusBlocked: false };
     }
@@ -261,7 +266,7 @@ export async function runKitApoioTagSync(options: KitApoioTagSyncOptions): Promi
   const diff = diffTagMembership(desired.map((m) => m.email), current.map((m) => m.email));
   // #16499: quem pediu exclusão não ganha tag (remoções seguem). Na tag de
   // opt-out ("only" sem opt-in) ela é de exclusão do envio: ali a adição protege.
-  if (options.optOutMode !== "only" || (options.optOut && isApoioOptInKind(options.optOut.kind))) {
+  if (tagGrantsAudience(options)) {
     diff.toAdd = dropForgotten(diff.toAdd, options.forgetGuard, log);
   }
   logDiff(diff, log);
