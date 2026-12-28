@@ -11,6 +11,8 @@
  * Uso:
  *   npx tsx scripts/externalize-site-assets.ts --slugs a,b,c [--dry-run]
  *   npx tsx scripts/externalize-site-assets.ts --all [--dry-run]
+ *
+ * @uso-manual: reaplicar no acervo depois de script que grave bloco inline
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

@@ -19,6 +19,8 @@
  *   npx tsx scripts/prune-edition-videos.ts --apply          # apaga de verdade
  *   npx tsx scripts/prune-edition-videos.ts --data-root DIR  # outra raiz (testes/fixture)
  *   npx tsx scripts/prune-edition-videos.ts --json           # saída em JSON
+ *
+ * @uso-manual: retenção dos vídeos de edição, rodada à mão
  */
 import { existsSync, unlinkSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";

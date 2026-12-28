@@ -24,6 +24,8 @@
  * Uso:
  *   npx tsx scripts/agora.ts          # BRT + UTC, formato humano
  *   npx tsx scripts/agora.ts --json   # { brt, utc, epochMs }
+ *
+ * @uso-manual: hora atual em BRT para diagnóstico de sessão
  */
 import { BRT_TIMEZONE } from "./lib/next-edition-date.ts";
 import { isMainModule } from "./lib/cli-args.ts";

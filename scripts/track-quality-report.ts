@@ -151,6 +151,8 @@
  *    `body,createdAt`, outra só por `number,body`) viraram 1 chamada só
  *    (`number,body,createdAt`) — reduz a superfície de falha parcial que
  *    alimentava o achado 1 pra métrica 3.
+ *
+ * @uso-manual: qualidade por trilha de execução, sob demanda
  */
 import { spawnSync } from "node:child_process";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";

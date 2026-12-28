@@ -14,6 +14,8 @@
  *
  * Exit: 0 ok; 1 recusado ou falhou, nada enviado; 2 uso; 3 saiu ou pode ter
  * saído: conferir no Gmail antes de repetir.
+ *
+ * @uso-manual: responder conversa do Gmail pelo alias
  */
 
 import { readFileSync } from "node:fs";
