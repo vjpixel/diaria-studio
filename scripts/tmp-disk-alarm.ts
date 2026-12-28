@@ -4,8 +4,8 @@
  *
  * Alarme agendado: lê a ocupação real do filesystem de `/tmp`
  * (`fs.statfsSync`) e alarma quando cruza
- * `DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT` (65%, ver docstring de
- * `scripts/lib/tmp-disk-alarm.ts`). Origem: EDQUOT em 25/09/2026 derrubou
+ * `DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT` (ver docstring de
+ * `scripts/lib/tmp-disk-alarm.ts`), listando os maiores ocupantes (#17448). Origem: EDQUOT em 25/09/2026 derrubou
  * TODO comando Bash de TODA sessão de Claude Code na máquina `300` sem
  * nenhum aviso prévio — este alarme é a rede de segurança contra a
  * PRÓXIMA vez, cobrindo `/tmp` inteiro (não só a fatia de
@@ -31,15 +31,19 @@
  */
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { statfsSync } from "node:fs";
+import { readdirSync, statfsSync, type Dirent } from "node:fs";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
 import {
   evaluateTmpDiskAlarm,
   blocksToGiB,
+  selectTmpOccupants,
+  formatTmpOccupants,
   TMP_DISK_ALARM_FINDING_KEY,
   type TmpDiskEvaluation,
+  type TmpOccupant,
 } from "./lib/tmp-disk-alarm.ts";
+import { inspectShortDir, looksLikeProjectSlug } from "./cleanup-tmp-300.ts";
 import { notifyEditorForOutcomes } from "./lib/editor-notify.ts";
 import {
   planAlarmReconciliation,
@@ -53,11 +57,58 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ALARM_ISSUES_STATE_PATH = resolve(ROOT, "data", "tmp-disk-alarm", "alarm-issues.json");
 const PLATFORM_CONFIG_PATH = resolve(ROOT, "platform.config.json");
 const LOG_PREFIX = "[tmp-disk-alarm]";
-/** A task roda a cada 2h (#17453): 12 execuções limpas = ~1 dia abaixo do
- *  limiar antes de fechar a issue sozinha. */
+/** A task roda de hora em hora: 12 execuções limpas seguidas (meio dia)
+ *  antes de fechar a issue, para a ocupação que oscila não abrir outra. */
 const CLOSE_ALARM_ISSUE_AFTER_RUNS = 12;
 
-function toAlarmFindings(evaluation: TmpDiskEvaluation, blockSizeBytes: number, path: string): AlarmFinding[] {
+function subdirs(dir: string): Dirent[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory());
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Entradas de `root` com o tamanho em disco, sem seguir symlink. `claude-{uid}`
+ * é aberto até a pasta de sessão (`s/{número}` e `{slug}/{sessionId}`): como
+ * um bloco só, não diria qual sessão ocupa o espaço (#17448).
+ */
+export function collectTmpOccupants(root: string): TmpOccupant[] {
+  const paths: string[] = [];
+  let entries: Dirent[] = [];
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch (err) {
+    console.error(`${LOG_PREFIX} não li ${root}:`, err);
+  }
+  for (const entry of entries) {
+    const full = resolve(root, entry.name);
+    if (!entry.isDirectory() || !/^claude-\d+$/.test(entry.name)) {
+      paths.push(full);
+      continue;
+    }
+    for (const child of subdirs(full)) {
+      const childPath = resolve(full, child.name);
+      if (child.name === "s" || looksLikeProjectSlug(child.name)) {
+        paths.push(...subdirs(childPath).map((s) => resolve(childPath, s.name)));
+      } else {
+        paths.push(childPath);
+      }
+    }
+  }
+  return paths.map((path) => {
+    const { bytes, hasGit } = inspectShortDir(path);
+    return { path, bytes, hasGit };
+  });
+}
+
+function toAlarmFindings(
+  evaluation: TmpDiskEvaluation,
+  blockSizeBytes: number,
+  path: string,
+  occupantLines: readonly string[],
+): AlarmFinding[] {
   if (!evaluation.triggered) return [];
   const thresholdDisplay = `${Math.round(evaluation.thresholdPct * 100)}%`;
   const occupancyDisplay = `${Math.round(evaluation.occupancyPct * 100)}%`;
@@ -75,11 +126,16 @@ function toAlarmFindings(evaluation: TmpDiskEvaluation, blockSizeBytes: number, 
         `Filesystem: ${path} | ocupação: ${occupancyDisplay} | threshold: ${thresholdDisplay} | ` +
           `total: ${totalGiB} GiB | disponível: ${availableGiB} GiB.`,
         "",
+        "A cota por usuário estoura com cerca de 80% em uso (#17448).",
+        "",
+        "Maiores ocupantes no momento do alarme:",
+        "",
+        ...occupantLines,
+        "",
         "Origem: em 25/09/2026 o /tmp do servidor 300 estourou a cota (EDQUOT)",
         "sem nenhum aviso prévio, derrubando todo comando Bash de toda sessão",
         "de Claude Code na máquina (#8828). Este alarme existe pra avisar ANTES",
-        "da próxima vez. A cota padrão por usuário do systemd é 80% do /tmp: acima dela",
-        "toda escrita falha, mesmo com espaço livre no `df` (#17453).",
+        "da próxima vez.",
         "",
         "`scripts/cleanup-tmp-300.ts` (task diária) limpa só a fatia de /tmp que",
         "é deste projeto (/tmp/claude-{uid}, sobras de teste, cache do tsx) — se persistir",
@@ -126,7 +182,10 @@ async function main(): Promise<void> {
       `threshold=${Math.round(evaluation.thresholdPct * 100)}% triggered=${evaluation.triggered}`,
   );
 
-  const alarmFindings = toAlarmFindings(evaluation, stat.bsize, path);
+  const occupantLines = evaluation.triggered ? formatTmpOccupants(selectTmpOccupants(collectTmpOccupants(path))) : [];
+  for (const line of occupantLines) console.log(`${LOG_PREFIX} ${line}`);
+
+  const alarmFindings = toAlarmFindings(evaluation, stat.bsize, path, occupantLines);
   const alarmState = loadAlarmIssuesState(ALARM_ISSUES_STATE_PATH);
 
   if (isDryRun) {

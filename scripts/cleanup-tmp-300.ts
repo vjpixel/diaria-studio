@@ -320,6 +320,8 @@ export interface ShortDirInspection {
   newestMs: number;
   /** Uso em disco (blocos alocados), sem seguir symlink. */
   bytes: number;
+  /** Há qualquer `.git` dentro (lido também pelo alarme de ocupação). */
+  hasGit: boolean;
   /** Raízes de clone comum (pasta que contém um diretório `.git`). */
   repos: string[];
   /** Há git que depende de outro repositório, ou de que outro dependa: worktree,
@@ -332,7 +334,7 @@ export interface ShortDirInspection {
 }
 
 export function inspectShortDir(dir: string): ShortDirInspection {
-  const result: ShortDirInspection = { newestMs: 0, bytes: 0, repos: [], unusualGit: false, alternates: [], complete: true };
+  const result: ShortDirInspection = { newestMs: 0, bytes: 0, hasGit: false, repos: [], unusualGit: false, alternates: [], complete: true };
   const visit = (path: string): boolean => {
     try {
       const st = lstatSync(path);
@@ -372,6 +374,7 @@ export function inspectShortDir(dir: string): ShortDirInspection {
       const isDir = visit(full);
       if (isDir) stack.push(full);
       if (name === ".git") {
+        result.hasGit = true;
         if (isDir) result.repos.push(current);
         else result.unusualGit = true;
       }

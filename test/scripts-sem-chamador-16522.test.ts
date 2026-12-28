@@ -66,6 +66,38 @@ describe("findScriptsSemChamador", () => {
     assert.equal(hasUsoManual("a.ts", "/** Exceção: `@uso-manual: <motivo>`. */\n"), false);
   });
 
+  // #17321: ferramenta que o editor ou uma sessão roda à mão não vai para a
+  // limpeza semanal.
+  it("ferramentas manuais do repo declaram @uso-manual", () => {
+    for (const name of ["whatsapp-share-report", "email-avulso", "gmail-reply", "agora"]) {
+      const path = `scripts/${name}.ts`;
+      assert.equal(hasUsoManual(path, readFileSync(join(ROOT, path), "utf8")), true, path);
+    }
+  });
+
+  it("@uso-manual não anula o vencimento de one-off datado", () => {
+    const source = '/**\n * @one-off-validity: expira=2026-01-01 pergunta="ainda serve?"\n * @uso-manual: rodado à mão\n */\n';
+    const expired = findExpiredOneOffScripts({ "backfill-x.ts": source }, new Date("2026-12-27T12:00:00Z"));
+    assert.deepEqual(expired.map((e) => e.path), ["scripts/backfill-x.ts"]);
+  });
+
+  it("one-off no prazo ou permanente sai; vencido continua candidato, em qualquer prefixo", () => {
+    const marked = (marker: string): string => `/**\n * @one-off-validity: ${marker}\n */\n`;
+    const root = fixture({
+      "scripts/measure-no-prazo.ts": marked('expira=2027-01-06 pergunta="q"'),
+      "scripts/fora-do-prefixo-no-prazo.ts": marked('expira=2027-01-06 pergunta="q"'),
+      "scripts/analyze-permanente.ts": marked('permanente motivo="m"'),
+      "scripts/measure-vencido.ts": marked('expira=2026-01-01 pergunta="q"'),
+      "scripts/fora-do-prefixo-vencido.ts": marked('expira=2026-01-01 pergunta="q"'),
+      "scripts/prosa.ts": "/** Formato: `@one-off-validity: permanente motivo=\"m\"`. */\n",
+    });
+    assert.deepEqual(findScriptsSemChamador(root, new Date("2026-12-27T12:00:00Z")).semChamador, [
+      "scripts/fora-do-prefixo-vencido.ts",
+      "scripts/measure-vencido.ts",
+      "scripts/prosa.ts",
+    ]);
+  });
+
   // Caminhos de fixture num arquivo de dados (guard #12009/#12780 lê o código
   // do teste); tudo é escrito só em pasta temporária.
   const paths = JSON.parse(

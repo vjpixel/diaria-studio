@@ -177,7 +177,7 @@ const T3 = "2026-11-08T10:03:00.000Z";
 /** Sessão real com claims [1, 2], depois `unclaim 2`; a `.conflict1` é a
  * versão ANTERIOR ao unclaim, criada depois dele (o perdedor do rclone é
  * sempre o mtime mais antigo). */
-function releaseThenConflict(): { root: string; real: string } {
+function releaseThenConflict({ marker = true } = {}): { root: string; real: string } {
   const root = freshRoot();
   registerSession(root, "develop", "s1", { tag: "Neo", startedAt: T0 });
   assert.equal(claimIssue(root, "develop", "s1", 1, "Neo", T1), true);
@@ -186,6 +186,8 @@ function releaseThenConflict(): { root: string; real: string } {
   const beforeUnclaim = readFileSync(real, "utf8");
   assert.equal(unclaimIssue(root, "develop", "s1", 2, "Neo", T3).reason, "unclaimed");
   writeFileSync(`${real}.conflict1`, beforeUnclaim, "utf8");
+  // sem o marcador do #17445: vale só o que as versões em disco dizem
+  if (!marker) rmSync(join(sessionsDir(root), ".claim-releases"), { recursive: true });
   return { root, real };
 }
 
@@ -199,7 +201,7 @@ describe("liberação seguida de conflito .conflictN (review #12357)", () => {
   });
 
   it("reconcileClaims NÃO ressuscita a claim solta (regra #6698, igual à -safeBackup-)", () => {
-    const { root, real } = releaseThenConflict();
+    const { root, real } = releaseThenConflict({ marker: false });
     const entry = reconcileClaims(root).find((x) => x.realPath === real);
     assert.ok(entry);
     assert.deepEqual(entry.addedIssues, []);
@@ -207,14 +209,19 @@ describe("liberação seguida de conflito .conflictN (review #12357)", () => {
   });
 
   it("planSafeBackupCleanup recolhe a cópia (removable), encerrando o falso-positivo", () => {
-    const { root } = releaseThenConflict();
+    const { root } = releaseThenConflict({ marker: false });
     const plan = planSafeBackupCleanup(root);
     assert.equal(plan.length, 1);
     assert.equal(plan[0]!.action, "removable");
   });
 
-  it("read-path: a união fail-safe (#6130) mostra a claim enquanto a cópia existir — contrato documentado em sync-conflict-copy.ts", () => {
+  it("read-path: claim solta com marcador não reaparece pela cópia (#17445)", () => {
     const { root, real } = releaseThenConflict();
+    assert.deepEqual(readEffectiveSessionRecord(root, real)?.claimed_issues, [1]);
+  });
+
+  it("read-path sem marcador: a união fail-safe (#6130) mostra a claim enquanto a cópia existir — contrato documentado em sync-conflict-copy.ts", () => {
+    const { root, real } = releaseThenConflict({ marker: false });
     assert.deepEqual([...(readEffectiveSessionRecord(root, real)?.claimed_issues ?? [])].sort(), [1, 2]);
     // Mesma forma em disco com a cópia do OneDrive dá a mesma leitura: a
     // .conflictN não ganhou regra própria nem mais fraca.

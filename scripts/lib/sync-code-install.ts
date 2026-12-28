@@ -79,7 +79,8 @@ function readJson(path: string, ifCorrupt: unknown): unknown {
   }
 }
 
-function compare(root: string) {
+/** Compara `package-lock.json` com o instalado; `status: "fail"` = defasado. */
+export function compareNodeModules(root: string) {
   const r = evaluateNodeModules(
     readJson(join(root, "package-lock.json"), null),
     readJson(join(root, "node_modules", ".package-lock.json"), {}),
@@ -143,7 +144,7 @@ export function installDependenciesIfStale(root: string, deps: DependencyInstall
     const link = checkNodeModulesSymlink(root);
     if (link.blocked) return { status: "skipped", detail: link.reason };
 
-    const before = compare(root);
+    const before = compareNodeModules(root);
     if (before.status !== "fail") return { status: "up_to_date", detail: before.detail };
     if (!deps.anyMachine && !(deps.isNeo ?? isNeoMachine)()) {
       return { status: "skipped", stale: true, detail: `só instala no Neo; ${before.detail}` };
@@ -163,7 +164,7 @@ export function installDependenciesIfStale(root: string, deps: DependencyInstall
     try {
       const run = (deps.runInstall ?? runNpmInstall)(root, timeoutMs);
       if (run.status !== 0) return { status: "failed", detail: `npm install falhou (${run.detail}); ${before.detail}` };
-      const after = compare(root);
+      const after = compareNodeModules(root);
       if (after.status === "fail") return { status: "failed", detail: `npm install terminou, mas ${after.detail}` };
       return { status: "installed", detail: `npm install rodou porque ${before.detail}` };
     } finally {

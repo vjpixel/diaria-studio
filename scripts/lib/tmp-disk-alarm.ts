@@ -19,16 +19,15 @@
  * nenhuma pra limpar — o alarme garante que o editor saiba ANTES do
  * próximo EDQUOT, não depois.
  *
- * `DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT = 0.65` (#17453; era 0.80) — o systemd
- * dá por padrão a cada usuário uma cota de 80% do /tmp (inferida no 300), então a escrita já falha antes de
- * o filesystem marcar 80%. Limiar PERCENTUAL sobre a capacidade real do filesystem
+ * `DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT = 0.65` — a cota por usuário do
+ * tmpfs estoura com cerca de 80% em uso (#17448), então avisar em 80% era
+ * avisar tarde. Limiar PERCENTUAL sobre a capacidade real do filesystem
  * (`statfsSync`), não uma contagem de bytes absoluta, mesmo racional do
  * `kit-subscriber-limit-alarm` (sobrevive a qualquer mudança de tamanho do
  * tmpfs sem precisar recalibrar código).
  */
 
-/** Fração do filesystem de `/tmp`; tem de ficar bem abaixo da cota por
- *  usuário do systemd (80%), que `statfs` não mostra (#17453). */
+/** Fração do filesystem de `/tmp`, abaixo dos ~80% em que a cota estoura (#17448). */
 export const DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT = 0.65;
 
 export interface TmpDiskUsage {
@@ -81,4 +80,32 @@ export const TMP_DISK_ALARM_FINDING_KEY = "tmp-disk-alarm";
  *  pra exibição (issue/e-mail) — não participa de nenhuma decisão. */
 export function blocksToGiB(blocks: number, blockSizeBytes: number): number {
   return (blocks * blockSizeBytes) / 1024 / 1024 / 1024;
+}
+
+// ─── Maiores ocupantes (#17448) ────────────────────────────────────────────
+
+export interface TmpOccupant {
+  path: string;
+  bytes: number;
+  /** `.git` em qualquer nível: a limpeza diária pode preservar a pasta, inteira ou em parte (#17453). */
+  hasGit: boolean;
+}
+
+export const TMP_OCCUPANTS_TOP = 8;
+/** Pasta com `.git` a partir deste tamanho entra na lista mesmo fora do topo. */
+export const TMP_OCCUPANT_GIT_MIN_BYTES = 500 * 1024 * 1024;
+
+export function selectTmpOccupants(all: readonly TmpOccupant[]): TmpOccupant[] {
+  return [...all]
+    .sort((a, b) => b.bytes - a.bytes)
+    .filter((o, i) => i < TMP_OCCUPANTS_TOP || (o.hasGit && o.bytes >= TMP_OCCUPANT_GIT_MIN_BYTES));
+}
+
+/** Uma linha por ocupante. O corpo vai para issue de repo público: nome com `@` é mascarado. */
+export function formatTmpOccupants(occupants: readonly TmpOccupant[]): string[] {
+  return occupants.map((o) => {
+    const path = o.path.replace(/[^/]*@[^/]*/g, "[nome com @]");
+    const git = o.hasGit ? " (tem .git: a limpeza diária preserva se houver trabalho só ali)" : "";
+    return `- ${(o.bytes / 1024 ** 3).toFixed(2)} GiB ${path}${git}`;
+  });
 }

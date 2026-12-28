@@ -22,6 +22,8 @@
  * Saídas: 0 ok; 1 erro de execução (rede, releitura divergente); 2 argumento ou
  * configuração; 3 público vazio; 4 `--confirmo-total` ausente/diferente;
  * 5 estado incompatível ou broadcast já enviado.
+ *
+ * @uso-manual: e-mail avulso aos assinantes, a pedido do editor
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";

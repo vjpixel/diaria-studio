@@ -12,18 +12,25 @@ import {
   evaluateTmpDiskAlarm,
   blocksToGiB,
   TMP_DISK_ALARM_FINDING_KEY,
+  selectTmpOccupants,
+  formatTmpOccupants,
 } from "../scripts/lib/tmp-disk-alarm.ts";
+import { collectTmpOccupants } from "../scripts/tmp-disk-alarm.ts";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
 
 describe("DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT (#8828)", () => {
-  it("fica bem abaixo da cota por usuário do systemd, 80% (#17453)", () => {
+  it("fica abaixo dos ~80% em que a cota por usuário estoura (#17448)", () => {
     assert.equal(DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT, 0.65);
   });
 });
 
 describe("evaluateTmpDiskAlarm", () => {
-  it("#17453 — 78% (ocupação real do incidente de 28/12/2026, já em EDQUOT) → triggered", () => {
-    const ev = evaluateTmpDiskAlarm({ totalBlocks: 1000, availableBlocks: 220 });
-    assert.equal(ev.triggered, true);
+  it("43% de ocupação (medido em 28/12/2026) → NÃO triggered", () => {
+    const ev = evaluateTmpDiskAlarm({ totalBlocks: 1000, availableBlocks: 570 });
+    assert.equal(ev.occupancyPct, 0.43);
+    assert.equal(ev.triggered, false);
   });
 
   it("exatamente 65% → triggered (inclusivo)", () => {
@@ -75,5 +82,56 @@ describe("blocksToGiB", () => {
 describe("TMP_DISK_ALARM_FINDING_KEY", () => {
   it("é uma chave estável não-vazia", () => {
     assert.equal(TMP_DISK_ALARM_FINDING_KEY, "tmp-disk-alarm");
+  });
+});
+
+describe("maiores ocupantes (#17448)", () => {
+  const GiB = 1024 ** 3;
+
+  it("ordena por tamanho; pasta grande com .git entra mesmo fora do topo", () => {
+    const big = Array.from({ length: 8 }, (_, i) => ({ path: `/tmp/p${i}`, bytes: (10 - i) * GiB, hasGit: false }));
+    const all = [
+      { path: "/tmp/pequena-com-git", bytes: 1024, hasGit: true },
+      { path: "/tmp/sessao-com-git", bytes: GiB, hasGit: true },
+      { path: "/tmp/sem-git", bytes: GiB, hasGit: false },
+      ...big,
+    ];
+    assert.deepEqual(
+      selectTmpOccupants(all).map((o) => o.path),
+      [...big.map((o) => o.path), "/tmp/sessao-com-git"],
+    );
+  });
+
+  it("marca .git e mascara nome com @", () => {
+    const lines = formatTmpOccupants([
+      { path: "/tmp/claude-1000/s/123", bytes: 5.5 * GiB, hasGit: true },
+      { path: "/tmp/fulano@example.com", bytes: GiB, hasGit: false },
+    ]);
+    assert.equal(lines[0], "- 5.50 GiB /tmp/claude-1000/s/123 (tem .git: a limpeza diária preserva se houver trabalho só ali)");
+    assert.equal(lines[1], "- 1.00 GiB /tmp/[nome com @]");
+  });
+
+  it("abre claude-{uid} até a pasta de sessão e acha o .git dentro dela", () => {
+    const root = mkdtempSync(join(tmpdir(), "ocupantes-17448-"));
+    try {
+      mkdirSync(join(root, "claude-1000", "s", "123", "repo", ".git"), { recursive: true });
+      mkdirSync(join(root, "claude-1000", "-home-x", "uuid-1"), { recursive: true });
+      mkdirSync(join(root, "claude-1000", "bundled-skills"), { recursive: true });
+      mkdirSync(join(root, "outra"), { recursive: true });
+      writeFileSync(join(root, "solto"), "x");
+      const found = collectTmpOccupants(root);
+      assert.deepEqual(
+        found.map((o) => [relative(root, o.path).replaceAll("\\", "/"), o.hasGit]).sort(),
+        [
+          ["claude-1000/-home-x/uuid-1", false],
+          ["claude-1000/bundled-skills", false],
+          ["claude-1000/s/123", true],
+          ["outra", false],
+          ["solto", false],
+        ],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
