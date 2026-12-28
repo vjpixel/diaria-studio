@@ -510,6 +510,7 @@ const FOLLOWUP_MOTIVO_LABELS = {
   lote_kit_nao_confirmado: "lote Kit não confirmado",
   rascunho_brevo_sem_envio_confirmado: "rascunho Brevo (pré-#10603), envio não confirmado",
   vencida: "janela passou (base anterior ou envio travado)",
+  base_antiga_aguarda: "assinante antigo: começa na data combinada",
   espacamento: "adiado (espaçamento entre apoio e formulário)",
   apoia: "já apoia",
   nao_ativo: "não ativo",

@@ -37,7 +37,7 @@ import { emptyStore, readStore, writeStore } from "../scripts/lib/onboarding-sto
 const DAY = 86_400;
 const T0 = Date.parse("2026-01-01T12:00:00Z") / 1000;
 const TAG = 26105806;
-const day = (n: number) => (T0 + 90 * DAY + n * DAY) * 1000;
+const day = (n: number) => (T0 + 30 * DAY + n * DAY) * 1000;
 
 function fakeKit(onCreate?: () => void) {
   const calls: string[] = [];
@@ -272,7 +272,7 @@ describe("#16168 — o broadcast criado nas sequências de apoio/formulário nã
       const r = await runFollowupRound({ storePath, send: false, cfg, snippets, nowMs: day(1) }, d);
 
       const lots = r.lots as Array<{ kind?: string; dry_run?: boolean; skipped?: string }>;
-      const step = lots.find((l) => l.kind === "apoio90" && l.dry_run);
+      const step = lots.find((l) => l.kind === "apoio30" && l.dry_run);
       assert.ok(step, JSON.stringify(lots));
       assert.match(step.skipped ?? "", /pending-broadcasts/);
       assert.equal(r.run.lots_unresolved, 1);
@@ -288,10 +288,10 @@ describe("#16168 — o broadcast criado nas sequências de apoio/formulário nã
 
   it("os dois registros não se misturam: o da escada ignora o das sequências e vice-versa", () => {
     const storePath = tempStore();
-    writeFileSync(pendingBroadcastSidecarPath(storePath, "followup"), JSON.stringify([{ lot_id: "apoio90-x", kind: "apoio90", broadcast_id: 9, status: "created", recorded_at: "2026-12-22T00:00:00Z" }]));
+    writeFileSync(pendingBroadcastSidecarPath(storePath, "followup"), JSON.stringify([{ lot_id: "apoio30-x", kind: "apoio30", broadcast_id: 9, status: "created", recorded_at: "2026-12-22T00:00:00Z" }]));
     assert.deepEqual(readPendingBroadcastSidecar(storePath), [], "escopo kit não lê o arquivo das sequências");
     assert.equal(readPendingBroadcastSidecar(storePath, "followup").length, 1);
-    writeFileSync(pendingBroadcastSidecarPath(storePath), JSON.stringify([{ lot_id: "apoio90-x", kind: "apoio90", broadcast_id: 9, status: "created", recorded_at: "2026-12-22T00:00:00Z" }]));
+    writeFileSync(pendingBroadcastSidecarPath(storePath), JSON.stringify([{ lot_id: "apoio30-x", kind: "apoio30", broadcast_id: 9, status: "created", recorded_at: "2026-12-22T00:00:00Z" }]));
     assert.throws(() => readPendingBroadcastSidecar(storePath), /ilegível/, "etapa de apoio no registro da escada continua inválida");
   });
 });
@@ -303,9 +303,9 @@ describe("#16168 — o broadcast criado nas sequências de apoio/formulário nã
 const NOW = day(0);
 function createdLot(over: Record<string, unknown> = {}) {
   return {
-    lot_id: "apoio90-2026-04-01-01",
-    kind: "apoio90",
-    tag_name: "onboarding-apoio90-2026-04-01-01",
+    lot_id: "apoio30-2026-04-01-01",
+    kind: "apoio30",
+    tag_name: "onboarding-apoio30-2026-04-01-01",
     tag_id: TAG,
     broadcast_id: 4201,
     recipient_subscription_ids: ["1", "2"],
@@ -410,7 +410,7 @@ describe("#16168 — registro não resolvido e lote sem proteção alertam o edi
     const storePath = storeWith({ ...createdLot(), broadcast_id: null, status: "cancelled" });
     writeFileSync(
       pendingBroadcastSidecarPath(storePath, "followup"),
-      JSON.stringify([{ lot_id: "apoio90-2026-04-01-01", kind: "apoio90", broadcast_id: 4201, status: "scheduled", recorded_at: new Date(NOW).toISOString(), patch: {} }]),
+      JSON.stringify([{ lot_id: "apoio30-2026-04-01-01", kind: "apoio30", broadcast_id: 4201, status: "scheduled", recorded_at: new Date(NOW).toISOString(), patch: {} }]),
     );
     return storePath;
   }
