@@ -58,8 +58,8 @@ describe("runPromptRegressionEval — model/effort do frontmatter e --arms (#900
         // corpo IDÊNTICO nos dois lados: só o frontmatter difere
         readAgentBodyFromDiskFn: () => "mesmo corpo",
         readAgentBodyAtGitRefFn: () => "mesmo corpo",
-        readAgentModelSpecFromDiskFn: () => ({ model: "claude-sonnet-5-5", effort: "low" }),
-        readAgentModelSpecAtGitRefFn: () => ({ model: "claude-sonnet-5", effort: "medium" }),
+        readAgentModelSpecFromDiskFn: () => ({ model: "claude-sonnet-5-5", effort: "low", tools: ["Read", "Write"] }),
+        readAgentModelSpecAtGitRefFn: () => ({ model: "claude-sonnet-5", effort: "medium", tools: ["Read", "Write"] }),
         callClaudeCliFn: (_prompt, opts) => {
           calls.push({ model: opts.model, effort: opts.effort });
           return OK;
@@ -90,8 +90,8 @@ describe("runPromptRegressionEval — model/effort do frontmatter e --arms (#900
         rootDir: root,
         readAgentBodyFromDiskFn: () => "corpo candidato",
         readAgentBodyAtGitRefFn: () => "corpo baseline",
-        readAgentModelSpecFromDiskFn: () => ({ model: "claude-opus-5-5", effort: "low" }),
-        readAgentModelSpecAtGitRefFn: () => ({ model: "claude-sonnet-5", effort: "medium" }),
+        readAgentModelSpecFromDiskFn: () => ({ model: "claude-opus-5-5", effort: "low", tools: ["Read", "Write"] }),
+        readAgentModelSpecAtGitRefFn: () => ({ model: "claude-sonnet-5", effort: "medium", tools: ["Read", "Write"] }),
         arms: parseArms("claude-sonnet-5:medium,claude-opus-5-5:low,claude-sonnet-5-5"),
         callClaudeCliFn: (_p, opts) => {
           calls.push(`${opts.model}:${opts.effort ?? "-"}`);
@@ -178,7 +178,7 @@ describe("modelo vazio no eval nunca cai em default silencioso (#9043 item 6)", 
             rootDir: root,
             readAgentBodyFromDiskFn: () => "c",
             readAgentBodyAtGitRefFn: () => "b",
-            readAgentModelSpecFromDiskFn: () => ({ model: "claude-sonnet-5-5", effort: "low" }),
+            readAgentModelSpecFromDiskFn: () => ({ model: "claude-sonnet-5-5", effort: "low", tools: ["Read", "Write"] }),
             readAgentModelSpecAtGitRefFn: () => ({ effort: "low" }),
             callClaudeCliFn: () => OK,
           }),

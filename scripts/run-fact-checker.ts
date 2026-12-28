@@ -63,7 +63,8 @@ import {
 } from "./lib/fact-check-units.ts";
 import { extractDestaqueUrlsByNumber } from "./match-prompts-to-destaques.ts";
 import { canonicalize } from "./lib/url-utils.ts";
-import type { SourceCompleteness } from "./lib/diaria/paywall-preview.ts";
+import { readExistingManifest, type ManifestEntry } from "./lib/fact-check-manifest.ts";
+export { readExistingManifest, type ManifestEntry };
 import { readPoolSourceText } from "./lib/diaria/pool-sources.ts";
 
 // ---------------------------------------------------------------------------
@@ -1196,23 +1197,6 @@ export interface PrefetchedSource {
 }
 
 /**
- * (#8782) Lê `manifest.json` já existente em `{dir}`, se houver.
- * Retorna `null` se ausente ou ilegível (JSON malformado, shape inesperado) —
- * fail-soft: tratado como "sem cache" pelo caller, nunca lança.
- */
-export function readExistingManifest(dir: string): ManifestEntry[] | null {
-  const p = join(dir, "manifest.json");
-  if (!existsSync(p)) return null;
-  try {
-    const raw = JSON.parse(readFileSync(p, "utf8")) as unknown;
-    if (!Array.isArray(raw)) return null;
-    return raw as ManifestEntry[];
-  } catch {
-    return null;
-  }
-}
-
-/**
  * (#8782) Compara as URLs REGISTRADAS no manifest (última vez que as fontes
  * foram baixadas) contra as URLs ATUAIS dos destaques (extraídas de
  * `01-approved.json` pelo caller). Retorna `true` só quando o cache é
@@ -1361,25 +1345,6 @@ export async function prefetchHighlightSources(
   }
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
   return out;
-}
-
-export interface ManifestEntry {
-  destaque: number;
-  url: string;
-  status: "ok" | "blocked" | "error";
-  erro: string | null;
-  bytes: number;
-  fetched_at: string;
-  /**
-   * (#12537) Só em `status: "ok"`: `preview` = o texto baixado é a prévia que o
-   * paywall serve, não o artigo inteiro (`lib/diaria/paywall-preview.ts`).
-   * Ausente em manifest anterior ao #12537 (lido como desconhecido).
-   */
-  completeness?: SourceCompleteness;
-  /** (#12537) Sinais de paywall achados na página (vazio = página aberta). */
-  paywall_signals?: string[];
-  /** (#12537) Palavras do texto extraído. */
-  words?: number;
 }
 
 function extractEditionId(editionDir: string): string {
