@@ -78,7 +78,7 @@ import {
 } from "./lib/social-cta-lines.ts"; // #3991 — injeção determinística da linha de canal no publish; #4309 — proteger o CTA no truncamento
 import { readInstagramTestOverride } from "./lib/instagram-test-override.ts"; // #8681 — override de teste por edição
 import { detectCommentDeliveryPromise, commentDeliveryPromiseMessage } from "./lib/comment-delivery-promise.ts"; // #8681 — guard contra promessa de entrega via comentário
-import { parseArgs, isMainModule } from "./lib/cli-args.ts"; // #2834 — substitui parseArgs local
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts"; // #2834 — substitui parseArgs local
 import { runCli } from "./lib/cli-exit.ts";
 import { resolveEditionDirArgOrExit } from "./lib/resolve-edition-dir-arg.ts"; // #9427
 import { readResolvedEditionUrl } from "./lib/edition-url.ts"; // #11724 — permalink da edição no 4º post
@@ -1223,6 +1223,7 @@ async function main(): Promise<number | void> {
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-instagram.ts")) process.exitCode = 1; // #17292
   // #9911: grava process.exitCode em vez de process.exit — no Windows (Node 24) o exit logo após um fetch sai 127.
-  runCli(main, { onError: (e) => console.error("Fatal error:", e) });
+  else runCli(main, { onError: (e) => console.error("Fatal error:", e) });
 }

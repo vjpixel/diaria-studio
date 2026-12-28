@@ -49,7 +49,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule, getStringArg } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, getStringArg, refuseDryRun } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import {
@@ -511,5 +511,6 @@ async function main(): Promise<void> {
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-voto-tema-kit.ts", ["push"])) process.exit(2); // #17292
   main();
 }

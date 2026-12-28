@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { loadProjectEnv } from './lib/env-loader.ts';
-import { parseArgs, isMainModule } from './lib/cli-args.ts';
+import { parseArgs, isMainModule, refuseDryRun } from './lib/cli-args.ts';
 import { runCli } from './lib/cli-exit.ts';
 import { metaGraphBase } from './lib/shared/meta-graph.ts';
 import { uploadImageToWorkerKV, readCompleteMediaFile } from './lib/cloudflare-kv-upload.ts';
@@ -199,4 +199,7 @@ export async function main(argv = process.argv.slice(2), deps: MainDeps = {}): P
   console.log(JSON.stringify({ registro: path, ...record }, null, 2));
   return record.status === 'published' ? 0 : 1;
 }
-if (isMainModule(import.meta.url)) runCli(main);
+if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-instagram-avulso.ts")) process.exitCode = 1; // #17292
+  else runCli(main);
+}

@@ -41,7 +41,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import {
@@ -503,5 +503,6 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-manual-de-bolso-kit.ts", ["push"])) process.exit(2); // #17292
   runPublishManualDeBolsoKit(process.argv.slice(2), defaultPublishManualDeBolsoKitDeps()).then((code) => process.exit(code));
 }
