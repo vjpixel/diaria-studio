@@ -7,6 +7,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./antigravity-env.js";
+import { runWithTreeKill } from "./tree-kill.js";
 import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
 
 const AGY_TOPIC_MODEL = "gemini-4-neon-low";
@@ -98,9 +99,6 @@ export function parseTopicGroups(stdout: string, texts: string[]): number[][] {
 
 async function realRunner(args: string[], input: string): Promise<AgyRunResult> {
   if (isTestSuite()) throw new Error(testSuiteRefusalMessage("agy (topic-cluster)"));
-  // Import tardio: codex-image.js carrega `sharp`, e a falta dele não pode derrubar o Jaccard.
-  // @ts-expect-error script .js sem declaração de tipos
-  const { runWithTreeKill } = await import("../codex-image.js");
   const cwd = mkdtempSync(join(tmpdir(), "agy-topic-"));
   const cleanupCwd = trackTempDir(cwd);
   let isolated: ReturnType<typeof createIsolatedHome> | undefined;
@@ -109,7 +107,7 @@ async function realRunner(args: string[], input: string): Promise<AgyRunResult> 
     return await runWithTreeKill("agy", args, {
       cwd, input, timeoutMs: AGY_TIMEOUT_S * 1000 + KILL_GRACE_MS, env: isolated.env,
       // Resposta completa encerra: um neto com o stdout aberto a transformaria em timeout.
-      isDone: (out: string) => findResult(out) !== undefined,
+      isDone: (out) => findResult(out) !== undefined,
     });
   } finally {
     isolated?.cleanup();
