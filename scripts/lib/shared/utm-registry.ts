@@ -874,6 +874,16 @@ export const YOUTUBE_RODAPE_UTM = {
 } as const;
 
 /**
+ * Short do vídeo do destaque (#16582). A campanha NÃO é o AAMMDD puro (marca do
+ * horizontal): é por ela que `matchEditionVideo` separa os três vídeos do canal.
+ */
+export const YOUTUBE_DESTAQUE_SHORT_UTM = {
+  source: "youtube",
+  medium: "video",
+  campaignPrefix: "destaque-",
+} as const;
+
+/**
  * Link contextual do hub temático DENTRO do corpo do destaque (#4907) —
  * direção newsletter → hub, emitido só quando as manchetes do dia casam
  * `HUB_KEYWORD_PATTERNS` de um dos hubs existentes
@@ -893,16 +903,6 @@ export const YOUTUBE_RODAPE_UTM = {
  * (`buildHubContextualUrl`), o registry guarda o PADRÃO pra `/utms`
  * reconhecer qualquer campanha `hub-*-contextual` que chegar da Beehiiv.
  */
-/**
- * Short do vídeo do destaque (#16582). A campanha NÃO é o AAMMDD puro (marca do
- * horizontal): é por ela que `matchEditionVideo` separa os três vídeos do canal.
- */
-export const YOUTUBE_DESTAQUE_SHORT_UTM = {
-  source: "youtube",
-  medium: "video",
-  campaignPrefix: "destaque-",
-} as const;
-
 export const HUB_CONTEXTUAL_UTM = {
   source: "newsletter",
   medium: "email",
