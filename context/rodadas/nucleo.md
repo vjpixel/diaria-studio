@@ -123,13 +123,13 @@ diferentes. O agrupamento é decisão do coordenador, sem perguntar.
 **Por issue, na composição da onda:**
 
 1. `npx tsx scripts/check-issue-duplicate-preflight.ts --issue N`. 0: seguir. 1 com `closes-should-be-closed`: ler o commit e confirmar que ele cobre o pedido inteiro. Cobre: comentar o SHA e fechar, sem reimplementar. Não cobre, ou a issue foi reaberta depois do commit: não fechar, despachar o que falta. 1 com `refs-declared-residue`: despachar só o que sobrou. 2: não verificou; não despachar nem fechar, repetir e, persistindo, deixar fora desta onda.
-2. Issue `pr-aberta` (aparece no passo 5 da onda, ou antes em `npx tsx scripts/check-issue-open-pr.ts --issue N --session-id {ID}`): PR de `overnight/`, `develop/` ou `continuo/` segue o `orphanAction`: `merge-via-gate2` (**gate extra** e depois o gate de merge, seção 5), `despachar-fixer` (`dev-fixer` na branch da PR), `aguardar-ci` (rever a cada varredura), `editor` (não tocar). Até mergear, a issue fica `pulada`, `pr-em-voo`, com `orphan_action` e `nota: "PR #N"`: é o que `npx tsx scripts/check-block-staleness.ts --plan {plano}` lê para avisar que a CI terminou. PR de pessoa segura a issue só se o autor é conhecido, a CI está verde ou rodando e houve atualização nas últimas 48 h; faltou uma, a issue segue. Exit 2 nunca é "sem PR": tentar de novo.
+2. Issue `pr-aberta` (aparece no passo 5 da onda, ou antes em `npx tsx scripts/check-issue-open-pr.ts --issue N --session-id {ID}`): PR de `overnight/`, `develop/` ou `continuo/` segue o `orphanAction`: `merge-via-gate2` (**gate extra** e depois o gate de merge, seção 5), `despachar-fixer` (primeiro o `dispatch` do passo 5 do gate extra, depois `dev-fixer` na branch da PR), `aguardar-ci` (rever a cada varredura), `editor` (não tocar). Até mergear, a issue fica `pulada`, `pr-em-voo`, com `orphan_action` e `nota: "PR #N"`: é o que `npx tsx scripts/check-block-staleness.ts --plan {plano}` lê para avisar que a CI terminou. PR de pessoa segura a issue só se o autor é conhecido, a CI está verde ou rodando e houve atualização nas últimas 48 h; faltou uma, a issue segue. Exit 2 nunca é "sem PR": tentar de novo.
 
 **Nunca gravar o campo `pr` no plano antes do merge**, nem de PR órfã, nem de PR
-da rodada em voo, em draft ou retida: os gates leem `pr` como PR que já entrou e
-reprovam. Até lá, o número vai em `nota: "PR #N"`. O gate então só avisa que a PR
-está aberta: levar ao relatório. Quem grava `pr` é o `plan-record-merge.ts`,
-depois do merge.
+da rodada em voo, em draft ou retida: o `check` e o `wave-end` do
+`plan-record-merge.ts` leem `pr` como merge feito e reprovam. Até lá, o número vai
+em `nota: "PR #N"`. Quem grava `pr` é o `plan-record-merge.ts`, depois do merge.
+Única exceção: retida e draft, no fechamento (seção 8).
 
 **Por onda:**
 
@@ -210,7 +210,7 @@ mergear, comentar o motivo na PR (uma vez só: não repetir comentário igual) e
 2. `npx tsx scripts/check-pr-retido-gate.ts --pr N` com exit 0.
 3. Caminho sensível: listar com `gh pr diff N --name-only` e rodar `npx tsx scripts/lib/sensitive-path-guard.ts --files a,b --json`. Falha ao listar, lista vazia, exit diferente de 0, saída vazia, JSON inválido ou `"sensitive": true`: não mergear.
 4. `npx tsx scripts/check-pr-review-authenticity.ts --pr N`. 0: já há review independente. 1 ou 2: despachar um, `pr-review-toolkit:code-reviewer`, nos termos da seção 7 (`dev-revisor` só se o plugin faltar); achado de confiança alta: não mergear. 3: tratar como `editor`, não tocar.
-5. **Registrar a branch, antes de mergear ou de despachar fixer.** O registro do merge só acha a unidade pelo `branch` do `dispatch`. Pôr em `issues[]` a issue que a PR resolve, se falta, e rodar `npx tsx scripts/plan-record-merge.ts dispatch --plan {plano} --issues N --branch {branch da PR} --wave {id}`, com uma onda só dela. PR sem issue: sem esse registro nem o do passo 1 depois do merge; citar em `continuo_pickups` ou no relatório.
+5. **Registrar a branch, antes de mergear ou de despachar fixer.** PR com CI vermelha não chega a este gate: rodar só este passo e despachar o fixer. O registro do merge só acha a unidade pelo `branch` do `dispatch`. Pôr em `issues[]` a issue que a PR resolve, se falta, e rodar `npx tsx scripts/plan-record-merge.ts dispatch --plan {plano} --issues N --branch {branch da PR} --wave {id}`, com uma onda só dela. PR sem issue: sem esse registro nem o do passo 1 depois do merge; citar em `continuo_pickups` ou no relatório.
 
 **Gate de merge.** O implementador já retornou e o self-review foi tratado, mesmo
 com CI verde. Na ordem, todos com exit 0 no HEAD que vai entrar:
@@ -276,6 +276,11 @@ pular e dizer.
 5. Review que falhou: registrar `review: "skipped: motivo (depth N)"`, com o `findings_depth` atual, e seguir.
 
 ## 8. Fechamento
+
+**Antes do passo 1, depois do último merge e do último `wave-end`:** gravar `pr` nas
+unidades `retida-para-editor` e `draft-ci-vermelho`. É o que faz o passo 1 reprovar
+PR retida sem a label. Se ainda houver merge ou `wave-end` depois, tirar o `pr`
+delas antes e gravar de novo no fim.
 
 1. `npx tsx scripts/check-round-closing-gates.ts --plan {plano} --kind {K}`. 0: nada falta. Todo `aviso` e todo `não verificado` vai ao relatório. 1: fazer a ação que ele lista para cada item e rodar de novo. 2: plano ilegível, consertar o plano.
 2. Custo, uma vez, com nenhum subagente em voo: `npx tsx scripts/subagent-usage-metrics.ts --edition {rodada} --agent {K}`, `npx tsx scripts/coordinator-usage-estimate.ts --edition {rodada} --agent {K} --phase fase_2` e `npx tsx scripts/check-overnight-token-instrumentation.ts --edition {rodada} --plan {plano}`.

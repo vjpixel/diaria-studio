@@ -172,7 +172,7 @@ describe("#16653 — regras que não podem se perder", () => {
       ["N", /`--branch main --repo vjpixel\/diaria-design`\) e gravar em `validated_base_sha` na unidade\./],
     ]],
     ["gate extra em PR que a rodada não abriu", [
-      ["N", /`merge-via-gate2` \(\*\*gate extra\*\* e depois o gate de merge, seção 5\), `despachar-fixer` \(`dev-fixer` na branch da PR\), `aguardar-ci` \(rever a cada varredura\), `editor` \(não tocar\)\./],
+      ["N", /`merge-via-gate2` \(\*\*gate extra\*\* e depois o gate de merge, seção 5\), `despachar-fixer` \(primeiro o `dispatch` do passo 5 do gate extra, depois `dev-fixer` na branch da PR\), `aguardar-ci` \(rever a cada varredura\), `editor` \(não tocar\)\./],
       ["N", /Falhou um: não mergear, comentar o motivo na PR \(uma vez só: não repetir comentário igual\) e seguir\./],
       ["N", /Aberta, fora de draft e com CI verde\. Nunca promover draft\./],
       ["N", /sensitive-path-guard\.ts --files a,b --json`\. Falha ao listar, lista vazia, exit diferente de 0, saída vazia, JSON inválido ou `"sensitive": true`: não mergear\./],
@@ -189,9 +189,9 @@ describe("#16653 — regras que não podem se perder", () => {
       ["N", /\*\*Com `--dry-run`, nada do núcleo tem efeito externo:\*\* pular o passo 6; nenhum comando leva `--apply`; não rodar `route-issue\.ts`; nenhuma label, comentário, claim, despacho, review ou merge\./],
     ]],
     ["campo pr só depois do merge", [
-      ["N", /\*\*Nunca gravar o campo `pr` no plano antes do merge\*\*, nem de PR órfã, nem de PR da rodada em voo, em draft ou retida: os gates leem `pr` como PR que já entrou e reprovam\./],
+      ["N", /\*\*Nunca gravar o campo `pr` no plano antes do merge\*\*, nem de PR órfã, nem de PR da rodada em voo, em draft ou retida: o `check` e o `wave-end` do `plan-record-merge\.ts` leem `pr` como merge feito e reprovam\./],
       ["N", /Até lá, o número vai em `nota: "PR #N"`\./],
-      ["N", /Registrar a branch, antes de mergear ou de despachar fixer\.\*\*.{0,250}plan-record-merge\.ts dispatch --plan \{plano\} --issues N --branch \{branch da PR\} --wave \{id\}`, com uma onda só dela\./],
+      ["N", /Registrar a branch, antes de mergear ou de despachar fixer\.\*\* PR com CI vermelha não chega a este gate: rodar só este passo e despachar o fixer\. O registro do merge só acha a unidade pelo `branch` do `dispatch`\. .{0,120}plan-record-merge\.ts dispatch --plan \{plano\} --issues N --branch \{branch da PR\} --wave \{id\}`, com uma onda só dela\./],
       ["N", /Até mergear, a issue fica `pulada`, `pr-em-voo`, com `orphan_action` e `nota: "PR #N"`: é o que `npx tsx scripts\/check-block-staleness\.ts --plan \{plano\}` lê para avisar que a CI terminou\./],
       ["DV", /gravar `orphan_action` e `nota`, sem `pr`, e deixar a issue `pendente`, revista ao fim de cada unidade; com `orphan_action: "editor"`, `nao-destravavel-na-sessao`\./],
     ]],
@@ -275,11 +275,29 @@ describe("#16653 — regras que não podem se perder", () => {
     ["sem halt que espera resposta no overnight", [
       ["ON", /sem `AskUserQuestion`, sem pergunta em texto, sem pedido de permissão, sem halt que espera resposta\./],
     ]],
-    ["segredo nunca vai ao subagente", [["N", /Nunca passar valor de segredo\./]]],
+    ["segredo nunca vai ao subagente nem ao plano", [
+      ["N", /Nunca passar valor de segredo\./],
+      ["DV", /O subagente recebe o nome da variável, nunca o valor\./],
+      ["DV", /`plan\.json` nunca guarda valor de segredo: só `editor_input_received: true`\./],
+    ]],
+    ["mudar permissão vai ao editor", [
+      ["DV", /Vão sempre ao editor, com ou sem recomendação:\*\* [^.]*; afrouxar guard de segurança; mudar permissão\./],
+    ]],
+    ["guard que nega não se contorna", [
+      ["S", /Guard que nega não se contorna\.\*\* Usar a alternativa da mensagem; sem alternativa, parar e devolver com o texto da negação\./],
+    ]],
+    ["janela de merge é por PR", [
+      ["N", /grant-merge --kind \{K\} --granted-to \{ID dela\} --pr N`, sempre com `--pr`\./],
+    ]],
+    ["retida e draft ganham pr só no fechamento", [
+      ["N", /Antes do passo 1, depois do último merge e do último `wave-end`:\*\* gravar `pr` nas unidades `retida-para-editor` e `draft-ci-vermelho`\./],
+      ["N", /É o que faz o passo 1 reprovar PR retida sem a label\./],
+      ["N", /primeiro o `dispatch` do passo 5 do gate extra, depois `dev-fixer` na branch da PR/],
+    ]],
     ["claim de outra sessão não se toma", [
       ["N", /check-pr-session-claims\.ts --pr N --session-id \{ID\}`\. 1: claim de outra sessão, não tomar\./],
       ["N", /`--ignore-plan-session` só com o editor confirmando que a outra rodada morreu\./],
-      ["N", /check-issue-open-pr\.ts --issue N --session-id \{ID\}`\): PR de `overnight\/`, `develop\/` ou `continuo\/` segue o `orphanAction`: `merge-via-gate2` \(\*\*gate extra\*\* e depois o gate de merge, seção 5\), `despachar-fixer` \(`dev-fixer` na branch da PR\), `aguardar-ci` \(rever a cada varredura\), `editor` \(não tocar\)\./],
+      ["N", /check-issue-open-pr\.ts --issue N --session-id \{ID\}`\): PR de `overnight\/`, `develop\/` ou `continuo\/` segue o `orphanAction`: `merge-via-gate2` \(\*\*gate extra\*\* e depois o gate de merge, seção 5\), `despachar-fixer` \(primeiro o `dispatch` do passo 5 do gate extra, depois `dev-fixer` na branch da PR\), `aguardar-ci` \(rever a cada varredura\), `editor` \(não tocar\)\./],
     ]],
     ["limpeza não descarta sem o editor", [
       ["N", /\(sozinho; nunca `--discard` nem `--confirm-shared` sem o editor pedir\) e `npx tsx scripts\/cleanup-round-tmp\.ts --round \{rodada\} --report \{dir\}\/report\.md`\./],
@@ -306,7 +324,7 @@ describe("#16653 — regras que não podem se perder", () => {
   ];
   /** Um "nunca" colado, ou um "não é verdade que", inverte a frase sem tirar uma letra dela. */
   const negatedBefore = (t: string, at: number) =>
-    /(?:(?:nunca|não|nem|jamais)|(?:não é (?:verdade|certo)|é falso) que)[\s`*(]*$/i.test(t.slice(0, at));
+    /(?:(?:nunca|não|nem|jamais)|(?:não é (?:verdade|certo)|é falso) que(?:\s+(?:o|a|os|as|um|uma))?)[\s`*(]*$/i.test(t.slice(0, at));
   /** Ressalva pendurada logo depois da frase ("..., salvo com CI verde"). */
   const exceptedAfter = (t: string, end: number) =>
     /^[\s`*).]*,\s*(?:salvo|exceto|a não ser|a menos|menos|desde que)\b/i.test(t.slice(end));

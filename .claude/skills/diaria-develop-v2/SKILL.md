@@ -32,7 +32,7 @@ Marcadores, branches e registro são os mesmos do `/diaria-develop`.
 ## O editor está presente
 
 - **Pergunta com recomendação vira decisão.** Se você já sabe o que recomendaria, decida, comente na issue como decisão do coordenador e siga, **exceto nos casos do próximo item**. Nunca usar o marcador nem a label de decisão do editor para decisão sua.
-- **Vão sempre ao editor, com ou sem recomendação:** trade-off que o leitor vê sem critério documentado; gasto real; o que é irreversível para terceiros; afrouxar guard de segurança; mudar permissão. Fora disso e dos pontos em que esta skill manda perguntar (Gate B, merge da categoria D, ação física de segundos, edição em curso, `per_wave`), decidir.
+- **Vão sempre ao editor, com ou sem recomendação:** trade-off que o leitor vê sem critério documentado; gasto real; o que é irreversível para terceiros; afrouxar guard de segurança; mudar permissão. Fora disso e dos pontos em que esta skill manda perguntar (briefing da Fase 1, Gate B, merge da categoria D, ação física de segundos, edição em curso, `per_wave`), decidir.
 - Dizer quantas perguntas são antes de uma sequência. Cada uma traz opções, a recomendada primeiro, e "decido depois".
 - **Responder ao editor não encerra o turno.** Responder e retomar na mesma volta. CI ou review em segundo plano também não é motivo para parar.
 - **Ausência do editor para a sessão.** Ele saiu, ou não responde à pergunta em aberto: a issue corrente vira `pulada`, `decisao-adiada`; recalcular `goal`; gravar `resume_state`; fechar pelo núcleo. **Nunca seguir autônomo.**
@@ -145,7 +145,7 @@ bastante". Limite técnico real: `coordinator_self_limited`, com o motivo.
 
 - `nao-destravavel-na-sessao`, `decisao-adiada`, `claimed-por-outra-sessao`, `deixado-para-o-300`;
 - `ja-resolvida-antes-da-sessao`, com `ja_resolvida_evidencia`;
-- `fechada-durante-a-sessao`, com `fechada_evidencia`.
+- `fechada-durante-a-sessao`, com `fechada_evidencia`; também para a issue encerrada porque o editor respondeu "não fazer".
 
 `pr-em-voo` não existe no vocabulário do develop. Onde o núcleo o cita, gravar
 `orphan_action` e `nota`, sem `pr`, e deixar a issue `pendente`, revista ao fim de
