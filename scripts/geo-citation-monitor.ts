@@ -124,7 +124,8 @@
  */
 import "dotenv/config";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { applyCliAction, type CliSpec, parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
 import {
   GEO_PROVIDERS,
@@ -150,6 +151,7 @@ import {
   GEO_QUOTA_PERSISTENT_ROUNDS,
   type GeoQuestionPanel,
   type HistoryReportInputRecord,
+  deriveEffectiveErrorKind,
 } from "./lib/geo-citation-monitor.ts";
 import type { GeoCitationRecord } from "./lib/geo-citation-monitor.ts";
 import {
@@ -160,6 +162,10 @@ import {
   CODEX_GEO_PROVIDER_ID,
   type CodexRunner,
 } from "./lib/geo-codex-provider.ts";
+import { applyAuthSignal, codexLoginTarget, geoProviderAuthTarget, redactFailureDetail, type AuthDropDeps } from "./lib/codex-login-alarm.ts";
+import { normalizeHost } from "./lib/claude-login-expiry.ts";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
  * Runner do Codex injetável em teste (#14555): `main()` nunca recebe
@@ -169,6 +175,49 @@ import {
 let codexRunnerOverride: CodexRunner | undefined;
 export function setCodexRunnerForTest(run: CodexRunner | undefined): void {
   codexRunnerOverride = run;
+}
+
+/** Deps do aviso de autenticação injetáveis em teste (#17286); sem elas, só a
+ * rodada `--strict` sobre o log padrão avisa. */
+let authAlarmOverride: (Partial<AuthDropDeps> & { repoRoot: string; host?: string }) | undefined;
+export function setAuthAlarmForTest(deps: typeof authAlarmOverride): void {
+  authAlarmOverride = deps;
+}
+
+/**
+ * #17286: provider com 100% de erro de autenticação nesta rodada avisa já na 1ª
+ * (não espera as 2 do `--strict`); qualquer resposta válida desarma. Erro de
+ * outra natureza não faz nem um nem outro. Fail-soft: nunca derruba a medição.
+ */
+export async function raiseProviderAuthAlarms(records: readonly GeoCitationRecord[]): Promise<void> {
+  const repoRoot = authAlarmOverride?.repoRoot ?? REPO_ROOT;
+  const host = authAlarmOverride?.host ?? normalizeHost();
+  for (const provider of new Set(records.map((r) => r.provider))) {
+    const own = records.filter((r) => r.provider === provider);
+    const signal = !own.every((r) => r.error)
+      ? "ok"
+      : own.every((r) => isAuthError(r))
+        ? "refused"
+        : null;
+    if (!signal) continue;
+    const detail = own.find((r) => r.error)?.error ?? "";
+    const target =
+      provider === CODEX_GEO_PROVIDER_ID
+        ? codexLoginTarget(repoRoot, host, redactFailureDetail(detail))
+        : geoProviderAuthTarget(repoRoot, host, provider, detail);
+    try {
+      const { action } = await applyAuthSignal(signal, target, { ...authAlarmOverride, cwd: repoRoot });
+      if (action !== "ok") console.log(`[geo-citation-monitor] aviso de autenticação (${provider}): ${action}`);
+    } catch (e) {
+      console.error(`[geo-citation-monitor] aviso de autenticação (${provider}) falhou: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+}
+
+/** 401 do Perplexity por crédito esgotado é cota (#8341), não autenticação. */
+function isAuthError(r: GeoCitationRecord): boolean {
+  if (r.errorKind === "auth") return true;
+  return r.errorKind === "http" && r.httpStatus === 401 && deriveEffectiveErrorKind(r) === "http";
 }
 
 /** Lê os registros crus do `history.jsonl` pra `--compare-codex`. Linha
@@ -795,6 +844,8 @@ async function main(): Promise<number> {
     console.log(`[geo-citation-monitor] codex: ${questions.length} perguntas em ${((Date.now() - codexStart) / 1000).toFixed(0)}s.`);
   }
   appendGeoCitationLog(records, outPath);
+  // `--out` alternativo é rodada avulsa: não abre issue nem manda e-mail.
+  if (authAlarmOverride || (strict && outPath === DEFAULT_GEO_CITATIONS_LOG_PATH)) await raiseProviderAuthAlarms(records);
 
   const summary = summarizeGeoCitationRecords(records);
   // #8341 (item 3 da issue): reportar sempre citadas/válidas com a taxa de
