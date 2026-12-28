@@ -166,20 +166,32 @@ export interface CreateBroadcastInput {
 }
 
 /**
- * #17409: sinais de UTF-8 lido como Latin-1/cp1252. Depois de Ã vem um byte de
- * continuação (0x80-0xBF, ou o caractere que o cp1252 dá a ele). Ficam de fora
- * … ‘ ’ ” – — », que aparecem depois de um Ã legítimo em caixa alta
- * ("AMANHÃ…"). Â só é português antes de letra ("CÂMARA").
+ * #17409/#17412: sinais de UTF-8 lido como Latin-1/cp1252.
+ * - Ã + byte de continuação (0x80-0xBF, ou o que o cp1252 dá a ele). Ficam de
+ *   fora … ‘ ’ ” – — », que seguem um Ã legítimo em caixa alta ("AMANHÃ…");
+ *   NBSP e “ só passam depois de maiúscula ("MANHÃ“").
+ * - Â antes de U+0080-U+00BF (C2 xx); Â solto passa.
+ * - â + 2 continuações (pontuação/símbolos) e ð + Ÿ (emoji). Só â: "Até…”" é português.
  */
-const CORRUPTED_TEXT_RE =
-  /\u00C3[\u0080-\u00BA\u00BC-\u00BF\u20AC\u201A\u0192\u201E\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u017D\u201C\u2022\u02DC\u2122\u0161\u203A\u0153\u017E\u0178]|\u00C2(?![A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF])|\uFFFD/;
+const CONT = "[\u0080-\u00BF\u20AC\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u017D\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u02DC\u2122\u0161\u203A\u0153\u017E\u0178]";
+const CORRUPTED_TEXT_RE = new RegExp(
+  [
+    "\u00C3[\u0080-\u009F\u00A1-\u00BA\u00BC-\u00BF\u20AC\u201A\u0192\u201E\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u017D\u2022\u02DC\u2122\u0161\u203A\u0153\u017E\u0178]",
+    "(?<![A-Z\u00C0-\u00D6\u00D8-\u00DE])\u00C3[\u00A0\u201C]",
+    "\u00C3\u201C(?=[A-Za-z\u00C0-\u00FF])",
+    "\u00C2(?=[\u0080-\u00BF])",
+    `\u00E2${CONT}{2}`,
+    "\u00F0[\u009F\u0178]",
+    "\uFFFD",
+  ].join("|"),
+);
 
-/** Lançado ANTES do POST: nada foi criado no Kit. */
+/** Lançado ANTES do POST/PATCH: nada foi gravado no Kit. */
 export class KitCorruptedTextError extends Error {
   constructor(field: string, excerpt: string) {
     super(
-      `[kit-broadcasts] createBroadcast recusado: texto corrompido em "${field}" (perto de ${JSON.stringify(excerpt)}). ` +
-        "Regrave a origem em UTF-8 antes de criar o broadcast.",
+      `[kit-broadcasts] broadcast recusado: texto corrompido em "${field}" (perto de ${JSON.stringify(excerpt)}). ` +
+        "Regrave a origem em UTF-8 antes de gravar o broadcast.",
     );
     this.name = "KitCorruptedTextError";
   }
@@ -219,6 +231,7 @@ export async function updateBroadcast(
   input: UpdateBroadcastInput,
   config?: KitConfig,
 ): Promise<KitBroadcastDetail> {
+  assertNoCorruptedText(input);
   const data = await kitFetch<{ broadcast: KitBroadcastDetail } | undefined>(`/broadcasts/${id}`, {
     method: "PATCH",
     body: input,

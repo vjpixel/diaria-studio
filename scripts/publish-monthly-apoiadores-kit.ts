@@ -124,6 +124,7 @@ import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import {
   createBroadcast,
   updateBroadcast,
+  KitCorruptedTextError,
   findTagIdByName,
   countKitTagMembers,
   buildTagFilter,
@@ -686,6 +687,10 @@ export async function updateApoiadoresKitBroadcast(opts: {
   try {
     await deps.updateBroadcast(broadcastId, patch, kitConfig);
   } catch (e) {
+    // #17412: recusa local, antes do PATCH — o estado no Kit não é incerto.
+    if (e instanceof KitCorruptedTextError) {
+      return { ok: false, broadcastId, untouched: true, reason: `${e.message} Nada foi alterado.` };
+    }
     return {
       ok: false,
       broadcastId,

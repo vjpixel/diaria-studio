@@ -24,6 +24,7 @@ import {
   countKitTagMembers,
   KIT_TEST_SEND_TAG_NAME,
   KitCorruptedTextError,
+  assertNoCorruptedText,
 } from "../scripts/lib/kit-broadcasts.ts";
 import { KitApiError } from "../scripts/lib/kit-client.ts";
 import { isKitCreateCertainlyNotApplied } from "../scripts/lib/kit-create-reconcile.ts";
@@ -347,7 +348,14 @@ describe("createBroadcast recusa texto corrompido (#17409)", () => {
     ["content", { content: `<p>${latin1("edição")}</p>` }],
     ["content em cp1252", { content: "\u00C3\u2030 hoje" }],
     ["content com \u00C2 solto", { content: "25\u00C2\u00B0C" }],
-    ["content com \u00C2 antes de espaço", { content: "a\u00C2 b" }],
+    ["content com \u00C2 antes de NBSP", { content: "a\u00C2\u00A0b" }],
+    ["\u00E0 lido como Latin-1", { content: "ir \u00C3\u00A0 escola" }],
+    ["\u00D3 em cp1252 no meio da palavra", { content: "NEG\u00C3\u201CCIO" }],
+    ["apóstrofo em cp1252", { subject: "it\u00E2\u20AC\u2122s" }],
+    ["travessão em cp1252", { preview_text: "IA \u00E2\u20AC\u201D hoje" }],
+    ["aspas em latin-1", { content: "\u00E2\u0080\u009Coi" }],
+    ["emoji em cp1252", { subject: latin1("\u{1F680} no ar").replace("\u009F", "\u0178") }],
+    ["emoji em latin-1", { content: latin1("\u{1F680}") }],
     ["preview_text", { preview_text: "voc\uFFFD" }],
   ];
 
@@ -380,4 +388,38 @@ describe("createBroadcast recusa texto corrompido (#17409)", () => {
     );
     assert.equal(result.id, 7);
   });
+});
+
+describe("updateBroadcast e falsos positivos do guard (#17412)", () => {
+  const latin1 = (text: string) => Buffer.from(text, "utf8").toString("latin1");
+
+  for (const field of ["subject", "preview_text", "content"] as const) {
+    it(`updateBroadcast recusa ${field} corrompido antes do PATCH`, async () => {
+      let calls = 0;
+      await withMockFetch(
+        (async () => {
+          calls++;
+          return jsonResponse(200, { broadcast: { id: 1 } });
+        }) as typeof fetch,
+        () =>
+          assert.rejects(
+            updateBroadcast(1, { [field]: latin1("edição") }, TEST_CONFIG),
+            (e) => e instanceof KitCorruptedTextError,
+          ),
+      );
+      assert.equal(calls, 0);
+    });
+  }
+
+  it("PATCH sem texto (só send_at) passa", async () => {
+    const result = await withMockFetch(
+      (async () => jsonResponse(200, { broadcast: { id: 9 } })) as typeof fetch,
+      () => updateBroadcast(9, { send_at: null }, TEST_CONFIG),
+    );
+    assert.equal(result.id, 9);
+  });
+
+  for (const text of ["AMANH\u00C3\u00A0 tem", "MANH\u00C3\u201C", "a letra \u00C2 isolada", "Plano \u00C2", "Até\u2026\u201D, câmbio \u00E2\u201D"]) {
+    it(`aceita ${JSON.stringify(text)}`, () => assertNoCorruptedText({ subject: text, content: "ok" }));
+  }
 });
