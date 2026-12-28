@@ -269,6 +269,16 @@ describe("publish-circle-stack-email-kit (#12538)", () => {
     assert.match((res as { problems: string[] }).problems.join(), /circle_stack\.enabled = false/);
   });
 
+  it("#17409: texto corrompido recusa como guard, sem gravar pending nem criar", async () => {
+    const sel = selection();
+    sel.destaques[0].title = "Modelo novo chega com pre\u00C3\u00A7o menor";
+    const { root, paths } = setupRoot({ sel });
+    const k = kitDeps();
+    await assert.rejects(run(root, k.deps), (e) => e instanceof StackEmailGuardError && /texto corrompido/.test(e.message));
+    assert.equal(k.created.length, 0);
+    assert.equal(existsSync(paths.publishedPath), false);
+  });
+
   it("sem tag configurada recusa até no dry-run (filtro ausente = base inteira)", async () => {
     const { root } = setupRoot({ tag: null });
     await assert.rejects(run(root, kitDeps().deps, { send: false }), StackEmailGuardError);

@@ -79,7 +79,7 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { listAllKitSubscribers, getSubscriberById, updateSubscriberFields } from "./lib/kit-subscribers.ts";
-import { findTagIdByName, listAllTagSubscriberEmails } from "./lib/kit-broadcasts.ts";
+import { findTagIdByName, listAllTagSubscriberEmails, KitCorruptedTextError } from "./lib/kit-broadcasts.ts";
 import { KIT_ENVIO_BREVO_TAG_NAME } from "./lib/kit-diaria-audience.ts";
 import { resolveNewsletterSubscriberBackend } from "./lib/shared/newsletter-subscriber-source.ts";
 import { unixSecondsToBrtDate } from "./lib/beehiiv-publish-date.ts";
@@ -582,6 +582,8 @@ export async function runBaseDraft(opts: BasePrepOpts, deps: BasePrepDeps): Prom
     persist();
   } catch (e) {
     if (e instanceof CliExitWithMessage) throw e;
+    // #17409: recusa antes do POST — nada foi criado, a marca de tentativa não vale.
+    if (e instanceof KitCorruptedTextError) invite.create_attempted_at = null;
     invite.last_error = redactEmails((e as Error).message);
     persist();
     throw e;

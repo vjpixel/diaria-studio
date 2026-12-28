@@ -185,7 +185,8 @@ export class KitCorruptedTextError extends Error {
   }
 }
 
-function assertNoCorruptedText(input: CreateBroadcastInput): void {
+/** Exportada para quem grava estado ou cancela outro envio ANTES de criar. */
+export function assertNoCorruptedText(input: Pick<CreateBroadcastInput, "subject" | "preview_text" | "content">): void {
   for (const field of ["subject", "preview_text", "content"] as const) {
     const value = input[field];
     const match = value ? CORRUPTED_TEXT_RE.exec(value) : null;

@@ -13,7 +13,7 @@
  */
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -329,6 +329,14 @@ describe("B — tentativa interrompida e --mark-sent", () => {
     logs.length = 0;
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("#17409: texto corrompido recusa como guard, sem gravar pending nem criar", async () => {
+    const p = setup({ ...draft(URLS), intro: "A semana trouxe mem\u00C3\u00B3ria." });
+    const calls: Calls = { created: [], deleted: [], gets: [] };
+    await assert.rejects(run({ kind: "send", force: false }, deps(calls)), /texto corrompido/);
+    assert.equal(calls.created.length, 0);
+    assert.equal(existsSync(p.publishedPath), false);
+  });
 
   it("o pending gravado antes do POST leva os items, e o dedup da semana seguinte os conta", async () => {
     const p = setup();
