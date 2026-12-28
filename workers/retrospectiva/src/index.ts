@@ -58,7 +58,7 @@
  *                            (`apoiotoken:` no KV `ALLOWLIST`) e conferem a allowlist;
  *                            `?email=` nos gates de apoio só com `APOIO_GATE_ACCEPT_EMAIL`
  *   GET /{path}?entrar=1   → form "já é cadastrado/apoiador? entre com seu e-mail"
- *   GET /manual-de-bolso/AAMM[.pdf][?email=] → Manual de Bolso (#14545), gate de
+ *   GET /manual-de-bolso/AAMM[.pdf] → Manual de Bolso (#14545), gate de
  *                            apoio R$ 25+ (allowlist `emails-manual-de-bolso`), sem trecho
  *   GET /atualiza-ai/AAMMDD, /claude-em-dia/AAMMDD → edições dos semanais do apoio
  *                            (#16298), allowlist por produto (`SEMANAIS`), sem trecho
@@ -504,7 +504,7 @@ async function apoioTeaserResponse(env: Env, path: string, canonical: string): P
 async function handleApoio(request: Request, env: Env, classified: RetrospectivaPath, canonical: string): Promise<Response> {
   const url = new URL(request.url);
   const path = classified.slug;
-  // #14576: token do link mágico primeiro; `?email=` só na transição.
+  // #14576: token do link mágico primeiro; `?email=` só com a var ligada (desligada, #16508).
   const identity = await resolveApoioIdentity(url, env);
   const normalized = identity.email;
 
@@ -566,7 +566,7 @@ async function handleApoio(request: Request, env: Env, classified: Retrospectiva
 async function handleManualDeBolso(request: Request, env: Env, manualPath: ManualDeBolsoPath): Promise<Response> {
   const url = new URL(request.url);
   const { aamm, formato } = manualPath;
-  // #14576: token do link mágico primeiro; `?email=` só na transição.
+  // #14576: token do link mágico primeiro; `?email=` só com a var ligada (desligada, #16508).
   const identity = await resolveApoioIdentity(url, env);
   const normalized = identity.email;
 
@@ -763,6 +763,7 @@ import {
   urlWithCookieIdentity,
   withCookieBlockedNotice,
 } from "../../../scripts/lib/shared/identity-cookie.ts";
+import { parseCookieHeader } from "../../../scripts/lib/shared/session-cookie.ts";
 import { withSecurityHeaders, withVaryCookie } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
 /** #16371: identidade do link (token ou e-mail), fora da URL. */
 export const RETRO_ID_COOKIE = "__Host-diaria_retro_id";
@@ -792,6 +793,11 @@ export default withSecurityHeaders(withPageUsage("retrospectiva", {
     if (!isGatedPageRequest(request, url)) {
       return hardenIdentityResponse(request, await routeRequest(request, env, ctx), [APOIO_GATE_TOKEN_QUERY_PARAM]);
     }
+    // #16508: com o `?email=` desligado, link antigo dos gates de apoio perde o
+    // parâmetro aqui; senão ele esconderia o cookie de quem já entrou.
+    if (url.searchParams.has("email") && resolveEntradaAlvo(url.pathname) && !acceptsEmailParam(env)) {
+      return redirectToCleanUrl(url, ["email"], null);
+    }
     // Link com credencial → 303 para a URL limpa. O PDF fica na própria URL:
     // gerenciador de download sem o cookie perderia o arquivo.
     const hasCredential = !url.pathname.endsWith(".pdf") && RETRO_ID_PARAMS.some((key) => url.searchParams.has(key));
@@ -805,7 +811,10 @@ export default withSecurityHeaders(withPageUsage("retrospectiva", {
     // se passou no gate. Credencial recusada responde na própria URL (sem GTM
     // nem cache) e não substitui o cookie que já havia.
     if (hasCredential && (await isValidCredential(request, url, env))) {
-      const cookie = identityCookie(RETRO_ID_COOKIE, url, RETRO_ID_PARAMS, RETRO_ID_TTL_SEC);
+      // O cookie é um só para os dois gates: o e-mail do cadastro não pode
+      // apagar o token de apoio, nem o contrário (#16508).
+      const atual = parseCookieHeader(request.headers.get("Cookie"), RETRO_ID_COOKIE);
+      const cookie = identityCookie(RETRO_ID_COOKIE, url, RETRO_ID_PARAMS, RETRO_ID_TTL_SEC, atual);
       return redirectToCleanUrl(url, RETRO_ID_PARAMS, cookie, { checkCookie: true });
     }
     let response = await hardenIdentityResponse(inner, routed, [APOIO_GATE_TOKEN_QUERY_PARAM]);
