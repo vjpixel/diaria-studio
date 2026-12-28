@@ -25,6 +25,8 @@ const SCRIPT = join(import.meta.dirname, "..", "scripts", "systemd", "node-modul
 interface RunResult {
   status: number;
   ghCalls: string[];
+  /** Corpo entregue ao `gh` por stdin. */
+  body: string;
 }
 
 /** Monta sandbox: stub `gh` primeiro no PATH + env overrides isolados. */
@@ -33,6 +35,8 @@ function runScript(opts: {
   prefillStateWithNow?: boolean;
   /** Comando do check 3 (dependências x lockfile); default: passa. */
   depsCheckCmd?: string;
+  /** Conteúdo do `tsx` falso do cenário saudável. */
+  tsxScript?: string;
 }): RunResult {
   const sandbox = mkdtempSync(join(tmpdir(), "nmhc-test-"));
   // Cenários determinísticos: NUNCA depender do estado systemd real da máquina
@@ -47,7 +51,7 @@ function runScript(opts: {
 echo "$@" >> "${ghLog}"
 case "$1 $2" in
   "issue list") echo "" ;;
-  "issue create") echo "stub://issue-criada" ;;
+  "issue create") cat > "${ghLog}.body"; echo "stub://issue-criada" ;;
 esac
 exit 0
 `;
@@ -58,7 +62,7 @@ exit 0
     // Saudável: dir com .bin/tsx executável fake
     nodeModules = join(sandbox, "nm-ok");
     mkdirSync(join(nodeModules, ".bin"), { recursive: true });
-    writeFileSync(join(nodeModules, ".bin", "tsx"), "#!/bin/sh\n");
+    writeFileSync(join(nodeModules, ".bin", "tsx"), opts.tsxScript ?? "#!/bin/sh\n");
     chmodSync(join(nodeModules, ".bin", "tsx"), 0o755);
   } else {
     nodeModules = opts.nodeModules; // inexistente → modo doente
@@ -81,6 +85,7 @@ exit 0
     DIARIA_ALERT_COOLDOWN_SECS: opts.prefillStateWithNow ? "14400" : "1",
     DIARIA_FAILED_UNITS_CMD: failedUnitsCmd,
     DIARIA_DEPS_CHECK_CMD: opts.depsCheckCmd ?? "true",
+    DIARIA_CHECKOUT: sandbox,
   };
 
   let status = 0;
@@ -93,8 +98,9 @@ exit 0
   const ghCalls = existsSync(ghLog)
     ? readFileSync(ghLog, "utf8").trim().split("\n").filter(Boolean)
     : [];
+  const body = existsSync(`${ghLog}.body`) ? readFileSync(`${ghLog}.body`, "utf8") : "";
   rmSync(sandbox, { recursive: true, force: true });
-  return { status, ghCalls };
+  return { status, ghCalls, body };
 }
 
 /**
@@ -143,12 +149,18 @@ describe("node-modules-health-check.sh (#6030)", { skip: process.platform === "w
   it("#17442: dependência defasada (exit 3) → alerta", () => {
     const r = runScript({ nodeModules: null, depsCheckCmd: "echo 'unbash diferente'; exit 3" });
     assert.equal(r.status, 0);
-    assert.ok(r.ghCalls.some((c) => c.startsWith("issue create")), JSON.stringify(r.ghCalls));
+    assert.match(r.body, /Dependências defasadas: unbash diferente/);
   });
 
   it("#17442: check de dependências quebrado também alerta", () => {
     const r = runScript({ nodeModules: null, depsCheckCmd: "exit 1" });
-    assert.ok(r.ghCalls.some((c) => c.startsWith("issue create")), JSON.stringify(r.ghCalls));
+    assert.match(r.body, /não rodou \(exit 1\)/);
+  });
+
+  it("#17442: comando padrão do check 3 chama o script com --lockfile-only na raiz", () => {
+    // `tsx` falso que devolve os argumentos e sai 3, para aparecerem no corpo.
+    const r = runScript({ nodeModules: null, depsCheckCmd: "", tsxScript: '#!/bin/sh\necho "$@"\nexit 3\n' });
+    assert.match(r.body, /scripts\/check-node-modules-integrity\.ts --lockfile-only --root \S+/);
   });
 
   it("cooldown ativo (alerta recente) → NÃO chama gh de novo", () => {

@@ -58,7 +58,7 @@ if [ -x "$TSX_BIN" ]; then
 - Dependências defasadas: $deps_out. Rodar \`npm install --no-save\` no checkout principal."
     elif [ "$deps_status" -ne 0 ]; then
         problems="$problems
-- Comparação das dependências com o lockfile não rodou (exit $deps_status): $(printf '%s' "$deps_out" | tail -n 5)"
+- Comparação das dependências com o lockfile não rodou (exit $deps_status): $(printf '%s' "$deps_out" | head -n 15)"
     fi
 fi
 
@@ -103,7 +103,7 @@ body="# ⚠️ node-modules health-check (shell puro, #6030)
 
 Detecções:$problems
 
-_Alarme gerado por \`scripts/systemd/node-modules-health-check.sh\` — caminho INDEPENDENTE de node/tsx (a rede tsx de alarmes morre junto com o checkout, achado estrutural do #6030). Cooldown ${ALERT_COOLDOWN_SECS}s; reabre/recomenta se persistir._"
+_Alarme gerado por \`scripts/systemd/node-modules-health-check.sh\` — alerta por caminho INDEPENDENTE de node/tsx (a rede tsx de alarmes morre junto com o checkout, #6030); só o check de dependências usa tsx. Cooldown ${ALERT_COOLDOWN_SECS}s; reabre/recomenta se persistir._"
 
 title="[diar.ia.br] node-modules health-check: checkout com problema (tsx, dependências ou units)"
 marker="node-modules health-check"
