@@ -21,6 +21,7 @@ import {
   formatRenderWarningRow,
   formatGateDecision,
   formatMultiCitedLine,
+  formatDedupBlock,
 } from "./rv-gate-format.js";
 
 // #6447 Fatia 4 (achado 7): mesmo padrão de SAVE_CONFLICT_CONFIRM_MESSAGE
@@ -62,6 +63,7 @@ const el = {
   approveStatus: document.getElementById("rv-gate-approve-status"),
   genericStudy: document.getElementById("rv-gate-generic-study"),
   clarice: document.getElementById("rv-gate-clarice"),
+  dedup: document.getElementById("rv-gate-dedup"),
 };
 
 function clear(node) {
@@ -225,6 +227,23 @@ function renderClarice(text) {
   el.clarice.appendChild(el_("pre", { className: "rv-gate-clarice-text", text: banner }));
 }
 
+/** #17359: o mesmo bloco "Dedup" do gate no terminal, logo acima de
+ * "Aprovar gate". Não bloqueia o botão; falha aqui não para o resto do painel. */
+function renderDedup(block) {
+  if (!el.dedup) return;
+  try {
+    const d = formatDedupBlock(block);
+    clear(el.dedup);
+    el.dedup.hidden = d.hidden;
+    el.dedup.className = d.warn ? "rv-gate-dedup warn" : "rv-gate-dedup";
+    if (d.hidden) return;
+    el.dedup.appendChild(el_("h3", { text: "Dedup" }));
+    el.dedup.appendChild(el_("pre", { className: "rv-gate-dedup-text", text: d.text }));
+  } catch (err) {
+    console.error("rv-gate: falha ao desenhar o bloco Dedup:", err);
+  }
+}
+
 const GENERIC_STUDY_LABEL = { sim: "sim", nao: "não", nao_lido: "não lido" };
 
 /** #9673: pergunta explícita sim/não por item 🔎, no topo do painel. Sem
@@ -279,6 +298,7 @@ function renderGate(summary) {
   lastContentHashes = summary.contentHashes || null;
   el.body.hidden = false;
   renderClarice(summary.clariceUnavailable);
+  renderDedup(summary.dedupBlock);
   renderGenericStudy(summary.genericStudy);
   renderChecklist(summary.checklist);
   el.status.className = summary.ok ? "gate-ok" : "gate-fail";
@@ -403,4 +423,4 @@ loadGate();
 // Exportado pro suite de testes de contrato do server (ver
 // test/studio-review-server.test.ts, mesmo padrão já usado por revisao.js —
 // asserts sobre o SOURCE servido, não um harness de DOM).
-export { loadGate, renderGate, approveGate, renderGenericStudy, answerGenericStudy, renderClarice };
+export { loadGate, renderGate, approveGate, renderGenericStudy, answerGenericStudy, renderClarice, renderDedup };

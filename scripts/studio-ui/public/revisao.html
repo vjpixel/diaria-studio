@@ -89,6 +89,9 @@
           <summary>Violations / avisos de render</summary>
           <div id="rv-gate-violations"></div>
         </details>
+        <!-- #17359: bloco "Dedup" do gate no terminal, à vista de quem aprova.
+             Só aviso, não bloqueia o botão. Render em rv-gate.js. -->
+        <div id="rv-gate-dedup" class="rv-gate-dedup" role="region" aria-label="Dedup" hidden></div>
         <!-- #6447 Fatia 4 (achado 7): grava a decisão em
              _internal/.step-4-decision.json — escopo intencionalmente
              parcial (só a escrita, ver docstring de stage4-decision.ts). -->
