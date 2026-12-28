@@ -22,7 +22,8 @@
  *      falha de spawn (cwd inválido, ulimit, etc.) — nunca retorna exit 0
  *      quando o processo do passo não chegou a rodar.
  *
- *   2. **Log fora de `data/`, anexado com retry 3× (#4047).** Cada passo
+ *   2. **Log fora de `data/`, anexado com retry 3× (#4047).** O texto anexado
+ *      vem da memória; o arquivo temporário é cópia (#17453). Cada passo
  *      escreve no log TEMPORÁRIO primeiro (fora de `data/`, via
  *      `os.tmpdir()`) — só no final o conteúdo acumulado é anexado ao log
  *      final dentro de `data/` (que no cliente Windows é um *directory
@@ -382,6 +383,8 @@ export function runScheduledTask(
     }
     if (tempFileState === "primary") {
       tempFileState = "fallback";
+      // Os passos seguintes também precisam de um diretório que grave.
+      if (!opts.tempLogPathOverride) useWritableTmpDir();
       try {
         const dir = opts.fallbackTmpDirOverride ?? fallbackTmpDir();
         const next = join(dir, basename(tempLogPath));
@@ -635,7 +638,7 @@ export function runScheduledTask(
     console.warn(
       `AVISO: falha ao gravar o log final em ${logPath} após 3 tentativas ` +
         `(${(lastError as Error)?.message ?? String(lastError)}). ` +
-        (tempFileState === "none" ? "Log temporário não foi gravado: o log desta run se perdeu." : `Log temporário preservado em ${tempLogPath}.`),
+        (tempFileState === "none" ? `Sem log temporário; segue o log da run:\n${logText}` : `Log temporário preservado em ${tempLogPath}.`),
     );
   }
 

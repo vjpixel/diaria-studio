@@ -35,7 +35,7 @@
 
 import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { tmpdir } from "node:os";
+import { lockTmpDir } from "../writable-tmpdir.ts";
 import { join } from "node:path";
 import { lockHostId, tryStealOrphan } from "../file-lock.ts";
 
@@ -67,7 +67,7 @@ export const GPU_AFTER_DOWNLOAD_COMMANDS: readonly string[] = ["transcribe", "pr
 export const GPU_LOCK = { pollS: 2, noticeEveryS: 300, maxWaitS: 3 * 3600 } as const;
 
 /** O arquivo do lock da máquina (no diretório temporário do sistema, fora de qualquer edição). */
-export function defaultGpuLockPath(dir: string = tmpdir()): string {
+export function defaultGpuLockPath(dir: string = lockTmpDir()): string {
   return join(dir, "diaria-video-montagem-gpu.lock");
 }
 

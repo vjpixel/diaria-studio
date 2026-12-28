@@ -20,7 +20,7 @@
  * próximo EDQUOT, não depois.
  *
  * `DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT = 0.65` (#17453; era 0.80) — o systemd
- * dá a cada usuário uma cota de 80% do /tmp, então a escrita já falha antes de
+ * dá por padrão a cada usuário uma cota de 80% do /tmp (inferida no 300), então a escrita já falha antes de
  * o filesystem marcar 80%. Limiar PERCENTUAL sobre a capacidade real do filesystem
  * (`statfsSync`), não uma contagem de bytes absoluta, mesmo racional do
  * `kit-subscriber-limit-alarm` (sobrevive a qualquer mudança de tamanho do

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runScheduledTask } from "../scripts/lib/task-runner.ts";
-import { useWritableTmpDir } from "../scripts/lib/writable-tmpdir.ts";
+import { lockTmpDir, useWritableTmpDir } from "../scripts/lib/writable-tmpdir.ts";
 import type { ScheduledTaskDefinition } from "../scripts/lib/scheduled-tasks.ts";
 import type { GitSyncResult } from "../scripts/lib/git-sync.ts";
 import { tempDir } from "./_helpers/temp-dir.ts";
@@ -70,6 +70,30 @@ describe("#17453 — log temporário que não grava", () => {
   });
 });
 
+describe("#17453 — runner troca o TMPDIR dos passos", { skip: process.platform === "win32" ? "os.tmpdir() ignora TMPDIR no Windows" : false }, () => {
+  it("com o tmpdir sem gravar, o passo já roda com a reserva no env", () => {
+    const dir = tempDir("runner-17453-env-");
+    const saved = { TMPDIR: process.env.TMPDIR, HOME: process.env.HOME, DIARIA_LOCK_TMPDIR: process.env.DIARIA_LOCK_TMPDIR };
+    process.env.TMPDIR = join(dir, "nao-existe");
+    process.env.HOME = dir;
+    let seen: string | undefined;
+    try {
+      const r = runScheduledTask(def, {
+        rootDir: dir,
+        logPathOverride: join(dir, "final.log"),
+        syncCode: NOOP_SYNC,
+        reportFailure: () => {},
+        execStep: () => ((seen = process.env.TMPDIR), { code: 0, output: "" }),
+      });
+      assert.equal(r.code, 0);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+    assert.equal(seen, join(dir, ".cache", "diaria", "tmp"));
+    assert.match(readFileSync(join(dir, "final.log"), "utf8"), /não aceita escrita/);
+  });
+});
+
 describe("#17453 — useWritableTmpDir", () => {
   const edquot = (bad: string) => (d: string): void => {
     if (d === bad) throw new Error("Unknown system error -122");
@@ -87,6 +111,7 @@ describe("#17453 — useWritableTmpDir", () => {
     const fallback = join(tempDir("wtmp-"), "a", "b");
     assert.match(useWritableTmpDir({ env, current: "/t", fallback, probe: edquot("/t") }) ?? "", /-122/);
     assert.equal(env.TMPDIR, fallback);
+    assert.equal(lockTmpDir(env), "/t"); // locks seguem no diretório comum
     assert.equal(existsSync(fallback), true);
   });
 

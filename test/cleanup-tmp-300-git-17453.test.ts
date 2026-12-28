@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, lutimesSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { listShortDirs, pathsExcept, planShortDirs, removeDirs, repoHasLocalWork } from "../scripts/cleanup-tmp-300.ts";
+import { collectStaleFallback, listShortDirs, pathsExcept, planShortDirs, removeDirs, repoHasLocalWork } from "../scripts/cleanup-tmp-300.ts";
 import { tempDir } from "./_helpers/temp-dir.ts";
 
 const git = (cwd: string, ...args: string[]): void => {
@@ -113,22 +113,59 @@ describe("#17453 — limpeza de clones descartáveis", () => {
   it("`.git` inválido dentro de um repo limpo não é julgado pelo repo de fora", () => {
     const { clone } = setup();
     const fora = clone("fora");
-    writeFileSync(join(fora, ".git", "info", "exclude"), "dentro/\n");
-    mkdirSync(join(fora, "dentro", ".git"), { recursive: true });
+    writeFileSync(join(fora, ".git", "info", "exclude"), "dist/\n");
+    mkdirSync(join(fora, "dist", ".git"), { recursive: true });
     assert.equal(repoHasLocalWork(fora), false);
-    assert.equal(repoHasLocalWork(join(fora, "dentro")), true);
+    assert.equal(repoHasLocalWork(join(fora, "dist")), true);
   });
 
-  it("worktree sujo segura também o repositório principal dele", () => {
-    const { root, pad, clone } = setup();
-    const main = clone("main");
-    const wt = join(pad, "wt");
-    git(main, "worktree", "add", "-q", "--detach", wt);
-    assert.equal(repoHasLocalWork(wt), false);
-    writeFileSync(join(wt, "novo"), "x");
-    age(join(root, "s"));
-    const plan = planShortDirs(listShortDirs(root), new Set(), []);
-    assert.deepEqual(plan.git[0]?.keep.sort(), [main, wt].sort());
+  it("arquivo escondido do status e ignorado que não se refaz contam; node_modules não", () => {
+    const { clone } = setup();
+    const escondido = clone("escondido");
+    git(escondido, "update-index", "--assume-unchanged", "a");
+    writeFileSync(join(escondido, "a"), "único");
+    assert.equal(repoHasLocalWork(escondido), true);
+
+    const ignorado = clone("ignorado");
+    writeFileSync(join(ignorado, ".git", "info", "exclude"), "node_modules/\ndata/\n");
+    mkdirSync(join(ignorado, "node_modules"));
+    writeFileSync(join(ignorado, "node_modules", "x"), "x");
+    assert.equal(repoHasLocalWork(ignorado), false);
+    mkdirSync(join(ignorado, "data"));
+    writeFileSync(join(ignorado, "data", "relatorio.md"), "x");
+    assert.equal(repoHasLocalWork(ignorado), true);
+  });
+
+  const unusual: Record<string, (pad: string, clone: (n: string) => string) => void> = {
+    "worktree ligado": (_pad, clone) => git(clone("main"), "worktree", "add", "-q", "--detach", "../wt"),
+    "bare": (pad, clone) => git(pad, "clone", "-q", "--bare", clone("a"), "b.git"),
+    "--separate-git-dir": (pad, clone) => git(pad, "clone", "-q", `--separate-git-dir=${join(pad, "gd")}`, clone("a"), "w"),
+    "--shared": (pad, clone) => git(pad, "clone", "-q", "--shared", clone("a"), "w"),
+    "submódulo": (_pad, clone) => {
+      const sup = clone("sup");
+      git(sup, "-c", "protocol.file.allow=always", "submodule", "add", "-q", clone("sub"), "sub");
+    },
+  };
+  for (const [name, build] of Object.entries(unusual)) {
+    it(`${name}: a pasta fica inteira, mesmo limpa`, () => {
+      const { root, pad, clone } = setup();
+      build(pad, clone);
+      age(join(root, "s"));
+      const dir = join(root, "s", "100000000001");
+      const plan = planShortDirs(listShortDirs(root), new Set(), [], Date.now(), () => false);
+      assert.deepEqual(plan.remove, []);
+      assert.deepEqual(plan.git.map((e) => e.keep), [[dir]]);
+      assert.deepEqual(pathsExcept(dir, plan.git[0].keep), []);
+    });
+  }
+
+  it("reserva de TMPDIR: só sai o que está parado", () => {
+    const dir = tempDir("cleanup-17453-reserva-");
+    writeFileSync(join(dir, "velho.log"), "x");
+    age(dir);
+    writeFileSync(join(dir, "novo.log"), "x");
+    assert.deepEqual(collectStaleFallback(dir), [join(dir, "velho.log")]);
+    assert.deepEqual(collectStaleFallback(join(dir, "nao-existe")), []);
   });
 
   it("conferir não regrava o índice (a pasta não rejuvenesce)", () => {
