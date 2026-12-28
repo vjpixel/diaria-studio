@@ -6,6 +6,16 @@
  * testada em `scripts/lib/codex-credential-pool.ts`. Mesmo molde de
  * `scripts/kit-doi-orphan-guard.ts` e `scripts/subscribe-redirect-drift-check.ts`.
  *
+ * ─── Duas checagens (#17286) ────────────────────────────────────────────────
+ *
+ * 1. **Login do Codex CLI** (`~/.codex/auth.json`, imagens, carrossel e monitor
+ *    GEO): uma chamada `codex exec` mínima de verdade. Login recusado avisa o
+ *    editor (issue + e-mail, uma vez por queda) e a issue fecha quando uma
+ *    chamada volta a responder. Lógica em `scripts/lib/codex-login-alarm.ts`.
+ *    Rede, timeout e limite de uso não avisam nem desarmam; 3 dias seguidos
+ *    sem veredito saem 1.
+ * 2. **Pool do Hermes** (o resto deste docstring), severidade `silencio`.
+ *
  * ─── O que este alarme resolve ──────────────────────────────────────────────
  *
  * As contas Codex são acessadas por **OAuth**, não por API key: não existe
@@ -48,6 +58,7 @@
  * Uso:
  *   npx tsx scripts/codex-credential-alarm.ts              # avalia + alarma se NOVO
  *   npx tsx scripts/codex-credential-alarm.ts --dry-run    # avalia + imprime, não alarma
+ *                                                          # (a chamada ao Codex é feita mesmo assim)
  *   npx tsx scripts/codex-credential-alarm.ts --json       # saída programática
  *   npx tsx scripts/codex-credential-alarm.ts --auth-json /caminho/auth.json
  *
@@ -73,6 +84,15 @@ import {
   type CodexCredentialEntry,
   type CodexPoolVerdict,
 } from "./lib/codex-credential-pool.ts";
+import {
+  applyAuthSignal,
+  codexLoginTarget,
+  probeCodexLogin,
+  UNVERIFIED_STREAK_LIMIT,
+  type AuthDropDeps,
+  type LoginProbe,
+} from "./lib/codex-login-alarm.ts";
+import { normalizeHost } from "./lib/claude-login-expiry.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const STATE_PATH = join(REPO_ROOT, "data", "codex-credential-alarm", "state.json");
@@ -151,9 +171,31 @@ export const CLI_SPEC: CliSpec = {
   values: ["auth-json"],
 };
 
-async function main(argv: string[]): Promise<number> {
-  const cliExit = applyCliAction(argv, CLI_SPEC);
-  if (cliExit !== null) return cliExit;
+export interface LoginCheckDeps extends Partial<AuthDropDeps> {
+  probe?: () => Promise<LoginProbe>;
+  repoRoot?: string;
+  host?: string;
+  out?: (line: string) => void;
+}
+
+/** #17286: sonda o login do CLI e avisa/desarma. Devolve o exit code. */
+export async function runLoginCheck(dryRun: boolean, deps: LoginCheckDeps = {}): Promise<number> {
+  const repoRoot = deps.repoRoot ?? REPO_ROOT;
+  const host = deps.host ?? normalizeHost();
+  const out = deps.out ?? ((l: string) => process.stdout.write(`${l}\n`));
+  const probe = await (deps.probe ?? probeCodexLogin)();
+  out(`[codex-credential-alarm] login do Codex CLI: ${probe.status}${probe.detail ? ` (${probe.detail})` : ""}`);
+  if (dryRun) return 0;
+  const { action, state } = await applyAuthSignal(probe.status, codexLoginTarget(repoRoot, host, probe.detail), {
+    ...deps,
+    cwd: deps.cwd ?? repoRoot,
+  });
+  out(`[codex-credential-alarm] login do Codex CLI: ${action}`);
+  if (action === "notify-failed" || action === "close-failed") return 1;
+  return state.unverified_streak >= UNVERIFIED_STREAK_LIMIT ? 1 : 0;
+}
+
+async function runPoolCheck(argv: string[]): Promise<number> {
   const dryRun = hasFlag(argv, "dry-run");
   const asJson = hasFlag(argv, "json");
   // `getArg` colapsa flag ausente em "" (não `undefined`), então `??` não
@@ -261,6 +303,24 @@ async function main(argv: string[]): Promise<number> {
   else process.stdout.write(`\n[codex-credential-alarm] achado registrado (severidade "silencio" — run-log.jsonl).\n`);
 
   return 0;
+}
+
+export async function main(argv: string[], deps: LoginCheckDeps = {}): Promise<number> {
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) return cliExit;
+  // As duas checagens são independentes: falha numa nunca pula a outra.
+  let loginCode: number;
+  try {
+    // Sob `--json` o stdout é só a linha do pool.
+    const out = hasFlag(argv, "json") ? (l: string) => void process.stderr.write(`${l}\n`) : undefined;
+    loginCode = await runLoginCheck(hasFlag(argv, "dry-run"), { out, ...deps });
+  } catch (err) {
+    process.stderr.write(
+      `[codex-credential-alarm] checagem de login falhou: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`,
+    );
+    loginCode = 1;
+  }
+  return Math.max(await runPoolCheck(argv), loginCode);
 }
 
 if (isMainModule(import.meta.url)) {

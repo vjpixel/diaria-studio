@@ -5,6 +5,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { evaluate, fromPowerShell } from "../.claude/hooks/block-gh-comment-secrets.mjs";
+import { cpuMs } from "./_helpers/cpu-ms.ts";
 
 // amostra SINTÉTICA montada em runtime
 const SECRET = "sk_" + "live_" + "a1B2c3D4".repeat(4);
@@ -68,9 +69,11 @@ describe("#17056: entrada longa fica dentro do prazo do hook", () => {
   };
   for (const [name, cmd] of Object.entries(big)) {
     it(name, () => {
-      const start = Date.now();
+      const start = cpuMs();
       evalPs(cmd);
-      assert.ok(Date.now() - start < 5_000, `${Date.now() - start} ms`);
+      const spent = cpuMs() - start;
+      // são: até 5,8 s de CPU com a suíte em paralelo; regex quadrática: 23 s ou mais
+      assert.ok(spent < 12_000, `${spent} ms de CPU`);
     });
   }
 });

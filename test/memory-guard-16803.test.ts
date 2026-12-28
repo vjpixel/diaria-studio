@@ -327,3 +327,16 @@ test("worker do contínuo confere o typecheck pelo run-heavy antes do gh pr crea
     assert.ok(skill.includes(trecho), `SKILL.md sem: ${trecho}`);
   }
 });
+
+for (const [nome, dir] of [
+  ["diaria-overnight", "overnight"],
+  ["diaria-develop", "develop"],
+  ["diaria-continuo", "continuo"],
+] as const) {
+  test(`SKILL ${nome}: guard roda com --plan e explica a contagem (#17225)`, () => {
+    const skill = readFileSync(new URL(`../.claude/skills/${nome}/SKILL.md`, import.meta.url), "utf8").replace(/\s+/g, " ");
+    assert.ok(skill.includes(`scripts/check-memory-guard.ts --units-in-flight N --plan data/${dir}/{AAMMDD}/plan.json`));
+    assert.ok(!skill.includes("A linha JSON do stdout vai inteira para"), "ainda manda copiar à mão");
+    assert.ok(skill.includes('`source: "record-overnight-wave"`'));
+  });
+}

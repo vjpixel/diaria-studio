@@ -79,6 +79,17 @@ describe("checkLinkedinArticleMentionGate (#13286)", () => {
     }
   });
 
+  it("empty-field (#17223): a dica manda ler de novo, não corrigir a menção", () => {
+    withWeekly({ ok: false, status: "empty-field", textComplete: false, emptyReads: 1 }, (weeklyRoot) => {
+      const r = checkLinkedinArticleMentionGate({ publishDate: "2026-10-26", weeklyRoot, allowUnverified: true, allowTextDiffers: true });
+      assert.equal(r.ok, false);
+      if (r.ok) return;
+      assert.match(r.reason, /campo vazio: leia de novo/);
+      assert.match(r.reason, /confira à vista/);
+      assert.doesNotMatch(r.reason, /corrija a menção no post/);
+    });
+  });
+
   it("unverified: recusa por padrão, passa com allowUnverified", () => {
     withWeekly({ ok: false, status: "unverified", message: "sem sinal" }, (weeklyRoot) => {
       const g = checkLinkedinArticleMentionGate({ publishDate: "2026-10-26", weeklyRoot });

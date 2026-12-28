@@ -77,10 +77,10 @@ test("#14447: ciclo já avisado não é reavaliado nem reenvia a cada disparo", 
   }
 });
 
-const rebuildFrom = (publishTime: string) => () => buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261130", publishTime });
+const rebuildFrom = (publishTime: string) => () => buildPostPublishTaskSpec({ checkoutDir: "/repo", cycle: "26w48", publishMonday: "261130", publishTime });
 
 test("#14447: --mark-expected sem --time reusa o fireAt da task criada com --time (não o do config)", () => {
-  const saved = buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261130", publishTime: "08:00" });
+  const saved = buildPostPublishTaskSpec({ checkoutDir: "/repo", cycle: "26w48", publishMonday: "261130", publishTime: "08:00" });
   const r = resolveMarkExpectedSpec({ saved, cycle: "26w48", publishMonday: "261130", time: undefined, rebuild: rebuildFrom("09:30") });
   assert.equal(r.source, "task-spec");
   assert.equal(r.spec.fireAt, "2026-11-30T08:20:00-03:00");
@@ -89,7 +89,7 @@ test("#14447: --mark-expected sem --time reusa o fireAt da task criada com --tim
 });
 
 test("#14447: --time divergente da task salva é recusado", () => {
-  const saved = buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261130", publishTime: "08:00" });
+  const saved = buildPostPublishTaskSpec({ checkoutDir: "/repo", cycle: "26w48", publishMonday: "261130", publishTime: "08:00" });
   assert.throws(
     () => resolveMarkExpectedSpec({ saved, cycle: "26w48", publishMonday: "261130", time: "11:00", rebuild: rebuildFrom("11:00") }),
     /difere do horário da task/,
@@ -97,7 +97,7 @@ test("#14447: --time divergente da task salva é recusado", () => {
 });
 
 test("#14447: sem definição salva válida (ausente, outro ciclo, fireAt inválido) recalcula", () => {
-  const other = buildPostPublishTaskSpec({ cycle: "26w47", publishMonday: "261123", publishTime: "08:00" });
+  const other = buildPostPublishTaskSpec({ checkoutDir: "/repo", cycle: "26w47", publishMonday: "261123", publishTime: "08:00" });
   for (const saved of [null, other, { ...other, cycle: "26w48", publishMonday: "261130", fireAt: "x" }, "lixo"]) {
     const r = resolveMarkExpectedSpec({ saved, cycle: "26w48", publishMonday: "261130", time: undefined, rebuild: rebuildFrom("09:30") });
     assert.equal(r.source, "recalculada");
@@ -108,7 +108,7 @@ test("#14447: sem definição salva válida (ausente, outro ciclo, fireAt invál
 test("#14447: --task-spec guarda a definição e o marcador sai com o mesmo fireAt", () => {
   const dir = mkdtempSync(join(tmpdir(), "ln-14447-spec-"));
   try {
-    const spec = buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261130", publishTime: "12:30" });
+    const spec = buildPostPublishTaskSpec({ checkoutDir: "/repo", cycle: "26w48", publishMonday: "261130", publishTime: "12:30" });
     writeTaskSpec(dir, spec);
     assert.ok(existsSync(join(dir, POSTPUBLISH_TASK_SPEC_REL)));
     const saved = JSON.parse(readFileSync(join(dir, POSTPUBLISH_TASK_SPEC_REL), "utf8"));

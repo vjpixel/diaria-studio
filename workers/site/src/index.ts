@@ -162,7 +162,7 @@ import {
 // #14980: o contador de `/edicao` mede a decisão de CAC da NexTags por dia BRT.
 import { brtDayKey } from "../../../scripts/lib/shared/brt.ts";
 // #16231: visitas à página da edição pelo botão "Compartilhar no WhatsApp".
-import { shareVisitKeyForRequest } from "../../../scripts/lib/shared/whatsapp-share-visits.ts";
+import { SHARE_VISIT_TTL_SECONDS, shareVisitKeyForRequest } from "../../../scripts/lib/shared/whatsapp-share-visits.ts";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -359,7 +359,7 @@ async function handleHotmartVenda(payload: unknown, bodyHash: string, env: Env):
   if (bv.status === "falha_permanente") console.error(`hotmart-webhook: boas-vindas recusado pela Brevo em ${record.transacao}: ${bv.motivo}; pendência gravada, sem retry`);
   else if (bv.status === "nao_configurado") console.error(`hotmart-webhook: boas-vindas não enviado em ${record.transacao}: BREVO_API_KEY ausente; pendência gravada`);
   else if (bv.status === "sem_email") console.warn(`hotmart-webhook: boas-vindas sem e-mail válido em ${record.transacao}; pendência gravada`);
-  else if (bv.status === "enviado") console.log(`hotmart-webhook: boas-vindas enviado em ${record.transacao} (onda ${bv.onda}${bv.conversa ? ", com conversa" : ""})`);
+  else if (bv.status === "enviado") console.log(`hotmart-webhook: boas-vindas enviado em ${record.transacao} (${bv.onda === null ? "sem onda" : `onda ${bv.onda}`}${bv.conversa ? ", com conversa" : ""})`);
   else if (bv.status === "ja_enviado") console.log(`hotmart-webhook: boas-vindas já enviado em ${record.transacao}`);
   return jsonResponse({ ok: true });
 }
@@ -682,7 +682,7 @@ async function countShareVisit(request: Request, status: number, env: Env, ctx?:
   if (!matchArchiveSlug(url.pathname)) return;
   const key = shareVisitKeyForRequest(url, request.headers.get("User-Agent"), brtDayKey());
   if (!key) return;
-  const write = incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, key);
+  const write = incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, key, SHARE_VISIT_TTL_SECONDS);
   if (ctx) ctx.waitUntil(write);
   else await write;
 }

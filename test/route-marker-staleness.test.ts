@@ -365,3 +365,25 @@ describe("findRouteMarkerStaleness — depends-on no corpo (#16278)", () => {
     assert.equal(findings[0].category, "bloqueada-sem-marcador");
   });
 });
+
+describe("findRouteMarkerStaleness — PR citada na razão (#17222)", () => {
+  const agendada = (reason: string) =>
+    issue({ body: "<!-- aguardando-ate: 2026-12-24 -->", comments: [agendadaComment(reason)] });
+  const consultor = (prs: number[]): RouteMarkerStalenessConsultor => ({
+    getIssueState: () => "CLOSED",
+    isPullRequest: (n) => prs.includes(n),
+  });
+  const run = (reason: string, prs: number[]) =>
+    findRouteMarkerStaleness([agendada(reason)], consultor(prs), new Date("2026-12-22T12:00:00Z"));
+
+  it("PR fechada/mergeada não gera achado", () => {
+    assert.deepEqual(run("parcial mergeada (#17057); falta a fase 3", [17057]), []);
+  });
+
+  it("issue fechada citada depois de uma PR continua gerando", () => {
+    const findings = run("parcial mergeada (#17057); espera #16535", [17057]);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].category, "agendada-motivo-cita-issue-fechada");
+    assert.match(findings[0].detail, /#16535/);
+  });
+});

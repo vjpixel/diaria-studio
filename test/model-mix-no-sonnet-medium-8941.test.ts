@@ -86,6 +86,10 @@ const SONNET_MEDIUM_DECIDED = new Set([
   // #16650 (decisão do editor, 23/12/2026): coordenador do contínuo, mesmo par
   // de overnight e develop.
   ".claude/skills/diaria-continuo/SKILL.md",
+  // #16653 (decisão do editor, 27/12/2026): mesmo par das atuais, para o piloto
+  // comparar só o texto.
+  ".claude/skills/diaria-overnight-v2/SKILL.md",
+  ".claude/skills/diaria-develop-v2/SKILL.md",
 ]);
 
 describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {

@@ -22,7 +22,7 @@ Variáveis necessárias no `.env`: `KIT_API_KEY`, `KIT_CURSOS_API_KEY`, `BREVO_C
    ```
 
    O comando pede o e-mail no prompt. Se a pessoa usa mais de um, redirecionar um arquivo com um por linha e apagar o arquivo depois. Não há opção `--email`, de propósito.
-3. **Ler a saída da simulação antes de aplicar**: quais stores têm o endereço, o que seria limpo e o que já falha. Resolver o que falhar.
+3. **Ler a saída da simulação antes de aplicar**: quais stores têm o endereço, o que seria limpo e o que já falha. Resolver o que falhar. Se `quiz-nivel` sair `[conferir]`, conferir as chaves listadas **agora, antes do `--execute`** (ver "Como conferir as linhas `[conferir]`"): a execução limpa no Kit os campos que permitem a comparação.
 4. Aplicar, em até 24 horas, **na mesma máquina e com os mesmos endereços**:
 
    ```bash
@@ -41,9 +41,35 @@ Variáveis necessárias no `.env`: `KIT_API_KEY`, `KIT_CURSOS_API_KEY`, `BREVO_C
 6. Se `meta-publicos` sair `[falhou]`, resolver e rodar de novo (os stores locais esperam; com token de escrita, a remoção recusada pela Meta na execução também sai `[falhou]`, salvo versão descontinuada). Se sair `[conferir]`, fazer o passo manual dele, **de preferência já depois da simulação e antes do `--execute`** (ver o item 6a). Fazer à mão também o que é `[retido]` e cabe fazer: painel do Stripe, apoia.se, MillionVerifier, correspondência no Gmail. O `run-log` que o comando olha é só o da máquina atual: nas outras, conferir à parte.
 6a. Passo manual da Meta: no Gerenciador de Anúncios, em Públicos, tirar de cada público de lista de clientes **todos** os endereços da pessoa (ou recriar a lista sem eles). O relatório diz quantos são, sem imprimir; as variantes estão nos registros que a simulação aponta. O `--execute` apaga esses registros mesmo com `meta-publicos` em `[conferir]`: foi a escolha para o pedido não ficar parado enquanto falta token de escrita. O comando também tira os hashes da pessoa de `data/meta-publicos/removidos.json`.
 7. Informar o pedido a quem recebeu os dados, para repetir a exclusão (LGPD, art. 18, §6º).
-8. Responder à pessoa: o que foi apagado, o que ficou retido e por quê. Dizer também que, **para não voltar a receber**, o endereço fica bloqueado (blacklist) na Brevo, como cancelado no Kit e, para quem recebia a Clarice News, no store e na lista de esquecimento dela. O comando não apaga backups nem versões antigas no Drive: **não dizer que foram apagados**.
+8. Responder à pessoa: o que foi apagado, o que ficou retido e por quê (inclusive o resultado do quiz, ver "Quiz de nível de IA"). Dizer também que, **para não voltar a receber**, o endereço fica bloqueado (blacklist) na Brevo, como cancelado no Kit e, para quem recebia a Clarice News, no store e na lista de esquecimento dela. O comando não apaga backups nem versões antigas no Drive: **não dizer que foram apagados**.
+
+## Quiz de nível de IA
+
+O resultado do quiz (`/quiz/nivel-ia`) fica no KV `CURSOS_SUBSCRIBERS` sem nome nem e-mail. O comando o acha por dois caminhos gravados no Kit: a sessão do quiz (`quiz_sessao`, de quem se inscreveu na aula) e o código da visita (`origem_external_id`, de quem se cadastrou no mesmo navegador). O passo `quiz-nivel` apaga o que achar e só então os passos do Kit limpam os dois campos (#17250). Se o passo não der certo, os campos ficam no Kit: resolver e rodar de novo.
+
+Limite: quem usou o link da aula recebido de outra pessoa, ou um navegador compartilhado, pode ter no cadastro a sessão ou o código de outra pessoa. O comando apaga o que o cadastro aponta.
+
+Os 400 dias valem só para o registro do quiz no KV. Quem se inscreveu na aula pode ter uma cópia no Kit dos cursos (`quiz_nivel`, `quiz_autoavaliacao`, `quiz_sessao`), sem prazo: quem a limpa é o passo `kit-cursos`. Em inscrições anteriores à correção do #17271 (dezembro de 2026) feitas pelo link do resultado, o endereço de origem (`referrer`) leva o nível, a autoavaliação e o código do quiz. O comando não o apaga, e a API do Kit não permite alterá-lo: o caminho é apagar o registro no painel do Kit da conta dos cursos, no pedido de exclusão, depois do `--execute`. Apagar o registro leva junto o estado de cancelado dessa conta. Inscrições feitas depois da correção não mandam esses dados no `referrer`.
+
+Pela linha `kit-cursos`, quando ela não sair `[nada]`:
+
+- Saiu `[ok]` numa execução, sem "mantido até": "Limpamos os campos do seu cadastro da aula, inclusive o nível e a autoavaliação do quiz, se estavam lá."
+- Saiu `[ok]` com "mantido até o passo quiz-nivel dar certo": "Limpamos o nível e a autoavaliação do quiz, se estavam lá. O código do quiz e o da visita ainda estão no seu cadastro." Resolver o `quiz-nivel` e rodar de novo.
+- Saiu `[falhou]` ou `[nao_verificado]`: não dizer que foram limpos. Resolver e rodar de novo.
+- Para inscrição anterior à correção do #17271, enquanto o registro não for apagado no painel do Kit: "O endereço de origem da sua inscrição, guardado no Kit, pode levar o nível, a autoavaliação e o código do quiz e não foi apagado."
+
+O que dizer à pessoa (no passo 8), pela linha `quiz-nivel`. Guardar a saída da simulação e de cada execução.
+
+- **Apagado**: a linha saiu `[ok]` numa execução. Vale também quando a simulação mostrou resultados `a apagar`, ou uma execução `[falhou]` dizendo que já tinha apagado, e a última disse `[nada]`. Uma repetição depois de apagado diz `[nada]` ou `não localizável`. Resposta: "Apagamos o registro do quiz de nível de IA ligado à sua inscrição. Se você fez o quiz em outras ocasiões que não conseguimos ligar a você, esses registros ficam sem nome e sem e-mail e são apagados automaticamente 400 dias depois de gravados."
+- **Não localizado**: `[nada]` ou `[retido]`, sem nenhum dos casos acima. "Não localizamos registro do quiz de nível de IA ligado a você. Se você fez o quiz, o registro fica sem nome e sem e-mail e é apagado automaticamente 400 dias depois de gravado."
+- **Não verificado**: `[falhou]` ou `[nao_verificado]`. Não dizer que foi apagado nem que não havia. Resolver e rodar de novo antes de responder; se não der, dizer: "Ainda não conseguimos conferir se há um resultado do quiz ligado a você."
+- **`[conferir]`**: há registro que não pôde ser lido e não foi apagado. Dizer o que foi apagado, sem afirmar que não sobrou nenhum: esse registro é apagado automaticamente 400 dias depois de gravado.
 
 ## Como conferir as linhas `[conferir]`
+
+**`quiz-nivel`** (registro do quiz que não pôde ser lido): fazer logo depois da simulação, **antes do `--execute`**, que limpa `quiz_sessao` e `origem_external_id` no Kit. A linha lista os nomes das chaves (até 10, com "mais N"). No painel da Cloudflare, abrir cada uma no KV `CURSOS_SUBSCRIBERS` e comparar com o cadastro da pessoa: a sessão no nome da chave com `quiz_sessao` (conta dos cursos) e o `vid` dentro do valor, se der para ler, com `origem_external_id` (diária ou cursos). Se bater, apagar a chave à mão. Se houver "mais N", conferir as demais no painel pelo prefixo `quiz:nivel-ia:`. Não copiar valores para a resposta nem para fora do painel.
+
+Para as linhas `arquivos-data` e `varredura`:
 
 A saída lista todos os nomes, em dois grupos. `arquivos-data` (também na simulação) olha as pastas tratadas; `varredura` (só na execução) olha o resto de `data/`, menos o que é retido.
 
@@ -86,6 +112,6 @@ O comando tira o pedido desse registro e da lista de esquecimento da Clarice (ta
 - A API v4 do Kit não apaga assinante: para apagar o registro inteiro, usar o painel.
 - A varredura final procura os endereços como informados e achados. Arquivo de extensão desconhecida que é UTF-8 sem byte nulo é lido como texto, mas não é reescrito. ZIP, XLSX, DOCX, ODT e TAR (inclusive `.tar.gz`) são lidos por dentro e não são reescritos; se houver entrada binária, cifrada ou compactada de novo, o arquivo inteiro aparece como `[conferir]`. Binário, `.db.gz`, PDF, XLS/DOC antigos e UTF-16 também aparecem como `[conferir]`.
 - Variante de endereço (pontos e `+alias` do Gmail) em binário ou em arquivo acima de 300 MB é procurada nos bytes e vai para o remoto; dentro de compactado que não se lê, não.
-- A saída 3 só vale para o que o comando consulta: ele lista onde não olha (Stripe, apoia.se, MillionVerifier, abandono de carrinho, plataformas de anúncio, Gmail, vendas ainda não espelhadas).
+- A saída 3 só vale para o que o comando consulta: ele lista onde não olha (Stripe, apoia.se, MillionVerifier, abandono de carrinho, plataformas de anúncio, resultado do quiz, Gmail, vendas ainda não espelhadas).
 - Arquivo que perderia mais de 100 registros, que não é UTF-8 ou que tem inteiro grande demais não é reescrito e sai como falha, já na simulação.
 - Backups e versões antigas (inclusive no Drive) não são apagados pelo comando.

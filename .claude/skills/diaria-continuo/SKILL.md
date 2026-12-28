@@ -691,10 +691,14 @@ aqui.
    primeiro.
 
    **Guard de memória antes de todo despacho (#16803):** rodar `npx tsx
-   scripts/check-memory-guard.ts --units-in-flight N` (standalone; N =
+   scripts/check-memory-guard.ts --units-in-flight N --plan
+   data/continuo/{AAMMDD}/plan.json` (standalone; N =
    subagentes já despachados que ainda não retornaram) antes de unidade nova,
-   fixer, retomada e re-despacho. A linha JSON do stdout vai inteira para
-   `memory_checks` no `plan.json` (criar o array se faltar). Exit codes, espera
+   fixer, retomada e re-despacho. O `--plan` anexa a medição a
+   `memory_checks`: não copiar a linha à mão, salvo se o stderr avisar
+   `medição não gravada no plano`. Linha `source:
+   "record-overnight-wave"` (`vagas: null`) é a medição automática de onda,
+   não despacho separado nem sinal de limite por memória. Exit codes, espera
    e teto de 6 medições: igual ao guard de memória do passo 2 da Fase 1 de
    `.claude/skills/diaria-overnight/SKILL.md`. Em resumo: `exit 0` = despachar
    no máximo `vagas` unidades; `exit 1` (ou 137) = não despachar agora, medir de

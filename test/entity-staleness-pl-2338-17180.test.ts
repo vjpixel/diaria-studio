@@ -39,6 +39,18 @@ describe("alarme do PL 2338 nas edições de 18 e 22/12/2026 (#17180)", () => {
     assert.equal(filterOverdue(aged, 1).length, 0);
   });
 
+  it("'marco' com adjetivo de ênfase é uso genérico (#17211)", () => {
+    for (const t of ["Um grande marco da IA", "O maior marco da IA ate hoje", "Outro marco da inteligencia artificial", "um importante marco da IA"]) {
+      assert.equal(ENTITY_KEYWORD_PATTERNS["pl-2338"].test(t), false, t);
+    }
+  });
+
+  it("'Marco da IA' como projeto de lei segue casando (#17211, #17180)", () => {
+    for (const t of ["Marco da IA avanca na Camara", "Relator adia o Marco da IA", "O novo Marco da IA", "um grande marco legal da IA"]) {
+      assert.equal(ENTITY_KEYWORD_PATTERNS["pl-2338"].test(t), true, t);
+    }
+  });
+
   it("uso genérico e projeto de outro país seguem fora", () => {
     for (const t of ["Um marco da IA generativa", "O marco da IA da California", "Marco legal das criptomoedas"]) {
       assert.equal(ENTITY_KEYWORD_PATTERNS["pl-2338"].test(t), false, t);

@@ -6,9 +6,9 @@
  */
 
 /**
- * Rodízio. Falta o passo "hooks que nunca disparam": os hooks ainda não gravam
- * os bloqueios no `run-log`, e sem 60 dias desse dado não há o que propor
- * (#16655).
+ * Rodízio. Falta o passo "hooks que nunca disparam": os bloqueios já vão ao
+ * `run-log` (`hook_block`, `.claude/hooks/lib/hook-block-log.mjs`), mas sem 60
+ * dias desse dado não há o que propor (#16655).
  */
 export const CLEANUP_STEPS = ["codigo-morto", "scripts", "regras", "worktrees"] as const;
 export type CleanupStep = (typeof CLEANUP_STEPS)[number];

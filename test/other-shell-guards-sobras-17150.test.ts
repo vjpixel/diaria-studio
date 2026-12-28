@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { cpuMs } from "./_helpers/cpu-ms.ts";
 import { withIsolatedGhConfig } from "./_helpers/isolated-gh-config.ts";
 // @ts-expect-error hook .mjs sem .d.mts
 import { OTHER_SHELL_GRANT_REASON, machineTag } from "../.claude/hooks/block-gh-pr-merge-subagent.mjs";
@@ -107,10 +108,11 @@ describe("#17150 item 2: atribuições raras do PowerShell são normalizadas", (
   it("índice repetido não custa tempo quadrático nem backtracking", () => {
     const units = ["; $a[", "( $a[", "{ $a[", "| $a[", '; $a["', "; $a['"];
     const commands = [...units.map((u) => `gh ${u.repeat(16_000)}`), `gh ; $a${'["x"]'.repeat(5_000)} gh`];
-    const start = performance.now();
+    const start = cpuMs();
     for (const command of commands) powershellToBash(command);
     // folga para CI carregada: a forma quadrática passa de 10 s nesta soma
-    assert.ok(performance.now() - start < 5_000);
+    const spent = cpuMs() - start;
+    assert.ok(spent < 5_000, `${spent} ms de CPU`);
   });
 
   it("atribuição sem `gh` e texto entre aspas ficam como estão", () => {

@@ -164,6 +164,13 @@ interface Sim {
   brevoNumber?: boolean;
   /** Um único endereço conhecido pelo Kit (default: EMAIL). */
   known?: string;
+  /** KV: DELETE responde ok e não apaga, ou GET falha, para a chave que contém o trecho. */
+  kvIgnoreDelete?: string;
+  kvFailGet?: string;
+  /** Leitura em lote: erro HTTP ou resposta sem as chaves pedidas. */
+  bulkFails?: 500 | "incompleto" | "parcial";
+  /** Tamanho da página da listagem do KV (default: tudo numa só). */
+  kvPage?: number;
   /** Status de erro nas chamadas à Meta. */
   metaFails?: number;
 }
@@ -180,6 +187,7 @@ function install(sim: Sim): () => void {
     if (url.host === "api.kit.com") {
       const account = headers.get("x-kit-api-key")!;
       const sub = sim.kit.get(account);
+      if (sim.fail.has(account)) return json({ errors: ["chave recusada"] }, 401);
       if (url.pathname === "/v4/subscribers") {
         const hit = sub && url.searchParams.get("email_address") === (sim.known ?? EMAIL);
         return json({ subscribers: hit ? [{ ...sub, email_address: EMAIL }] : [] });
@@ -239,9 +247,21 @@ function install(sim: Sim): () => void {
       if (rest === "keys") {
         const prefix = `${namespace}|${url.searchParams.get("prefix") ?? ""}`;
         const result = [...sim.kv.keys()].filter((k) => k.startsWith(prefix)).map((k) => ({ name: k.slice(namespace.length + 1) }));
-        return json({ success: true, result, result_info: {} });
+        const from = Number(url.searchParams.get("cursor") ?? 0);
+        const to = from + (sim.kvPage ?? result.length);
+        return json({ success: true, result: result.slice(from, to), result_info: to < result.length ? { cursor: String(to) } : {} });
+      }
+      // https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/methods/bulk_get/
+      if (rest === "bulk/get") {
+        if (sim.bulkFails === 500) return json({ success: false, errors: [] }, 500);
+        const { keys } = JSON.parse(String(init.body)) as { keys: string[] };
+        const answered = sim.bulkFails === "incompleto" ? [] : sim.bulkFails === "parcial" ? keys.slice(0, -1) : keys;
+        const values = Object.fromEntries(answered.map((k) => [k, sim.kv.get(`${namespace}|${k}`) ?? null]));
+        return json({ success: true, result: { values } });
       }
       const key = `${namespace}|${decodeURIComponent(rest.slice("values/".length))}`;
+      if (method === "GET" && sim.kvFailGet && key.includes(sim.kvFailGet)) return json({ success: false, errors: [] }, 500);
+      if (method === "DELETE" && sim.kvIgnoreDelete && key.includes(sim.kvIgnoreDelete)) return new Response("");
       if (method === "DELETE" && sim.kvFailDelete && key.includes(sim.kvFailDelete)) return json({ success: false, errors: [] }, 500);
       if (method === "DELETE") sim.kv.delete(key);
       if (method === "PUT") sim.kv.set(key, String(init.body));
@@ -456,6 +476,213 @@ describe("comando de exclusão", () => {
     assert.ok(!out.includes("leitora"), out);
     sim.fail.clear();
     assert.equal((await run(dir, sim, ["--execute"])).code, 0);
+  });
+
+  const quizKey = (sessao: string, dia = "2027-01-02", rodada = 1) =>
+    `${kvNamespaceId("cursos", "CURSOS_SUBSCRIBERS")}|quiz:nivel-ia:${dia}:${sessao}-${rodada}`;
+  const SESSAO = "0123456789abcdef";
+  /** Cadastro na conta dos cursos (campos: https://developers.kit.com/api-reference/subscribers/get-a-subscriber). */
+  function quizSim(sessao: string | undefined): Sim {
+    const sim = newSim();
+    sim.kit.set("kit-cursos", { id: 91, first_name: "Fulana", fields: { aula: "2027-01-14", ...(sessao === undefined ? {} : { quiz_sessao: sessao }) }, state: "active" });
+    return sim;
+  }
+  const campo = (sim: Sim) => sim.kit.get("kit-cursos")!.fields.quiz_sessao;
+  const listouQuiz = (sim: Sim) => sim.calls.some((c) => c.url.includes("/keys?") && decodeURIComponent(c.url).includes("quiz:nivel-ia:"));
+
+  it("quiz: apaga todas as rodadas e dias da sessão do cadastro, paginando, sem tocar sessão parecida (#17250)", async () => {
+    const sim = quizSim(SESSAO);
+    sim.kvPage = 2;
+    const dele = [quizKey(SESSAO), quizKey(SESSAO, "2027-01-02", 2), quizKey(SESSAO, "2027-01-03", 3)];
+    const alheios = [quizKey("0123456789abcdef0"), quizKey("f0123456789abcdef"), quizKey("01234567")];
+    for (const k of [...alheios, ...dele]) sim.kv.set(k, "{}");
+    const dir = make();
+    const dry = await run(dir, sim);
+    assert.match(dry.out, /\[ok\] quiz-nivel \(apagar\): 3 resultado\(s\) do quiz a apagar/);
+    assert.ok(dele.every((k) => sim.kv.has(k)), "simulação não apaga");
+    assert.equal(campo(sim), SESSAO);
+    const exec = await run(dir, sim, ["--execute"]);
+    assert.equal(exec.code, 0, exec.out);
+    assert.match(exec.out, /\[ok\] quiz-nivel \(apagar\): 3 resultado\(s\) do quiz apagado/);
+    assert.deepEqual(dele.filter((k) => sim.kv.has(k)), []);
+    assert.deepEqual(alheios.filter((k) => !sim.kv.has(k)), []);
+    assert.equal(campo(sim), "");
+    assert.ok(!sim.calls.some((c) => c.url.endsWith("/bulk/get")), "sem vid, nenhum valor é lido");
+    assert.ok(!sim.calls.some((c) => c.method === "GET" && alheios.some((k) => decodeURIComponent(c.url).endsWith(`/values/${k.split("|")[1]}`))), "não lê valores alheios");
+  });
+
+  it("quiz: valor malformado no campo não vira consulta nem apaga (#17250)", async () => {
+    for (const valor of ["0123456", "0123456789abcdef-1", "quiz:nivel-ia:", "%"]) {
+      const sim = quizSim(valor);
+      sim.kv.set(quizKey(SESSAO), "{}");
+      const { code, out } = await run(make(), sim, ["--execute"]);
+      assert.equal(code, 0, out);
+      assert.match(out, /\[retido\] quiz-nivel .*não localizável.*fora do formato/);
+      assert.ok(!listouQuiz(sim) && sim.kv.has(quizKey(SESSAO)), valor);
+    }
+  });
+
+  it("quiz: falha do KV preserva a sessão no Kit, e a repetição apaga (#17250)", async () => {
+    const sim = quizSim(SESSAO);
+    sim.kv.set(quizKey(SESSAO), "{}");
+    sim.kvFailDelete = "quiz:nivel-ia:";
+    const dir = make();
+    const falha = await run(dir, sim, ["--execute"]);
+    assert.equal(falha.code, 1, falha.out);
+    assert.match(falha.out, /\[falhou\] quiz-nivel/);
+    assert.match(falha.out, /\[ok\] kit-cursos .*mantido até .*quiz_sessao/);
+    assert.equal(campo(sim), SESSAO);
+    assert.equal(sim.kit.get("kit-cursos")!.fields.aula, "", "os outros campos saem");
+    sim.kvFailDelete = undefined;
+    const de_novo = await run(dir, sim, ["--execute"]);
+    assert.equal(de_novo.code, 0, de_novo.out);
+    assert.ok(!sim.kv.has(quizKey(SESSAO)));
+    assert.equal(campo(sim), "");
+  });
+
+  it("quiz: sem o campo sai retido; Kit ilegível ou sem KV nunca sai como sem registro (#17250)", async () => {
+    const sem = quizSim(undefined);
+    const semCampo = await run(make(), sem, ["--execute"]);
+    assert.equal(semCampo.code, 0, semCampo.out);
+    assert.match(semCampo.out, /\[retido\] quiz-nivel .*não localizável.*expira 400 dias/);
+    assert.ok(!listouQuiz(sem));
+
+    const ruim = quizSim(SESSAO);
+    ruim.fail.add("kit-cursos");
+    const falha = await run(make(), ruim);
+    assert.match(falha.out, /\[falhou\] quiz-nivel .*não verificado/);
+    assert.doesNotMatch(falha.out, /quiz-nivel .*(não localizável|não tem resultado)/);
+
+    const sim = quizSim(SESSAO);
+    const semKv = await call(make(), sim, [], EMAIL, { ...ENV, CLOUDFLARE_API_TOKEN: undefined });
+    assert.match(semKv.out, /\[nao_verificado\] quiz-nivel/);
+
+    const ninguem = await call(make(), newSim(), [], "ninguem@example.com");
+    assert.equal(ninguem.code, 3, ninguem.out);
+    assert.match(ninguem.out, /Não consultados, a pessoa pode estar só lá.*quiz de nível de IA/);
+  });
+
+  const VID = "11111111-2222-3333-4444-555555555555";
+  /** Cadastro na diária com o `_dia_vid` gravado. */
+  function vidSim(vid = VID): Sim {
+    const sim = newSim();
+    sim.kit.get("kit-diaria")!.fields.origem_external_id = vid;
+    return sim;
+  }
+  const vidNoKit = (sim: Sim) => sim.kit.get("kit-diaria")!.fields.origem_external_id;
+  const leuEmLote = (sim: Sim) => sim.calls.some((c) => c.url.endsWith("/bulk/get"));
+  const registro = (vid?: string) => JSON.stringify({ nivel: 2, ...(vid ? { vid } : {}) });
+
+  it("quiz: apaga o registro do vid exato, sem tocar parecido nem registro sem vid (#17250)", async () => {
+    const sim = vidSim();
+    const dele = quizKey("aaaaaaaaaaaaaaaa");
+    const alheios = [
+      [quizKey("bbbbbbbbbbbbbbbb"), registro(`${VID}a`)],
+      [quizKey("cccccccccccccccc"), registro(VID.slice(0, -1))],
+      [quizKey("dddddddddddddddd"), registro()],
+    ];
+    for (const [k, v] of alheios) sim.kv.set(k, v);
+    sim.kv.set(dele, registro(VID));
+    const dir = make();
+    const dry = await run(dir, sim);
+    assert.match(dry.out, /\[ok\] quiz-nivel .*1 resultado\(s\) do quiz a apagar/);
+    assert.ok(sim.kv.has(dele) && vidNoKit(sim) === VID);
+    const exec = await run(dir, sim, ["--execute"]);
+    assert.equal(exec.code, 0, exec.out);
+    assert.match(exec.out, /\[ok\] quiz-nivel .*1 resultado\(s\) do quiz apagado/);
+    assert.ok(!sim.kv.has(dele));
+    assert.deepEqual(alheios.filter(([k]) => !sim.kv.has(k)), []);
+    assert.equal(vidNoKit(sim), "");
+    assert.ok(!exec.out.includes(VID), "o valor lido não é impresso");
+  });
+
+  it("quiz: registro achado pela sessão e pelo vid conta uma vez, e os dois elos somam (#17250)", async () => {
+    const sim = quizSim(SESSAO);
+    sim.kit.get("kit-diaria")!.fields.origem_external_id = VID;
+    const keys = [quizKey(SESSAO), quizKey("aaaaaaaaaaaaaaaa")];
+    for (const k of keys) sim.kv.set(k, registro(VID));
+    const { out, code } = await run(make(), sim, ["--execute"]);
+    assert.equal(code, 0, out);
+    assert.match(out, /2 resultado\(s\) do quiz apagado/);
+    assert.deepEqual(keys.filter((k) => sim.kv.has(k)), []);
+  });
+
+  it("quiz: vid malformado não dispara leitura de valores (#17250)", async () => {
+    const sim = vidSim("não é um vid");
+    sim.kv.set(quizKey(SESSAO), registro("não é um vid"));
+    const { out } = await run(make(), sim, ["--execute"]);
+    assert.match(out, /\[retido\] quiz-nivel .*não localizável.*fora do formato/);
+    assert.ok(!leuEmLote(sim) && sim.kv.has(quizKey(SESSAO)));
+  });
+
+  it("quiz: lote com erro ou incompleto é falhou e preserva origem_external_id (#17250)", async () => {
+    for (const modo of [500, "incompleto", "parcial"] as const) {
+      const sim = vidSim();
+      sim.bulkFails = modo;
+      sim.kv.set(quizKey(SESSAO), registro(VID));
+      sim.kv.set(quizKey("eeeeeeeeeeeeeeee"), registro()); // no modo parcial, só esta volta sem valor
+      const { out, code } = await run(make(), sim, ["--execute"]);
+      assert.equal(code, 1, out);
+      assert.match(out, /\[falhou\] quiz-nivel/);
+      assert.doesNotMatch(out, /quiz-nivel .*(nenhum resultado|não localizável)/);
+      assert.match(out, /kit-diaria .*mantido até .*origem_external_id/);
+      assert.equal(vidNoKit(sim), VID);
+      assert.ok(sim.kv.has(quizKey(SESSAO)));
+    }
+  });
+
+  it("quiz: registro ilegível não é apagado e sai para conferir com o nome da chave, nunca o valor (#17250)", async () => {
+    const sim = vidSim();
+    const keys = Array.from({ length: 12 }, (_, i) => quizKey(`ilegivel${String(i).padStart(8, "0")}`));
+    for (const k of keys) sim.kv.set(k, "{quebrado");
+    const { out } = await run(make(), sim);
+    assert.match(out, /\[conferir\] quiz-nivel .*12 registro\(s\) não puderam ser lidos/);
+    const linha = out.split("\n").find((l) => l.includes("] quiz-nivel "))!;
+    assert.equal(keys.filter((k) => linha.includes(k.split("|")[1])).length, 10);
+    assert.match(linha, /e mais 2;/);
+    assert.ok(!linha.includes("quebrado"), linha);
+    assert.ok(keys.every((k) => sim.kv.has(k)));
+  });
+
+  it("quiz: com mais de 200 chaves, acha e apaga só o registro do último lote (#17250)", async () => {
+    const sim = vidSim();
+    const alheios = Array.from({ length: 205 }, (_, i) => quizKey(`alheio${String(i).padStart(10, "0")}`));
+    for (const k of alheios) sim.kv.set(k, registro());
+    const dele = quizKey("aaaaaaaaaaaaaaaa");
+    sim.kv.set(dele, registro(VID));
+    const { out, code } = await run(make(), sim, ["--execute"]);
+    assert.equal(code, 0, out);
+    assert.match(out, /1 resultado\(s\) do quiz apagado/);
+    assert.ok(!sim.kv.has(dele));
+    assert.equal(alheios.filter((k) => sim.kv.has(k)).length, 205);
+    assert.equal(sim.calls.filter((c) => c.url.endsWith("/bulk/get")).length, 6, "3 lotes na simulação e 3 na execução");
+  });
+
+  it("quiz: releitura que acha a chave, ou GET com erro, sai falhou com o que já foi apagado (#17250)", async () => {
+    const [a, b] = [quizKey(SESSAO), quizKey(SESSAO, "2027-01-03", 2)];
+    for (const [modo, texto] of [["kvIgnoreDelete", /1 resultado\(s\) do quiz já apagado\(s\) e 1 ainda aparecem/], ["kvFailGet", /2 de 2 resultado\(s\) do quiz já apagado/]] as const) {
+      const sim = quizSim(SESSAO);
+      sim.kv.set(a, "{}");
+      sim.kv.set(b, "{}");
+      sim[modo] = b.split("|")[1];
+      const { out, code } = await run(make(), sim, ["--execute"]);
+      assert.equal(code, 1, out);
+      assert.match(out, /\[falhou\] quiz-nivel/);
+      assert.match(out, texto);
+      assert.equal(campo(sim), SESSAO);
+    }
+  });
+
+  it("quiz: não verificado numa execução preserva os dois campos de elo (#17250)", async () => {
+    const sim = quizSim(SESSAO);
+    sim.kit.get("kit-diaria")!.fields.origem_external_id = VID;
+    const dir = make();
+    await call(dir, sim, [], EMAIL);
+    const { out, code } = await call(dir, sim, ["--execute"], `${EMAIL}\n${EMAIL}`, { ...ENV, CLOUDFLARE_API_TOKEN: undefined });
+    assert.equal(code, 1, out);
+    assert.match(out, /\[nao_verificado\] quiz-nivel/);
+    assert.equal(campo(sim), SESSAO);
+    assert.equal(vidNoKit(sim), VID);
   });
 
   it("Meta: sem token o relatório não termina completo (4); com erro da API sai 1 (#16533)", async () => {

@@ -195,6 +195,11 @@ geo_citation_monitor_codex` (default `gpt-5.6-luna`, `low`, 300 s); o
   401 é reclassificado na leitura, sem reescrever o arquivo. Foi o que deixou
   os domingos 06 e 13/12/2026 sem nenhum dado do `codex` (96 de 96 consultas
   com `workspace routing discovery unauthorized (401)`).
+- **Aviso ao editor já na 1ª rodada (#17286):** na rodada `--strict` sobre o log
+  padrão, um provedor (qualquer um) com 100% de erro de autenticação (`auth`,
+  ou HTTP 401 que não seja crédito esgotado) abre issue e manda 1 e-mail por
+  queda; uma resposta válida fecha. Para o `codex` é o mesmo alarme da sonda
+  diária do login (`Diaria-Codex-Credential-Alarm`).
 - **Resposta e fontes:** `cited` é a citação na resposta final (comparável
   ao `openai`); `citedInSources`/`sourcesSnippet` dizem se o domínio apareceu
   nas buscas que o Codex fez. `searchCount` conta as buscas.

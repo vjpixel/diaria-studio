@@ -224,7 +224,7 @@ export function listOpenIssuesForStaleness(cwd: string = ROOT, deps: GhRetryDeps
   return parsed;
 }
 
-/** Consultor real — memoiza `gh issue view --json state` por issue (várias
+/** Consultor real — memoiza `gh issue view --json state,url` por issue (várias
  * categorias podem consultar a MESMA issue citada — ex: 2 issues `agendada`
  * citando a mesma dependência já fechada). Fail-soft: qualquer falha vira
  * `"UNKNOWN"`, nunca lança.
@@ -245,13 +245,16 @@ export function buildRealConsultor(
   const log = deps.log ?? ((m: string) => console.warn(m));
   const cache = new Map<number, IssueLookupState>();
   const coverage: ConsultorCoverage = { queried: 0, unknown: 0 };
+  // #17222 — `gh issue view` também responde por PR; a `url` (`/pull/N`) é o
+  // que separa as duas.
+  const pullRequests = new Set<number>();
   const consultor: RouteMarkerStalenessConsultor = {
     getIssueState(issueNumber: number): IssueLookupState {
       const cached = cache.get(issueNumber);
       if (cached) return cached;
       coverage.queried++;
       const { result: res, attempts } = spawnGhWithRetry(
-        ["issue", "view", String(issueNumber), "--json", "state"],
+        ["issue", "view", String(issueNumber), "--json", "state,url"],
         cwd,
         GH_SPAWN_TIMEOUT_MS,
         deps,
@@ -259,7 +262,8 @@ export function buildRealConsultor(
       let value: IssueLookupState = "UNKNOWN";
       if (res.status === 0 && res.stdout) {
         try {
-          const parsed = JSON.parse(res.stdout) as { state?: string };
+          const parsed = JSON.parse(res.stdout) as { state?: string; url?: string };
+          if (/\/pull\/\d+$/.test(parsed.url ?? "")) pullRequests.add(issueNumber);
           const state = (parsed.state ?? "").toUpperCase();
           if (state === "OPEN" || state === "CLOSED") value = state;
           // #16226: o número citado pode ser de uma PR, e `gh issue view`
@@ -278,6 +282,10 @@ export function buildRealConsultor(
       if (value === "UNKNOWN") coverage.unknown++;
       cache.set(issueNumber, value);
       return value;
+    },
+    isPullRequest(issueNumber: number): boolean {
+      consultor.getIssueState(issueNumber);
+      return pullRequests.has(issueNumber);
     },
   };
   return { consultor, coverage };
@@ -342,6 +350,7 @@ export function findUnverifiedIssueNumbers(
           if (state === "UNKNOWN") unverified.add(issue.number);
           return state;
         },
+        isPullRequest: (n: number) => consultor.isPullRequest?.(n) ?? false,
       },
       now,
     );

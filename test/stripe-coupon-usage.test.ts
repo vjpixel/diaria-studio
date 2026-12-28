@@ -6,6 +6,7 @@
  * fallback legacy (discount.coupon string) e filtragem de assinaturas sem cupom alvo.
  */
 
+import { spawnSync } from "node:child_process";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
@@ -23,6 +24,9 @@ import {
   firstPaymentInfo,
   paymentsInWindow,
   redemptionWho,
+  summaryLines,
+  errorForLog,
+  run,
   couponIdFrom,
   invoiceDiscounts,
   StripeApiError,
@@ -1476,28 +1480,121 @@ describe("fetchCouponUsage — NÃO tolera erro não-404 (#2750)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// redemptionWho — mascaramento de PII no stdout p/ CI (#2750)
+// Log de CI: o repositório é público, então --no-pii não deixa dado do report
 // ---------------------------------------------------------------------------
 
-describe("redemptionWho (#2750)", () => {
+describe("summaryLines e errorForLog", () => {
   const row = {
-    customer: "cus_ABC123",
-    customer_email: "assinante@example.com",
+    subscription: "sub_SEGREDO", customer: "cus_SEGREDO", customer_email: "assinante@example.com",
+    status: "active", plan_amount_cents: 98765, interval: "month", paid_cents: 98765, commission_cents: 39506,
   } as unknown as RedemptionRow;
+  const report = {
+    NEWS50: {
+      couponIds: ["coup_SEGREDO"], timesRedeemed: 7431, rowCount: 7431,
+      totalPaidCents: 98765, totalCommissionCents: 39506, redemptions: [row],
+    },
+  } as unknown as Parameters<typeof summaryLines>[0];
+  const comparison = {
+    BLACKFRIDAY60: { timesRedeemed: 7431, rowCount: 7431, redemptions: [] },
+  } as unknown as Parameters<typeof summaryLines>[1];
+  const now = new Date("2026-12-27T12:00:00Z");
 
-  it("noPii=false → mostra o e-mail", () => {
-    assert.equal(redemptionWho(row, false), "assinante@example.com");
+  it("sem --no-pii mostra o resumo completo", () => {
+    const txt = summaryLines(report, comparison, now, false).join("\n");
+    for (const t of ["sub_SEGREDO", "assinante@example.com", "R$987,65", "R$395,06", "7431", "BLACKFRIDAY60"]) {
+      assert.ok(txt.includes(t), t);
+    }
   });
 
-  it("noPii=true → mostra o cus_id, NUNCA o e-mail", () => {
-    const who = redemptionWho(row, true);
-    assert.equal(who, "cus_ABC123");
-    assert.ok(!who.includes("@"), "sem e-mail no output de CI");
+  it("com --no-pii não sai nenhum valor, contagem nem código", () => {
+    const txt = summaryLines(report, comparison, now, true).join("\n");
+    assert.doesNotMatch(txt, /SEGREDO|@|R\$|\d|NEWS|BLACKFRIDAY/);
   });
 
-  it("noPii=false sem e-mail → cai pro cus_id", () => {
-    const noEmail = { customer: "cus_X", customer_email: "" } as unknown as RedemptionRow;
-    assert.equal(redemptionWho(noEmail, false), "cus_X");
+  it("erro com --no-pii mantém o diagnóstico e perde id, corpo e mensagem", () => {
+    const stripe = new StripeApiError("/customers/cus_SEGREDO", 404, '{"error":{"code":"resource_missing","message":"No such customer: cus_SEGREDO"}}');
+    assert.equal(errorForLog(stripe, false), stripe);
+    const kv = new Error("Cloudflare KV upload de 'coupons:usage' falhou (403): corpo SEGREDO");
+    const rede = new TypeError("fetch failed SEGREDO", { cause: { code: "ENOTFOUND" } });
+    let json: unknown;
+    try { JSON.parse("cus_SEGREDO"); } catch (e) { json = e; }
+    const esperado: [unknown, string][] = [
+      [stripe, "StripeApiError /customers 404 resource_missing"],
+      [kv, "Error HTTP 403"],
+      [rede, "TypeError ENOTFOUND"],
+      [json, "SyntaxError"],
+    ];
+    for (const [err, linha1] of esperado) {
+      const txt = String(errorForLog(err, true));
+      assert.equal(txt.split("\n")[0], linha1);
+      assert.doesNotMatch(txt, /SEGREDO/);
+      assert.match(txt, /\n {4}at /, "a pilha fica, para localizar o erro");
+    }
+  });
+
+  // Roda o caminho inteiro do CLI, com cupom apagado (404) e promotion_code sem
+  // cupom, que são os casos em que a lib avisa citando ids.
+  const mockFetch = (async (url: string | URL) => {
+    const u = String(url);
+    const res = (status: number, body: unknown) =>
+      ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) }) as unknown as Response;
+    const lista = (...data: unknown[]) => res(200, { data, has_more: false });
+    if (u.includes("code=NEWS50")) {
+      return lista(
+        { id: "promo_SEGREDO1", code: "NEWS50", coupon: { id: "cpnSEGREDO" }, times_redeemed: 1 },
+        { id: "promo_SEGREDO2", code: "NEWS50", times_redeemed: 1 },
+      );
+    }
+    if (u.includes("/coupons/")) return res(404, { error: { code: "resource_missing" } });
+    if (u.includes("/subscriptions")) {
+      return lista({
+        id: "sub_SEGREDO", customer: "cus_SEGREDO", status: "active", created: 1782383062, start_date: 1782383062, trial_end: null,
+        items: { data: [{ price: { unit_amount: 9990, currency: "brl", recurring: { interval: "month" } } }] },
+        discounts: [{ id: "di_1", coupon: { id: "cpnSEGREDO" }, start: 1782383062, end: null }],
+      });
+    }
+    if (u.includes("/customers/")) return res(200, { id: "cus_SEGREDO", email: "assinante@example.com" });
+    if (u.includes("/charges")) {
+      return lista({ id: "ch_1", customer: "cus_SEGREDO", amount: 9990, amount_refunded: 0, created: 1782383072, status: "succeeded", paid: true });
+    }
+    return lista();
+  }) as unknown as typeof fetch;
+
+  it("run com --no-pii: só linhas fixas chegam ao console, e o KV recebe o report", async (t) => {
+    const saida: string[] = [];
+    for (const m of ["log", "warn", "error", "info"] as const) {
+      t.mock.method(console, m, (...a: unknown[]) => { saida.push(a.map(String).join(" ")); });
+    }
+    const gravados: unknown[] = [];
+    await run({
+      apiKey: "rk_test_dummy", writeKv: true, noPii: true, fetchImpl: mockFetch,
+      writeReport: async (r) => { gravados.push(r); },
+    });
+    assert.deepEqual(saida, [
+      "Buscando dados na Stripe API…",
+      "[coupon-usage] há aviso no report (--no-pii: rodar local para ver).",
+      "Report montado (--no-pii: conteúdo omitido; ver o painel de cupons).",
+      "CSV pulado (--no-pii).",
+    ]);
+    assert.match(JSON.stringify(gravados), /sub_SEGREDO/, "o painel segue com os dados completos");
+  });
+
+  it("CLI com --no-pii: o erro que derruba o processo também sai sem dados", () => {
+    const fetchFalso = `data:text/javascript,${encodeURIComponent(
+      'globalThis.fetch = async () => ({ ok: false, status: 401, text: async () => JSON.stringify({ error: { code: "api_key_expired", message: "cus_SEGREDO" } }) });',
+    )}`;
+    const script = fileURLToPath(new URL("../scripts/stripe-coupon-usage.ts", import.meta.url));
+    const r = spawnSync(process.execPath, ["--import", "tsx", "--import", fetchFalso, script, "--no-pii"], {
+      encoding: "utf8", timeout: 60_000, env: { ...process.env, STRIPE_API_KEY: "rk_test_dummy" },
+    });
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /StripeApiError \/promotion_codes 401 api_key_expired/);
+    assert.doesNotMatch(r.stdout + r.stderr, /SEGREDO/);
+  });
+
+  it("redemptionWho usa o e-mail e cai pro cus_id", () => {
+    assert.equal(redemptionWho(row), "assinante@example.com");
+    assert.equal(redemptionWho({ customer: "cus_X", customer_email: "" } as unknown as RedemptionRow), "cus_X");
   });
 });
 

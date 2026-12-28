@@ -11,6 +11,7 @@ import {
   lerSnapshotBeehiiv,
   linkAssinatura,
   montarConvite,
+  resumo,
   PISO_ATIVOS_KIT_DIARIA,
   type ContatoBrevo,
   type Fontes,
@@ -148,12 +149,20 @@ describe("montarConvite (#16509)", () => {
     );
   });
 
-  it("divide em metades, igual a cada execução", () => {
-    const f = fontes(Array.from({ length: 11 }, (_, i) => `p${i}@example.com.br`));
-    const a = montarConvite(f).convidados;
-    assert.equal(a.filter((c) => c.versao === "A").length, 6);
-    assert.equal(a.filter((c) => c.versao === "B").length, 5);
-    assert.deepEqual(montarConvite(f).convidados, a);
+  it("devolve uma lista só, sem divisão em versões", () => {
+    const emails = Array.from({ length: 11 }, (_, i) => `p${i}@example.com.br`);
+    const r = montarConvite(fontes(emails));
+    assert.deepEqual(
+      r.convidados,
+      emails.map((email) => ({ email, nome: null })),
+    );
+    assert.equal(resumo(r).convidados, 11);
+    assert.equal("por_versao" in resumo(r), false);
+  });
+
+  it("conta Hotmail e Outlook na lista", () => {
+    const r = montarConvite(fontes(["a@hotmail.example.com", "b@outlook.example.com.br", "c@example.com.br"]));
+    assert.equal(resumo(r).hotmail_outlook, 2);
   });
 
   it("fonte vazia ou parcial não gera lista", () => {
@@ -239,6 +248,32 @@ describe("run (#16509)", () => {
     assert.ok(!saida.join("").includes("pessoa@example.com.br"));
   });
 
+  it("todo convidado recebe o link -a e nenhuma versão B sai", async () => {
+    for (const [turma, campanha] of [
+      ["sem-campo", "evento-email-2027-delegueclaude-1712-a"],
+      ["2027-01-14", "evento-email-2027-delegueclaude-1401-a"],
+    ] as const) {
+      const dir = root();
+      const saida: string[] = [];
+      const emails = ["a@example.com.br", "b@example.com.br", "c@example.com.br"];
+      const code = await run(["--turma", turma, "--out", "data/l.json"], {
+        root: dir,
+        coletar: async () => fontes(emails),
+        log: (s) => saida.push(s),
+      });
+      assert.equal(code, 0);
+      const texto = readFileSync(join(dir, "data/l.json"), "utf8");
+      const lista = JSON.parse(texto);
+      assert.equal(new URL(lista.link).searchParams.get("utm_campaign"), campanha);
+      assert.equal(lista.convidados.length, emails.length);
+      // Um link só para a lista inteira: nada por pessoa nem por metade.
+      assert.equal("links" in lista, false);
+      assert.ok(lista.convidados.every((c: object) => !("versao" in c) && !("link" in c)));
+      assert.equal(JSON.parse(saida.join("")).link, lista.link);
+      assert.ok(!(texto + saida.join("")).includes(`${campanha.slice(0, -2)}-b`));
+    }
+  });
+
   it("falha de API: exit 1, sem lista, e apaga a lista anterior", async () => {
     const dir = root();
     const fora = `${dir}-l.json`;
@@ -259,12 +294,12 @@ describe("run (#16509)", () => {
 });
 
 describe("linkAssinatura (#16509)", () => {
-  it("o apex mantém a UTM de cada versão (não cai em diaria-apex)", () => {
-    for (const [versao, turma, campanha] of [
-      ["A", "sem-campo", "evento-email-2027-delegueclaude-1712-a"],
-      ["B", "2027-01-14", "evento-email-2027-delegueclaude-1401-b"],
+  it("o apex mantém a UTM do convite (não cai em diaria-apex)", () => {
+    for (const [turma, campanha] of [
+      ["sem-campo", "evento-email-2027-delegueclaude-1712-a"],
+      ["2027-01-14", "evento-email-2027-delegueclaude-1401-a"],
     ] as const) {
-      const p = new URL(linkAssinatura(versao, turma)).searchParams;
+      const p = new URL(linkAssinatura(turma)).searchParams;
       const utm = resolveSubscribeUtm("apex", {
         source: p.get("utm_source")!,
         medium: p.get("utm_medium")!,
