@@ -186,7 +186,15 @@ describe("buildArchivePageHtml", () => {
       resolve(dirname(fileURLToPath(import.meta.url)), "..", "workers/site/public/p", slug, "index.html"),
       "utf8",
     );
-    for (const html of [buildArchivePageHtml(makePost({ slug, content: { free: { web } } })), committed]) {
+    const tmp = mkdtempSync(join(tmpdir(), "gen-archive-17254-"));
+    let loaded: ReturnType<typeof loadPosts>;
+    try {
+      writeFileSync(join(tmp, "post_a.json"), JSON.stringify(makePost({ slug, content: { free: { web } } })));
+      loaded = loadPosts(tmp);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+    for (const html of [buildArchivePageHtml(loaded[0]), committed]) {
       assert.match(html, /Anatel e Serpro: R\$ 4,28 milhões por ano para IA/);
       assert.doesNotMatch(html, /42,8 milhões/);
     }

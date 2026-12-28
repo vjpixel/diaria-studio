@@ -48,6 +48,7 @@
  * Puro: sem I/O. Quem lê arquivo é `publish-edition-site-page.ts`.
  */
 import type { ArchivePost } from "./site-archive-pages.ts";
+import { correctPublishedPost } from "./shared/edition-cache-reader.ts"; // #17450
 import type { WebVideoInput } from "./site-page-video.ts"; // #12080
 
 export interface EditionPageInputs {
@@ -137,7 +138,7 @@ export function buildEditionArchivePost(input: EditionPageInputs): BuildEditionP
   const ts = input.publishedAtIso ? Date.parse(input.publishedAtIso) : Number.NaN;
   return {
     ok: true,
-    post: {
+    post: correctPublishedPost({
       slug,
       title: input.title,
       subtitle: input.subtitle ?? null,
@@ -148,6 +149,6 @@ export function buildEditionArchivePost(input: EditionPageInputs): BuildEditionP
       publish_date: Number.isFinite(ts) ? Math.floor(ts / 1000) : null,
       ...(input.coverImageUrl ? { thumbnail_url: input.coverImageUrl } : {}), // #10924
       content: { free: { web: wrapFragmentAsDocument(input.html) } },
-    },
+    }),
   };
 }
