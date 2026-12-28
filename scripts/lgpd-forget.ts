@@ -30,6 +30,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
+import { LGPD_FORGOTTEN_METADATA_KEY } from "./lib/stripe-coupons.ts"; // #16499
 import { isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
@@ -356,6 +357,8 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
 
   // Sem a descoberta inteira o dry-run não viu o que a execução vai apagar.
   if (!execute && receipt && problems.length === 0) writeFileSync(receipt, "", { mode: 0o600 });
+  // #16499: a CI regrava o relatório de cupons sem o registro; só o metadata na Stripe tira o e-mail dele.
+  log(`Passo manual na Stripe (o comando não consulta): se a pessoa for cliente, acrescentar o metadata ${LGPD_FORGOTTEN_METADATA_KEY} no cliente dela.`);
   if (bad > 0) {
     log(`INCOMPLETO: ${bad} item(ns) falharam ou não foram verificados.`);
     return 1;

@@ -303,6 +303,7 @@ describe("geradores de token (#16499)", () => {
     const r = await injetar([]);
     assert.equal(r.failed, 0);
     assert.equal(r.patched, 1);
+    assert.equal(r.forgotten_removal_failed, 1);
     assert.ok(deleted().length > 0);
     assert.match(logs.join("\n"), /AVISO: remoção LGPD pode ficar incompleta/);
     semEndereco();
@@ -418,10 +419,11 @@ describe("voto do tema (#16499)", () => {
     assert.deepEqual(deleted(), []);
   });
 
-  it("test-send do voto não grava quem pediu exclusão", async () => {
+  it("test-send do voto: pedido na tag recusa o teste, sem gravar nem criar broadcast", async () => {
     const gravados: string[] = [];
+    let criados = 0;
     const filtro = [{ all: [{ type: "tag", ids: [9] }] }];
-    await runTestSend(
+    const rodar = runTestSend(
       "2611",
       { titulo: "Tema", prazo, opcoes: [], eleitores: [] } as unknown as BallotTema,
       {
@@ -431,14 +433,16 @@ describe("voto do tema (#16499)", () => {
         apoiador: { secret: SECRET, fieldKeys: async () => [], putReverse: noop, putConteudo: noop },
         putKv: async (_k, value) => void gravados.push(value),
         updateSubscriberFields: noop,
-        createBroadcast: async () => ({ id: 1 }),
+        createBroadcast: async () => ({ id: ++criados }),
         getBroadcast: async () => ({ subscriber_filter: filtro }),
         updateBroadcast: noop,
         now: () => new Date(),
       },
       (m) => logs.push(m),
     );
-    assert.deepEqual(gravados, [FICA]);
+    await assert.rejects(rodar, /pediram exclusão de dados \(LGPD\); nada foi enviado/);
+    assert.deepEqual(gravados, []);
+    assert.equal(criados, 0);
     semEndereco();
   });
 });

@@ -79,8 +79,9 @@ export interface YouTubeStepRecord {
   d1_link: boolean;
   /**
    * #12598: link pronto, mas o registro do upload diz que o vídeo pode não
-   * abrir no horário do D1 (privado, não confirmado, agendado depois). Só
-   * aviso: o resumo e o gate da Etapa 6 repetem o `detail`.
+   * abrir a tempo (privado, não confirmado, ou agendado para depois do que
+   * vier antes entre o envio da newsletter do D1 e o post do D1). Só aviso:
+   * o resumo e o gate da Etapa 6 repetem o `detail`.
    */
   video_may_not_open?: true;
   /** `true` = o passo saiu 3 e a Etapa 5 parou antes do dispatch social. */

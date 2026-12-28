@@ -331,6 +331,7 @@ describe("schedule-daily-brevo: agenda a de terça 24h depois (#11286)", () => {
     const deps: ScheduleDailyBrevoDeps = {
       readPublished: () => state,
       writePublished: (_d, s) => void writes.push(s),
+      removeForgotten: async () => {},
       putSchedule: async (id, at) => {
         puts.push({ id, at });
         scheduled.set(id, at);
