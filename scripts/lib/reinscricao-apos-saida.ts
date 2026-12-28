@@ -97,33 +97,140 @@ export function parseOnlyIds<F extends string>(argv: string[], flags: readonly F
   return out;
 }
 
+const DEFAULT_RETIDOS_PATH = resolve(dirname(dirname(DEFAULT_DB_PATH)), "brevo-diaria/descadastro-retidos.jsonl");
+
 /**
- * Quem sai nesta execução. Com `onlyIds`, só os listados (a lista é o limite);
- * sem, todos até o teto, ou ninguém acima dele.
+ * Quem ficou fora de uma liberação por `--only-ids*` (#17284). Log append-only,
+ * só o id do Kit; vale a última ação de cada id.
+ */
+export interface RetencaoStore {
+  /** Ids retidos hoje. Arquivo ausente = nenhum; ilegível LANÇA. */
+  retidos(): Set<number>;
+  /** Lança se não der pra gravar. */
+  registrar(reter: number[], liberar: number[]): void;
+}
+
+export function retencaoStore(path: string = DEFAULT_RETIDOS_PATH): RetencaoStore {
+  return {
+    retidos() {
+      let raw: string;
+      try {
+        raw = readFileSync(path, "utf8");
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+        throw e;
+      }
+      const out = new Set<number>();
+      for (const [i, line] of raw.split("\n").entries()) {
+        if (!line.trim()) continue;
+        let rec: { acao?: unknown; kit_subscriber_id?: unknown } | null = null;
+        try {
+          rec = JSON.parse(line);
+        } catch {
+          // cai no erro abaixo
+        }
+        const id = rec?.kit_subscriber_id;
+        if (typeof id !== "number" || (rec!.acao !== "reter" && rec!.acao !== "liberar")) {
+          throw new Error(`${path}: linha ${i + 1} ilegível`);
+        }
+        if (rec!.acao === "reter") out.add(id);
+        else out.delete(id);
+      }
+      return out;
+    },
+    registrar(reter, liberar) {
+      const ts = new Date().toISOString();
+      const line = (acao: string) => (id: number) => JSON.stringify({ ts, acao, kit_subscriber_id: id }) + "\n";
+      const lines = [...reter.map(line("reter")), ...liberar.map(line("liberar"))].join("");
+      if (lines) appendFileWithRetry(path, lines);
+    },
+  };
+}
+
+export interface Selecao<T> {
+  release: T[];
+  held: T[];
+  /** Fila que disputa o teto: sem os retidos (com lista de ids, a fila toda). */
+  eligible: T[];
+  capExceeded: boolean;
+  /** Pulados por retenção de uma conferência anterior (só sem lista de ids). */
+  retidos: number[];
+  /** A retenção não pôde ser lida ou gravada: ninguém é liberado. */
+  erroRetencao?: string;
+}
+
+/**
+ * Quem sai nesta execução. Com `onlyIds`, só os listados (a lista é o limite),
+ * e com `push` quem ficou de fora é retido ANTES de qualquer descadastro; sem,
+ * todos menos os retidos até o teto, ou ninguém acima dele.
  */
 export function selectExits<T>(
   items: T[],
   idOf: (item: T) => number,
   max: number,
   onlyIds?: ReadonlySet<number>,
-): { release: T[]; held: T[]; capExceeded: boolean } {
+  retencao?: { store?: RetencaoStore; push: boolean },
+): Selecao<T> {
+  const store = retencao?.store;
+  const blocked = (e: unknown): Selecao<T> => ({
+    release: [],
+    held: items,
+    eligible: items,
+    capExceeded: false,
+    retidos: [],
+    erroRetencao:
+      `retenção de descadastros ilegível ou não gravada (${(e as Error).message}): nenhum descadastro feito. ` +
+      "Corrija data/brevo-diaria/descadastro-retidos.jsonl e rode de novo.",
+  });
   if (onlyIds) {
-    return { release: items.filter((x) => onlyIds.has(idOf(x))), held: items.filter((x) => !onlyIds.has(idOf(x))), capExceeded: false };
+    const release = items.filter((x) => onlyIds.has(idOf(x)));
+    const held = items.filter((x) => !onlyIds.has(idOf(x)));
+    if (store && retencao!.push) {
+      try {
+        store.registrar(held.map(idOf), release.map(idOf));
+      } catch (e) {
+        return blocked(e);
+      }
+    }
+    return { release, held, eligible: items, capExceeded: false, retidos: [] };
   }
-  if (items.length > max) return { release: [], held: items, capExceeded: true };
-  return { release: items, held: [], capExceeded: false };
+  let retained = new Set<number>();
+  if (store && items.length > 0) {
+    try {
+      retained = store.retidos();
+    } catch (e) {
+      return blocked(e);
+    }
+  }
+  const eligible = items.filter((x) => !retained.has(idOf(x)));
+  const skipped = items.filter((x) => retained.has(idOf(x)));
+  const retidos = skipped.map(idOf);
+  if (eligible.length > max) return { release: [], held: items, eligible, capExceeded: true, retidos };
+  return { release: eligible, held: skipped, eligible, capExceeded: false, retidos };
 }
 
 /** O que a lista de ids deixou de fora, e o que ela citou e não está na fila. */
-export function onlyIdsMessage(queueIds: number[], onlyIds: ReadonlySet<number>, flag: string): string {
+export function onlyIdsMessage(queueIds: number[], onlyIds: ReadonlySet<number>, flag: string, push = true): string {
   const queue = new Set(queueIds);
   const held = queueIds.filter((id) => !onlyIds.has(id));
   const absent = [...onlyIds].filter((id) => !queue.has(id));
   return (
     `--${flag}: ${queueIds.length - held.length} liberado(s) de ${queueIds.length} na fila` +
-    (held.length > 0 ? `; fora da lista, sem descadastro: ${held.join(", ")}` : "") +
+    (held.length > 0
+      ? `; fora da lista, sem descadastro: ${held.join(", ")} (${push ? "ficam" : "com --push ficariam"} retidos até liberar por id)`
+      : "") +
     (absent.length > 0 ? `; listados que não estão na fila: ${absent.join(", ")}` : "") +
     "."
+  );
+}
+
+/** Aviso de cada rodada sem lista: um pedido novo da mesma pessoa também cai aqui. */
+export function retidosMessage(ids: number[], script: string, onlyIdsFlag = "only-ids"): string {
+  return (
+    `${ids.length} descadastro(s) pulado(s), retido(s) numa conferência anterior (ids ${ids.join(", ")}): ` +
+    "seguem ativos no Kit, mesmo que o pedido seja novo. Se o pedido vale, libere com " +
+    `\`npx tsx scripts/${script} --push --${onlyIdsFlag} ${ids.join(",")}\` ` +
+    "(quem mais estiver na fila e ficar fora da lista também fica retido)."
   );
 }
 
@@ -131,7 +238,8 @@ export function capExceededMessage(kitIds: number[], max: number, script: string
   return (
     `${kitIds.length} descadastros numa execução (teto ${max}) — nenhum feito. Confira no painel da Brevo o pedido e no Kit ` +
     `o estado dos ids ${kitIds.join(", ")}; depois rode \`npx tsx scripts/${script} --push --${onlyIdsFlag} ${kitIds.join(",")}\` ` +
-    "só com os ids conferidos."
+    "só com os ids conferidos. Quem ficar de fora da lista fica retido: as rodadas seguintes não o descadastram " +
+    "até ser liberado por id."
   );
 }
 
