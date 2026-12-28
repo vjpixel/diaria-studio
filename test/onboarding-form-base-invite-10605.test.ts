@@ -719,3 +719,21 @@ describe("re-review #12461: saídas sem loop nem silêncio", () => {
     assert.equal(readStore(storePath).store.followup!.base_invite!.status, "pending");
   });
 });
+
+describe("#16499 — convite da base fora para quem pediu exclusão", () => {
+  it("não entra no público nem ganha assinatura; registro ilegível para antes de escrever", async () => {
+    const { opts } = setup(false);
+    const rows = await rowsWithSigs(3, []);
+    const f = fakeDeps(rows);
+    f.deps.forgetGuard = () => ({ size: 1, isForgotten: (e) => e === "p2@x.com", tokenFor: () => "lgpd:x" });
+    await runBaseSigs({ ...opts, apply: true }, f.deps);
+    assert.deepEqual(f.sigWrites, [1, 3]);
+
+    const g = fakeDeps(rows);
+    g.deps.forgetGuard = () => {
+      throw new Error("registro ilegível");
+    };
+    await assert.rejects(runBaseSigs({ ...opts, apply: true }, g.deps), /ilegível/);
+    assert.deepEqual(g.sigWrites, []);
+  });
+});

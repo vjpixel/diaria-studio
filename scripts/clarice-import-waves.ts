@@ -100,6 +100,7 @@ import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { clariceWavesDir, clariceSegmentsDir, parseCycleArg } from "./lib/clarice-paths.ts"; // #1961 / #2916
 import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
 import { EDITOR_SEED_EMAILS, ensureEditorCopyRow } from "./lib/editor-copy.ts"; // #3455, #14337
+import { dropForgottenCsvRows } from "./lib/clarice-forget.ts"; // #16499
 import { isWaveReleased, waveReleasedRefusal } from "./lib/clarice-wave-released.ts"; // #9761
 
 loadProjectEnv();
@@ -1072,7 +1073,7 @@ export function buildPlan(
     const raw = readFileSync(path, "utf-8");
     // #3455: injeta o editor como destinatário determinístico de TODA wave/grupo
     // criado — count reflete só os contatos reais (não conta a linha do editor).
-    const csv = ensureEditorCopyRow(normalizeImportCsv(raw));
+    const csv = ensureEditorCopyRow(dropForgottenCsvRows(normalizeImportCsv(raw))); // #16499
     const columns = (csv.split(/\r?\n/)[0] ?? "").split(",");
     // #4471: braço com célula do --group usa groupCellListNameFor (formato
     // exigido por parseAbcAudienceCampaign); tudo mais usa listNameFor — ver

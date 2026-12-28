@@ -52,6 +52,7 @@
  */
 
 import { redactEmails } from "./shared/email-mask.ts";
+import { assertNoneForgotten, type ForgetGuard } from "./lgpd-forget-ledger.ts";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { CreateBroadcastInput, KitSubscriberFilter } from "./kit-broadcasts.ts";
@@ -471,6 +472,8 @@ export async function schedulePilotBroadcast(
 
 export interface PilotLotOptions {
   recipients: string[];
+  /** #16499: registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. */
+  forgetGuard?: () => ForgetGuard;
   /** subscription_id → kit_subscriber_id dos destinatários do lote. */
   kitIdBySubscription: Record<string, number | undefined>;
   subject: string;
@@ -550,6 +553,7 @@ export interface PilotLotResult {
 export async function runPilotLot(deps: PilotKitDeps, lot: OnboardingKitLot, opts: PilotLotOptions): Promise<PilotLotResult> {
   assertPilotLotPrefix(lot);
   assertLotRecipientsInAllowlist(lot.recipient_emails, opts.recipients);
+  assertNoneForgotten(lot.recipient_emails, `[onboarding-kit-pilot] lote ${lot.lot_id}`, opts.forgetGuard); // #16499
 
   if (lot.tag_id == null) {
     const preexisting = await deps.findTagIdByName(lot.tag_name);
@@ -625,10 +629,11 @@ export function assertPilotSendAtNotTooSoon(sendAt: string, nowMs: number): void
 export async function approvePilotEmail3Lot(
   deps: PilotKitDeps,
   lot: OnboardingKitLot,
-  opts: { recipients: string[]; sendAtFn: () => string; allowUnechoedFilter: boolean; now?: () => number },
+  opts: { recipients: string[]; sendAtFn: () => string; allowUnechoedFilter: boolean; now?: () => number; forgetGuard?: () => ForgetGuard },
 ): Promise<PilotScheduleResult> {
   assertPilotLotPrefix(lot);
   assertLotRecipientsInAllowlist(lot.recipient_emails, opts.recipients);
+  assertNoneForgotten(lot.recipient_emails, `[onboarding-kit-pilot] lote ${lot.lot_id}`, opts.forgetGuard); // #16499
   if (lot.kind !== "email3") throw new Error(`[onboarding-kit-pilot] lote "${lot.lot_id}" não é email3.`);
   if (lot.tag_id == null || lot.broadcast_id == null) {
     throw new Error(`[onboarding-kit-pilot] lote "${lot.lot_id}" sem tag/broadcast — nada a aprovar.`);

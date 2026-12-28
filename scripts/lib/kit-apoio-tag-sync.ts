@@ -36,6 +36,7 @@
  *   inofensiva (este runner está prestes a populá-la), lá ela seria um filtro
  *   que casa com ninguém ou, pior, um envio sem filtro.
  */
+import { splitForgotten, type ForgetGuard } from "./lgpd-forget-ledger.ts";
 import { maskForLog } from "./shared/email-mask.ts";
 import type { KitConfig } from "./kit-config.ts";
 import { KitApiError } from "./kit-client.ts";
@@ -180,6 +181,8 @@ export interface KitApoioTagSyncOptions {
    *  ninguém fica fora da diária por uma preferência que não está valendo.
    *  Default `"exclude"`, o comportamento dos outros e-mails. */
   optOutMode?: "exclude" | "only";
+  /** #16499: registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. */
+  forgetGuard?: () => ForgetGuard;
 }
 
 export interface KitApoioTagSyncResult {
@@ -200,6 +203,12 @@ export function logDiff(diff: TagMembershipDiff, log: (msg: string) => void): vo
   log(`diff: +${diff.toAdd.length} adicionar · -${diff.toRemove.length} remover · ${diff.unchanged.length} já corretos`);
   for (const e of diff.toAdd) log(`  + ${e}`);
   for (const e of diff.toRemove) log(`  - ${e}`);
+}
+
+function dropForgotten<T extends string>(emails: T[], guard: (() => ForgetGuard) | undefined, log: (msg: string) => void): T[] {
+  const { kept, forgotten } = splitForgotten(emails, (e) => e, guard);
+  if (forgotten.length > 0) log(`${forgotten.length} fora por LGPD (pediram exclusão de dados).`);
+  return kept;
 }
 
 export async function runKitApoioTagSync(options: KitApoioTagSyncOptions): Promise<KitApoioTagSyncResult> {
@@ -237,6 +246,7 @@ export async function runKitApoioTagSync(options: KitApoioTagSyncOptions): Promi
           `${desired.length} membro(s). Nada aplicado (dry-run).`,
       );
       const diff = diffTagMembership(desired.map((m) => m.email), []);
+      if (options.optOutMode !== "only") diff.toAdd = dropForgotten(diff.toAdd, options.forgetGuard, log);
       logDiff(diff, log);
       return { tagId: null, diff, applied: 0, failed: 0, aborted: false, blastRadiusBlocked: false };
     }
@@ -249,6 +259,11 @@ export async function runKitApoioTagSync(options: KitApoioTagSyncOptions): Promi
   log(`tag "${tagName}" (id=${tagId}) tem ${current.length} membro(s) hoje.`);
 
   const diff = diffTagMembership(desired.map((m) => m.email), current.map((m) => m.email));
+  // #16499: quem pediu exclusão não ganha tag (remoções seguem). Na tag de
+  // opt-out ("only" sem opt-in) ela é de exclusão do envio: ali a adição protege.
+  if (options.optOutMode !== "only" || (options.optOut && isApoioOptInKind(options.optOut.kind))) {
+    diff.toAdd = dropForgotten(diff.toAdd, options.forgetGuard, log);
+  }
   logDiff(diff, log);
 
   // #15389 (review da PR #15413): no modo "only" a tag é pequena (só quem saiu)

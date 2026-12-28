@@ -35,6 +35,7 @@ import { clariceCycleDir, ensureDir, parseCycleArg } from "./lib/clarice-paths.t
 import { stratify, apportion } from "./clarice-build-edition-sends.ts";
 import { loadSendsSummary } from "./lib/send-plan.ts";
 import { toImportCsv } from "./clarice-import-sends.ts";
+import { dropForgottenCsvRows } from "./lib/clarice-forget.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 
 loadProjectEnv();
@@ -123,7 +124,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       const cellFile = `d${String(s.n).padStart(2, "0")}-${CELLS[ci]}.csv`;
       const raw = Papa.unparse({ fields: ["email", "NOME", "TIER"], data: cellRows });
       writeFileAtomic(resolve(cellsDir, cellFile), raw);
-      const { csv, count } = toImportCsv(raw);
+      const { csv, count } = toImportCsv(dropForgottenCsvRows(raw)); // #16499
       plan.push({ n: s.n, day: s.day, cell: CELLS[ci], file: cellFile, count, csv });
     });
     // composição por célula (audit no stderr)

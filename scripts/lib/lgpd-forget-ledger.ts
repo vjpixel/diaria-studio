@@ -221,6 +221,40 @@ export function assertNotForgotten(email: string, where: string, guard: ForgetGu
   }
 }
 
+/**
+ * #16499: separa quem pediu exclusão, antes de um envio ou de uma importação.
+ * Só carrega o registro havendo item. Registro ilegível LANÇA: o envio não sai.
+ */
+export function splitForgotten<T>(
+  items: readonly T[],
+  emailOf: (item: T) => string,
+  loadGuard: () => ForgetGuard = loadForgetGuard,
+): { kept: T[]; forgotten: T[] } {
+  if (items.length === 0) return { kept: [], forgotten: [] };
+  const guard = loadGuard();
+  const kept: T[] = [];
+  const forgotten: T[] = [];
+  for (const item of items) (guard.isForgotten(emailOf(item)) ? forgotten : kept).push(item);
+  return { kept, forgotten };
+}
+
+/** Última barreira antes de um lote sair: recusa o lote inteiro, sem citar endereço. */
+export function assertNoneForgotten(emails: readonly string[], where: string, loadGuard?: () => ForgetGuard): void {
+  const n = splitForgotten(emails, (e) => e, loadGuard).forgotten.length;
+  if (n > 0) throw new Error(`${where}: ${n} destinatário(s) pediram exclusão de dados (LGPD); nada foi enviado`);
+}
+
+/** Só leitura: há pedido para o endereço? Outra chave LANÇA, como na retirada. */
+export function hasForgetRequest(path: string, email: string, key: string): boolean {
+  const hash = hashForgetEmail(email, key);
+  const id = keyId(key);
+  const entries = readEntries(path);
+  if (entries.some((e) => e.key_id !== id)) {
+    throw new Error("o registro de exclusões foi gravado com outra chave; defina LGPD_FORGET_KEY com o valor antigo");
+  }
+  return entries.some((e) => e.hash === hash);
+}
+
 /** Acrescenta o pedido ao registro. Idempotente. Devolve `true` se escreveu. */
 export function appendForgetRequest(
   path: string,

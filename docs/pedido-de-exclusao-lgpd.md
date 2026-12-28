@@ -99,13 +99,18 @@ Decisão do editor (23/12/2026): quem cancela a newsletter **ou** pede exclusão
 
 O pedido fica em `data/lgpd/forget-ledger.jsonl` como HMAC do e-mail normalizado (minúsculas, sem espaços; no Gmail, sem pontos e sem `+alias`; nos demais domínios o `+alias` é outro endereço). A chave é `LGPD_FORGET_KEY` ou, na falta dela, `POLL_SECRET`. **Antes de rotacionar o `POLL_SECRET`, gravar o valor antigo em `LGPD_FORGET_KEY`** em todas as máquinas; com a chave errada os syncs que consultam o registro param com erro.
 
-Se a própria pessoa voltar a se cadastrar, retirar o pedido (o endereço é pedido duas vezes):
+Se a própria pessoa voltar a se cadastrar, retirar o pedido. Primeiro a simulação, que não grava nada; depois a escrita (o endereço é pedido duas vezes):
 
 ```bash
 npx tsx scripts/lgpd-forget.ts --desfazer
+npx tsx scripts/lgpd-forget.ts --desfazer --execute
 ```
 
+A retirada gravada fica em `data/lgpd/forget-undo.jsonl`: data, hash do endereço, o que saiu e o desfecho.
+
 O comando tira o pedido desse registro e da lista de esquecimento da Clarice (tabela, cópias do store e ledger), e apaga a linha mínima suprimida para o próximo rebuild reimportar a pessoa. Linha com bounce ou reclamação fica. A supressão nas plataformas de envio é à parte: liberar a blacklist no painel da Brevo e o cancelamento no Kit, senão o próximo sync volta a marcar a pessoa como suprimida.
+
+Antes de enviar ou importar, estes caminhos consultam o registro e pulam quem pediu (registro ilegível interrompe o envio): onboarding (e-mails 1, 2 e 3, follow-ups e convite da base), reenvio de DOI e ativação da diária Brevo, syncs Brevo, tags de apoio e campo `apoio_nivel`, lembrete do voto do tema, importações da Clarice e a criação de assinante no Kit. Cadastro que a própria pessoa faz num formulário do site não é barrado.
 
 ## Limites
 

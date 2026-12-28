@@ -119,6 +119,7 @@ import { isKitTransientError } from "./onboarding-welcome-run.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 import type { OnboardingStore } from "./lib/onboarding-store.ts";
+import { splitForgotten, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG = "[onboarding-form-base]";
@@ -141,6 +142,8 @@ export interface ActiveSubscriberRow {
 }
 
 export interface BasePrepDeps {
+  /** #16499: registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. */
+  forgetGuard?: () => ForgetGuard;
   listActiveSubscribers(): Promise<ActiveSubscriberRow[]>;
   listEnvioBrevoEmails(): Promise<string[]>;
   fetchFormResponses(): Promise<FormResponseRecord[]>;
@@ -225,7 +228,10 @@ export async function buildBaseAudience(opts: BasePrepOpts, deps: BasePrepDeps):
     nowSec,
     cfg: opts.cfg,
   });
-  return { recipients: audience.recipients.map((r) => byId.get(r.kit_subscriber_id)!), excluded: audience.excluded, active: subs.length };
+  // #16499: antes de gravar assinatura, marcar tag ou montar o rascunho.
+  const lgpd = splitForgotten(audience.recipients.map((r) => byId.get(r.kit_subscriber_id)!), (r) => r.email, deps.forgetGuard);
+  if (lgpd.forgotten.length > 0) process.stderr.write(`[onboarding-form-base-prep] ${lgpd.forgotten.length} pulado(s) por LGPD\n`);
+  return { recipients: lgpd.kept, excluded: audience.excluded, active: subs.length };
 }
 
 /** Quem do público ainda não tem a assinatura certa no `form_sig` (pela listagem). */

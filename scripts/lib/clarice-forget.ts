@@ -23,6 +23,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import Papa from "papaparse";
+import { splitForgotten, type ForgetGuard } from "./lgpd-forget-ledger.ts";
 import { canonicalizeGmail, extractEmail } from "./canonicalize-gmail.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import {
@@ -257,6 +259,20 @@ export function removeForgetFromStore(db: DatabaseSync, email: string): number {
   return requests.length;
 }
 
+/** Só leitura (simulação da retirada): o store tem pedido desta caixa? */
+export function storeHasForget(db: DatabaseSync, email: string): boolean {
+  // Cópia antiga do store pode não ter a tabela.
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'forget_requests'").get()) return false;
+  const key = mailboxOf(email);
+  return (db.prepare("SELECT email FROM forget_requests").all() as Array<{ email: string }>).some((r) => mailboxOf(r.email) === key);
+}
+
+/** Só leitura: o ledger (ou uma cópia de conflito) tem pedido desta caixa? */
+export function ledgerHasForget(path: string, email: string): boolean {
+  const key = mailboxOf(email);
+  return readForgetLedger(path).entries.some((e) => mailboxOf(e.email) === key);
+}
+
 /** Tira as linhas da pessoa do ledger e das cópias de conflito. Rodar DEPOIS do store. */
 export function removeForgetFromLedger(path: string, email: string): number {
   const key = mailboxOf(email);
@@ -270,6 +286,46 @@ export function removeForgetFromLedger(path: string, email: string): number {
     writeFileAtomic(file, kept.map((e) => JSON.stringify(e) + "\n").join(""));
   }
   return removed;
+}
+
+// ---------------------------------------------------------------------------
+// Importação (#16499): CSV gerado antes do pedido não pode recriar o contato
+// ---------------------------------------------------------------------------
+
+export interface ImportForgetOpts {
+  loadGuard?: () => ForgetGuard;
+  /** Lista de esquecimento da Clarice (default: a de `data/`). */
+  ledgerPath?: string;
+  log?: (msg: string) => void;
+}
+
+/** Quem não pode ser importado: registro de exclusão OU lista da Clarice. Ilegível LANÇA. */
+export function dropForgottenEmails(emails: readonly string[], opts: ImportForgetOpts = {}): string[] {
+  const listed = new Set(readForgetLedger(opts.ledgerPath ?? DEFAULT_FORGET_LEDGER_PATH).entries.map((e) => mailboxOf(e.email)));
+  const { kept } = splitForgotten(
+    emails.filter((e) => !listed.has(mailboxOf(e))),
+    (e) => e,
+    opts.loadGuard,
+  );
+  const dropped = emails.length - kept.length;
+  if (dropped > 0) (opts.log ?? ((m) => console.error(m)))(`[lgpd] ${dropped} contato(s) fora da importação: pediram exclusão`);
+  return kept;
+}
+
+/** O mesmo, sobre um CSV com cabeçalho e coluna de e-mail. Sem ninguém a tirar, devolve o texto intacto. */
+export function dropForgottenCsvRows(csv: string, opts: ImportForgetOpts = {}): string {
+  const parsed = Papa.parse<Record<string, string>>(csv, { header: true, skipEmptyLines: true });
+  const column = (parsed.meta.fields ?? []).find((f) => /^\ufeff?e-?mail$/i.test(f.trim()));
+  if (!column) {
+    if (parsed.data.length === 0) return csv;
+    throw new Error("CSV sem coluna de e-mail: não dá para conferir o registro de exclusão; importação recusada");
+  }
+  const all = parsed.data.map((r) => r[column] ?? "");
+  const kept = new Set(dropForgottenEmails(all, opts));
+  const rows = parsed.data.filter((r) => kept.has(r[column] ?? ""));
+  if (rows.length === parsed.data.length) return csv;
+  const eol = parsed.meta.linebreak;
+  return Papa.unparse(rows, { columns: parsed.meta.fields, newline: eol }) + (csv.endsWith("\n") ? eol : "");
 }
 
 // ---------------------------------------------------------------------------

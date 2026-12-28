@@ -152,6 +152,7 @@ import {
   type PilotKitDeps,
 } from "./lib/onboarding-kit-pilot.ts";
 import type { OnboardingEntry } from "./lib/onboarding-store.ts";
+import { assertNoneForgotten, splitForgotten, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts";
 import { readTopVideoRecord, TOP_VIDEO_RECORD_RELPATH } from "./lib/onboarding-top-video.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -1491,8 +1492,12 @@ export async function runProductionKitLot(
      *  apagado (`cleanupUnconfirmedLot`) em vez de ficar sem registro. */
     afterCreate?: (lot: KitBroadcastLot) => void | Promise<void>;
     alert?: OrphanBroadcastAlert;
+    /** #16499: registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. */
+    forgetGuard?: () => ForgetGuard;
   },
 ): Promise<void> {
+  // #16499: antes da tag e do `try`, para não tocar em nada no Kit.
+  assertNoneForgotten(lot.recipient_emails, `[onboarding-kit-transport] lote ${lot.lot_id}`, opts.forgetGuard);
   const st = newLotScheduleSafety();
   try {
     if (lot.tag_id == null) {
@@ -1682,13 +1687,14 @@ export function isRetryableLotFailure(e: unknown): boolean {
 export async function approveProductionEmail3Lot(
   deps: PilotKitDeps,
   lot: OnboardingKitLot,
-  opts: { sendAt: string; tagCheckAttempts?: number; tagCheckDelayMs?: number; alert?: OrphanBroadcastAlert },
+  opts: { sendAt: string; tagCheckAttempts?: number; tagCheckDelayMs?: number; alert?: OrphanBroadcastAlert; forgetGuard?: () => ForgetGuard },
 ): Promise<void> {
   if (lot.kind !== "email3") throw new Error(`[onboarding-kit-transport] lote "${lot.lot_id}" é kind="${lot.kind}", não "email3".`);
   if (lot.broadcast_id == null) throw new Error(`[onboarding-kit-transport] lote "${lot.lot_id}" sem broadcast — nada a agendar.`);
   if (lot.tag_id == null) throw new Error(`[onboarding-kit-transport] lote "${lot.lot_id}" sem tag_id — recusando agendar sem poder conferir/reenviar o filtro.`);
   if (lot.status !== "created") throw new Error(`[onboarding-kit-transport] lote "${lot.lot_id}" está "${lot.status}" — só um rascunho ("created") pode ser aprovado.`);
   if (Number.isNaN(Date.parse(opts.sendAt))) throw new Error(`[onboarding-kit-transport] --send-at "${opts.sendAt}" não é um ISO válido.`);
+  assertNoneForgotten(lot.recipient_emails, `[onboarding-kit-transport] lote ${lot.lot_id}`, opts.forgetGuard); // #16499
   const st = newLotScheduleSafety();
   try {
     await assertPilotTagAudience(deps, lot, lot.recipient_emails, opts.tagCheckAttempts, opts.tagCheckDelayMs);
@@ -1734,6 +1740,8 @@ export interface NormalPlanCtx {
  *  ordem real da produção (guard, releitura, reconciliação, plano, lotes) sem
  *  rede. O default de cada campo é exatamente o que a produção chamava antes. */
 export interface NormalPlanDeps {
+  /** #16499: registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. */
+  forgetGuard?: () => ForgetGuard;
   getBroadcast: ReconcileOpenLotsDeps["getBroadcast"];
   deleteBroadcast: (id: number) => Promise<void>;
   getAccountId: () => Promise<string>;
@@ -1969,7 +1977,28 @@ export async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounter
       kind === "email3" ? plan.actions.filter((a) => a.kind === "email3_campaign") : plan.actions.filter((a) => a.kind === kind);
     if (actionsOfKind.length === 0) continue;
 
-    const entries = kind === "email3" ? (actionsOfKind[0] as Extract<RunAction, { kind: "email3_campaign" }>).entries : actionsOfKind.map((a) => (a as Extract<RunAction, { kind: "email1" | "email2" }>).entry);
+    const planned = kind === "email3" ? (actionsOfKind[0] as Extract<RunAction, { kind: "email3_campaign" }>).entries : actionsOfKind.map((a) => (a as Extract<RunAction, { kind: "email1" | "email2" }>).entry);
+    // #16499: consultado antes de tag ou broadcast. Registro ilegível lança e a rodada para.
+    const lgpd = splitForgotten(planned, (e) => e.email, deps.forgetGuard);
+    const entries = lgpd.kept;
+    if (lgpd.forgotten.length > 0) {
+      process.stderr.write(`[onboarding-kit-transport] ${lgpd.forgotten.length} pulado(s) por LGPD no ${kind}\n`);
+      summary[`${kind}_skipped_lgpd`] = lgpd.forgotten.length;
+      if (kind === "email3") {
+        // Mesmo desfecho terminal da rodada Brevo; e-mails 1 e 2 são pulados a cada rodada.
+        const decidedAt = new Date(nowSec * 1000).toISOString();
+        for (const e of lgpd.forgotten) {
+          e.email3_state = "skipped_inactive";
+          e.email3_decided_at = decidedAt;
+        }
+        if (args.send) {
+          persistKitEmail3Decisions(
+            storePath,
+            lgpd.forgotten.map((e) => ({ subscription_id: e.subscription_id, email3_state: "skipped_inactive" as const, email3_decided_at: decidedAt })),
+          );
+        }
+      }
+    }
 
     const rawCandidates: OnboardingKitCandidate[] = entries.map((e) => ({
       subscription_id: e.subscription_id,

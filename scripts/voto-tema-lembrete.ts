@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, isMainModule, getStringArg } from "./lib/cli-args.ts";
 import { maskForLog } from "./lib/shared/email-mask.ts";
+import { splitForgotten, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { createTag, findTagIdByName, tagSubscriber } from "./lib/kit-broadcasts.ts";
 import { fetchTagMembers } from "./lib/kit-apoio-tag-sync.ts";
@@ -41,6 +42,8 @@ export interface RunOptions {
   ciclo: string;
   dryRun: boolean;
   log: (msg: string) => void;
+  /** #16499: registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. */
+  forgetGuard?: () => ForgetGuard;
 }
 
 /**
@@ -122,11 +125,14 @@ export async function run(options: RunOptions): Promise<void> {
 
   const voteKeys = await listWorkerKVKeys(voteKeyPrefix(ciclo), kvConfig);
   const votantesEmails = voteKeys.map((k) => emailFromVoteKey(ciclo, k));
-  const { pendentes, foraDoEleitorado } = await selectPendentesElegiveis(
+  const { pendentes: semVoto, foraDoEleitorado } = await selectPendentesElegiveis(
     eleitorado.map((m) => m.email),
     votantesEmails,
     ballot.eleitores,
   );
+  // #16499: quem pediu exclusão não recebe a tag que dispara o lembrete.
+  const { kept: pendentes, forgotten } = splitForgotten(semVoto, (e) => e, options.forgetGuard);
+  if (forgotten.length > 0) log(`${forgotten.length} pulado(s) por LGPD`);
   log(`eleitorado: ${eleitorado.length} · já votaram: ${votantesEmails.length} · pendentes: ${pendentes.length}`);
   if (foraDoEleitorado.length > 0) {
     log(

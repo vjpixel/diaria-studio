@@ -111,6 +111,7 @@
  * os CSVs de wave sob um tmpdir isolado em vez do disco de produção.
  */
 
+import { dropForgottenCsvRows } from "./lib/clarice-forget.ts"; // #16499
 import { allRows } from "./lib/sqlite-rows.ts";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -1492,7 +1493,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       }
       const csvPath = resolve(rampDir, w.file);
       if (!existsSync(csvPath)) throw new Error(`CSV faltando: ${csvPath}`);
-      const csv = readFileSync(csvPath, "utf8");
+      const raw = readFileSync(csvPath, "utf8");
+      // #16499: o CSV pode ser anterior ao pedido de exclusão; a contagem esperada acompanha.
+      const csv = dropForgottenCsvRows(raw);
+      const expected = entry.count - (csv === raw ? 0 : countRows(raw) - countRows(csv));
 
       // #3643 bug 1: reusa a lista já criada num retry em vez de recriar
       // (entry.listId sobrevive a um `status` intermediário/import_incomplete).
@@ -1512,7 +1516,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         listId = list.id;
       }
 
-      console.error(`   list #${listId} · importando ${entry.count} contatos…`);
+      console.error(`   list #${listId} · importando ${expected} contatos…`);
       // #3643 bug 3: ensureEditorCopyRow (#3455) — MESMO ponto de injeção que
       // clarice-import-waves.ts/clarice-import-sends.ts, garante a cópia QA
       // do editor em todo envio real, sem depender de --extra-email manual.
@@ -1526,7 +1530,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       if (!skipVerify) {
         const poll = await pollUntilCount(
           async () => (await brevoGetList(apiKey, listId)).totalSubscribers,
-          entry.count,
+          expected,
         );
         entry.importedCount = poll.finalCount;
         // #3643 bug 2: status só vira "imported" quando o poll de fato bate —
@@ -1538,7 +1542,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         } else {
           console.error(
             `   ⚠️  import ainda não bateu a contagem esperada após ${poll.attempts} tentativas ` +
-            `(esperado ${entry.count}, visto ${poll.finalCount}) — Brevo pode levar mais tempo pra processar lotes grandes; ` +
+            `(esperado ${expected}, visto ${poll.finalCount}) — Brevo pode levar mais tempo pra processar lotes grandes; ` +
             `status marcado "import_incomplete" — verifique manualmente, rode --import de novo, ou use --force em --create.`,
           );
         }
