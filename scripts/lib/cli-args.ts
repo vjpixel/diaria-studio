@@ -287,6 +287,7 @@ export function formatCliUsage(spec: CliSpec): string {
  * `--help` ou um typo (`--dryrun`) era ignorado em silêncio e o script caía no
  * modo REAL (e-mail ao editor + issues do alarme). Regras (as da #12476):
  *   - flag desconhecida → `error` (vence o help: `--bogus --help` recusa);
+ *   - `--` sozinho → `error`, mesmo com `--help` (#17343);
  *   - `--help`/`-h` → `help` (imprimir uso, sair 0);
  *   - argumento posicional solto → `error`;
  *   - flag booleana com valor → `error` (`--dry-run foo` faria `parseArgs`
@@ -325,6 +326,11 @@ export function resolveCliAction(argv: readonly string[], spec: CliSpec): CliAct
   const unknown = findUnknownFlags(flagTokens, [...booleans, ...values]);
   if (unknown.length > 0) {
     return { kind: "error", message: `flag(s) desconhecida(s): ${unknown.join(", ")}` };
+  }
+  // #17343: `parseArgs` lê o `--` como flag de nome vazio e guarda o token
+  // seguinte como valor dela, que ninguém confere.
+  if (flagTokens.includes("--")) {
+    return { kind: "error", message: "argumento(s) inesperado(s): --" };
   }
   if (flagTokens.includes("-h") || flagTokens.includes("--help")) return { kind: "help" };
 
