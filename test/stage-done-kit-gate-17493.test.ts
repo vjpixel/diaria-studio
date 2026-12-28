@@ -14,6 +14,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { evaluateStageDoneGate } from "../scripts/update-stage-status.ts";
 import { runUpdateStageStatus } from "../scripts/lib/stage-status-cli.ts";
@@ -209,5 +210,18 @@ describe("#17493 sentinel, auto-update e dica do CLI", () => {
       rmSync(join(dir, "_internal", "edition-report.html"));
       assert.match(runUpdateStageStatus(argv, process.cwd()).stderr, /send-edition-report/);
     });
+  });
+});
+
+describe("#17493 stage-status.ts continua importável em modo strip-only", () => {
+  // O job `audience-profile-guards` chega a ele pelo statusline e roda sem tsx.
+  it("node --experimental-strip-types importa o módulo", () => {
+    const url = new URL("../scripts/lib/stage-status.ts", import.meta.url).href;
+    const r = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "--input-type=module", "-e", `await import(${JSON.stringify(url)})`],
+      { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" } },
+    );
+    assert.equal(r.status, 0, r.stderr);
   });
 });

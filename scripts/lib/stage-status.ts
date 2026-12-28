@@ -47,7 +47,7 @@ import {
   loadKitPublished,
   loadKitReview,
 } from "./newsletter-publish-state.ts";
-import { editionAammddFromDir } from "./edition-scheduled-at.ts";
+import { editionAammddFromDir } from "./edition-paths.ts";
 import { getMachineId } from "./machine-id.ts"; // #3119: tageia o doc com a máquina que iniciou a run
 import type { SessionFilterReason } from "./session-transcript.ts"; // #6170
 import type { ModelUsageMap, TurnStats } from "./usage-breakdown.ts"; // #14115
