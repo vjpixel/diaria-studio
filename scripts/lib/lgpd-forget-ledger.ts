@@ -16,13 +16,17 @@
  * `canonicalize-gmail.ts`). Nos demais domínios o `+alias` é outro endereço:
  * cada um entra no pedido separadamente.
  *
+ * #17524: o 1º pedido grava também um sinal fora da pasta do registro
+ * (`forgetSignalPath`). Sinal presente com registro ausente (sync que não
+ * chegou) LANÇA; sem os dois, o guard é vazio.
+ *
  * É distinto do ledger da Clarice (`lib/clarice-forget.ts`, #13573), que guarda
  * o e-mail porque o store dela mantém a linha suprimida.
  */
 
 import { createHmac } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { canonicalizeGmail, extractEmail } from "./canonicalize-gmail.ts";
@@ -158,8 +162,43 @@ function readIfPresent(file: string): string {
   }
 }
 
+/** `data/lgpd/forget-ledger.jsonl` → `data/lgpd-forget-ledger-existe.json`:
+ * um nível acima, para não sumir junto com a pasta. Sem dado pessoal. */
+export function forgetSignalPath(ledgerPath: string): string {
+  return `${dirname(ledgerPath)}-${basename(ledgerPath, extname(ledgerPath))}-existe.json`;
+}
+
+/** Só `ENOENT` é ausência, como em `readIfPresent`. */
+function fileExists(file: string): boolean {
+  try {
+    statSync(file);
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw e;
+  }
+}
+
+function assertLedgerNotLost(path: string): void {
+  const signal = forgetSignalPath(path);
+  if (!fileExists(signal) || ledgerFiles(path).some(fileExists)) return;
+  throw new Error(
+    `o registro de exclusões (LGPD) sumiu: ${signal} diz que ele existe e ${path} não está nesta máquina. ` +
+      "Confira se o Drive sincronizou antes de seguir (docs/pedido-de-exclusao-lgpd.md)",
+  );
+}
+
+function writeForgetSignal(path: string, createdAt: string): void {
+  try {
+    writeFileSync(forgetSignalPath(path), JSON.stringify({ v: 1, created_at: createdAt }) + "\n", { flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  }
+}
+
 /** Principal + cópias de conflito do sync. Linha inválida LANÇA: pular seria esquecer um pedido. */
 function readEntries(path: string): LedgerEntry[] {
+  assertLedgerNotLost(path);
   const entries: LedgerEntry[] = [];
   for (const file of ledgerFiles(path)) {
     readIfPresent(file)
@@ -190,7 +229,7 @@ export interface ForgetGuard {
 
 const EMPTY_GUARD: ForgetGuard = { size: 0, isForgotten: () => false, tokenFor: () => "lgpd:?" };
 
-/** Sem registro = guard vazio. Com registro e sem a chave certa, LANÇA. */
+/** Sem registro nem sinal = guard vazio. Registro sumido ou sem a chave certa, LANÇA. */
 export function loadForgetGuard(path: string = defaultForgetLedgerPath()): ForgetGuard {
   const entries = readEntries(path);
   if (entries.length === 0) return EMPTY_GUARD;
@@ -269,11 +308,15 @@ export function appendForgetRequest(
   if (entries.some((e) => e.key_id !== id)) {
     throw new Error("o registro de exclusões foi gravado com outra chave; nada foi acrescentado");
   }
-  if (entries.some((e) => e.hash === hash)) return false;
-  mkdirSync(dirname(path), { recursive: true });
-  const entry: LedgerEntry = { v: 1, hash, key_id: id, requested_at: requestedAt, source };
-  appendFileSync(path, JSON.stringify(entry) + "\n", "utf8");
-  return true;
+  const isNew = !entries.some((e) => e.hash === hash);
+  if (isNew) {
+    mkdirSync(dirname(path), { recursive: true });
+    const entry: LedgerEntry = { v: 1, hash, key_id: id, requested_at: requestedAt, source };
+    appendFileSync(path, JSON.stringify(entry) + "\n", "utf8");
+  }
+  // Depois do registro: sinal sem registro pararia os envios. Repetir o pedido repõe o sinal.
+  writeForgetSignal(path, requestedAt);
+  return isNew;
 }
 
 /** Desfaz o pedido (quem pediu voltou a se cadastrar). Devolve quantas linhas saíram. */

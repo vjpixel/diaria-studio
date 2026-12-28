@@ -259,7 +259,8 @@ export function toNotSubscribedFinding(entries: readonly NotSubscribedAlarmEntry
     "",
   ];
   for (const e of [...entries].sort((a, b) => a.contactId.localeCompare(b.contactId))) {
-    lines.push(`  - contato ${e.contactId} (${e.level}), ${e.candidateCount} candidato(s) heurístico(s)`);
+    const plus = e.plusAlias?.length ? `, ${e.plusAlias.length} na mesma caixa com "+" (sugestão, confirmar)` : "";
+    lines.push(`  - contato ${e.contactId} (${e.level}), ${e.candidateCount} candidato(s) heurístico(s)${plus}`);
   }
   lines.push(
     "",

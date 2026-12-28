@@ -99,6 +99,8 @@ Decisão do editor (23/12/2026): quem cancela a newsletter **ou** pede exclusão
 
 O pedido fica em `data/lgpd/forget-ledger.jsonl` como HMAC do e-mail normalizado (minúsculas, sem espaços; no Gmail, sem pontos e sem `+alias`; nos demais domínios o `+alias` é outro endereço). A chave é `LGPD_FORGET_KEY` ou, na falta dela, `POLL_SECRET`. **Antes de rotacionar o `POLL_SECRET`, gravar o valor antigo em `LGPD_FORGET_KEY`** em todas as máquinas; com a chave errada os syncs que consultam o registro param com erro.
 
+O 1º pedido grava também `data/lgpd-forget-ledger-existe.json` (sem dado pessoal), fora da pasta do registro. Se esse arquivo está na máquina e o `forget-ledger.jsonl` não, os caminhos abaixo param com "o registro de exclusões (LGPD) sumiu": conferir se o Drive sincronizou `data/lgpd/`. Não apagar o sinal para destravar um envio. Sem nenhum dos dois arquivos, nada é consultado e não há aviso.
+
 Se a própria pessoa voltar a se cadastrar, retirar o pedido. Primeiro a simulação, que não grava nada; depois a escrita (o endereço é pedido duas vezes):
 
 ```bash
