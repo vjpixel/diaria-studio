@@ -176,6 +176,31 @@ export function hasFlag(argv: string[], flag: string): boolean {
 }
 
 /**
+ * #17292: recusa `--dry-run` num script que a ignoraria e escreveria de verdade.
+ * Sem `effectFlags`, o script não tem modo de ensaio e qualquer `--dry-run`
+ * (ou `--dry-run=…`) é recusada. Com `effectFlags`, o ensaio é o default e só a
+ * combinação com uma dessas flags de escrita é recusada. Imprime o motivo e
+ * devolve `true`; o caller sai com exit != 0 antes de credencial ou API.
+ */
+export function refuseDryRun(
+  argv: readonly string[],
+  script: string,
+  effectFlags?: readonly string[],
+  err: (s: string) => void = (s) => console.error(s),
+): boolean {
+  const has = (flag: string) => argv.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
+  if (!has("dry-run")) return false;
+  if (effectFlags === undefined) {
+    err(`[${script}] --dry-run recusado: este script não tem modo de ensaio. Nada foi feito (#17292).`);
+    return true;
+  }
+  const effect = effectFlags.find(has);
+  if (effect === undefined) return false;
+  err(`[${script}] --dry-run recusado junto de --${effect}: o script escreveria de verdade. Passe só uma das duas. Nada foi feito (#17292).`);
+  return true;
+}
+
+/**
  * Retorna os tokens do argv que parecem flag (começam com `-`) mas não estão na
  * lista `known` (nomes SEM os hífens, ex: `["task", "verify"]`). Aceita
  * `--nome` e `--nome=valor`; `-h` só se `"h"` estiver em `known`. Serve pra

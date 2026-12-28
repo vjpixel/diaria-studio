@@ -118,6 +118,6 @@ test("render nomeia a pessoa em toda decisão — log sem nome não é acionáve
     decideWatchEntry(watched(), kitSub(), false, false),
   ];
   for (const d of casos) {
-    assert.match(renderWatchDecision(d), /pedro@example\.com/, `decisão ${d.kind} precisa nomear quem`);
+    assert.match(renderWatchDecision(d, ["--show-emails"]), /pedro@example\.com/, `decisão ${d.kind} precisa nomear quem`);
   }
 });

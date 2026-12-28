@@ -78,7 +78,7 @@ import { toSocialPostText } from "./lib/social-post-text.ts"; // #6862 — Linke
 import { injectChannelLine } from "./lib/social-cta-lines.ts"; // #3991 — injeção determinística da linha de canal no publish
 import { USE_MELHOR_POST_ID } from "./lib/use-melhor-post.ts"; // #10451 — linha própria do 4º post, como no Instagram
 import { BEEHIIV_BASE_URL } from "./lib/edition-url.ts"; // #2454: constante centralizada da URL base
-import { parseArgs, isMainModule } from "./lib/cli-args.ts"; // #2834 — substitui parseArgs local
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts"; // #2834 — substitui parseArgs local
 import { runCli } from "./lib/cli-exit.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -1870,6 +1870,7 @@ async function main(): Promise<number | void> {
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-linkedin.ts")) process.exitCode = 1; // #17292
   // #9911: grava process.exitCode em vez de process.exit — no Windows (Node 24) o exit logo após um fetch sai 127.
-  runCli(main, { onError: (e) => console.error("Fatal error:", e) });
+  else runCli(main, { onError: (e) => console.error("Fatal error:", e) });
 }
