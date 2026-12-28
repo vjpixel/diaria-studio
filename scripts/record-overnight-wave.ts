@@ -74,7 +74,8 @@ export function parseUnits(raw: string): WaveIssueId[][] {
 /**
  * Anexa a `plan.memory_checks` uma medição feita agora (#17213). O script não
  * sabe quantos subagentes estão em voo: `units_in_flight` e `vagas` saem
- * `null`, e `source` separa esta linha das que o coordenador grava. O
+ * `null`, e `source` separa esta linha das que o
+ * `check-memory-guard.ts --plan` grava (#17225). O
  * `veredito` compara só com o limiar (0 em voo), nunca sai `sem-vaga` por
  * unidades em voo. Os avisos do guard são silenciados: falam de vagas e de
  * não despachar, o que não vale aqui. Nunca lança.
