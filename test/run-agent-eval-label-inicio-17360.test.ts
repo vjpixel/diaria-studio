@@ -16,7 +16,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { FAKE_GH_SKIP_WIN32, fakeGhEnv, writeFakeGh } from "./_helpers/fake-gh.ts";
 
 const FAKE_GH = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -49,7 +50,7 @@ process.exit(1);
 function run({ edition, deleteFails = false, baselineRef = "HEAD" }: { edition: boolean; deleteFails?: boolean; baselineRef?: string }) {
   const dir = mkdtempSync(join(tmpdir(), "agent-eval-label-"));
   try {
-    writeFileSync(join(dir, "gh"), FAKE_GH, { mode: 0o755 });
+    writeFakeGh(dir, FAKE_GH);
     writeFileSync(join(dir, "claude"), FAKE_CLAUDE, { mode: 0o755 });
     const editions = join(dir, "edicoes");
     if (edition) {
@@ -69,14 +70,12 @@ function run({ edition, deleteFails = false, baselineRef = "HEAD" }: { edition: 
       ],
       {
         encoding: "utf8",
-        env: {
-          ...process.env,
-          PATH: `${dir}${delimiter}${process.env.PATH}`,
+        env: fakeGhEnv(dir, {
           CLAUDE_BIN: join(dir, "claude"),
           GH_LOG: log,
           GH_HEAD: head,
           GH_DELETE_FAILS: deleteFails ? "1" : "",
-        },
+        }),
       },
     );
     return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: existsSync(log) ? readFileSync(log, "utf8") : "" };
@@ -85,7 +84,7 @@ function run({ edition, deleteFails = false, baselineRef = "HEAD" }: { edition: 
   }
 }
 
-describe("label antiga na rodada --live (#17360)", { skip: process.platform === "win32" }, () => {
+describe("label antiga na rodada --live (#17360)", { skip: FAKE_GH_SKIP_WIN32 }, () => {
   it("falha de validação (sem edição de referência) mantém a label", () => {
     const r = run({ edition: false });
     assert.equal(r.status, 1);
