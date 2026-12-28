@@ -335,6 +335,27 @@ describe("runStage0 --phase preflight", () => {
     assert.equal(result.cloudflareTokenOk, false);
   });
 
+  it("#17306: pasta real de data/ não liberada só avisa, e o runner nunca aplica", async () => {
+    const run = async (code: number) => {
+      const { exec, calls } = makeFakeExec(happyExecHandlers({
+        "setup-data-permission.ts": () => ({ code, stdout: "", stderr: code ? "X não está liberada" : "" }),
+      }));
+      // Na fase de sondagem nem roda: o aviso sairia duas vezes.
+      await runStage0(["--edition", "260423"], baseDeps({ exec }));
+      assert.equal(calls.some((c) => c.script.includes("setup-data-permission")), false);
+      const { execAsync } = makeFakeExecAsync(happyExecAsyncHandlers());
+      const result = await runStage0(
+        ["--edition", "260423", "--phase", "continue", "--mcp-chrome", "true", "--mcp-gmail", "true"],
+        baseDeps({ exec, execAsync, writeFile: () => {} }),
+      );
+      assert.equal(result.code, 0);
+      assert.deepEqual(calls.filter((c) => c.script.includes("setup-data-permission")).map((c) => c.args), [["--check"]]);
+      return result.notes.some((n) => n.includes("X não está liberada"));
+    };
+    assert.equal(await run(1), true);
+    assert.equal(await run(0), false);
+  });
+
   it("sonda o MCP clarice pelo headersHelper e sinaliza clariceMcp=false com REST saudável (#11312)", async () => {
     const { exec, calls } = makeFakeExec({
       "find-current-edition.ts": () => ({ code: 0, stdout: "data/editions/2604/260423\n", stderr: "" }),
