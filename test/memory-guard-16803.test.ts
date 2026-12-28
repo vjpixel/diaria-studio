@@ -3,7 +3,7 @@
  *
  * Regressão da queda de 24/12/2026: nada lia `/proc/meminfo` antes de abrir
  * onda no `/diaria-overnight`, e uma medição boa liberaria a onda inteira (cada
- * unidade roda um `tsc` de quase 4 GiB). Roda igual em Windows e Linux (leitura
+ * unidade rodava um `tsc` de quase 4 GiB). Roda igual em Windows e Linux (leitura
  * injetada; só o smoke do CLI depende da plataforma).
  */
 import { test } from "node:test";
