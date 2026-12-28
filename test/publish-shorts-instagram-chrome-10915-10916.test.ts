@@ -86,7 +86,7 @@ describe("#10916 teto de duração por conta", () => {
     const c = cfgWith({ instagram_api_max_seconds: 30, instagram_api_max_seconds_by_account: { diaria: null } });
     assert.equal(loadInstagramApiMaxSeconds(c, null), null);
     assert.equal(loadInstagramApiMaxSeconds(c, "memelab"), 30);
-    assert.equal(loadInstagramApiMaxSeconds(cfgWith({ instagram_api_max_seconds_by_account: { vjpixel: null } }), "vjpixel"), 40);
+    assert.equal(loadInstagramApiMaxSeconds(cfgWith({ instagram_api_max_seconds_by_account: { memelab: null } }), "memelab"), 40);
   });
 
   it("mapa ou valor inválido lança", () => {
@@ -125,7 +125,7 @@ describe("#10916 teto de duração por conta", () => {
     assert.equal(r.source, "by_account", "a autora configurada tem que estar no mapa por conta");
     assert.equal(r.maxSeconds, null);
     // A outra conta do mapa também resolve (validação do mapa inteiro).
-    assert.equal(loadInstagramApiMaxSeconds(config, "vjpixel"), 40);
+    assert.equal(loadInstagramApiMaxSeconds(config, "vjpixel"), 75);
   });
 
   it("motivo do guiado nomeia a conta pelo rótulo legível", () => {

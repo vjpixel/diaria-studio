@@ -730,13 +730,13 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
       warnings.push(`instagram: ${(e as Error).message}`);
       return { destination: dest.id, mode: "api", action: "skip_invalid", detail: (e as Error).message };
     }
-    // #11355: na @diar.ia.br o Reels depende da URL pública. Sem R2 o publish não
+    // #11355/#15224: na rota `video_url` o Reels depende da URL pública. Sem R2 o publish não
     // chega a tentar: o timer alarma citando o R2 (`cause`), e a limpeza do
     // vertical não conta o destino como terminal (#11478).
     const publishOrBlocked = (text: string): ShortsPlanItem => {
       if (instagramReelUploadRoute(cfg.instagramAuthorPage) === "video_url" && input.publicVideo?.ready !== true) {
         const why = input.publicVideo?.ready === false ? (input.publicVideo.cause ?? input.publicVideo.reason) : "não conferido";
-        const detail = `o Reels da @diar.ia.br sobe por URL pública (video_url, #11355), indisponível nesta rodada: ${why}`;
+        const detail = `o Reels do Instagram sobe por URL pública (video_url, #11355), indisponível nesta rodada: ${why}`;
         warnings.push(`instagram: ${detail}`);
         return { destination: dest.id, mode: "api", action: "skip_missing_credentials", detail, cause: "public_video" };
       }
