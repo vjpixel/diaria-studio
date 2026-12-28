@@ -32,9 +32,12 @@
 
 import { isMainModule } from "./cli-args.ts";
 
-/** Mínimo real que `node:sqlite` suporta (ver docstring de clarice-db.ts). */
+/**
+ * Piso do projeto: o `engines.node` do `wrangler` (#17378). Cobre também
+ * `node:sqlite` (22.5) e o type-stripping sem flag (22.18).
+ */
 export const MIN_NODE_MAJOR = 22;
-export const MIN_NODE_MINOR = 5;
+export const MIN_NODE_MINOR = 19;
 
 export interface NodeVersionCheckResult {
   ok: boolean;
@@ -67,7 +70,7 @@ export function checkNodeVersion(
     ok: false,
     message:
       `Node ${version} detectado, mas este projeto requer Node >=${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}.0 ` +
-      `(node:sqlite é builtin só a partir dessa versão — ver scripts/lib/clarice-db.ts). ` +
+      `(exigido pelo wrangler; abaixo de 22.5 falta também node:sqlite — ver scripts/lib/clarice-db.ts). ` +
       `Use nvm/fnm/asdf com o .nvmrc do repo ('nvm use') ou instale Node 24 (mesma versão do CI) antes de continuar.`,
   };
 }

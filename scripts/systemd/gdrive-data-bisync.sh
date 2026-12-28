@@ -81,6 +81,11 @@
 #   sh scripts/systemd/gdrive-data-bisync.sh --resync --resync-mode newer
 #   sh scripts/systemd/gdrive-data-bisync.sh --dry-run
 #
+# O `--resync` espera até 300 s (GDRIVE_DATA_RESYNC_WINDOW_MAX_WAIT) uma janela
+# sem rodada ativa (#17221); vencido, sai 76 (ou 77, registro ilegível) sem ter
+# começado. Flags: `--ignore-session=ID` (a própria sessão, se for uma rodada)
+# e `--allow-unreadable-registry`.
+#
 # `--resync` de data/ (#17221): passe `--resync-mode newer`. Sem modo, o
 # default (path1) pode sobrescrever com o Drive, já na 1ª tentativa, o que uma
 # sessão gravou. Com as novas tentativas são até 4 rodadas de ~17 min: passa de
@@ -282,6 +287,15 @@ export GDRIVE_RESTORE_CONFLICTS=1
 # todo. Atribuição direta: valor herdado do ambiente nunca vale.
 GDRIVE_SESSIONS_RETRY_MAX="${GDRIVE_DATA_SESSIONS_RETRY_MAX:-3}"
 export GDRIVE_SESSIONS_RETRY_MAX
+# Só em data/ (#17221): o `--resync` manual espera uma janela sem rodada ativa.
+# Prazo, intervalo, pausa e comando só mudam pelas GDRIVE_DATA_RESYNC_*.
+GDRIVE_RESYNC_WINDOW=1
+GDRIVE_RESYNC_WINDOW_CMD="${GDRIVE_DATA_RESYNC_WINDOW_CMD:-}"
+GDRIVE_RESYNC_WINDOW_MAX_WAIT="${GDRIVE_DATA_RESYNC_WINDOW_MAX_WAIT:-300}"
+GDRIVE_RESYNC_WINDOW_POLL="${GDRIVE_DATA_RESYNC_WINDOW_POLL:-30}"
+GDRIVE_RESYNC_QUIET_SECS="${GDRIVE_DATA_RESYNC_QUIET_SECS:-2}"
+export GDRIVE_RESYNC_WINDOW GDRIVE_RESYNC_WINDOW_CMD GDRIVE_RESYNC_WINDOW_MAX_WAIT
+export GDRIVE_RESYNC_WINDOW_POLL GDRIVE_RESYNC_QUIET_SECS
 
 # Variáveis do bisync grande que não se aplicam aqui (ver cabeçalho).
 unset GDRIVE_SENTINEL GDRIVE_AUTH_RETRY_MAX GDRIVE_AUTH_RETRY_DELAY GDRIVE_MOUNTPOINT_CMD GDRIVE_MAX_DELETE
