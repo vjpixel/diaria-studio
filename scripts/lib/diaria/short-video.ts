@@ -92,7 +92,7 @@ export function shortInstagramVideoFileName(aammdd: string): string {
  * #11265: quem publica o Reels do Instagram com horário futuro.
  *   - `timer-300` (default, decisão do editor 27/10/2026): o timer do 300
  *     (`Diaria-Shorts-Instagram`) roda `publish-shorts.ts --only instagram
- *     --publish --instagram-timer` no horário do vertical; na @diar.ia.br o
+ *     --publish --instagram-timer` no horário do vertical; nas contas de `video_url` o
  *     vídeo vai ao R2 e o container sai por `video_url` (#11355). A rodada do `/diaria-shorts`
  *     devolve `skip_delegated`, como o `linkedin_profile` (#10982).
  *   - `worker-r2` (#10823, opção antiga): sobe o vertical pro R2 e põe o
@@ -1695,8 +1695,8 @@ export function instagramReelsApiFit(
   return {
     fits: false,
     reason:
-      `o vertical tem ${durationSeconds.toFixed(1)} s e a API do Instagram recusa Reels acima de ~${maxSeconds} s ${accountLabel ? `na conta ${accountLabel}` : "nesta conta"} ` +
-      `(rupload 400 ProcessingFailedError / 2207076, #10893; teto por conta em publishing.shorts.instagram_api_max_seconds_by_account, #10916)`,
+      `o vertical tem ${durationSeconds.toFixed(1)} s e a API do Instagram pode recusar Reels acima de ~${maxSeconds} s ${accountLabel ? `na conta ${accountLabel}` : "nesta conta"} ` +
+      `(ProcessingFailedError / 2207076, #10893; teto por conta em publishing.shorts.instagram_api_max_seconds_by_account, #10916)`,
   };
 }
 

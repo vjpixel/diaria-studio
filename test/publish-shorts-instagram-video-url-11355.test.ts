@@ -147,7 +147,8 @@ describe("#11355 plano", () => {
     const pages = [{ slug: "vjpixel", enabled: true, pageId: "1", token: "t", missing: [], utmContent: null }];
     const action = (extra: object) => planDiaria({ pages, ...extra }, "vjpixel").items.find((i) => i.destination === "instagram")!.action;
     assert.equal(action({ videoDurationSeconds: 71.2 }), "publish", "o episódio 4 da série (71 s) não é mais guiado");
-    assert.equal(action({ videoDurationSeconds: 80 }), "guided");
+    assert.equal(action({ videoDurationSeconds: 75 }), "publish");
+    assert.equal(action({ videoDurationSeconds: 75.1 }), "guided");
     assert.equal(action({ videoDurationSeconds: 71.2, publicVideo: { ready: false, reason: "x" } }), "skip_missing_credentials", "sem R2 não há video_url");
   });
 });

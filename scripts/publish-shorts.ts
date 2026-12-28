@@ -197,7 +197,7 @@
  * 27/10/2026) quem publica é o timer do 300 (`publishing.shorts.instagram_backend`
  * = "timer-300", default): `scripts/shorts-instagram-timer.ts` roda esta CLI com
  * `--only instagram --publish --instagram-timer` no horário do vertical, com
- * o vídeo no R2 e o container por `video_url` (@diar.ia.br, #11355; o rupload
+ * o vídeo no R2 e o container por `video_url` (#11355/#15224; o rupload
  * para em ~32,5 s de processamento e recusa os verticais reais), e as outras
  * rodadas devolvem o `instagram` como `skip_delegated`. A rodada do timer grava no
  * registro próprio (`06-shorts-published.instagram-timer.json`), confere

@@ -395,7 +395,9 @@ o caso normal: o `linkedin_profile` sai pelo timer do 300 depois do horário.
 
 ## Passo 5 — Instagram guiado (acima de 75 s)
 
-Só quando o item `instagram` do plano veio `guided`, e só na máquina Windows
+Só quando o item `instagram` do plano veio `guided`, ou quando o timer
+alarmou que o Reels falhou pela API (#15224; aí não há versão comprimida
+pronta: gerar uma de até 10 MB), e só na máquina Windows
 do editor (Claude in Chrome). Autora e collabs saem do `instagram_author` e
 do `instagram_collab` do preset (hoje **@vjpixel**, a conta da automação de AULA e do Ads, com a
 @diar.ia.br em collab: o oposto da edição, que é feita pela @diar.ia.br). O

@@ -715,7 +715,7 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
     }
     // Só quando o caller MEDIU e não conseguiu ler (null); ausente = não medido (testes, chamadas antigas).
     if (input.videoDurationSeconds === null && igMax !== null && input.video.exists && input.instagramReady) {
-      warnings.push(`instagram: duração do vertical não lida do MP4 — sobe pela API sem conferir o teto de ~${igMax} s (#10893); se o rupload der ProcessingFailedError, poste à mão`);
+      warnings.push(`instagram: duração do vertical não lida do MP4 — sobe pela API sem conferir o teto de ~${igMax} s (#10893); se der ProcessingFailedError ou 2207076, poste à mão`);
     }
     for (const w of input.instagramWarnings ?? []) warnings.push(`instagram: ${w}`);
     if (!input.instagramReady) {
@@ -746,7 +746,7 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
     const schedule = scheduleFor(slot);
     if (instagramViaTimer) {
       // #11265: rodada do timer do 300. Antes do horário espera; até 3 h depois
-      // publica (`video_url` na @diar.ia.br, #11355); depois disso não publica
+      // publica (por `video_url`, #11355/#15224); depois disso não publica
       // sozinho fora do horário do teste (#10831), mesmo teto do linkedin_profile.
       if (schedule.mode === "scheduled") {
         return {
