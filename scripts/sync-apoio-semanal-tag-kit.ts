@@ -24,7 +24,12 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import type { KitConfig } from "./lib/kit-config.ts";
-import { runKitApoioTagSync, type KitApoioTagSyncDeps, type KitApoioTagSyncResult } from "./lib/kit-apoio-tag-sync.ts";
+import {
+  defaultSyncDeps,
+  runKitApoioTagSync,
+  type KitApoioTagSyncDeps,
+  type KitApoioTagSyncResult,
+} from "./lib/kit-apoio-tag-sync.ts";
 import {
   ApoioPreferenciasError,
   loadApoioPreferenciasConfig,
@@ -51,6 +56,20 @@ export async function syncApoioSemanalTag(opts: ApoioSemanalSyncOptions): Promis
     opts.log("resumo semanal desligado (apoio_preferencias.semanal.enabled = false): nada a fazer.");
     return null;
   }
+  const optIn = await loadSyncOptIn("semanal", opts.log, opts.prefDeps);
+  // Store sem registro nenhum com a tag povoada é leitura errada (namespace,
+  // credencial), não "todo mundo desmarcou": recusa em vez de esvaziar a tag.
+  if (optIn.registros === 0) {
+    const kit = opts.deps ?? defaultSyncDeps;
+    const tagId = await kit.findTagId(config.semanal.tag, opts.config);
+    const naTag = tagId === null ? 0 : (await kit.fetchTagMembers(tagId, opts.config)).length;
+    if (naTag > 0) {
+      throw new ApoioPreferenciasError(
+        `a leitura das preferências no KV não trouxe nenhum registro, mas a tag "${config.semanal.tag}" tem ` +
+          `${naTag} membro(s). Recusando: confira o namespace e a credencial do KV antes de enviar ou limpar a tag.`,
+      );
+    }
+  }
   return runKitApoioTagSync({
     tagName: config.semanal.tag,
     niveis: config.pilotoNiveis,
@@ -59,7 +78,7 @@ export async function syncApoioSemanalTag(opts: ApoioSemanalSyncOptions): Promis
     config: opts.config,
     log: opts.log,
     deps: opts.deps,
-    optOut: await loadSyncOptIn("semanal", opts.log, opts.prefDeps),
+    optOut: optIn,
     // "only": a tag reúne só os hashes dados (aqui, quem marcou).
     optOutMode: "only",
   });

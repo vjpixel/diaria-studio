@@ -116,7 +116,8 @@ export interface ApoioSemanalEmail {
 
 export function renderApoioSemanalEmail(sel: ApoioSemanalSelection, saturday: string): ApoioSemanalEmail {
   if (sel.destaques.length === 0) throw new Error("nenhum destaque na semana: nada a montar.");
-  const window = apoioSemanalWindow(saturday);
+  apoioSemanalWindow(saturday); // lança se não for sábado
+  const [primeira, ultima] = [sel.editionsFound[0], sel.editionsFound[sel.editionsFound.length - 1]];
   const { brand, ink, paperEmail, paperAlt } = COLORS;
   const sans = "-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif";
   const serif = "Georgia,'Times New Roman',serif";
@@ -144,7 +145,11 @@ export function renderApoioSemanalEmail(sel: ApoioSemanalSelection, saturday: st
 
   const subject = `Resumo da semana: ${apoioSemanalPlain(sel.destaques[0].title)}`;
   const previewText = "Os destaques da semana, o Use Melhor e o Radar.";
-  const intro = `O que saiu na diar.ia.br de ${ddmm(window[0])} a ${ddmm(window[window.length - 1])}.`;
+  // As edições que de fato entraram, não a janela nominal (feriado, edição ausente).
+  const intro =
+    primeira === ultima
+      ? `O que saiu na diar.ia.br em ${ddmm(primeira)}.`
+      : `O que saiu na diar.ia.br de ${ddmm(primeira)} a ${ddmm(ultima)}.`;
   const rodape =
     "Você recebe este resumo porque apoia a diar.ia.br e marcou o resumo semanal na sua página de apoiador.";
   const corpo =

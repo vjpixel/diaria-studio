@@ -15,6 +15,7 @@ import {
   buildPrefRecord,
   caixasDesmarcadas,
   parsePrefRecord,
+  prefEmailHash,
   prefRecordKvKey,
   resolveApoioPreferenciasConfig,
   visibleApoioEmailKinds,
@@ -22,8 +23,12 @@ import {
 import { loadSyncOptOut, type PrefStoreDeps } from "../scripts/lib/apoio-preferencias-store.ts";
 import { runKitApoioTagSync, type KitApoioTagSyncDeps } from "../scripts/lib/kit-apoio-tag-sync.ts";
 import type { KitTagMember } from "../scripts/lib/shared/kit-apoio-tag.ts";
+import { KitApiError } from "../scripts/lib/kit-client.ts";
 import { syncApoioSemanalTag } from "../scripts/sync-apoio-semanal-tag-kit.ts";
 import { KIT_FRIO_TAG_NAME, decideKitFrio } from "../scripts/lib/kit-frio.ts";
+import { runKitFrioSync, type KitFrioDeps } from "../scripts/sync-kit-frio.ts";
+import { handlePreferenciasPost } from "../workers/artigos/src/preferencias.ts";
+import { computePrefToken, prefTokenKvKey } from "../scripts/lib/shared/apoio-preferencias.ts";
 import { apoioSemanalWindow, renderApoioSemanalEmail, selectApoioSemanal } from "../scripts/lib/apoio-semanal.ts";
 import { defaultSaturday, runApoioSemanal, type ApoioSemanalDeps } from "../scripts/publish-apoio-semanal-kit.ts";
 import { handleGet, handlePost, type Env } from "../workers/apoiador/src/index.ts";
@@ -226,6 +231,113 @@ describe("#17315 — semanal de frio", () => {
   });
 });
 
+describe("#17315 — sync-kit-frio pelo caminho real", () => {
+  const run = async (semanal: boolean) => {
+    const untagged: number[] = [];
+    const deps: KitFrioDeps = {
+      nowMs: NOW.getTime(),
+      log: silent,
+      apoiadores: () => ({ ok: true, emails: new Set<string>() }),
+      readDiariaRegistry: () => [],
+      readSemanalRegistry: () => [],
+      listKitActive: async () => [
+        { id: 1, email: SO_SEMANAL, created_at: "2025-01-01T00:00:00Z", tagNames: [KIT_FRIO_TAG_NAME, "optout-diaria"], fields: {} },
+      ],
+      fetchEngagement: async (id) => ({ broadcastId: id, delivered: [], opens: [], clicks: [] }),
+      findTagId: async () => 900,
+      tag: async () => {},
+      untag: async (_t, id) => void untagged.push(id),
+      listComplainedEmails: async () => [],
+      readPause: () => ({ paused: false }),
+      writePause: () => {},
+      raiseAlarm: () => {},
+      appendLog: () => {},
+    };
+    const cfg = {
+      apoio_preferencias: semanal ? ON : PILOTO,
+      kit: {
+        frio: { enabled: true, semanal_enabled: true, segmento_exclui_frio_confirmado: true },
+        diaria_exclusion_segment: { enabled: true, segment_id: 1 },
+      },
+    };
+    await runKitFrioSync(cfg, { push: true }, deps);
+    return untagged;
+  };
+
+  it("ligada tira o frio de quem desmarcou a diária; desligada não", async () => {
+    assert.deepEqual(await run(true), [1]);
+    assert.deepEqual(await run(false), []);
+  });
+});
+
+describe("#17315 — POST preserva a escolha escondida", () => {
+  const body = () =>
+    new URLSearchParams([
+      ["enviado", "1"],
+      ["mostrado", "diaria"],
+      ["mostrado", "stack"],
+      ["receber", "diaria"],
+    ]);
+
+  it("/preferencias (Worker artigos)", async () => {
+    const token = await computePrefToken("segredo-de-teste", SO_SEMANAL);
+    const key = await prefRecordKvKey(SO_SEMANAL);
+    const kv = new Map([
+      [prefTokenKvKey(token), SO_SEMANAL],
+      [key, JSON.stringify(escolha(["semanal"]))],
+    ]);
+    const POLL = {
+      get: async (k: string) => kv.get(k) ?? null,
+      put: async (k: string, v: string) => void kv.set(k, v),
+    } as unknown as KVNamespace;
+    const res = await handlePreferenciasPost(
+      new Request(`https://especial.example/preferencias?t=${token}`, { method: "POST", body: body() }),
+      { POLL, PREF_DIARIA_ATIVA: "1" },
+    );
+    assert.equal(res.status, 200);
+    assert.deepEqual(parsePrefRecord(kv.get(key) ?? null)?.optins, ["semanal"]);
+  });
+
+  it("página do apoiador com a chave desligada", async () => {
+    const TOKEN = "b".repeat(32);
+    const key = await prefRecordKvKey(SO_SEMANAL);
+    const kv = new Map([
+      [apoiadorTokenKvKey(TOKEN as ApoiadorToken), SO_SEMANAL],
+      [key, JSON.stringify(escolha(["semanal"]))],
+    ]);
+    const ns = (m: Map<string, string>) =>
+      ({
+        get: async (k: string) => m.get(k) ?? null,
+        put: async (k: string, v: string) => void m.set(k, v),
+        list: async () => ({ keys: [], list_complete: true }),
+      }) as unknown as KVNamespace;
+    const env: Env = {
+      POLL: ns(kv),
+      ARTIGOS_APOIO_NIVEL: ns(new Map([[await apoioLevelKvKey(SO_SEMANAL), "apoiador"]])),
+      PREF_DIARIA_ATIVA: "1",
+    };
+    const res = await handlePost(new Request(`https://apoiador.example/?t=${TOKEN}`, { method: "POST", body: body() }), env);
+    assert.equal(res.status, 200);
+    assert.deepEqual(parsePrefRecord(kv.get(key) ?? null)?.optins, ["semanal"]);
+  });
+});
+
+describe("#17315 — chave desligada depois de ligada", () => {
+  const optout = async (apoio: unknown) => {
+    const deps = await store({ [SO_SEMANAL]: ["semanal"], [NAO_ESCOLHEU]: [] });
+    const r = await loadSyncOptOut(rootWith(apoio), "diaria", silent, deps);
+    return {
+      soSemanal: r!.hashes.has(await prefEmailHash(SO_SEMANAL)),
+      semNada: r!.hashes.has(await prefEmailHash(NAO_ESCOLHEU)),
+    };
+  };
+
+  it("quem marcou o resumo volta à diária; quem saiu sem marcar continua fora", async () => {
+    assert.deepEqual(await optout(PILOTO), { soSemanal: false, semNada: true });
+    assert.deepEqual(await optout(ON), { soSemanal: true, semNada: true });
+  });
+});
+
 const md = (n: number) => `**DESTAQUE 1 | MERCADO**
 
 **[Destaque ${n}](https://exemplo.com/d${n})**
@@ -273,6 +385,13 @@ describe("#17315 — conteúdo", () => {
     assert.ok(!email.html.includes("{{"), "chaves do texto não podem virar Liquid");
   });
 
+  it("o cabeçalho usa a primeira e a última edição encontradas", () => {
+    const parcial = renderApoioSemanalEmail(selectApoioSemanal(editions.slice(1, 4), new Map()), "270102");
+    assert.ok(parcial.html.includes("de 29/12 a 31/12."));
+    const uma = renderApoioSemanalEmail(selectApoioSemanal(editions.slice(4), new Map()), "270102");
+    assert.ok(uma.html.includes("em 01/01."));
+  });
+
   it("com clique, ordena pelos mais clicados", () => {
     const posts = new Map(
       WINDOW.map((date, i) => [
@@ -288,14 +407,14 @@ describe("#17315 — conteúdo", () => {
 });
 
 describe("#17315 — envio", () => {
-  function setup(apoio: unknown, apoiam = APOIAM) {
+  function setup(apoio: unknown, apoiam = APOIAM, override: Partial<ApoioSemanalDeps> = {}, naTag: string[] = []) {
     const root = rootWith(apoio);
     for (const [i, date] of WINDOW.entries()) {
       const dir = join(root, "data/editions", date.slice(0, 4), date);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "02-reviewed.md"), md(i + 1));
     }
-    const kit = fakeKit(apoiam);
+    const kit = fakeKit(apoiam, naTag);
     const created: Record<string, unknown>[] = [];
     const deps = async (): Promise<Partial<ApoioSemanalDeps>> => ({
       loadPosts: () => [],
@@ -310,10 +429,13 @@ describe("#17315 — envio", () => {
         send_at: created[0]?.send_at as string,
         public: false,
       }),
+      deleteBroadcast: async () => {},
+      ...override,
     });
-    const run = async (send: boolean) =>
-      runApoioSemanal({ rootDir: root, saturday: "270102", send, log: silent, now: () => NOW, deps: await deps() });
-    return { root, kit, created, run };
+    const run = async (send: boolean, now = NOW) =>
+      runApoioSemanal({ rootDir: root, saturday: "270102", send, log: silent, now: () => now, deps: await deps() });
+    const record = () => join(root, "data/apoio-semanal/270102/published.json");
+    return { root, kit, created, run, record };
   }
 
   it("chave desligada: --send não toca o Kit", async () => {
@@ -338,6 +460,61 @@ describe("#17315 — envio", () => {
     assert.deepEqual(created[0].subscriber_filter, [{ all: [{ type: "tag", ids: [7] }] }]);
     assert.equal((await run(true)).kind, "ja-enviado");
     assert.equal(created.length, 1);
+  });
+
+  it("audiência não confirmada: apaga o broadcast e não grava sent", async () => {
+    let gone = false;
+    const { run, record } = setup(ON, APOIAM, {
+      getBroadcast: async () => {
+        if (gone) throw new KitApiError("não existe", 404, "");
+        return { subscriber_filter: [], status: "scheduled", send_at: "2027-01-02T11:00:00Z", public: false };
+      },
+      deleteBroadcast: async () => void (gone = true),
+    });
+    await assert.rejects(() => run(true), /audiência não confirmada.*Cancelado/);
+    assert.equal(gone, true);
+    assert.equal(existsSync(record()), false);
+  });
+
+  it("sync com falha ou abortado: nada é criado", async () => {
+    for (const erro of [new Error("uma pessoa falhou"), new KitApiError("rate limit", 429, "")]) {
+      const kit = fakeKit(APOIAM);
+      kit.deps.applyAdd = async () => {
+        throw erro;
+      };
+      const { run, created } = setup(ON, APOIAM, { syncDeps: kit.deps });
+      await assert.rejects(() => run(true), /sync da tag/);
+      assert.equal(created.length, 0);
+    }
+  });
+
+  it("fora de sexta a domingo recusa", async () => {
+    for (const [dia, ok] of [["2026-12-31", false], ["2027-01-01", true], ["2027-01-03", true], ["2027-01-04", false]] as const) {
+      const { run, created } = setup(ON);
+      const rodar = () => run(true, new Date(`${dia}T15:00:00Z`));
+      if (ok) assert.equal((await rodar()).kind, "agendado", dia);
+      else await assert.rejects(rodar, /fora da janela/, dia);
+      assert.equal(created.length, ok ? 1 : 0, dia);
+    }
+  });
+
+  it("broadcast da semana já no Kit, ou listagem truncada: nada é criado", async () => {
+    const jaExiste = { broadcasts: [{ id: 5, description: "diar.ia.br resumo semanal — 270102" }], truncated: false };
+    for (const [lista, erro] of [
+      [jaExiste, /já tem broadcast/],
+      [{ broadcasts: [], truncated: true }, /truncada/],
+    ] as const) {
+      const { run, created } = setup(ON, APOIAM, { listBroadcasts: async () => ({ ...lista, broadcasts: [...lista.broadcasts] }) });
+      await assert.rejects(() => run(true), erro);
+      assert.equal(created.length, 0);
+    }
+  });
+
+  it("KV sem registro nenhum com a tag povoada: recusa o envio e não limpa a tag", async () => {
+    const { run, created, kit } = setup(ON, APOIAM, { prefDeps: await store({}) }, [SO_SEMANAL]);
+    await assert.rejects(() => run(true), /não trouxe nenhum registro/);
+    assert.equal(created.length, 0);
+    assert.deepEqual(kit.calls.removed, []);
   });
 
   it("ninguém marcou: nada é criado", async () => {

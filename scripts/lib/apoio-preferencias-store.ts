@@ -138,6 +138,14 @@ export async function loadSyncOptOut(
     log,
   );
   const hashes = optOutHashesFor(snapshot, kind);
+  // #17315: com o resumo semanal desligado, quem tinha marcado o resumo não
+  // pode ficar sem nada: o opt-out da diária dele não vale enquanto a chave
+  // estiver desligada. O registro no KV não muda.
+  if (kind === "diaria" && !config.semanal.enabled) {
+    let devolvidos = 0;
+    for (const h of optInHashesFor(snapshot, "semanal")) if (hashes.delete(h)) devolvidos++;
+    if (devolvidos > 0) log(`resumo semanal desligado: ${devolvidos} que o tinha(m) marcado volta(m) à diária.`);
+  }
   log(`preferências do apoio: ${hashes.size} opt-out(s) para "${kind}" (${snapshot.records.size} registro(s) lidos).`);
   return { kind, hashes };
 }
@@ -156,11 +164,11 @@ export async function loadSyncOptIn(
   kind: ApoioEmailKind,
   log: (msg: string) => void,
   deps?: PrefStoreDeps,
-): Promise<SyncOptOut> {
+): Promise<SyncOptOut & { registros: number }> {
   const snapshot = await readPrefStoreOrRefuse(deps, "sem o store, a tag seria esvaziada por engano.", log);
   const hashes = optInHashesFor(snapshot, kind);
   log(`preferências do apoio: ${hashes.size} marcaram "${kind}" (${snapshot.records.size} registro(s) lidos).`);
-  return { kind, hashes };
+  return { kind, hashes, registros: snapshot.records.size };
 }
 
 async function readPrefStoreOrRefuse(

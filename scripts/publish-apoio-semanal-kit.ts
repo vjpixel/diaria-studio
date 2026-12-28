@@ -39,7 +39,12 @@ import {
 import { findKitBroadcastsByDescription, isKitCreateCertainlyNotApplied } from "./lib/kit-create-reconcile.ts";
 import { verifyAudienceFilter } from "./lib/shared/kit-audience-verification.ts";
 import { KIT_APOIO_SEMANAL_DESCRIPTION_PREFIX } from "./lib/shared/kit-extra-send.ts";
-import { loadApoioPreferenciasConfig, withApoioPrefFooter, type PrefStoreDeps } from "./lib/apoio-preferencias-store.ts";
+import {
+  ApoioPreferenciasError,
+  loadApoioPreferenciasConfig,
+  withApoioPrefFooter,
+  type PrefStoreDeps,
+} from "./lib/apoio-preferencias-store.ts";
 import type { KitApoioTagSyncDeps } from "./lib/kit-apoio-tag-sync.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
@@ -319,7 +324,7 @@ export async function main(rootDir: string = ROOT, argv: string[] = process.argv
     return 0;
   } catch (e) {
     log(`ERRO: ${(e as Error).message}`);
-    return e instanceof ApoioSemanalGuardError ? 2 : 1;
+    return e instanceof ApoioSemanalGuardError || e instanceof ApoioPreferenciasError ? 2 : 1;
   }
 }
 
