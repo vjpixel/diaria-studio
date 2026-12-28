@@ -84,10 +84,11 @@ export async function coletarFontes(turma: string): Promise<Fontes> {
   if (!cursos.ok) throw new Error(cursos.reason);
   if (!existsSync(resolve(ROOT, "data"))) throw new Error("data/ ausente: sem o registro de pedidos de exclusão");
   const ledger_existe = existsSync(defaultForgetLedgerPath());
-  if (!ledger_existe) {
+  // Antes do aviso: registro sumido (sinal presente) lança aqui, com a mensagem própria.
+  const guard = loadForgetGuard();
+  if (!ledger_existe && guard.size === 0) {
     process.stderr.write("[list-convite-aula] AVISO: registro de pedidos de exclusão (LGPD) não existe; nenhum pedido aplicado\n");
   }
-  const guard = loadForgetGuard();
   const beehiiv = lerSnapshotBeehiiv(resolve(ROOT, "data", "beehiiv-backup"));
 
   const inscritos = (await fetchKitCursosInscritos({ turma })).inscritos;

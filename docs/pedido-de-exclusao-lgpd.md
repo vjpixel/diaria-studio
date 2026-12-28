@@ -101,6 +101,14 @@ O pedido fica em `data/lgpd/forget-ledger.jsonl` como HMAC do e-mail normalizado
 
 O 1º pedido grava também `data/lgpd-forget-ledger-existe.json` (sem dado pessoal), fora da pasta do registro. Se esse arquivo está na máquina e o `forget-ledger.jsonl` não, os caminhos abaixo param com "o registro de exclusões (LGPD) sumiu": conferir se o Drive sincronizou `data/lgpd/`. Não apagar o sinal para destravar um envio. Sem nenhum dos dois arquivos, nada é consultado e não há aviso.
 
+**Se o registro se perdeu de vez**, nesta ordem:
+
+1. Recuperar o `forget-ledger.jsonl` pelo histórico de versões ou pela lixeira do Drive.
+2. Copiar o arquivo de outra máquina que ainda o tenha.
+3. Só se nada disso existir, recriar de forma consciente: apagar o sinal (`data/lgpd-forget-ledger-existe.json` e cópias `.conflict*`) e registrar de novo cada pedido conhecido com `lgpd-forget.ts`. Quem não for registrado de novo volta a poder receber envio.
+
+Limite: registro presente mas vazio ou desatualizado não é detectado. O sinal só diz que o registro existe, não quantos pedidos ele tem.
+
 Se a própria pessoa voltar a se cadastrar, retirar o pedido. Primeiro a simulação, que não grava nada; depois a escrita (o endereço é pedido duas vezes):
 
 ```bash

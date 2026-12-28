@@ -74,6 +74,18 @@ describe("sinal de existência do registro de exclusões (#17524)", () => {
     assert.ok(loadForgetGuard(ledger).isForgotten(EMAIL));
   });
 
+  it("sinal só como cópia de conflito e registro ausente: lança", () => {
+    appendForgetRequest(ledger, EMAIL, KEY, AT, "teste");
+    renameSync(forgetSignalPath(ledger), `${forgetSignalPath(ledger)}.conflict1`);
+    rmSync(join(dir, "lgpd"), { recursive: true });
+    assert.throws(() => loadForgetGuard(ledger), /sumiu/);
+  });
+
+  it("o conteúdo do sinal não depende de quando ou onde foi gravado", () => {
+    appendForgetRequest(ledger, EMAIL, KEY, AT, "teste");
+    assert.equal(readFileSync(forgetSignalPath(ledger), "utf8"), '{"v":1}\n');
+  });
+
   it("registro esvaziado por retirada do pedido continua valendo", () => {
     appendForgetRequest(ledger, EMAIL, KEY, AT, "teste");
     assert.equal(removeForgetRequest(ledger, EMAIL, KEY), 1);

@@ -209,7 +209,7 @@ it("e-mails 1 e 2 do onboarding não saem para quem pediu exclusão", async () =
     throw new Error("não devia chamar");
   }) as typeof fetch;
   try {
-    const ledger = join(dataDir(), "forget-ledger.jsonl");
+    const ledger = join(dataDir(), "lgpd", "forget-ledger.jsonl");
     appendForgetRequest(ledger, EMAIL, "segredo-de-teste", "2026-10-01T00:00:00.000Z", "teste");
     const entry = { email: EMAIL, email1_sent_at: null, email2_sent_at: null } as unknown as OnboardingEntry;
     const notes: string[] = [];

@@ -60,6 +60,16 @@ describe("relatório e alarme (#16067)", () => {
     assert.ok(!body.includes(PLUS) && !body.includes(KNOWN));
   });
 
+  it("sugestão que aparece depois muda a assinatura, não a chave da issue", () => {
+    const entries = summarizeNotSubscribed(diff().notSubscribed);
+    const before = toNotSubscribedFinding(entries.map((e) => ({ ...e, plusAlias: [] })));
+    const after = toNotSubscribedFinding(entries);
+    assert.equal(before.contentSignature, undefined);
+    assert.match(after.contentSignature ?? "", /^[0-9a-f]{64}$/);
+    assert.equal(after.fingerprint, before.fingerprint);
+    assert.ok(!after.body.includes(after.contentSignature!));
+  });
+
   it("issue pública só conta a sugestão, sem endereço nem domínio", () => {
     const { body } = toNotSubscribedFinding(summarizeNotSubscribed(diff().notSubscribed));
     assert.match(body, /1 na mesma caixa com "\+"/);

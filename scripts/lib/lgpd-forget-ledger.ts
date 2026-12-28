@@ -181,16 +181,18 @@ function fileExists(file: string): boolean {
 
 function assertLedgerNotLost(path: string): void {
   const signal = forgetSignalPath(path);
-  if (!fileExists(signal) || ledgerFiles(path).some(fileExists)) return;
+  // O sync pode renomear o sinal como faz com o registro (`.conflict1`/`.conflict2`).
+  if (!ledgerFiles(signal).some(fileExists) || ledgerFiles(path).some(fileExists)) return;
   throw new Error(
     `o registro de exclusões (LGPD) sumiu: ${signal} diz que ele existe e ${path} não está nesta máquina. ` +
       "Confira se o Drive sincronizou antes de seguir (docs/pedido-de-exclusao-lgpd.md)",
   );
 }
 
-function writeForgetSignal(path: string, createdAt: string): void {
+/** Conteúdo constante: duas máquinas gravando não divergem. */
+function writeForgetSignal(path: string): void {
   try {
-    writeFileSync(forgetSignalPath(path), JSON.stringify({ v: 1, created_at: createdAt }) + "\n", { flag: "wx" });
+    writeFileSync(forgetSignalPath(path), JSON.stringify({ v: 1 }) + "\n", { flag: "wx" });
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
   }
@@ -315,7 +317,7 @@ export function appendForgetRequest(
     appendFileSync(path, JSON.stringify(entry) + "\n", "utf8");
   }
   // Depois do registro: sinal sem registro pararia os envios. Repetir o pedido repõe o sinal.
-  writeForgetSignal(path, requestedAt);
+  writeForgetSignal(path);
   return isNew;
 }
 

@@ -1366,7 +1366,7 @@ describe("registro de exclusões", () => {
 
   it("maiúscula, espaço e alias do Gmail são a mesma pessoa; +alias de outro domínio não", () => {
     process.env.LGPD_FORGET_KEY = "chave";
-    const path = join(dir, "a.jsonl");
+    const path = join(dir, "lgpd", "a.jsonl");
     appendForgetRequest(path, " Diaria.Editor+News@GoogleMail.com ", "chave", "2026-12-23", "t");
     appendForgetRequest(path, "ana@example.com", "chave", "2026-12-23", "t");
     const guard = loadForgetGuard(path);
@@ -1376,7 +1376,7 @@ describe("registro de exclusões", () => {
   });
 
   it("chave trocada lança em vez de esquecer o pedido", () => {
-    const path = join(dir, "b.jsonl");
+    const path = join(dir, "lgpd", "b.jsonl");
     appendForgetRequest(path, EMAIL, "antiga", "2026-12-23", "t");
     process.env.LGPD_FORGET_KEY = "nova";
     assert.throws(() => loadForgetGuard(path), /outra chave/);
