@@ -115,6 +115,8 @@ export interface GraderVerdict {
   evaluable: boolean;
   /** `null` quando `!evaluable`. */
   ok: boolean | null;
+  /** O grader não vale para este agent: não é falha de medição (#17388). */
+  notApplicable?: true;
   detail?: unknown;
 }
 
@@ -124,6 +126,10 @@ function evaluableVerdict(name: string, ok: boolean, detail?: unknown): GraderVe
 
 function notEvaluableVerdict(name: string, reason: string): GraderVerdict {
   return { name, evaluable: false, ok: null, detail: { reason } };
+}
+
+function notApplicableVerdict(name: string, reason: string): GraderVerdict {
+  return { ...notEvaluableVerdict(name, reason), notApplicable: true };
 }
 
 /**
@@ -151,7 +157,7 @@ function gradeBannedLexicon(rawText: string): GraderVerdict {
  */
 function gradeTitleLength(agent: PromptEvalAgent, rawText: string): GraderVerdict {
   if (agent !== "writer-destaque") {
-    return notEvaluableVerdict("title-length-52-chars", `agent "${agent}" não escreve título de destaque — grader aplicável só a writer-destaque.`);
+    return notApplicableVerdict("title-length-52-chars", `agent "${agent}" não escreve título de destaque — grader aplicável só a writer-destaque.`);
   }
   try {
     const report = checkTitleLengths(rawText);
@@ -203,7 +209,7 @@ export function carouselCardsSourceCaveat(agent: PromptEvalAgent, baselineBody: 
 
 function gradeCarouselOverflow(agent: PromptEvalAgent, editionDir: string): GraderVerdict {
   if (agent !== "social-writer") {
-    return notEvaluableVerdict("carousel-text-overflow", `agent "${agent}" não escreve o corpo do carrossel — grader aplicável só a social-writer.`);
+    return notApplicableVerdict("carousel-text-overflow", `agent "${agent}" não escreve o corpo do carrossel — grader aplicável só a social-writer.`);
   }
   if (!existsSync(join(editionDir, "03-social.md"))) {
     return notEvaluableVerdict("carousel-text-overflow", "03-social.md ausente no diretório de fixture — grader não avaliável.");
@@ -239,9 +245,12 @@ function gradeCarouselOverflow(agent: PromptEvalAgent, editionDir: string): Grad
  * esta correção, `_internal/02-draft.md` nunca era escrito por ninguém e o
  * grader era `not-evaluable` 100% do tempo pros dois agents).
  */
-function gradeStage2LintReport(editionDir: string, rootDir: string): GraderVerdict {
+function gradeStage2LintReport(agent: PromptEvalAgent, editionDir: string, rootDir: string): GraderVerdict {
   const draftPath = join(editionDir, "_internal", "02-draft.md");
   if (!existsSync(draftPath)) {
+    if (!graderApplies(agent, "newsletter-lint-gate-blocking")) {
+      return notApplicableVerdict("newsletter-lint-gate-blocking", `agent "${agent}" não escreve destaque.`);
+    }
     return notEvaluableVerdict("newsletter-lint-gate-blocking", "_internal/02-draft.md ausente no diretório de fixture — grader não avaliável.");
   }
   try {
@@ -269,8 +278,15 @@ const MECHANICAL_GRADER_NAMES = ["banned-lexicon", "title-length-52-chars", "car
  * como melhoria. Marca os 4 graders `not-evaluable` em vez de fabricar
  * qualquer veredito sobre dado que não existe.
  */
-function missingOutputVerdicts(reason: string): GraderVerdict[] {
-  return MECHANICAL_GRADER_NAMES.map((name) => notEvaluableVerdict(name, reason));
+function missingOutputVerdicts(agent: PromptEvalAgent, reason: string): GraderVerdict[] {
+  return MECHANICAL_GRADER_NAMES.map((name) =>
+    graderApplies(agent, name) ? notEvaluableVerdict(name, reason) : notApplicableVerdict(name, reason),
+  );
+}
+
+function graderApplies(agent: PromptEvalAgent, name: (typeof MECHANICAL_GRADER_NAMES)[number]): boolean {
+  if (name === "banned-lexicon") return true;
+  return name === "carousel-text-overflow" ? agent === "social-writer" : agent === "writer-destaque";
 }
 
 /**
@@ -284,13 +300,13 @@ function missingOutputVerdicts(reason: string): GraderVerdict[] {
  */
 export function runMechanicalGraders(agent: PromptEvalAgent, rawText: string | null, editionDir: string, rootDir: string): GraderVerdict[] {
   if (rawText === null) {
-    return missingOutputVerdicts("agent não produziu o arquivo de output esperado — grader não avalia string vazia fabricada.");
+    return missingOutputVerdicts(agent, "agent não produziu o arquivo de output esperado — grader não avalia string vazia fabricada.");
   }
   return [
     gradeBannedLexicon(rawText),
     gradeTitleLength(agent, rawText),
     gradeCarouselOverflow(agent, editionDir),
-    gradeStage2LintReport(editionDir, rootDir),
+    gradeStage2LintReport(agent, editionDir, rootDir),
   ];
 }
 
@@ -311,6 +327,8 @@ export interface GraderConsistency {
   agreedOk: boolean | null;
   /** `ok`/`null` de cada repetição, na ordem em que rodaram. */
   runs: ReadonlyArray<boolean | null>;
+  /** Todas as repetições marcaram o grader como não aplicável ao agent. */
+  notApplicable?: true;
 }
 
 /**
@@ -336,6 +354,7 @@ export function checkRepetitionConsistency(repetitions: ReadonlyArray<ReadonlyAr
       consistent,
       agreedOk: consistent ? (oks[0] as boolean) : null,
       runs: oks,
+      ...(allPresent && perRun.every((v) => v!.notApplicable) ? { notApplicable: true as const } : {}),
     });
   }
   return result;
@@ -345,7 +364,7 @@ export function checkRepetitionConsistency(repetitions: ReadonlyArray<ReadonlyAr
 // Comparação pareada baseline × candidato (#8143 item 3).
 // ---------------------------------------------------------------------------
 
-export type GraderRegressionVerdict = "regressed" | "improved" | "unchanged" | "inconclusive";
+export type GraderRegressionVerdict = "regressed" | "improved" | "unchanged" | "inconclusive" | "not-applicable";
 
 export interface GraderDelta {
   name: string;
@@ -370,7 +389,9 @@ export function compareBaselineVsCandidate(
     const b = baseline.find((x) => x.name === name) ?? null;
     const c = candidate.find((x) => x.name === name) ?? null;
     let verdict: GraderRegressionVerdict;
-    if (!b?.consistent || !c?.consistent) {
+    if (b?.notApplicable && c?.notApplicable) {
+      verdict = "not-applicable";
+    } else if (!b?.consistent || !c?.consistent) {
       verdict = "inconclusive";
     } else if (b.agreedOk === true && c.agreedOk === false) {
       verdict = "regressed";
@@ -659,14 +680,19 @@ export function parseClaudeCliJsonResult(raw: string): ParsedCliUsage | null {
 /** JSON final da resposta do agent, que pode vir depois de uma frase e dentro de cerca. `null` = ilegível. */
 export function parseAgentResultJson(resultText: string | null): Record<string, unknown> | null {
   if (resultText === null) return null;
-  const start = resultText.indexOf("{");
-  const end = resultText.lastIndexOf("}");
-  if (start < 0 || end < start) return null;
-  try {
-    return JSON.parse(resultText.slice(start, end + 1)) as Record<string, unknown>;
-  } catch {
-    return null;
+  // A cerca vem primeiro (a última): a frase antes dela pode ter chave (`d{N}`).
+  const fenced = [...resultText.matchAll(/```[\w-]*[ \t]*\r?\n([\s\S]*?)```/g)].map((m) => m[1]).reverse();
+  for (const candidate of [...fenced, resultText]) {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start < 0 || end < start) continue;
+    try {
+      return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+    } catch {
+      // tenta o próximo trecho
+    }
   }
+  return null;
 }
 
 /**
@@ -731,7 +757,7 @@ export interface AgentRunOutcome {
   verdicts: GraderVerdict[];
   usage: ParsedCliUsage | null;
   /** Falha do modelo: conta contra o lado. */
-  failure?: { kind: "no-file" | "max-turns" | "invalid-output"; reason: string };
+  failure?: { kind: "no-file" | "max-turns" | "invalid-output" | "stop-reason"; reason: string };
   /** Motivo de a chamada não ter acontecido (cota, rede, crash do CLI): nunca conta contra o modelo. */
   notExecuted?: string;
   /** `warnings` devolvidos pelo agent; `null` = resposta sem JSON legível; ausente em dry-run (#17360). */
@@ -759,7 +785,40 @@ function cliErrorEnvelope(stdout: string): string | null {
 function cliErrorCause(err: ClaudeCliError): string {
   const envelope = cliErrorEnvelope(err.stdout);
   if (!envelope) return err.stderr || err.stdout;
-  return err.stderr ? `${envelope} | stderr: ${err.stderr}` : envelope;
+  // Cada parte tem teto próprio: o relatório corta em 400 e um `errors[]` longo sumiria com o stderr.
+  const cut = (t: string, max: number): string => (t.length > max ? `${t.slice(0, max)}...` : t);
+  return err.stderr ? `${cut(envelope, 220)} | stderr: ${cut(err.stderr, 150)}` : envelope;
+}
+
+/**
+ * Falha do MODELO declarada no envelope, qualquer que seja o `is_error` ou o
+ * código de saída. `subtype: "error_max_turns"` e `stop_reason` `max_tokens`/
+ * `refusal`: https://code.claude.com/docs/en/agent-sdk/agent-loop#handle-the-result
+ * A doc não diz se `is_error` vem `true` nos dois `stop_reason` (não
+ * confirmado), então ele não é consultado.
+ */
+function modelStopFailure(stdout: string): AgentRunOutcome["failure"] | null {
+  let e: { subtype?: unknown; stop_reason?: unknown } | null;
+  try {
+    e = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (e?.subtype === "error_max_turns") return { kind: "max-turns", reason: "max-turns esgotado (error_max_turns)" };
+  if (e?.stop_reason === "max_tokens" || e?.stop_reason === "refusal") {
+    return { kind: "stop-reason", reason: `resposta cortada ou recusada (stop_reason=${e.stop_reason})` };
+  }
+  return null;
+}
+
+/** Custo de execução não aproveitada; `null` quando a resposta não traz `usage` (nunca zero inventado). */
+function reportedUsage(stdout: string): ParsedCliUsage | null {
+  try {
+    if (!(JSON.parse(stdout) as { usage?: unknown } | null)?.usage) return null;
+  } catch {
+    return null;
+  }
+  return parseClaudeCliJsonResult(stdout);
 }
 
 /**
@@ -829,25 +888,26 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
       const message = err instanceof Error ? err.message : String(err);
       const reason = output ? `${output} | ${message}` : message;
       console.error(`[prompt-regression-eval] ${opts.agent} repetição ${i}: ${reason}`);
-      if (cli?.maxTurnsExhausted) {
-        outcomes.push({
-          ...base,
-          rawText: null,
-          producedOutput: false,
-          verdicts: missingOutputVerdicts("max-turns esgotado"),
-          usage: parseClaudeCliJsonResult(cli.stdout),
-          agentWarnings: null,
-          failure: { kind: "max-turns", reason: cli.message },
-        });
+      const failure = cli?.maxTurnsExhausted
+        ? { kind: "max-turns" as const, reason: cli.message }
+        : cli ? modelStopFailure(cli.stdout) : null;
+      if (cli && failure) {
+        outcomes.push(failedOutcome(base, opts.agent, failure, cli.stdout));
       } else {
-        outcomes.push({ ...base, rawText: null, producedOutput: false, verdicts: [], usage: null, notExecuted: reason });
+        outcomes.push({ ...base, rawText: null, producedOutput: false, verdicts: [], usage: cli ? reportedUsage(cli.stdout) : null, notExecuted: reason });
       }
+      continue;
+    }
+    const stopped = modelStopFailure(raw);
+    if (stopped) {
+      console.error(`[prompt-regression-eval] ${opts.agent} repetição ${i}: ${stopped.reason}`);
+      outcomes.push(failedOutcome(base, opts.agent, stopped, raw));
       continue;
     }
     const errorEnvelope = cliErrorEnvelope(raw);
     if (errorEnvelope) {
       console.error(`[prompt-regression-eval] ${opts.agent} repetição ${i}: ${errorEnvelope}`);
-      outcomes.push({ ...base, rawText: null, producedOutput: false, verdicts: [], usage: null, notExecuted: errorEnvelope });
+      outcomes.push({ ...base, rawText: null, producedOutput: false, verdicts: [], usage: reportedUsage(raw), notExecuted: errorEnvelope });
       continue;
     }
     const usage = parseClaudeCliJsonResult(raw);
@@ -874,7 +934,7 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
     ];
     if (invalid.length > 0) {
       const reason = invalid.join("; ");
-      outcomes.push({ ...base, rawText, producedOutput: true, verdicts: missingOutputVerdicts(reason), usage, agentWarnings, failure: { kind: "invalid-output", reason } });
+      outcomes.push({ ...base, rawText, producedOutput: true, verdicts: missingOutputVerdicts(opts.agent, reason), usage, agentWarnings, failure: { kind: "invalid-output", reason } });
       continue;
     }
     if (opts.agent === "social-writer") {
@@ -892,6 +952,24 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
   }
 
   return outcomes;
+}
+
+/** Saída parcial de execução cortada nunca é avaliada. */
+function failedOutcome(
+  base: { repetitionIndex: number; dryRun: boolean },
+  agent: PromptEvalAgent,
+  failure: NonNullable<AgentRunOutcome["failure"]>,
+  stdout: string,
+): AgentRunOutcome {
+  return {
+    ...base,
+    rawText: null,
+    producedOutput: false,
+    verdicts: missingOutputVerdicts(agent, failure.reason),
+    usage: reportedUsage(stdout),
+    agentWarnings: null,
+    failure,
+  };
 }
 
 /** Extrai só os `GraderVerdict[]` de execuções que aconteceram — dry-run e "não executado" não produzem veredito. */
