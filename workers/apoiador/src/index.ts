@@ -33,6 +33,7 @@
  */
 import {
   buildPrefRecord,
+  caixasDesmarcadas,
   isApoioEmailKind,
   isPrefDiariaAtiva,
   maskEmail,
@@ -40,7 +41,11 @@ import {
   prefRecordKvKey,
   visibleApoioEmailKinds,
   type ApoioEmailKind,
+  type ApoioPrefRecord,
 } from "../../../scripts/lib/shared/apoio-preferencias.ts";
+// #17315: a chave do resumo semanal é a mesma do sync e do envio. Import
+// nomeado: o bundle leva só este bloco do config.
+import { apoio_preferencias } from "../../../platform.config.json";
 import { verifyApoioLevelViaKv } from "../../../scripts/lib/shared/apoio-level-verify.ts";
 import type { ApoioNivel } from "../../../scripts/lib/shared/apoio-nivel-types.ts";
 import {
@@ -85,6 +90,9 @@ export interface Env {
   ARTICLES?: KVNamespace;
   /** `"1"` mostra a edição diária na página (#15389). */
   PREF_DIARIA_ATIVA?: string;
+  /** Só para teste: substitui a chave `apoio_preferencias.semanal.enabled` do
+   *  `platform.config.json` embutido no Worker. Nunca definir no wrangler. */
+  SEMANAL_ATIVA_TESTE?: boolean;
 }
 
 const HTML_HEADERS = {
@@ -195,7 +203,10 @@ async function resolveRequest(request: Request, env: Env): Promise<Resolved> {
 /** Os e-mails que a página mostra para a pessoa. Sem nível conhecido, só a
  *  diária (que vale para todos), quando ela está ligada. */
 function kindsFor(env: Env, nivel: ApoioNivel | null): ApoioEmailKind[] {
-  const visiveis = visibleApoioEmailKinds({ diariaAtiva: isPrefDiariaAtiva(env.PREF_DIARIA_ATIVA) });
+  const diariaAtiva = isPrefDiariaAtiva(env.PREF_DIARIA_ATIVA);
+  // Sem a diária na página não há como escolher "só a semanal".
+  const semanalAtiva = diariaAtiva && (env.SEMANAL_ATIVA_TESTE ?? apoio_preferencias.semanal.enabled === true);
+  const visiveis = visibleApoioEmailKinds({ diariaAtiva, semanalAtiva });
   return nivel ? kindsDoNivel(nivel, visiveis) : visiveis.filter((k) => k === "diaria");
 }
 
@@ -288,8 +299,8 @@ async function lerSemanais(env: Env, nivel: ApoioNivel | null): Promise<Semanais
   return out;
 }
 
-async function readOptouts(env: Env, email: string): Promise<ApoioEmailKind[]> {
-  return parsePrefRecord(await env.POLL.get(await prefRecordKvKey(email)))?.optouts ?? [];
+async function readRecord(env: Env, email: string): Promise<ApoioPrefRecord | null> {
+  return parsePrefRecord(await env.POLL.get(await prefRecordKvKey(email)));
 }
 
 interface VotoDaVisita {
@@ -352,7 +363,7 @@ export async function handleGet(request: Request, env: Env, now: () => Date = ()
       token: resolved.token,
       tokenConteudo: resolved.tokenConteudo,
       somenteLeitura: !resolved.escrita,
-      optouts: resolved.escrita ? await readOptouts(env, resolved.email) : [],
+      optouts: resolved.escrita ? caixasDesmarcadas(await readRecord(env, resolved.email)) : [],
       kinds: kindsFor(env, resolved.nivel),
       semanais: await lerSemanais(env, resolved.nivel),
       grupoNucleo: await lerGrupoNucleo(env, resolved.nivel, resolved.escrita),
@@ -403,9 +414,11 @@ export async function handlePost(
       409,
     );
   }
+  const anterior = await readRecord(env, resolved.email);
   const record = buildPrefRecord(form.getAll("receber"), now(), {
     mostrados,
-    anteriores: await readOptouts(env, resolved.email),
+    anteriores: anterior?.optouts,
+    optinsAnteriores: anterior?.optins,
   });
   await env.POLL.put(await prefRecordKvKey(resolved.email), JSON.stringify(record));
   const agora = now();
@@ -415,7 +428,7 @@ export async function handlePost(
       nivel: resolved.nivel,
       token: resolved.token,
       tokenConteudo: resolved.tokenConteudo,
-      optouts: record.optouts,
+      optouts: caixasDesmarcadas(record),
       kinds: kindsFor(env, resolved.nivel),
       semanais: await lerSemanais(env, resolved.nivel),
       grupoNucleo: await lerGrupoNucleo(env, resolved.nivel, resolved.escrita),
@@ -462,7 +475,7 @@ export async function handleVotar(
       token: resolved.token,
       tokenConteudo: resolved.tokenConteudo,
       // O voto já está gravado: releitura que falha não vira erro (#16047).
-      optouts: await readOptouts(env, resolved.email).catch(() => []),
+      optouts: await readRecord(env, resolved.email).then(caixasDesmarcadas).catch(() => caixasDesmarcadas(null)),
       kinds: kindsFor(env, resolved.nivel),
       semanais: await lerSemanais(env, resolved.nivel),
       grupoNucleo: await lerGrupoNucleo(env, resolved.nivel, resolved.escrita),

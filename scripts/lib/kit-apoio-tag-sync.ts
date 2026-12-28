@@ -57,7 +57,7 @@ import {
   type TagMembershipDiff,
 } from "./shared/kit-apoio-tag.ts";
 import type { ApoioNivel } from "./shared/apoio-nivel-types.ts";
-import { excludeOptedOut } from "./shared/apoio-preferencias.ts";
+import { excludeOptedOut, isApoioOptInKind } from "./shared/apoio-preferencias.ts";
 import type { SyncOptOut } from "./apoio-preferencias-store.ts";
 
 /**
@@ -218,7 +218,9 @@ export async function runKitApoioTagSync(options: KitApoioTagSyncOptions): Promi
     } else {
       const { excluded } = await excludeOptedOut(desired, options.optOut.hashes);
       desired = excluded;
-      log(`modo opt-out: ${desired.length} com opt-out de "${options.optOut.kind}" (a tag reúne só eles).`);
+      // #17315: kind opt-in usa o mesmo modo, com os hashes de quem MARCOU.
+      const como = isApoioOptInKind(options.optOut.kind) ? "que marcaram" : "com opt-out de";
+      log(`modo opt-out: ${desired.length} ${como} "${options.optOut.kind}" (a tag reúne só eles).`);
     }
   } else if (options.optOut) {
     const { kept, excluded } = await excludeOptedOut(desired, options.optOut.hashes);

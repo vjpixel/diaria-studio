@@ -88,7 +88,11 @@ describe("#15389 — config apoio_preferencias.diaria", () => {
 describe("#15389 — a página só mostra a diária com PREF_DIARIA_ATIVA = \"1\"", () => {
   it("visibleApoioEmailKinds esconde a diária quando desligada", () => {
     assert.ok(!visibleApoioEmailKinds({ diariaAtiva: false }).includes("diaria"));
-    assert.deepEqual(visibleApoioEmailKinds({ diariaAtiva: true }), [...APOIO_EMAIL_KINDS]);
+    // #17315: o resumo semanal fica fora enquanto a chave dele estiver desligada.
+    assert.deepEqual(
+      visibleApoioEmailKinds({ diariaAtiva: true }),
+      APOIO_EMAIL_KINDS.filter((k) => k !== "semanal"),
+    );
   });
 
   it("só a string \"1\" liga", () => {

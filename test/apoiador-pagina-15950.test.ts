@@ -207,9 +207,10 @@ describe("#15950 — bônus por nível", () => {
   });
 
   it("os e-mails da central por nível seguem os bônus; a diária é de todos", () => {
-    const todos = ["retrospectiva", "claude-semanal", "stack", "guia", "hora-pratica", "diaria"] as const;
-    assert.deepEqual(kindsDoNivel("amigo", todos), ["diaria"]);
-    assert.deepEqual(kindsDoNivel("apoiador", todos), ["retrospectiva", "stack", "diaria"]);
+    const todos = ["retrospectiva", "claude-semanal", "stack", "guia", "hora-pratica", "semanal", "diaria"] as const;
+    // #17315: o resumo semanal é de todos os níveis (a caixa depende da chave).
+    assert.deepEqual(kindsDoNivel("amigo", todos), ["semanal", "diaria"]);
+    assert.deepEqual(kindsDoNivel("apoiador", todos), ["retrospectiva", "stack", "semanal", "diaria"]);
     assert.deepEqual(kindsDoNivel("patrono", todos), [...todos]);
     assert.deepEqual(kindsDoNivel("patrono", todos.filter((k) => k !== "diaria")), todos.filter((k) => k !== "diaria"));
     assert.deepEqual(Object.keys(APOIADOR_EMAIL_KIND_NIVEIS).sort(), [...todos].sort());

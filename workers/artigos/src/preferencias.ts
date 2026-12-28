@@ -29,6 +29,7 @@ import {
   prefTokenKvKey,
   visibleApoioEmailKinds,
   type ApoioEmailKind,
+  type ApoioPrefRecord,
 } from "../../../scripts/lib/shared/apoio-preferencias.ts";
 import { renderPreferenciasErroPage, renderPreferenciasPage } from "./preferencias-page.ts";
 
@@ -81,8 +82,8 @@ async function resolveRequest(request: Request, env: PreferenciasEnv): Promise<R
   return { ok: true, email, token: token as string };
 }
 
-async function readOptouts(env: PreferenciasEnv, email: string): Promise<ApoioEmailKind[]> {
-  return parsePrefRecord(await env.POLL.get(await prefRecordKvKey(email)))?.optouts ?? [];
+async function readRecord(env: PreferenciasEnv, email: string): Promise<ApoioPrefRecord | null> {
+  return parsePrefRecord(await env.POLL.get(await prefRecordKvKey(email)));
 }
 
 function actionPath(token: string): string {
@@ -92,7 +93,7 @@ function actionPath(token: string): string {
 export async function handlePreferenciasGet(request: Request, env: PreferenciasEnv): Promise<Response> {
   const resolved = await resolveRequest(request, env);
   if (!resolved.ok) return resolved.response;
-  const optouts = await readOptouts(env, resolved.email);
+  const optouts = (await readRecord(env, resolved.email))?.optouts ?? [];
   return html(
     renderPreferenciasPage({
       emailMascarado: maskEmail(resolved.email),
@@ -137,9 +138,13 @@ export async function handlePreferenciasPost(
       409,
     );
   }
+  // Esta página nunca mostra o resumo semanal (#17315), mas tem que
+  // preservar quem o marcou na página do apoiador.
+  const anterior = await readRecord(env, resolved.email);
   const record = buildPrefRecord(form.getAll("receber"), now(), {
     mostrados,
-    anteriores: await readOptouts(env, resolved.email),
+    anteriores: anterior?.optouts,
+    optinsAnteriores: anterior?.optins,
   });
   await env.POLL.put(await prefRecordKvKey(resolved.email), JSON.stringify(record));
   return html(

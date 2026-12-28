@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { defaultPrefStoreDeps, readOptOutReport, type PrefStoreDeps } from "./lib/apoio-preferencias-store.ts";
-import { APOIO_EMAIL_KINDS, APOIO_EMAIL_KIND_INFO, type ApoioEmailKind } from "./lib/shared/apoio-preferencias.ts";
+import { APOIO_EMAIL_KINDS, APOIO_EMAIL_KIND_INFO, isApoioOptInKind, type ApoioEmailKind } from "./lib/shared/apoio-preferencias.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -28,9 +28,14 @@ export function formatOptOutReport(report: {
   total: number;
   porEmail: Record<ApoioEmailKind, number>;
   invalid: readonly string[];
+  /** #17315: quem marcou o resumo semanal (opt-in). */
+  optinsSemanal?: number;
 }): string {
   const lines = [`Preferências gravadas: ${report.total}`, "", "E-mail | deixaram de receber"];
-  for (const k of APOIO_EMAIL_KINDS) lines.push(`${APOIO_EMAIL_KIND_INFO[k].label} | ${report.porEmail[k]}`);
+  for (const k of APOIO_EMAIL_KINDS) {
+    if (!isApoioOptInKind(k)) lines.push(`${APOIO_EMAIL_KIND_INFO[k].label} | ${report.porEmail[k]}`);
+  }
+  if (report.optinsSemanal) lines.push("", `Marcaram o ${APOIO_EMAIL_KIND_INFO.semanal.label} (opt-in): ${report.optinsSemanal}`);
   if (report.invalid.length > 0) {
     lines.push("", `Registros ilegíveis (com valor gravado, contam como opt-out nos syncs; conferir): ${report.invalid.length}`);
   }

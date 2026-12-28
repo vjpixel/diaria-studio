@@ -17,6 +17,8 @@ on:
       # imports a partir do `main`). Sem eles, mudar só o módulo compartilhado
       # não redeploya o Worker. Trava: test/workers-deploy-workflow-coverage.test.ts.
       - 'scripts/lib/shared/**'
+      # #17315: a chave do resumo semanal (`apoio_preferencias.semanal`) entra no bundle.
+      - 'platform.config.json'
   workflow_dispatch:
 
 concurrency:

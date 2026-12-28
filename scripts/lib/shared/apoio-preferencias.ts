@@ -58,8 +58,16 @@ import { normalizeEmail, sha256Hex } from "./voto-tema-core.ts";
  *  página só a mostra com `PREF_DIARIA_ATIVA = "1"` no Worker
  *  (`visibleApoioEmailKinds`), ligado depois que o segmento da diária passa a
  *  excluir a tag de opt-out. */
-export const APOIO_EMAIL_KINDS = ["retrospectiva", "claude-semanal", "stack", "guia", "hora-pratica", "diaria"] as const;
+export const APOIO_EMAIL_KINDS = ["retrospectiva", "claude-semanal", "stack", "guia", "hora-pratica", "semanal", "diaria"] as const;
 export type ApoioEmailKind = (typeof APOIO_EMAIL_KINDS)[number];
+
+/** #17315 — e-mails que a pessoa só recebe se MARCAR (quem não escolheu nada
+ *  não recebe). Todos os outros kinds são opt-out: chegam por padrão. */
+export const APOIO_OPT_IN_KINDS: readonly ApoioEmailKind[] = ["semanal"];
+
+export function isApoioOptInKind(kind: ApoioEmailKind): boolean {
+  return APOIO_OPT_IN_KINDS.includes(kind);
+}
 
 export interface ApoioEmailKindInfo {
   /** Nome que a página mostra. */
@@ -106,6 +114,13 @@ export const APOIO_EMAIL_KIND_INFO: Readonly<Record<ApoioEmailKind, ApoioEmailKi
     // hora-pratica`); o sync com `--publico hora-pratica` aplica o opt-out.
     syncScript: "scripts/sync-apoio-manual-de-bolso-tag-kit.ts",
   },
+  // #17315: opt-in, atrás de `apoio_preferencias.semanal.enabled`.
+  semanal: {
+    label: "Resumo semanal",
+    descricao:
+      "No sábado, o resumo da semana: os destaques mais clicados, o Use Melhor e o Radar. Só chega se você marcar. Para receber só o resumo, desmarque a edição diária.",
+    syncScript: "scripts/sync-apoio-semanal-tag-kit.ts",
+  },
   // #15389: a diária não sai por tag de audiência, sai para o segmento
   // `kit.diaria_exclusion_segment`. O sync projeta o INVERSO das outras: a tag
   // `apoio_preferencias.diaria.optout_tag` reúne quem pediu para não receber,
@@ -127,8 +142,10 @@ export function isApoioEmailKind(v: unknown): v is ApoioEmailKind {
  * continuar recebendo. Kind escondido nunca vira opt-out no POST
  * (`buildPrefRecord` só considera os `mostrados`).
  */
-export function visibleApoioEmailKinds(opts: { diariaAtiva: boolean }): ApoioEmailKind[] {
-  return APOIO_EMAIL_KINDS.filter((k) => k !== "diaria" || opts.diariaAtiva);
+export function visibleApoioEmailKinds(opts: { diariaAtiva: boolean; semanalAtiva?: boolean }): ApoioEmailKind[] {
+  return APOIO_EMAIL_KINDS.filter(
+    (k) => (k !== "diaria" || opts.diariaAtiva) && (k !== "semanal" || opts.semanalAtiva === true),
+  );
 }
 
 /** Pure: lê a var `PREF_DIARIA_ATIVA` do Worker; só `"1"` liga. */
@@ -151,6 +168,10 @@ export interface ApoioPreferenciasConfig {
    *  opt-out no Passo 3f do `brevo-diaria-run.ts`; só faz sentido com o
    *  segmento da diária já excluindo `optoutTag` (editado no painel do Kit). */
   diaria: { enabled: boolean; optoutTag: string };
+  /** #17315: o resumo semanal de sábado (opt-in). `enabled` é a ÚNICA chave do
+   *  recurso: mostra a caixa na página, liga o sync da tag `tag`, o envio e a
+   *  retirada de quem não quer a diária da semanal de segunda dos frios. */
+  semanal: { enabled: boolean; tag: string };
 }
 
 export type ApoioPreferenciasConfigResult =
@@ -170,12 +191,26 @@ const CONFIG_PATH = "platform.config.json → apoio_preferencias";
  */
 export function resolveApoioPreferenciasConfig(raw: unknown): ApoioPreferenciasConfigResult {
   if (raw === undefined || raw === null) {
-    return { ok: true, config: { enabled: false, pilotoNiveis: [], diaria: { enabled: false, optoutTag: DEFAULT_DIARIA_OPTOUT_TAG } } };
+    return {
+      ok: true,
+      config: {
+        enabled: false,
+        pilotoNiveis: [],
+        diaria: { enabled: false, optoutTag: DEFAULT_DIARIA_OPTOUT_TAG },
+        semanal: { enabled: false, tag: DEFAULT_SEMANAL_TAG },
+      },
+    };
   }
   if (typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, reason: `${CONFIG_PATH} precisa ser um objeto.` };
   }
-  const obj = raw as { enabled?: unknown; piloto_niveis?: unknown; diaria?: unknown; pagina_apoiador?: unknown };
+  const obj = raw as {
+    enabled?: unknown;
+    piloto_niveis?: unknown;
+    diaria?: unknown;
+    semanal?: unknown;
+    pagina_apoiador?: unknown;
+  };
   if (obj.pagina_apoiador !== undefined && typeof obj.pagina_apoiador !== "boolean") {
     return { ok: false, reason: `${CONFIG_PATH}.pagina_apoiador precisa ser true ou false.` };
   }
@@ -203,10 +238,12 @@ export function resolveApoioPreferenciasConfig(raw: unknown): ApoioPreferenciasC
   }
   const diaria = resolveDiariaBlock(obj.diaria, enabled);
   if (!diaria.ok) return diaria;
+  const semanal = resolveSemanalBlock(obj.semanal, diaria.value);
+  if (!semanal.ok) return semanal;
   return {
     ok: true,
     config: {
-      enabled, pilotoNiveis: niveis, diaria: diaria.value,
+      enabled, pilotoNiveis: niveis, diaria: diaria.value, semanal: semanal.value,
       ...(obj.pagina_apoiador !== undefined ? { paginaApoiador: obj.pagina_apoiador === true } : {}),
     },
   };
@@ -238,6 +275,36 @@ function resolveDiariaBlock(
   }
   const optoutTag = typeof d.optout_tag === "string" ? d.optout_tag.trim() : DEFAULT_DIARIA_OPTOUT_TAG;
   return { ok: true, value: { enabled, optoutTag } };
+}
+
+/** Tag do Kit que reúne quem marcou o resumo semanal (#17315). */
+export const DEFAULT_SEMANAL_TAG = "apoio-semanal";
+
+function resolveSemanalBlock(
+  raw: unknown,
+  diaria: { enabled: boolean; optoutTag: string },
+): { ok: true; value: { enabled: boolean; tag: string } } | { ok: false; reason: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: { enabled: false, tag: DEFAULT_SEMANAL_TAG } };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, reason: `${CONFIG_PATH}.semanal precisa ser um objeto.` };
+  }
+  const b = raw as { enabled?: unknown; tag?: unknown };
+  if (b.enabled !== undefined && typeof b.enabled !== "boolean") {
+    return { ok: false, reason: `${CONFIG_PATH}.semanal.enabled precisa ser true ou false.` };
+  }
+  if (b.tag !== undefined && (typeof b.tag !== "string" || !b.tag.trim())) {
+    return { ok: false, reason: `${CONFIG_PATH}.semanal.tag precisa ser o nome de uma tag.` };
+  }
+  const tag = typeof b.tag === "string" ? b.tag.trim() : DEFAULT_SEMANAL_TAG;
+  const enabled = b.enabled === true;
+  // Sem a diária na central não existe "só a semanal".
+  if (enabled && !diaria.enabled) {
+    return { ok: false, reason: `${CONFIG_PATH}.semanal.enabled = true exige ${CONFIG_PATH}.diaria.enabled = true.` };
+  }
+  if (tag === diaria.optoutTag) {
+    return { ok: false, reason: `${CONFIG_PATH}.semanal.tag não pode ser a tag de opt-out da diária (${tag}).` };
+  }
+  return { ok: true, value: { enabled, tag } };
 }
 
 /** Pure: o nível (valor cru do custom field `apoio_nivel`) está no piloto? */
@@ -315,6 +382,8 @@ export interface ApoioPrefRecord {
   /** E-mails que a pessoa NÃO quer receber. Guardar o opt-out (e não o
    *  opt-in) faz um e-mail novo do apoio chegar a todo mundo por padrão. */
   optouts: ApoioEmailKind[];
+  /** #17315: kinds opt-in que a pessoa marcou. Ausente = nenhum. */
+  optins?: ApoioEmailKind[];
   updated_at: string;
 }
 
@@ -329,13 +398,22 @@ export interface ApoioPrefRecord {
 export function buildPrefRecord(
   receberKinds: readonly unknown[],
   now: Date,
-  opts: { mostrados?: readonly unknown[]; anteriores?: readonly ApoioEmailKind[] } = {},
+  opts: {
+    mostrados?: readonly unknown[];
+    anteriores?: readonly ApoioEmailKind[];
+    optinsAnteriores?: readonly ApoioEmailKind[];
+  } = {},
 ): ApoioPrefRecord {
   const receber = new Set(receberKinds.filter(isApoioEmailKind));
   const mostrados = new Set(opts.mostrados === undefined ? APOIO_EMAIL_KINDS : opts.mostrados.filter(isApoioEmailKind));
   const anteriores = new Set(opts.anteriores ?? []);
+  const optinsAnteriores = new Set(opts.optinsAnteriores ?? []);
+  const optins = APOIO_OPT_IN_KINDS.filter((k) => (mostrados.has(k) ? receber.has(k) : optinsAnteriores.has(k)));
   return {
-    optouts: APOIO_EMAIL_KINDS.filter((k) => (mostrados.has(k) ? !receber.has(k) : anteriores.has(k))),
+    optouts: APOIO_EMAIL_KINDS.filter(
+      (k) => !isApoioOptInKind(k) && (mostrados.has(k) ? !receber.has(k) : anteriores.has(k)),
+    ),
+    ...(optins.length > 0 ? { optins } : {}),
     updated_at: now.toISOString(),
   };
 }
@@ -355,10 +433,20 @@ export function parsePrefRecord(raw: string | null): ApoioPrefRecord | null {
     return null;
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-  const obj = data as { optouts?: unknown; updated_at?: unknown };
+  const obj = data as { optouts?: unknown; optins?: unknown; updated_at?: unknown };
   if (!Array.isArray(obj.optouts) || typeof obj.updated_at !== "string") return null;
+  if (obj.optins !== undefined && !Array.isArray(obj.optins)) return null;
   const optouts = APOIO_EMAIL_KINDS.filter((k) => (obj.optouts as unknown[]).includes(k));
-  return { optouts, updated_at: obj.updated_at };
+  const optins = APOIO_OPT_IN_KINDS.filter((k) => ((obj.optins as unknown[] | undefined) ?? []).includes(k));
+  return { optouts, ...(optins.length > 0 ? { optins } : {}), updated_at: obj.updated_at };
+}
+
+/** Pure: as caixas que a página mostra DESMARCADAS para este registro (`null`
+ *  = nunca escolheu): os opt-outs, mais todo opt-in que não foi marcado. */
+export function caixasDesmarcadas(record: ApoioPrefRecord | null): ApoioEmailKind[] {
+  return APOIO_EMAIL_KINDS.filter((k) =>
+    isApoioOptInKind(k) ? !(record?.optins ?? []).includes(k) : (record?.optouts ?? []).includes(k),
+  );
 }
 
 // ── projeção nos syncs ────────────────────────────────────────────────────

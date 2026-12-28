@@ -1,0 +1,334 @@
+#!/usr/bin/env node
+/**
+ * scripts/publish-apoio-semanal-kit.ts (#17315)
+ *
+ * Resumo semanal dos apoiadores, sábado 08:00 BRT, pelo Kit (broadcast
+ * `public: false`) para a tag de quem marcou o resumo na página do apoiador.
+ * Sem gate: o texto é o já publicado nas edições da semana. A regra da
+ * seleção está em `lib/apoio-semanal.ts`.
+ *
+ * Uso:
+ *   npx tsx scripts/publish-apoio-semanal-kit.ts [--saturday AAMMDD]   # dry-run, só grava a prévia
+ *   npx tsx scripts/publish-apoio-semanal-kit.ts --send                # sync da tag + broadcast
+ *
+ * `--saturday` default = o sábado mais recente (hoje, se for sábado). Com
+ * `apoio_preferencias.semanal.enabled = false`, `--send` sai 0 sem nenhuma
+ * chamada ao Kit.
+ *
+ * Idempotente por semana: `data/apoio-semanal/{sábado}/published.json`. Um
+ * registro `pending` (parou entre o pedido e a confirmação) recusa até alguém
+ * conferir Broadcasts no Kit e apagar o arquivo.
+ *
+ * Saída: 0 ok/nada a fazer · 1 falha (um broadcast pode existir: ver a
+ * mensagem) · 2 recusa antes de criar.
+ */
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadProjectEnv } from "./lib/env-loader.ts";
+import { applyCliAction, type CliSpec, hasFlag, isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
+import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
+import { getBroadcast, KitApiError, listAllBroadcasts } from "./lib/kit-client.ts";
+import {
+  assertNoCorruptedText,
+  buildTagFilter,
+  createBroadcast,
+  deleteBroadcast,
+  type CreateBroadcastInput,
+} from "./lib/kit-broadcasts.ts";
+import { findKitBroadcastsByDescription, isKitCreateCertainlyNotApplied } from "./lib/kit-create-reconcile.ts";
+import { verifyAudienceFilter } from "./lib/shared/kit-audience-verification.ts";
+import { KIT_APOIO_SEMANAL_DESCRIPTION_PREFIX } from "./lib/shared/kit-extra-send.ts";
+import {
+  ApoioPreferenciasError,
+  loadApoioPreferenciasConfig,
+  withApoioPrefFooter,
+  type PrefStoreDeps,
+} from "./lib/apoio-preferencias-store.ts";
+import type { KitApoioTagSyncDeps } from "./lib/kit-apoio-tag-sync.ts";
+import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { resolveEditionDir } from "./lib/find-current-edition.ts";
+import { formatAAMMDD, parseAAMMDD } from "./lib/weekly-linkedin-cycle.ts";
+import { matchPostsToWindow, type ClickWindowPost } from "./lib/weekly-linkedin-clicks.ts";
+import {
+  findScopedIntentionalErrorLeaks,
+  formatIntentionalErrorAdvisory,
+  formatIntentionalErrorLeaks,
+  loadWindowIntentionalErrors,
+  readReviewedMdScrubbed,
+} from "./lib/intentional-error-scrub.ts";
+import {
+  apoioSemanalSendAt,
+  apoioSemanalWindow,
+  renderApoioSemanalEmail,
+  selectApoioSemanal,
+  type ApoioSemanalEmail,
+} from "./lib/apoio-semanal.ts";
+import { syncApoioSemanalTag } from "./sync-apoio-semanal-tag-kit.ts";
+import { loadUnifiedPostsForRanking } from "./select-linkedin-weekly.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const LOG_PREFIX = "[publish-apoio-semanal-kit]";
+
+/** Recusa antes de criar qualquer coisa (exit 2). */
+export class ApoioSemanalGuardError extends Error {}
+
+export interface ApoioSemanalDeps {
+  createBroadcast: (input: CreateBroadcastInput, config?: KitConfig) => Promise<{ id: number }>;
+  getBroadcast: (
+    id: number,
+    config?: KitConfig,
+  ) => Promise<{ subscriber_filter?: unknown; status?: string; send_at?: string | null; public?: unknown }>;
+  deleteBroadcast: (id: number, config?: KitConfig) => Promise<void>;
+  listBroadcasts: (config?: KitConfig) => Promise<{
+    broadcasts: Array<{ id: number; description?: string | null }>;
+    truncated: boolean;
+  }>;
+  resolveKitConfig: () => ReturnType<typeof resolveKitConfig>;
+  loadPosts: (rootDir: string) => ReturnType<typeof loadUnifiedPostsForRanking>;
+  syncDeps?: KitApoioTagSyncDeps;
+  prefDeps?: PrefStoreDeps;
+}
+
+const defaultDeps: ApoioSemanalDeps = {
+  createBroadcast,
+  getBroadcast,
+  deleteBroadcast,
+  listBroadcasts: (config) => listAllBroadcasts({ config }),
+  resolveKitConfig,
+  loadPosts: (rootDir) =>
+    loadUnifiedPostsForRanking(join(rootDir, "data/beehiiv-cache/posts"), join(rootDir, "data/kit-cache/broadcasts")),
+};
+
+export interface ApoioSemanalRunOptions {
+  rootDir: string;
+  saturday: string;
+  send: boolean;
+  log: (msg: string) => void;
+  now?: () => Date;
+  deps?: Partial<ApoioSemanalDeps>;
+}
+
+export type ApoioSemanalResult =
+  | { kind: "desligado" }
+  | { kind: "dry-run"; previewPath: string; subject: string; porClique: boolean }
+  | { kind: "ja-enviado"; broadcastId: number }
+  | { kind: "sem-destinatarios" }
+  | { kind: "agendado"; broadcastId: number; sendAt: string; members: number };
+
+/** Data de hoje em Brasília, à meia-noite local (para comparar com AAMMDD). */
+function hojeBrt(now: Date): Date {
+  const d = new Date(now.getTime() - 3 * 3600_000);
+  return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+/** O sábado mais recente, contando hoje. */
+export function defaultSaturday(now: Date): string {
+  const d = hojeBrt(now);
+  return formatAAMMDD(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 1) % 7)));
+}
+
+function buildEmail(
+  opts: ApoioSemanalRunOptions,
+  loadPosts: ApoioSemanalDeps["loadPosts"],
+): { email: ApoioSemanalEmail; porClique: boolean } {
+  const editionsRootDir = join(opts.rootDir, "data/editions");
+  const window = apoioSemanalWindow(opts.saturday);
+  const editions = window.flatMap((date) => {
+    const dir = resolveEditionDir(editionsRootDir, date);
+    return existsSync(join(dir, "02-reviewed.md")) ? [{ date, md: readReviewedMdScrubbed(dir, date) }] : [];
+  });
+  if (editions.length === 0) {
+    throw new ApoioSemanalGuardError(`nenhuma edição com 02-reviewed.md na janela ${window.join(", ")}.`);
+  }
+  if (editions.length < window.length) {
+    const fora = window.filter((d) => !editions.some((e) => e.date === d));
+    opts.log(`AVISO: sem 02-reviewed.md para ${fora.join(", ")}: o resumo sai sem essa(s) edição(ões).`);
+  }
+  const windowPosts: Map<string, ClickWindowPost> = matchPostsToWindow(loadPosts(opts.rootDir), window);
+  const sel = selectApoioSemanal(editions, windowPosts);
+  if (!sel.porClique) {
+    opts.log("AVISO: clique em metade das edições ou menos: destaques = D1 das mais recentes, sem falar em cliques.");
+  }
+  const email = renderApoioSemanalEmail(sel, opts.saturday);
+  const { blocking, advisory } = findScopedIntentionalErrorLeaks(email.segments, loadWindowIntentionalErrors(editionsRootDir, window));
+  if (advisory.length > 0) opts.log(`AVISO: ${formatIntentionalErrorAdvisory(advisory, "resumo semanal")}`);
+  if (blocking.length > 0) throw new ApoioSemanalGuardError(formatIntentionalErrorLeaks(blocking, "resumo semanal"));
+  return { email, porClique: sel.porClique };
+}
+
+export async function runApoioSemanal(opts: ApoioSemanalRunOptions): Promise<ApoioSemanalResult> {
+  const deps: ApoioSemanalDeps = { ...defaultDeps, ...opts.deps };
+  const now = (opts.now ?? (() => new Date()))();
+  const { log, saturday } = opts;
+  const config = loadApoioPreferenciasConfig(opts.rootDir);
+  if (opts.send && !config.semanal.enabled) {
+    log("resumo semanal desligado (apoio_preferencias.semanal.enabled = false): nada enviado.");
+    return { kind: "desligado" };
+  }
+  const sat = parseAAMMDD(saturday);
+  if (!sat || sat.getDay() !== 6) throw new ApoioSemanalGuardError(`--saturday "${saturday}" não é um sábado (AAMMDD).`);
+  const dir = join(opts.rootDir, "data/apoio-semanal", saturday);
+
+  if (!opts.send) {
+    const { email, porClique } = buildEmail(opts, deps.loadPosts);
+    const previewPath = join(dir, "preview.html");
+    mkdirSync(dir, { recursive: true });
+    writeFileAtomic(previewPath, withApoioPrefFooter(opts.rootDir, email.html, log));
+    return { kind: "dry-run", previewPath, subject: email.subject, porClique };
+  }
+
+  // De sexta (véspera) a domingo: antes a semana não fechou; depois o resumo está velho.
+  const dias = Math.round((hojeBrt(now).getTime() - sat.getTime()) / 86_400_000);
+  if (dias < -1 || dias > 1) {
+    throw new ApoioSemanalGuardError(`o sábado ${saturday} está fora da janela de envio (sexta a domingo dessa semana).`);
+  }
+
+  mkdirSync(dir, { recursive: true });
+  const recordPath = join(dir, "published.json");
+  const lockPath = join(dir, ".lock");
+  try {
+    closeSync(openSync(lockPath, "wx"));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    throw new ApoioSemanalGuardError(`outro envio desta semana em andamento ou morreu no meio (lock ${lockPath}).`);
+  }
+  try {
+    if (existsSync(recordPath)) {
+      const prior = JSON.parse(readFileSync(recordPath, "utf8")) as { status?: string; broadcastId?: unknown };
+      if (prior.status === "sent" && typeof prior.broadcastId === "number") {
+        log(`semana ${saturday} já enviada (broadcast ${prior.broadcastId}).`);
+        return { kind: "ja-enviado", broadcastId: prior.broadcastId };
+      }
+      throw new ApoioSemanalGuardError(
+        `${recordPath} não confirma o envio (status ${String(prior.status)}): confira Broadcasts no Kit e só então apague o arquivo.`,
+      );
+    }
+    const { email } = buildEmail(opts, deps.loadPosts);
+    const kit = deps.resolveKitConfig();
+    if (!kit.ok) throw new ApoioSemanalGuardError(kit.reason);
+
+    const sync = await syncApoioSemanalTag({
+      rootDir: opts.rootDir,
+      push: true,
+      log,
+      config: kit.config,
+      deps: deps.syncDeps,
+      prefDeps: deps.prefDeps,
+    });
+    if (!sync || sync.tagId === null || sync.failed > 0 || sync.aborted || sync.blastRadiusBlocked) {
+      throw new ApoioSemanalGuardError("o sync da tag do resumo semanal não terminou limpo: nada criado.");
+    }
+    // Contagem pelo diff aplicado: a listagem da tag do Kit atrasa minutos.
+    const members = sync.diff.unchanged.length + sync.diff.toAdd.length;
+    if (members === 0) {
+      log("ninguém marcou o resumo semanal: nada a enviar.");
+      return { kind: "sem-destinatarios" };
+    }
+
+    const description = `${KIT_APOIO_SEMANAL_DESCRIPTION_PREFIX}${saturday}`;
+    const existing = await findKitBroadcastsByDescription(description, () => deps.listBroadcasts(kit.config));
+    if (existing.matches.length > 0 || existing.truncated) {
+      throw new ApoioSemanalGuardError(
+        existing.matches.length > 0
+          ? `o Kit já tem broadcast "${description}" (${existing.matches.map((b) => b.id).join(", ")}) sem registro local.`
+          : "listagem de broadcasts do Kit truncada: não dá para garantir que a semana não foi enviada.",
+      );
+    }
+
+    const agendado = apoioSemanalSendAt(saturday);
+    const sendAt = Date.parse(agendado) > now.getTime() ? agendado : new Date(now.getTime() + 5 * 60_000).toISOString();
+    const filter = buildTagFilter(sync.tagId);
+    const input: CreateBroadcastInput = {
+      subject: email.subject,
+      preview_text: email.previewText,
+      content: withApoioPrefFooter(opts.rootDir, email.html, log),
+      description,
+      send_at: sendAt,
+      subscriber_filter: filter,
+      public: false,
+    };
+    assertNoCorruptedText(input);
+    writeFileAtomic(recordPath, JSON.stringify({ status: "pending", attemptedAt: now.toISOString() }) + "\n");
+    let id: number;
+    try {
+      ({ id } = await deps.createBroadcast(input, kit.config));
+    } catch (e) {
+      if (isKitCreateCertainlyNotApplied(e)) rmSync(recordPath, { force: true });
+      throw e;
+    }
+
+    let motivo: string | null = null;
+    try {
+      const reread = await deps.getBroadcast(id, kit.config);
+      const audience = verifyAudienceFilter(reread.subscriber_filter, filter);
+      if (audience.verified !== true) motivo = `audiência não confirmada (${audience.reason})`;
+      else if (reread.status !== "scheduled" || !reread.send_at) motivo = `não ficou agendado (status ${String(reread.status)})`;
+      else if (reread.public === true) motivo = "ficou público";
+    } catch (e) {
+      motivo = `releitura falhou (${(e as Error).message})`;
+    }
+    if (motivo !== null) {
+      try {
+        await deps.deleteBroadcast(id, kit.config);
+        await deps.getBroadcast(id, kit.config).then(
+          () => {
+            throw new Error("ainda existe após o DELETE");
+          },
+          (e) => {
+            if (!(e instanceof KitApiError && e.status === 404)) throw e;
+          },
+        );
+      } catch (e) {
+        writeFileAtomic(recordPath, JSON.stringify({ status: "cancel-failed", broadcastId: id, reason: motivo }) + "\n");
+        throw new Error(`broadcast ${id}: ${motivo} e o cancelamento falhou (${(e as Error).message}). APAGUE no Kit antes de ${sendAt}.`);
+      }
+      rmSync(recordPath, { force: true });
+      throw new Error(`broadcast ${id}: ${motivo}. Cancelado; nada será enviado.`);
+    }
+    writeFileAtomic(
+      recordPath,
+      JSON.stringify({ status: "sent", broadcastId: id, sendAt, subject: email.subject, members }, null, 2) + "\n",
+    );
+    return { kind: "agendado", broadcastId: id, sendAt, members };
+  } finally {
+    rmSync(lockPath, { force: true });
+  }
+}
+
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/publish-apoio-semanal-kit.ts",
+  booleans: ["send", "dry-run"],
+  values: ["saturday"],
+  usage: [
+    "uso: npx tsx scripts/publish-apoio-semanal-kit.ts [--saturday AAMMDD] [--send] [--help | -h]",
+    "",
+    "Sem --send é dry-run (só grava a prévia). Flag desconhecida sai 2 sem rodar nada.",
+  ].join("\n"),
+};
+
+export async function main(rootDir: string = ROOT, argv: string[] = process.argv.slice(2)): Promise<number> {
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) return cliExit === 0 ? 0 : 2;
+  loadProjectEnv(rootDir);
+  const log = (msg: string) => process.stderr.write(`${LOG_PREFIX} ${msg}\n`);
+  const { values } = parseArgs(argv);
+  try {
+    const result = await runApoioSemanal({
+      rootDir,
+      saturday: values["saturday"] ?? defaultSaturday(new Date()),
+      send: hasFlag(argv, "send"),
+      log,
+    });
+    console.log(JSON.stringify(result));
+    return 0;
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message}`);
+    return e instanceof ApoioSemanalGuardError || e instanceof ApoioPreferenciasError ? 2 : 1;
+  }
+}
+
+if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-apoio-semanal-kit", ["send"])) process.exit(2);
+  main().then((code) => process.exit(code));
+}
