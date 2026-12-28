@@ -8,7 +8,8 @@
  *   npx tsx scripts/setup-data-permission.ts            # aplica
  *   npx tsx scripts/setup-data-permission.ts --check    # só lê
  *
- * Exit: 0 liberada (ou máquina sem `data/`); 1 falta liberar; 2 erro.
+ * Exit: 0 liberada (ou máquina sem `data/`); 1 falta liberar, ou (no `--check`)
+ * liberada sem as regras `deny` de credenciais; 2 erro.
  * Aplicar amplia permissão, então dentro de sessão do Claude ele recusa.
  */
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -19,6 +20,19 @@ import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 
 /** Só esta pasta: um link apontando para o Drive inteiro liberaria tudo. */
 const DATA_DIR_NAME = "diaria-studio-data";
+
+/** `//**` vale no disco todo, inclusive pelo caminho real de `data/`; o `*` final pega as cópias (conflito, por máquina). */
+export const CREDENTIAL_DENY_RULES = ["Read(//**/.credentials*)", "Read(//**/.fb-credentials*)"];
+
+/** Regras de `CREDENTIAL_DENY_RULES` ausentes do settings do projeto. Ilegível conta como todas ausentes. */
+function missingCredentialDeny(root: string): string[] {
+  try {
+    const deny: unknown = JSON.parse(readFileSync(join(root, ".claude", "settings.json"), "utf8"))?.permissions?.deny;
+    return CREDENTIAL_DENY_RULES.filter((rule) => !Array.isArray(deny) || !deny.includes(rule));
+  } catch {
+    return CREDENTIAL_DENY_RULES;
+  }
+}
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -63,7 +77,13 @@ export function runDataPermission(
   } catch (err) {
     return { code: 2, message: `${file} ilegível (${(err as Error).message}): nada foi alterado` };
   }
-  if (!next) return { code: 0, message: `${target} já está liberada` };
+  if (!next) {
+    const missing = opts.check ? missingCredentialDeny(root) : [];
+    if (missing.length) {
+      return { code: 1, message: `${target} está liberada, mas faltam no settings do projeto as regras deny ${missing.join(" e ")}: atualize o checkout` };
+    }
+    return { code: 0, message: `${target} já está liberada` };
+  }
   if (opts.check) {
     return { code: 1, message: `${target} não está liberada: rode \`npx tsx scripts/setup-data-permission.ts\` num terminal seu e reabra a sessão` };
   }

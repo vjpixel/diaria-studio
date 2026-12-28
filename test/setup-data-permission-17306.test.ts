@@ -5,13 +5,14 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { runDataPermission, withDataDirectory } from "../scripts/setup-data-permission.ts";
+import { CREDENTIAL_DENY_RULES, runDataPermission, withDataDirectory } from "../scripts/setup-data-permission.ts";
 
 function withRoot(fn: (root: string, file: string, target: string) => void, settings?: string): void {
   const root = mkdtempSync(join(tmpdir(), "data-perm-"));
   try {
     mkdirSync(join(root, "data"));
     mkdirSync(join(root, ".claude"));
+    writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ permissions: { deny: CREDENTIAL_DENY_RULES } }), "utf8");
     const file = join(root, ".claude", "settings.local.json");
     if (settings !== undefined) writeFileSync(file, settings, "utf8");
     fn(root, file, join(root, "drive", "diaria-studio-data"));
@@ -102,6 +103,27 @@ describe("setup-data-permission (#17306)", () => {
       rmSync(join(root, "data"), { recursive: true });
       assert.equal(runDataPermission(root, { ...apply, check: true }).code, 0);
     });
+  });
+
+  it("--check avisa pasta liberada sem as regras deny de credenciais", () => {
+    withRoot((root, _file, target) => {
+      const realpath = () => target;
+      assert.equal(runDataPermission(root, { ...apply, realpath }).code, 0);
+      const project = join(root, ".claude", "settings.json");
+      for (const raw of [JSON.stringify({ permissions: { deny: ["Read(**/.credentials.json)"] } }), "{"]) {
+        writeFileSync(project, raw, "utf8");
+        const r = runDataPermission(root, { ...apply, check: true, realpath });
+        assert.equal(r.code, 1, raw);
+        assert.match(r.message, /regras deny/);
+      }
+    });
+  });
+
+  it("o settings do projeto nega credenciais no disco todo, sem perder as regras relativas", () => {
+    const settings = JSON.parse(readFileSync(resolve(import.meta.dirname, "..", ".claude", "settings.json"), "utf8"));
+    for (const rule of [...CREDENTIAL_DENY_RULES, "Read(**/.credentials.json)", "Read(**/.fb-credentials.json)"]) {
+      assert.ok(settings.permissions.deny.includes(rule), rule);
+    }
   });
 
   it("Windows compara sem caixa nem tipo de barra", () => {
