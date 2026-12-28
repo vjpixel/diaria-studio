@@ -649,6 +649,15 @@ export interface CancelPendingResult {
   error?: string;
 }
 
+/** stdout do `--cancel-pending`: endereço mascarado, salvo `--show-emails` (#17274). */
+export function formatCancelPendingOutput(results: CancelPendingResult[], argv?: readonly string[]): string {
+  return JSON.stringify(
+    { mode: "cancel-pending", attempted: results.length, cancelled: results.filter((r) => r.ok).length, results },
+    (_k, v) => (typeof v === "string" ? maskForLog(v, argv) : v),
+    2,
+  );
+}
+
 export async function runCancelPending(opts: {
   apiKey: string;
   storePath: string;
@@ -1084,13 +1093,7 @@ async function main(): Promise<number | void> {
     }
     const storePath = args.storePath ?? resolve(ROOT, cfg.store_path ?? DEFAULT_STORE_PATH);
     const results = await runCancelPending({ apiKey: brevoKey, storePath });
-    console.log(
-      JSON.stringify(
-        { mode: "cancel-pending", attempted: results.length, cancelled: results.filter((r) => r.ok).length, results },
-        null,
-        2,
-      ),
-    );
+    console.log(formatCancelPendingOutput(results));
     return;
   }
 
@@ -1372,7 +1375,7 @@ async function main(): Promise<number | void> {
 
   // #7922 residual: filtro extraído para `selectCandidatesNeedingRefresh`
   // (onboarding-state.ts) — mesmo critério, agora reusável pelo executor de
-  // transporte Kit sem duplicar a lógica. Comportamento preservado 1:1 (ver
+  // transporte Kit sem duplicar a lógica. Comportamento preservado, exceto o #17275 (ver
   // docstring da função extraída para o racional original do #7741).
   // #10677: espelho do filtro do executor Kit (fix P2 da PR #10607) — só
   // refresca entrada cujo próximo passo é da BREVO. As do transporte Kit são

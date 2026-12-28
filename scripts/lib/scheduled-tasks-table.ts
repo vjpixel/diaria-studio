@@ -1249,7 +1249,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     name: "Diaria-Codex-Credential-Alarm",
     failover: "skip",
     description:
-      "avisa quando resta UMA conta OpenAI Codex viva no pool do Hermes — contas são OAuth (não há endpoint de saldo), então o único sinal é o resultado da última tentativa de uso, que o Hermes persiste em ~/.hermes/auth.json",
+      "avisa o editor quando o login do Codex CLI é recusado (chamada real com ~/.codex/auth.json) e registra quando resta UMA conta Codex viva no pool do Hermes",
     steps: [{ key: "check", script: "scripts/codex-credential-alarm.ts" }],
     logPath: "codex-credential-alarm/.alarm.log",
     // Diária 10:50 — fecha o cluster matinal de alarmes, depois de
@@ -1257,6 +1257,9 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // por Diaria-Npm-Version-Drift-Alarm (#6960) — conferido com
     // `scheduled-tasks.ts --list` (o CLI), não por leitura desta tabela, justamente
     // porque a lista ordenada é o que revela colisão.
+    //
+    // #17286: o mesmo passo faz a sonda do login do CLI (1 `codex exec` mínimo
+    // por dia). O texto abaixo sobre cadência trata só do pool do Hermes.
     //
     // **Por que DIÁRIA e não mais frequente (#7250, registro no #7316).** A
     // cadência aqui não é escolha de gosto — é limitada pelo desenho do

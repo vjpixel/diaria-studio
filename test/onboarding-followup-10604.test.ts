@@ -66,28 +66,20 @@ function allApproved(): FollowupSnippets {
 }
 
 describe("#10604 cadência do pedido de apoio", () => {
-  it("D+30 dentro da janela é devido; antes não", () => {
-    assert.equal(apoioStepDue(T0, T0 + 29 * DAY, undefined, 10).due, null);
-    assert.equal(apoioStepDue(T0, T0 + 30 * DAY, undefined, 10).due, "apoio30");
-    assert.equal(apoioStepDue(T0, T0 + 39 * DAY, undefined, 10).due, "apoio30");
-  });
+  const at = (d: number) => new Date((T0 + d * DAY) * 1000).toISOString();
 
-  it("base atual: quem já passou da janela pula a etapa e nunca recebe atrasada — entra só na próxima", () => {
-    const r = apoioStepDue(T0, T0 + 46 * DAY, undefined, 10);
-    assert.equal(r.due, null);
-    assert.deepEqual(r.vencidas, ["apoio30"]);
-    assert.equal(apoioStepDue(T0, T0 + 90 * DAY, undefined, 10).due, "apoio90");
-    // Cadastro há 200 dias: 30/90/180 vencidas de uma vez, nenhuma enviada.
-    const old = apoioStepDue(T0, T0 + 200 * DAY, undefined, 10);
-    assert.equal(old.due, null);
-    assert.deepEqual(old.vencidas, ["apoio30", "apoio90", "apoio180"]);
+  it("D+30 é devido; antes não; e não vence (#12569)", () => {
+    assert.equal(apoioStepDue(T0, T0 + 29 * DAY, undefined), null);
+    assert.equal(apoioStepDue(T0, T0 + 30 * DAY, undefined), "apoio30");
+    assert.equal(apoioStepDue(T0, T0 + 900 * DAY, undefined), "apoio30");
+    assert.equal(apoioStepDue(null, T0 + 900 * DAY, undefined), null);
   });
 
   it("idempotência: etapa já enviada (ou pulada por 'apoia') nunca volta", () => {
-    const sent = person({ sends: [{ step: "apoio30", at: new Date((T0 + 30 * DAY) * 1000).toISOString(), lot_id: "l1" }] });
-    assert.equal(apoioStepDue(T0, T0 + 31 * DAY, sent, 10).due, null);
-    const skipped = person({ skips: [{ step: "apoio30", at: "2026-02-01T00:00:00Z", motivo: "apoia" }] });
-    assert.equal(apoioStepDue(T0, T0 + 31 * DAY, skipped, 10).due, null);
+    const sent = person({ sends: [{ step: "apoio30", at: at(30), lot_id: "l1" }] });
+    assert.equal(apoioStepDue(T0, T0 + 31 * DAY, sent), null);
+    const skipped = person({ skips: [{ step: "apoio30", at: at(30), motivo: "apoia" }] });
+    assert.equal(apoioStepDue(T0, T0 + 31 * DAY, skipped), null);
   });
 
   it("lote confirmado aplicado 2 vezes registra o envio 1 vez só", () => {

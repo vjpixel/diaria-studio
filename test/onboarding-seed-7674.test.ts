@@ -255,7 +255,7 @@ test("render do dry-run imprime a lista NOMINAL, não só a contagem", () => {
     seedEmail1SentAt: null,
     seededBy: "#7665",
   });
-  const out = renderSeedPlan(plan, { send: false, seededBy: "#7665" });
+  const out = renderSeedPlan(plan, { send: false, seededBy: "#7665", argv: ["--show-emails"] });
   assert.match(out, /um@x\.com/);
   assert.match(out, /dois@x\.com/);
   assert.match(out, /dry-run/, "sem --send o operador precisa ver que nada foi escrito");
@@ -270,7 +270,7 @@ test("render de plano abortado lista cada recusa com motivo", () => {
     seedEmail1SentAt: null,
     seededBy: "#7665",
   });
-  const out = renderSeedPlan(plan, { send: true, seededBy: "#7665" });
+  const out = renderSeedPlan(plan, { send: true, seededBy: "#7665", argv: ["--show-emails"] });
   assert.match(out, /ABORTADO/);
   assert.match(out, /fantasma@x\.com: nao_encontrado_no_kit/);
 });

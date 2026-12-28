@@ -291,6 +291,20 @@ export function applyLegacySlugCorrections(posts: ArchivePost[]): ArchivePost[] 
 }
 
 /**
+ * Erro factual em edição já publicada, corrigido sem errata por decisão do
+ * editor: slug -> pares [errado, certo]. O cache em `data/` guarda o texto
+ * como foi enviado, então corrigir só o HTML commitado voltaria atrás na
+ * próxima geração.
+ */
+const PUBLISHED_TEXT_CORRECTIONS: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
+  "cfm-normatiza-o-uso-da-ia-na-medicina": [["R$ 42,8 milhões", "R$ 4,28 milhões por ano"]], // #17254
+};
+
+export function applyPublishedTextCorrections(slug: string, html: string): string {
+  return (PUBLISHED_TEXT_CORRECTIONS[slug] ?? []).reduce((out, [wrong, right]) => out.replaceAll(wrong, right), html);
+}
+
+/**
  * Host antigo de `/img/{key}` (#7911) — servia as imagens de destaque/É IA?
  * ANTES do #7657 migrar essa rota pra ser servida também em
  * `diar.ia.br/img/{key}` (mesmo KV/namespace, `handleImage` em
@@ -570,10 +584,11 @@ export function buildArchivePageHtml(post: ArchivePost, opts: BuildArchivePageHt
     );
   }
 
-  const rawHtml = post.content?.free?.web;
-  if (!rawHtml) {
+  const sourceHtml = post.content?.free?.web;
+  if (!sourceHtml) {
     throw new Error(`post "${post.slug}" não tem content.free.web — não é gerável`);
   }
+  const rawHtml = applyPublishedTextCorrections(post.slug, sourceHtml);
 
   const rawTitle = derivePageTitle(post);
   const rawDescription = deriveMetaDescription(post);

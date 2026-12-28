@@ -22,6 +22,7 @@ import {
   type FollowupSnippets,
 } from "../scripts/lib/onboarding-followup.ts";
 import { runFollowupRound, liveCheckDue, type FollowupRoundDeps } from "../scripts/onboarding-followup-run.ts";
+import { FORM_CFG, FORM_SECRET, FORM_SNIPPETS, formCohortDeps, formCohortStore } from "./_helpers/followup-form-cohort.ts";
 import { emptyStore, writeStore } from "../scripts/lib/onboarding-store.ts";
 
 const DAY = 86_400;
@@ -121,12 +122,30 @@ describe("#10676 checagem singular espaçada, com retry e sem alarme falso", () 
     assert.equal(isFailedFollowupRun(r.run), false);
   });
 
-  it("falha no último dia da janela conta como falha (amanhã a pessoa vira vencida)", async () => {
-    const k = deps(10, { alwaysFail: new Set([4]) });
-    const lastDay = (T0 + 39 * DAY + 3600) * 1000; // janela [D+30, D+40)
-    const r = await runFollowupRound({ storePath: tempStore(), send: true, cfg, snippets, nowMs: lastDay }, k.d);
+  it("falha no último dia da janela do convite conta como falha (amanhã a pessoa vira vencida)", async () => {
+    const formCfg = resolveFollowupConfig(FORM_CFG);
+    const d = formCohortDeps({
+      getSubscriber: async (id) => {
+        if (id === 4) throw new Error("HTTP 429");
+        return { state: "active", apoioNivel: "" };
+      },
+      sleep: async () => {},
+      isTransientLookupError: () => true,
+    });
+    const lastDay = (T0 + (6 + formCfg.graceDays - 1) * DAY + 3600) * 1000;
+    const r = await runFollowupRound(
+      { storePath: formCohortStore(Array.from({ length: 10 }, () => T0)), send: true, cfg: formCfg, snippets: FORM_SNIPPETS, formLinkSecret: FORM_SECRET, nowMs: lastDay },
+      d,
+    );
     assert.equal(r.run.lookups_failed, 1);
     assert.equal(isFailedFollowupRun(r.run), true);
+  });
+
+  it("#12569: a mesma falha no apoio só adia, porque a etapa não vence", async () => {
+    const k = deps(10, { alwaysFail: new Set([4]) });
+    const r = await runFollowupRound({ storePath: tempStore(), send: true, cfg, snippets, nowMs: (T0 + 39 * DAY + 3600) * 1000 }, k.d);
+    assert.equal(r.run.lookups_failed, 0);
+    assert.equal(r.run.lookups_deferred, 1);
   });
 
   it("falha sistêmica (metade ou mais das leituras, com amostra ≥ 10 — #10694) e erro não transitório contam como falha", async () => {

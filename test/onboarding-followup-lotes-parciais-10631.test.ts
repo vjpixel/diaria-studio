@@ -100,7 +100,7 @@ const snippets: FollowupSnippets = {
   form_lembrete: null,
 };
 
-/** Coorte de 5 com cadastro escalonado em horas (todos no mesmo D+90): id 5 é o mais antigo. */
+/** Coorte de 5 com cadastro escalonado em horas (todos no mesmo D+30): id 5 é o mais antigo. */
 const COHORT = [1, 2, 3, 4, 5].map((i) => ({
   kit_subscriber_id: i,
   email: `${i}@x.com`,
@@ -135,17 +135,17 @@ function deps(): FollowupRoundDeps & { lots: string[][] } {
 }
 
 describe("#10631 executor — excedente sai nos dias seguintes, sem duplicidade", () => {
-  it(">teto elegíveis em D+90: manda o teto, adia o resto; dias seguintes mandam o resto; ninguém recebe 2 vezes", async () => {
+  it(">teto elegíveis em D+30: manda o teto, adia o resto; dias seguintes mandam o resto; ninguém recebe 2 vezes", async () => {
     const storePath = tempStore();
     const cfg = { ...resolveFollowupConfig({ enabled: true }), maxRecipientsPerLot: 2 };
     const d = deps();
-    const day = (n: number) => (T0 + 90 * DAY + n * DAY) * 1000;
+    const day = (n: number) => (T0 + 30 * DAY + n * DAY) * 1000;
 
     const r1 = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: day(0) }, d);
     assert.deepEqual(d.lots.map((l) => [...l].sort()), [["4", "5"]], "cadastro mais antigo primeiro");
-    assert.equal(r1.run.counts.apoio90?.enviado, 2);
-    assert.equal(r1.run.counts.apoio90?.adiado_teto, 3);
-    assert.equal(r1.run.counts.apoio90?.vencida, undefined, "excedente dentro da janela nunca vira vencida");
+    assert.equal(r1.run.counts.apoio30?.enviado, 2);
+    assert.equal(r1.run.counts.apoio30?.adiado_teto, 3);
+    assert.equal(r1.run.counts.apoio30?.vencida, undefined, "excedente dentro da janela nunca vira vencida");
     assert.equal(r1.run.over_cap, 0);
     assert.equal(isFailedFollowupRun(r1.run), false, "adiamento pelo teto não é falha (sem alarme)");
 
@@ -155,12 +155,12 @@ describe("#10631 executor — excedente sai nos dias seguintes, sem duplicidade"
 
     const r2 = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: day(1) }, d);
     assert.deepEqual([...d.lots[1]].sort(), ["2", "3"]);
-    assert.equal(r2.run.counts.apoio90?.adiado_teto, 1);
-    assert.equal(r2.run.counts.apoio90?.vencida, undefined);
+    assert.equal(r2.run.counts.apoio30?.adiado_teto, 1);
+    assert.equal(r2.run.counts.apoio30?.vencida, undefined);
 
     const r3 = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: day(2) }, d);
     assert.deepEqual(d.lots[2], ["1"]);
-    assert.equal(r3.run.counts.apoio90?.adiado_teto, undefined);
+    assert.equal(r3.run.counts.apoio30?.adiado_teto, undefined);
 
     const r4 = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: day(3) }, d);
     assert.equal(d.lots.length, 3, "nada sobrou");
@@ -171,37 +171,32 @@ describe("#10631 executor — excedente sai nos dias seguintes, sem duplicidade"
     assert.deepEqual([...all].sort(), ["1", "2", "3", "4", "5"]);
     const { store } = readStore(storePath);
     for (const c of COHORT) {
-      const sends = store.followup!.people[String(c.kit_subscriber_id)].sends.filter((s) => s.step === "apoio90");
-      assert.equal(sends.length, 1, `id ${c.kit_subscriber_id} recebeu D+90 exatamente 1 vez`);
+      const sends = store.followup!.people[String(c.kit_subscriber_id)].sends.filter((s) => s.step === "apoio30");
+      assert.equal(sends.length, 1, `id ${c.kit_subscriber_id} recebeu D+30 exatamente 1 vez`);
     }
   });
 
-  it("excedente segue devido até o último dia da janela e só vira vencida depois dela", async () => {
+  it("#12569: excedente nunca vence — sai depois da antiga janela de grace_days", async () => {
     const storePath = tempStore();
     const cfg = { ...resolveFollowupConfig({ enabled: true, grace_days: 2 }), maxRecipientsPerLot: 2 };
     const d = deps();
-    // Cadastro de todos em T0 exato — janela D+90 = [T0+90d, T0+92d).
-    const sameDay = COHORT.map((c) => ({ ...c, cadastro_at: new Date(T0 * 1000).toISOString() }));
-    d.listActiveSubscribers = async () => sameDay;
-    const at = (s: number) => (T0 + 90 * DAY + s) * 1000;
-
-    await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: at(0) }, d);
-    const last = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: at(2 * DAY - 60) }, d);
-    assert.equal(last.run.counts.apoio90?.vencida, undefined);
-    assert.equal(last.run.counts.apoio90?.adiado_teto, 1);
-    const after = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: at(2 * DAY) }, d);
-    assert.equal(after.run.counts.apoio90?.vencida, 1, "fora da janela: vencida, nunca enviada atrasada");
-    assert.equal(d.lots.flat().length, 4);
+    const at = (n: number) => (T0 + (30 + n) * DAY) * 1000;
+    for (const n of [0, 1, 20]) {
+      const r = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: at(n) }, d);
+      assert.equal(r.run.counts.apoio30?.vencida, undefined);
+      assert.equal(r.run.cap_window_overflow, 0);
+    }
+    assert.deepEqual(d.lots.flat().sort(), ["1", "2", "3", "4", "5"]);
   });
 
   it("etapa dentro do teto: lote único com todos, sem adiamento", async () => {
     const storePath = tempStore();
     const cfg = resolveFollowupConfig({ enabled: true });
     const d = deps();
-    const r = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: (T0 + 90 * DAY) * 1000 }, d);
+    const r = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: (T0 + 30 * DAY) * 1000 }, d);
     assert.equal(d.lots.length, 1);
     assert.equal(d.lots[0].length, 5);
-    assert.equal(r.run.counts.apoio90?.adiado_teto, undefined);
-    assert.equal(r.run.counts.apoio90?.enviado, 5);
+    assert.equal(r.run.counts.apoio30?.adiado_teto, undefined);
+    assert.equal(r.run.counts.apoio30?.enviado, 5);
   });
 });

@@ -202,7 +202,7 @@ export function ageDays(entry: OnboardingEntry, nowSec: number): number | null {
  * virar reusável — o executor de transporte Kit, #7922, precisa da MESMA
  * seleção; duplicá-la à mão arriscaria as duas discordarem sobre quando os
  * dados foram buscados, o mesmo bug de raiz que o #7741 já corrigiu uma vez
- * para o caminho Brevo). Comportamento preservado 1:1 — ver
+ * para o caminho Brevo). Comportamento preservado, exceto o #17275 — ver
  * `test/onboarding-state.test.ts` para os casos de regressão do #7741.
  */
 export function selectCandidatesNeedingRefresh(
@@ -221,8 +221,17 @@ export function selectCandidatesNeedingRefresh(
     if (awaitingConfirmation && isStaleUnconfirmed(e, nowSec, staleDays) && !isWeeklyRefreshSlot(e.subscription_id, nowSec)) {
       return false;
     }
+    // #17275: `active` sem e-mail 1 é status de rodada anterior (lote falho,
+    // detecção) e autoriza envio: relê antes, senão quem cancelou entra no lote
+    // e a conferência de audiência da tag barra o lote inteiro.
+    const activeAwaitingEmail1 =
+      e.email1_sent_at == null &&
+      e.status_detectado === "active" &&
+      e.email2_sent_at == null &&
+      e.email3_state === "pending";
     const needsStatusRefresh =
       awaitingConfirmation ||
+      activeAwaitingEmail1 ||
       (e.email2_sent_at == null && anchor != null && nowSec >= anchor + email2Days * DAY_S) ||
       (e.email3_state === "pending" && anchor != null && nowSec >= anchor + email3Days * DAY_S);
     return needsStatusRefresh;

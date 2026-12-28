@@ -914,7 +914,8 @@ describe("clarice-envio-run (#5026)", () => {
       const { exec } = makeFakeExec(handlers);
       const r = await runEnvio(baseDeps(root, { exec }));
       assert.equal(r.code, 0, r.reportMarkdown);
-      assert.ok(r.reportMarkdown.includes("colidiu@example.com"), "e-mail em colisão nomeado no relatório");
+      assert.ok(r.reportMarkdown.includes("c***@example.com"), "e-mail em colisão nomeado no relatório, mascarado (#17274)");
+      assert.ok(!r.reportMarkdown.includes("colidiu@example.com"), "#17274: endereço inteiro não vai ao log nem ao relatório");
       assert.ok(r.reportMarkdown.includes("lista(s) 77"), "lista em colisão nomeada no relatório");
       assert.ok(r.reportMarkdown.includes("900123"), "campanha em colisão nomeada no relatório");
       assert.ok(r.reportMarkdown.includes("NÃO-BLOQUEANTE") || r.reportMarkdown.includes("AUDITORIA"), "relatório sinaliza que é a checagem #7880");

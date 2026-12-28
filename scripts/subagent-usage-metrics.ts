@@ -132,8 +132,14 @@ export type SubagentClassification =
   | { message: typeof REVIEW_METRICS_MESSAGE }
   | { message: typeof FLEET_REVIEW_METRICS_MESSAGE };
 
-/** Um PR específico no description (`Review PR #10474`, `review PR 10474`) = review por PR. */
-const PR_REF_RE = /\bPR\s*#?\d+/i;
+/** PR citada no description (`Review PR #10474`, `review PRs #1 #2`) = review por PR. */
+const PR_REF_RE = /\bPRs?\s*:?\s*#?\d+/i;
+/**
+ * `PR`/`PRs` seguido de uma lista (`#1 #2`, `#1, #2 e #3`, `#1 + #2`).
+ * Parêntese ou outra palavra encerra a lista: `PR 10474 (#10468)` cita issue.
+ * Número sem `#` só continua a lista com 4+ dígitos (`PRs 17216, 17218`).
+ */
+const PR_LIST_RE = /\bPRs?\s*:?\s*#?\d{1,7}\b(?:(?:\s*[,+/&]\s*|\s+(?:(?:e|and)\s+)?)(?:#\d{1,7}|\d{4,7})\b)*/gi;
 /** Fixer despachado pra CI vermelho conta como `ci-retry` (#9875), não `dev-fixer`. */
 const CI_RETRY_RE = /\bCI\b|ci-retry/i;
 
@@ -183,16 +189,21 @@ export function classifySubagent(meta: SubagentMeta): SubagentClassification {
  * Pure: referências citadas no description. `#N` solto é issue
  * (`#10443 + #10442` → issues [10443, 10442]); `PR #N`/`PR N` é PR
  * (`Fixer PR #10445 findings` → prs [10445]) — fixer e review por PR são
- * despachados pelo número do PR, que não é número de issue.
+ * despachados pelo número do PR, que não é número de issue. Lista depois de
+ * `PR`/`PRs` é toda de PRs (#17272).
  */
 export function extractRefs(description: string): { issues: number[]; prs: number[] } {
   const issues: number[] = [];
   const prs: number[] = [];
-  for (const m of description.matchAll(/(\bPR\s*#?|#)(\d{1,7})\b/gi)) {
-    const n = Number(m[2]);
-    const bucket = /^PR/i.test(m[1]) ? prs : issues;
+  const add = (bucket: number[], n: number) => {
     if (!bucket.includes(n)) bucket.push(n);
-  }
+  };
+  // Consome as listas de PR primeiro; o `#N` que sobra é issue.
+  const rest = description.replace(PR_LIST_RE, (list) => {
+    for (const m of list.matchAll(/\d+/g)) add(prs, Number(m[0]));
+    return " ";
+  });
+  for (const m of rest.matchAll(/#(\d{1,7})\b/g)) add(issues, Number(m[1]));
   return { issues, prs };
 }
 

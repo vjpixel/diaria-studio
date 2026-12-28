@@ -44,6 +44,10 @@ export const BLOCK_ACTIONS = Object.freeze({
     link: null,
   }),
   kit_indisponivel: Object.freeze({ acao: "Investigar o acesso ao Kit na última rodada", link: TAREFAS_LINK }),
+  registro_indisponivel: Object.freeze({
+    acao: "Conferir data/diaria-subscribers/diaria-subscribers.db no servidor: sem a data original de assinatura, o pedido de apoio não sai (#12569)",
+    link: TAREFAS_LINK,
+  }),
   resultados_nao_publicados: Object.freeze({
     acao: "Depois do envio da edição especial, preencher onboarding.followup.results_url e results_published_at (e os mesmos valores no wrangler.toml do formulário, #12495)",
     link: null,

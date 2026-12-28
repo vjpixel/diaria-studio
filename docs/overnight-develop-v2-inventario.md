@@ -197,7 +197,7 @@ Os hooks citados estão em `.claude/hooks/`, os scripts em `scripts/`.
 | Guard de colisão editorial: avisa e pergunta | DV | |
 | Campos extras do `plan.json` | DV | o schema sai da prosa para um tipo em `scripts/lib/` |
 | Labels `windows`/`server`/`external-blocker`; fronteira cat. C | DV | 4 linhas |
-| `publish-*.ts --dry-run` só pelo coordenador, cat. A | DV | |
+| `publish-*.ts --dry-run` só pelo coordenador, cat. A | DV | trocado por consulta só de leitura à API: há publicador que ignora `--dry-run` e publica (#17292) |
 
 ## 7. Esboço da v2
 

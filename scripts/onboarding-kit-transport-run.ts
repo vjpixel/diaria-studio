@@ -196,6 +196,7 @@ function parseArgs(argv: string[]): CliArgs {
     else if (a === "--pilot-recipients") args.pilotRecipientsRaw = argv[++i];
     else if (a === "--pilot-allow-unechoed-filter") args.pilotAllowUnechoedFilter = true;
     else if (a === "--skip-if-disabled") args.skipIfDisabled = true;
+    else if (a === "--show-emails") continue; // lida por maskForLog (#17274)
     else {
       process.stderr.write(`[onboarding-kit-transport] flag desconhecida: ${a}\n`);
       process.exit(2);
