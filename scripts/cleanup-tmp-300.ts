@@ -66,6 +66,11 @@
  * (do próprio usuário, sem `.git`, sem processo dentro, parados há mais de 1
  * dia) e os arquivos do cache `/tmp/tsx-{uid}` com mais de 1 dia.
  *
+ * Cobre também (#17384) as pastas curtas `/tmp/claude-{uid}/s/{número}` (só
+ * nome numérico; nada mais dentro de `claude-{uid}` fora dos slugs). Sai só a
+ * parada há 2 dias, sem sessão ativa, sem processo com cwd ou arquivo aberto
+ * nela e sem `.git` dentro. Sem conseguir ler `/proc`, nenhuma delas sai.
+ *
  * ## Uso
  *
  *   npx tsx scripts/cleanup-tmp-300.ts               # aplica de verdade
@@ -81,13 +86,14 @@
  * é ação POSTERIOR do editor, fora do escopo deste PR (a issue #8828 pede
  * só o REGISTRO, não `systemctl enable` ao vivo).
  */
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, type Dirent } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, type Dirent } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
 import { resolveRepoRoot, listActiveSessions } from "./lib/session-registry.ts";
 import {
   planTmpCleanup,
   planFreedOutputBytes,
+  shortSessionDirName,
   SESSION_DIR_MIN_AGE_MS,
   TEST_TMP_MIN_AGE_MS,
   extractTmpPrefixes,
@@ -264,22 +270,28 @@ export function collectTestPrefixes(testDir: string): Set<string> {
   return prefixes;
 }
 
-/** Alvos, dentro de `root`, de cwd e arquivos abertos de processos vivos (`/proc`). */
-export function pathsInUse(root: string, procDir: string = "/proc"): string[] {
+/**
+ * Alvos, dentro de `root`, de cwd e arquivos abertos de processos vivos
+ * (`/proc`). `null` quando a verificação não aconteceu: `/proc` ilegível ou
+ * nenhum link lido (o próprio processo sempre tem um cwd legível).
+ */
+export function readPathsInUse(root: string, procDir: string = "/proc"): string[] | null {
   const out: string[] = [];
+  let readAny = false;
   const add = (link: string): void => {
     try {
       const target = readlinkSync(link);
+      readAny = true;
       if (target.startsWith(`${root}/`)) out.push(target);
     } catch {
       // processo encerrou, ou é de outro usuário.
     }
   };
-  let pids: string[] = [];
+  let pids: string[];
   try {
     pids = readdirSync(procDir).filter((n) => /^\d+$/.test(n));
   } catch {
-    return out; // sem /proc (Windows/macOS): a idade é o único critério.
+    return null;
   }
   for (const pid of pids) {
     add(join(procDir, pid, "cwd"));
@@ -289,7 +301,117 @@ export function pathsInUse(root: string, procDir: string = "/proc"): string[] {
       // idem.
     }
   }
-  return out;
+  return readAny ? out : null;
+}
+
+/** Como `readPathsInUse`, para quem aceita só a idade quando não há `/proc`. */
+export function pathsInUse(root: string, procDir: string = "/proc"): string[] {
+  return readPathsInUse(root, procDir) ?? [];
+}
+
+export interface ShortDirInspection {
+  /** mtime mais recente dentro da pasta (do próprio link, nunca do alvo). */
+  newestMs: number;
+  /** Uso em disco (blocos alocados), sem seguir symlink. */
+  bytes: number;
+  hasGit: boolean;
+  /** `false` se algo não pôde ser lido: a pasta não é apagável. */
+  complete: boolean;
+}
+
+export function inspectShortDir(dir: string): ShortDirInspection {
+  const result: ShortDirInspection = { newestMs: 0, bytes: 0, hasGit: false, complete: true };
+  const visit = (path: string): boolean => {
+    try {
+      const st = lstatSync(path);
+      if (st.mtimeMs > result.newestMs) result.newestMs = st.mtimeMs;
+      result.bytes += (st.blocks ?? 0) * 512;
+      return st.isDirectory();
+    } catch {
+      result.complete = false;
+      return false;
+    }
+  };
+  const stack = visit(dir) ? [dir] : [];
+  while (stack.length > 0) {
+    const current = stack.pop() as string;
+    let names: string[];
+    try {
+      names = readdirSync(current);
+    } catch {
+      result.complete = false;
+      continue;
+    }
+    for (const name of names) {
+      if (name === ".git") result.hasGit = true;
+      const full = join(current, name);
+      if (visit(full)) stack.push(full);
+    }
+  }
+  return result;
+}
+
+export interface ShortDirEntry {
+  path: string;
+  bytes: number;
+}
+
+export interface ShortDirPlan {
+  remove: ShortDirEntry[];
+  active: ShortDirEntry[];
+  young: ShortDirEntry[];
+  inUse: ShortDirEntry[];
+  git: ShortDirEntry[];
+  /** Paradas, mas sem como conferir (processos ou conteúdo ilegível). */
+  unverified: ShortDirEntry[];
+}
+
+/** Pastas `claude-{uid}/s/{número}` reais (nem `s` nem a entrada podem ser symlink). */
+export function listShortDirs(claudeDir: string): string[] {
+  const base = join(claudeDir, "s");
+  try {
+    if (!lstatSync(base).isDirectory()) return [];
+    return readdirSync(base, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && /^\d+$/.test(e.name))
+      .map((e) => join(base, e.name));
+  } catch {
+    return [];
+  }
+}
+
+/** Decide o destino de cada pasta `s/{número}` (#17384). `claudeDir` já resolvido (realpath). */
+export function planShortDirs(
+  paths: readonly string[],
+  activeNames: ReadonlySet<string>,
+  inUse: readonly string[] | null,
+  now: number = Date.now(),
+): ShortDirPlan {
+  const plan: ShortDirPlan = { remove: [], active: [], young: [], inUse: [], git: [], unverified: [] };
+  for (const path of paths) {
+    const info = inspectShortDir(path);
+    const entry = { path, bytes: info.bytes };
+    if (activeNames.has(basename(path))) plan.active.push(entry);
+    else if (info.newestMs > now - SESSION_DIR_MIN_AGE_MS) plan.young.push(entry);
+    else if (inUse?.some((p) => p === path || p.startsWith(`${path}/`))) plan.inUse.push(entry);
+    else if (info.hasGit) plan.git.push(entry);
+    else if (inUse === null || !info.complete) plan.unverified.push(entry);
+    else plan.remove.push(entry);
+  }
+  return plan;
+}
+
+const gb = (entries: readonly ShortDirEntry[]): string =>
+  `${(entries.reduce((sum, e) => sum + e.bytes, 0) / 1024 ** 3).toFixed(2)} GB`;
+
+export function describeShortDirPlan(plan: ShortDirPlan): string[] {
+  const part = (label: string, entries: readonly ShortDirEntry[]): string => `${entries.length} ${label} (${gb(entries)})`;
+  return [
+    `${LOG_PREFIX} pastas s/: ${part("candidatas a remoção", plan.remove)}, ${part("de sessão ativa", plan.active)}, ` +
+      `${part("recentes", plan.young)}, ${part("com processo vivo", plan.inUse)}, ${part("com .git", plan.git)}, ` +
+      `${part("sem verificação", plan.unverified)}.`,
+    ...plan.git.map((e) => `${LOG_PREFIX} preservada (tem .git, ${gb([e])}): ${e.path}`),
+    ...plan.unverified.map((e) => `${LOG_PREFIX} preservada (não deu para conferir, ${gb([e])}): ${e.path}`),
+  ];
 }
 
 /** `true` se nada lá dentro foi tocado desde `cutoffMs` e (com `checkGit`) não há `.git`. Não segue symlink. */
@@ -386,6 +508,9 @@ async function main(): Promise<void> {
   const activeSessionIds = new Set(listActiveSessions(repoRoot).map((s) => s.sessionId));
 
   const plan = planTmpCleanup(sessionDirs, outputFiles, activeSessionIds, now);
+  const realClaudeDir = existsSync(claudeDir) ? realpathSync(claudeDir) : claudeDir;
+  const activeNames = new Set([...activeSessionIds].map(shortSessionDirName));
+  const shortPlan = planShortDirs(listShortDirs(realClaudeDir), activeNames, readPathsInUse(realClaudeDir), now);
   const freedBytes = planFreedOutputBytes(plan);
 
   const tmpRoot = resolve(getArg(argv, "tmp-root") || "/tmp");
@@ -400,7 +525,10 @@ async function main(): Promise<void> {
       `${plan.outputFilesSkipped.length} abaixo do limiar.`,
   );
 
+  for (const line of describeShortDirPlan(shortPlan)) console.log(line);
+
   if (isDryRun) {
+    for (const d of shortPlan.remove) console.log(`${LOG_PREFIX} --dry-run: removeria diretório ${d.path} (${gb([d])})`);
     for (const d of plan.sessionDirsToRemove) console.log(`${LOG_PREFIX} --dry-run: removeria diretório ${d.path}`);
     for (const f of plan.outputFilesToRemove) console.log(`${LOG_PREFIX} --dry-run: removeria arquivo ${f.path} (${Math.round(f.sizeBytes / 1024 / 1024)} MB)`);
     for (const d of testDirs) console.log(`${LOG_PREFIX} --dry-run: removeria diretório de teste ${d}`);
@@ -408,7 +536,9 @@ async function main(): Promise<void> {
     return;
   }
 
-  const removedDirs = removeDirs(plan.sessionDirsToRemove.map((d) => d.path));
+  // A varredura leva tempo: uma sessão retomada no meio dela é vista aqui.
+  const recheck = planShortDirs(shortPlan.remove.map((d) => d.path), activeNames, readPathsInUse(realClaudeDir));
+  const removedDirs = removeDirs([...plan.sessionDirsToRemove, ...recheck.remove].map((d) => d.path));
   let removedFiles = 0;
   for (const f of plan.outputFilesToRemove) {
     try {

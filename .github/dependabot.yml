@@ -16,6 +16,18 @@ updates:
       # Segue o Node em uso (24, ver ci.yml); subir a mão junto com o Node.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # O `fetch` do Node 24 traz o undici 7 e rejeita o `Agent` do undici 8
+      # ("invalid onRequestStart method"), o que derruba `safe-fetch.ts`. Tirar
+      # quando o Node em uso embutir o undici 8 (`process.versions.undici`).
+      - dependency-name: "undici"
+        update-types: ["version-update:semver-major"]
+      # No TypeScript 7 a API de compilador que os scripts importam saiu do import
+      # principal (`createSourceFile`, `forEachChild`). Tirar ao migrar os scripts.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      # Fixado em 4.0.3: o guard de commit alheio lê a AST, que mudou no v6, e
+      # até a 4.0.12 reprova testes dele. Tirar com a #17369.
+      - dependency-name: "unbash"
     groups:
       npm:
         applies-to: version-updates

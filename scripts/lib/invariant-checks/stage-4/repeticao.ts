@@ -17,6 +17,7 @@ import { findStoryTwice, type PastStoryItem } from "../../story-twice-in-edition
 import { recentEditionDirs } from "../../past-editions-extract.ts"; // #11496
 import {
   findStudySourceRecurrences,
+  findIntraEditionEvaluations,
   formatStudySourceWarning,
   STUDY_RECURRENCE_WINDOW_DAYS,
 } from "../../study-source-recurrence.ts"; // #11763
@@ -399,7 +400,12 @@ export function checkStudySourceRecurrence(
   if (!existsSync(file)) return [];
   const { highlights, pool } = readIntraEditionItems(readFileSync(file, "utf8"));
   const past = readPastStoryItems(editionsRoot, basename(editionDir), 0, STUDY_RECURRENCE_WINDOW_DAYS);
-  return findStudySourceRecurrences([...highlights, ...pool], past).map(w => ({
+  const items = [...highlights, ...pool];
+  const aammdd = basename(editionDir);
+  return [
+    ...findStudySourceRecurrences(items, past, aammdd),
+    ...findIntraEditionEvaluations(items, aammdd), // #17324
+  ].map(w => ({
     rule: "study-source-recurrence", source_issue: "#11763", severity: "warning" as const, file,
     message: formatStudySourceWarning(w),
   }));

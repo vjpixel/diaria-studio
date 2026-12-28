@@ -118,3 +118,17 @@ export function formatMultiCitedLine(item) {
   const score = typeof item.score === "number" ? item.score : "PENDENTE";
   return `${item.count}× ${item.title || item.url} — ${item.newsletters.join(", ")} — destino: ${item.destino} — score ${score}`;
 }
+
+/**
+ * #17359: estado do bloco "Dedup" acima do botão de aprovar. `undefined` =
+ * servidor anterior a este campo (os arquivos de public/ são servidos do disco,
+ * o server.ts não): vira aviso, nunca some como se não houvesse achado.
+ * `text` é cru — escrever só via `textContent`.
+ */
+export function formatDedupBlock(block) {
+  if (typeof block !== "string") {
+    return { hidden: false, warn: true, text: "⚠️ O servidor do Studio não mandou o resultado do dedup: reinicie o Studio." };
+  }
+  // ⚠️ não rodou/preset, 🚨 repetição, ↪️ continuação.
+  return { hidden: block === "", warn: /[\u26A0\u{1F6A8}\u21AA]/u.test(block), text: block };
+}

@@ -423,7 +423,7 @@ export function selectBoxesForSlots(opts: SelectSlotsOpts): SlotPick[] {
  * depois (a armadilha do #10303/#11202: pin comum fica preso até alguém
  * despinar à mão, e entra já nas edições produzidas ANTES do dia certo).
  * `exclude_files`: caixas que não podem sair em NENHUM outro slot nas mesmas
- * edições (oferta concorrente, ex.: `clarice-divulgacao.md` com NEWS25/NEWS50
+ * edições (oferta concorrente, ex.: `clarice-divulgacao.md` com NEWS25/NEWS65
  * junto do Black Friday NEWS65).
  *
  * #15184: `slot: 0` ocupa a caixa da introdução (antes do D1), que fica fora

@@ -127,6 +127,7 @@ export const AGENT_EVAL_EXCLUDED_AGENTS: readonly AgentEvalExclusion[] = [
   ...excludedGroup(["discovery-searcher", "source-researcher"], "agents de pesquisa (Haiku) — coletam candidatos, não escrevem o texto final; fora do escopo declarado da #8143."),
   ...excludedGroup(["fact-checker"], "verifica claims contra fonte primária — não é um agent de ESCRITA, os 4 graders mecânicos (lexicon banido, título, carrossel, lint Stage 2) não se aplicam à saída dele."),
   ...excludedGroup(["image-crop-reviewer"], "revisor de corte de imagem 2:1→1:1/4:5 — não produz texto, nenhum grader de prosa é aplicável."),
+  ...excludedGroup(["dedup-judge"], "classifica pares candidatos a repetição no gate 4 (#17325): devolve classe e motivo, validados por scripts/lib/stage4-dedup.ts; não escreve destaque/social."),
   ...excludedGroup(["research-reviewer"], "raciocínio estruturado sobre resultado de pesquisa (Haiku pinned) — não escreve destaque/social."),
   ...excludedGroup(["review-test-email"], "QA de e-mail de teste no loop verify→fix do Stage 5 — não gera texto editorial novo."),
   ...excludedGroup(["social-critic"], "juiz LLM de tom sobre 03-social.md — a #8143 exclui EXPLICITAMENTE juiz LLM de tom do seu escopo (ver docstring de prompt-regression-eval.ts); mesma exclusão vale aqui."),

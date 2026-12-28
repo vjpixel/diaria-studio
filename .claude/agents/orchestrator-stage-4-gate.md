@@ -41,6 +41,8 @@ Re-ler `newsletter_url`/`social_preview_url` desses JSONs (a URL muda quando hou
 
 **Marcador de apresentação do gate (#7982, minutos de toque) — fail-soft, nunca bloqueia.** Logo antes de CADA apresentação do resumo (a 1ª e cada re-apresentação após `ajustar`), rodar `npx tsx scripts/log-event.ts --edition {AAMMDD} --stage 4 --agent orchestrator --level info --message "gate revisao: apresentado"`. Junto com o `gate revisao response: ...` abaixo, é o que `scripts/derive-touch-minutes.ts` usa pra derivar minutos de edição/sign-off por edição. Erro do comando = ignorar e seguir.
 
+**Dedup (#17325), antes de CADA apresentação:** §4c.11 de novo (`prepare` não refaz se o `02-reviewed.md` não mudou) e copiar o `{dedup_block}`.
+
 **Blocos de newsletter (#14917), antes de CADA apresentação:** gravar o resumo montado em `_internal/04-gate-presentation.md` e rodar `npx tsx scripts/lib/stage4-newsletter-blocks.ts check --edition-dir {EDITION_DIR}`. Exit 1: colar os blocos do `render` e repetir. Ver `context/newsletter-intake-gate.md`. **Banner da Clarice (#15133):** com ela pendente, o `render` traz `{clarice_unavailable_block}` (literal, no topo); sem ele o `check` sai 1. Loga `warn` `gate_clarice_unavailable`. Não bloqueia.
 
 **Marcador de `gate_at` (#8866) — fail-soft, nunca bloqueia.** Junto com o marcador acima, gravar/atualizar `gate_at` do Stage 4 (usado por `pipeline_ms` — tempo do pipeline até o gate, excluindo a espera pela resposta do editor):
@@ -109,6 +111,8 @@ Facebook  D3  "{hook_d3_facebook}"
 ✓ D{N} card 4:5   04-d{N}-4x5.jpg ({size_kb} KB)
 ✓ É IA? A         01-eia-A.jpg
 ✓ É IA? B         01-eia-B.jpg
+
+{dedup_block}
 
 ━━━ LINTS ━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -198,7 +202,7 @@ O editor dita a mudança em linguagem natural (ex: "muda o título do D2 para X"
 
 **Pesquisa nova (passo 0) é síncrona:** esperar a conclusão do `discovery-searcher` (`Agent`) antes de seguir, mesmo se voltar `Async agent launched` (#16224) (por quê: `docs/orchestrator-stage-narrative-history.md#stage-4-pesquisa-nova-sincrona`).
 
-**Pedido de dedup da edição (#15127):** rodar os DOIS (#15691), nunca busca à mão. (1) `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/`: exit 1 = achado (`violations[]`, todas warning; #15209), 2 = falha do comando. O preset só cobre os casos das heurísticas conhecidas; exit 0 não é "nada". (2) Passada de leitura, obrigatória antes de dizer ao editor que não há repetição: `npx tsx scripts/dedup-candidate-pairs.ts --edition-dir {EDITION_DIR}/` lista os pares candidatos (cada item × últimas 5 edições e × a própria edição, EN e PT); ler cada par por assunto e julgar, o script não decide. Achados ao editor; corte no passo 2 (pool) / passo 4 (destaque D1-D3).
+**Pedido de dedup da edição (#15127):** nunca busca à mão. O §4c.11 (#17325) já roda preset e leitura dos pares; a pedido, refazer com `stage4-dedup.ts prepare --force`. O preset `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/`: exit 1 = achado (`violations[]`, todas warning), 2 = falha do comando; exit 0 não é "nada". Corte no passo 2 (pool) / passo 4 (destaque D1-D3).
 
 **Mudar a DATA da edição, nunca renomear a pasta à mão.** AAMMDD errado e nada agendado: `npx tsx scripts/redate-edition.ts --from {antiga} --to {nova}` (#15129; limpa o gabarito do É IA? antigo no KV; `--apply` exige `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` ou `--skip-kv`; exit 3 = voto na data antiga, decidir com o editor). Adiamento, ou já agendada ou com vídeo: `npx tsx scripts/renumber-edition.ts --from {antiga} --to {nova}` (#12616; `--apply --unschedule` desagenda antes; **não** limpa o gabarito antigo nem confere votos: depois, `docs/mudar-data-edicao.md`). Sem `--apply` só sai o plano; com ele, `{AAMMDD}`/`{EDITION_DIR}` passam a ser os novos e valem os passos impressos.
 

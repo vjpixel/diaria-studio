@@ -24,6 +24,7 @@ const NO_SHELL = [
   "scorer-select",
   "scorer-monthly",
   "research-reviewer",
+  "dedup-judge",
 ];
 
 function toolsOf(name: string): string | null {

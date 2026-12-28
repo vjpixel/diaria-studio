@@ -14,8 +14,9 @@
  * `decisaoDestino` (#15308 — 3+ adiamentos seguidos: a pergunta é o destino
  * da issue, não mais "já fez?"; #16400: também 3+ agendamentos seguidos). Os
  * outros grupos nunca geram pergunta; `acaoAdiada` em especial existe
- * justamente pra NÃO gerar. `reivindicadas` (#16606, claim `diaria-claim` ativa
- * de outra sessão) não gera pergunta, comentário nem roteamento.
+ * justamente pra NÃO gerar. `reivindicadas` (claim ativa de outra sessão, no
+ * comentário `diaria-claim` (#16606) ou só no registro `data/sessions/`,
+ * #17340) não gera pergunta, comentário nem roteamento.
  *
  * `foraDoEscopoTracks` (#15309) traz o `track`/`matched` mecânico de cada
  * issue de `foraDoEscopo`, com `ref`: é o que o guard do Passo 5 cita para
@@ -145,6 +146,7 @@ import {
   foraDoEscopoItem,
   resolveDesbloqueioEscopo,
   scanDesbloqueioCandidates,
+  type ClaimDeOutraSessao,
   type DesbloqueioCandidate,
   type DesbloqueioIssueInput,
   type DesbloqueioScanReport,
@@ -153,12 +155,13 @@ import {
 } from "./lib/desbloqueia-scan.ts";
 import { latestExecutionBlockFor } from "./lib/issue-decisions.ts";
 import { isTrustedCommentAuthor, trustedCommentBodies } from "./lib/trusted-comment-author.ts";
-import { assessGithubClaims, endedSessionsFromLifecycle, type GithubClaimMarker } from "./lib/github-claim-marker.ts";
-import { readSessionLifecycleEvents } from "./lib/session-registry.ts";
+import { assessGithubClaims, endedSessionsFromLifecycle } from "./lib/github-claim-marker.ts";
+import { listActiveSessions, readSessionLifecycleEvents, sessionsRegistryUnverifiableReason } from "./lib/session-registry.ts";
+import { claimHoldersFrom } from "./route-issue.ts";
 import { AUTHOR_ACCEPTED_LABEL, fetchOpenItemAuthors, type ItemAuthor } from "./lib/trusted-item-author.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { DEFAULT_ISSUE_REPO, ISSUE_REPOS_CONFIG_ROOT, formatIssueRef, resolveRepoFlag } from "./lib/issue-repos.ts";
+import { DEFAULT_ISSUE_REPO, ISSUE_REPOS_CONFIG_ROOT, formatIssueRef, isDefaultIssueRepo, resolveRepoFlag } from "./lib/issue-repos.ts";
 
 /**
  * Valores de `--track`. `sem-sinal` NÃO é um `ExecTrack` — é o subconjunto de
@@ -548,7 +551,13 @@ export function runDesbloqueioScan(
     /** Injetável só pra teste — ver `GhRunFn`. */
     runGh?: GhRunFn;
   } = {},
-): DesbloqueioScanReportWithRefs & { repo?: string; threadsDir?: string; autorSemVinculo: AutorSemVinculoItem[] } {
+): DesbloqueioScanReportWithRefs & {
+  repo?: string;
+  threadsDir?: string;
+  autorSemVinculo: AutorSemVinculoItem[];
+  /** #17340: registro de sessões ilegível; `reivindicadas` só viu o GitHub. */
+  registroNaoConferido?: string;
+} {
   const limit = opts.limit ?? 500;
   const baseRunGh = opts.runGh ?? spawnGhSync;
   // #10901: toda chamada `gh` escopada no repo varrido com `-R` (no default
@@ -623,8 +632,18 @@ export function runDesbloqueioScan(
 
   // #16606 — claim de sessão que o lifecycle mostra encerrada não conta (#13172).
   const endedSessions = endedSessionsFromLifecycle(readSessionLifecycleEvents(cwd));
-  const claimDeOutra = (raw: unknown[]): GithubClaimMarker | null =>
-    assessGithubClaims(raw, { excludeSessionId: opts.sessionId ?? "", now: opts.now, endedSessions })?.claimedByOther ?? null;
+  // #17340 — a claim que só existe no registro de sessões também conta.
+  const registroNaoConferido = sessionsRegistryUnverifiableReason(cwd);
+  if (registroNaoConferido !== null) console.error(`[desbloqueia-scan] ${registroNaoConferido}`);
+  const sessions = listActiveSessions(cwd, opts.now ?? Date.now());
+  const claimDeOutra = (issueNumber: number, raw: unknown[]): ClaimDeOutraSessao | null => {
+    const own = opts.sessionId ?? "";
+    const github = assessGithubClaims(raw, { excludeSessionId: own, now: opts.now, endedSessions })?.claimedByOther;
+    if (github) return github;
+    const target = isDefaultIssueRepo(scanRepo) ? issueNumber : { repo: scanRepo, number: issueNumber };
+    const holder = claimHoldersFrom(sessions, target).find((h) => h.sessionId !== own);
+    return holder ? { kind: holder.kind, sessionId: holder.sessionId, host: holder.machineTag, fonte: "registro" } : null;
+  };
 
   const inputs: DesbloqueioIssueInput[] = fetched.map(({ issue, comments, ultimoComentario, raw, error }) => {
     const bloco = error ? null : latestExecutionBlockFor(comments);
@@ -643,7 +662,7 @@ export function runDesbloqueioScan(
       dependencyState: depIssue === null ? null : (dependencyStates.get(depIssue) ?? "missing"),
       incluirEngavetadas: opts.incluirEngavetadas,
       ultimoComentario,
-      claimDeOutraSessao: claimDeOutra(raw),
+      claimDeOutraSessao: claimDeOutra(issue.number, raw),
     };
   });
 
@@ -698,6 +717,7 @@ export function runDesbloqueioScan(
     // #10901: só fora do default, pra o JSON de sempre não mudar de forma.
     ...(scanRepo === DEFAULT_ISSUE_REPO ? {} : { repo: scanRepo }),
     ...(threadsDir ? { threadsDir } : {}),
+    ...(registroNaoConferido === null ? {} : { registroNaoConferido }),
     ...report,
     autorSemVinculo: foraDaPassada1
       .filter((f) => f.matched === "author:sem-vinculo")
