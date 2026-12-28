@@ -1,16 +1,16 @@
 /**
  * topic-cluster.ts
  *
- * Agrupa artigos cobrindo o mesmo tema por similaridade de Jaccard entre os
- * tokens de título + summary. Reduz buckets poluídos com N artigos do mesmo
+ * Agrupa artigos que cobrem o mesmo fato. Quem agrupa é o `agy` (login do
+ * Google, `lib/topic-agy.ts`); sem ele (não instalado, sem cota, resposta
+ * inválida), vale a similaridade de Jaccard entre os tokens de título +
+ * summary, que acha bem menos duplicatas. Reduz buckets poluídos com N artigos do mesmo
  * evento (ex: Google Cloud Next coberto por blog.google + techtudo.com.br).
  *
- * Determinístico e local: não chama API nenhuma. Os embeddings pela API do
- * Gemini saíram no #16604 (decisão do editor: usar o agy no lugar, sem API nem
- * como reserva); o agrupamento pelo agy ainda não está implementado.
+ * Nenhuma API paga, nem como reserva (decisão do editor, #16604).
  *
  * Uso:
- *   npx tsx scripts/topic-cluster.ts --in <categorized.json> --out <clustered.json> [--threshold 0.5]
+ *   npx tsx scripts/topic-cluster.ts --in <categorized.json> --out <clustered.json> [--threshold 0.5] [--no-agy]
  *
  * Input:  { lancamento: Article[], radar: Article[], use_melhor: Article[], video: Article[] }
  * Output: mesmo shape + { clusters: ClusterMetadata[] }
@@ -32,6 +32,7 @@ import { normalizeCategorizedBuckets } from "./lib/categorized-buckets.ts"; // #
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { isOfficialLancamentoUrl } from "./lib/launch-heuristics.ts"; // #8722
+import { groupTopicsWithAgy } from "./lib/topic-agy.ts"; // #16604
 import { isNonDescriptiveTitle } from "./lib/placeholder-title-guard.ts"; // #10440, #10929
 
 export interface Article {
@@ -50,7 +51,8 @@ export interface Cluster {
   /** @deprecated use similarity_min instead — kept for backwards compat */
   jaccard_min: number;
   similarity_min: number;
-  similarity_method: "jaccard";
+  /** Com `agy`, `similarity_min` é só informativo: o menor Jaccard entre pares do grupo. */
+  similarity_method: TopicMethod;
 }
 
 export interface CategorizedInput {
@@ -213,6 +215,28 @@ export function clusterTexts(articles: Article[]): string[] {
   });
 }
 
+interface ArticleGroup {
+  members: Article[];
+  similarityMin: number;
+  method: TopicMethod;
+}
+
+/** Grupos de índices (do agy) viram grupos de artigos; quem não está em grupo fica solo, na ordem original. */
+export function groupsToArticles(articles: Article[], groups: number[][]): ArticleGroup[] {
+  const tokens = clusterTexts(articles).map(tokenize);
+  const groupOf = new Map<number, number[]>();
+  for (const g of groups) for (const i of g) groupOf.set(i, g);
+  const out: ArticleGroup[] = [];
+  articles.forEach((article, i) => {
+    const sorted = [...(groupOf.get(i) ?? [i])].sort((a, b) => a - b);
+    if (sorted[0] !== i) return;
+    let similarityMin = 1;
+    for (const a of sorted) for (const b of sorted) if (a < b) similarityMin = Math.min(similarityMin, jaccard(tokens[a], tokens[b]));
+    out.push({ members: sorted.length > 1 ? sorted.map((k) => articles[k]) : [article], similarityMin, method: "agy" });
+  });
+  return out;
+}
+
 /**
  * Cluster greedy usando Jaccard similarity.
  * Itera artigos em ordem, assigna a cluster existente se Jaccard >= threshold
@@ -221,7 +245,7 @@ export function clusterTexts(articles: Article[]): string[] {
 export function clusterArticles(
   articles: Article[],
   threshold: number,
-): Array<{ members: Article[]; similarityMin: number; method: "jaccard" }> {
+): ArticleGroup[] {
   const tokensByArt = clusterTexts(articles).map((t) => tokenize(t));
   const clusters: Array<{
     members: Article[];
@@ -298,10 +322,11 @@ export function rankWithinCluster(members: Article[]): Article[] {
 export function clusterBucket(
   articles: Article[],
   threshold: number,
+  agyGroups?: number[][],
 ): { kept: Article[]; clusters: Cluster[] } {
   const kept: Article[] = [];
   const clusterMeta: Cluster[] = [];
-  for (const c of clusterArticles(articles, threshold)) {
+  for (const c of agyGroups ? groupsToArticles(articles, agyGroups) : clusterArticles(articles, threshold)) {
     const ranked = rankWithinCluster(c.members);
     kept.push(ranked[0]);
     if (ranked.length > 1) {
@@ -320,7 +345,37 @@ export function clusterBucket(
 
 export const DEFAULT_THRESHOLD = 0.5;
 
-export function clusterCategorized(input: CategorizedInput, threshold: number): ClusterOutput {
+type BucketName = "lancamento" | "radar" | "use_melhor" | "video";
+const BUCKETS: readonly BucketName[] = ["lancamento", "radar", "use_melhor", "video"];
+
+/**
+ * Grupos do agy para os 4 buckets, ou `null` se qualquer um falhar: metade agy
+ * e metade Jaccard deixaria o aviso do gate (um método por edição) errado.
+ */
+export async function agyGroupsByBucket(
+  input: CategorizedInput,
+  group: (texts: string[]) => Promise<number[][]> = groupTopicsWithAgy,
+): Promise<Record<BucketName, number[][]> | null> {
+  const buckets = normalizeCategorizedBuckets<Article>(input as unknown as Record<string, unknown>);
+  // allSettled: com `all`, a 1ª falha seguiria adiante com os outros agy ainda rodando.
+  const settled = await Promise.allSettled(BUCKETS.map((b) => group(clusterTexts(buckets[b]))));
+  const out = {} as Record<BucketName, number[][]>;
+  let failed = false;
+  settled.forEach((r, i) => {
+    if (r.status === "fulfilled") out[BUCKETS[i]] = r.value;
+    else {
+      failed = true;
+      console.error(`⚠️  topic-cluster: agy falhou em ${BUCKETS[i]} (${(r.reason as Error).message}); usando Jaccard.`);
+    }
+  });
+  return failed ? null : out;
+}
+
+export function clusterCategorized(
+  input: CategorizedInput,
+  threshold: number,
+  agyGroups: Record<BucketName, number[][]> | null = null,
+): ClusterOutput {
   // #1629: cluster TODOS os 4 buckets. Antes só processava 3 e dropava
   // tutorial/video silenciosamente (#1628).
   // #1671: normalizeCategorizedBuckets garante `[]` (sem crash em shape legacy
@@ -329,17 +384,17 @@ export function clusterCategorized(input: CategorizedInput, threshold: number): 
   const buckets = normalizeCategorizedBuckets<Article>(
     input as unknown as Record<string, unknown>,
   );
-  const l = clusterBucket(buckets.lancamento, threshold);
-  const r = clusterBucket(buckets.radar, threshold);
-  const u = clusterBucket(buckets.use_melhor, threshold);
-  const v = clusterBucket(buckets.video, threshold);
+  const l = clusterBucket(buckets.lancamento, threshold, agyGroups?.lancamento);
+  const r = clusterBucket(buckets.radar, threshold, agyGroups?.radar);
+  const u = clusterBucket(buckets.use_melhor, threshold, agyGroups?.use_melhor);
+  const v = clusterBucket(buckets.video, threshold, agyGroups?.video);
   return {
     lancamento: l.kept,
     radar: r.kept,
     use_melhor: u.kept,
     video: v.kept,
     clusters: [...l.clusters, ...r.clusters, ...u.clusters, ...v.clusters],
-    topic_method: "jaccard",
+    topic_method: agyGroups ? "agy" : "jaccard",
   };
 }
 
@@ -351,7 +406,7 @@ async function main(): Promise<number | void> {
 
   if (!inPath) {
     console.error(
-      "Uso: topic-cluster.ts --in <categorized.json> [--out <clustered.json>] [--threshold 0.5]",
+      "Uso: topic-cluster.ts --in <categorized.json> [--out <clustered.json>] [--threshold 0.5] [--no-agy]",
     );
     return 1;
   }
@@ -366,7 +421,8 @@ async function main(): Promise<number | void> {
   }
 
   const input = JSON.parse(readFileSync(inPath, "utf8")) as CategorizedInput;
-  const result = clusterCategorized(input, threshold);
+  const agyGroups = process.argv.includes("--no-agy") ? null : await agyGroupsByBucket(input);
+  const result = clusterCategorized(input, threshold, agyGroups);
 
   // #1671: totalIn dos buckets NORMALIZADOS (não do input cru) — senão um
   // categorized.json legacy sem radar/use_melhor/video crasha aqui (`undefined.length`)
@@ -375,7 +431,7 @@ async function main(): Promise<number | void> {
   const totalIn = inBuckets.lancamento.length + inBuckets.radar.length + inBuckets.use_melhor.length + inBuckets.video.length;
   const totalOut = result.lancamento.length + result.radar.length + result.use_melhor.length + result.video.length;
   console.error(
-    `topic-cluster: ${totalIn} in → ${totalOut} kept, ${result.clusters.length} cluster(s) com runners-up (threshold=${threshold}, method=jaccard)`,
+    `topic-cluster: ${totalIn} in → ${totalOut} kept, ${result.clusters.length} cluster(s) com runners-up (threshold=${threshold}, method=${result.topic_method})`,
   );
 
   const json = JSON.stringify(result, null, 2);

@@ -343,7 +343,9 @@ npx tsx scripts/topic-cluster.ts \
   --out {EDITION_DIR}/_internal/tmp-clustered.json
 ```
 
-**Não passar `--threshold` explícito** — o default é `0.5` (Jaccard de tokens de título + summary); um valor baixo como `0.3` junta artigos sem relação. False positives são amortecidos pelo ranking intra-cluster (o representante mantido é o de melhor qualidade). O agrupamento é local, sem API (#16604). Daqui em diante usar `_internal/tmp-clustered.json`. Logar `clusters.length` (zero é normal).
+Quem agrupa é o `agy` (login do Google, sem API paga, ~25 s); em máquina sem ele, sem cota ou com resposta inválida, o script cai sozinho no Jaccard, que acha menos duplicatas, e o gate avisa (#16604).
+
+**Não passar `--threshold` explícito** — vale só para o Jaccard; o default é `0.5` (tokens de título + summary); um valor baixo como `0.3` junta artigos sem relação. False positives são amortecidos pelo ranking intra-cluster (o representante mantido é o de melhor qualidade). Daqui em diante usar `_internal/tmp-clustered.json`. Logar `clusters.length` (zero é normal).
 
 ### 1o. Filtro determinístico de janela (#233, #560)
 

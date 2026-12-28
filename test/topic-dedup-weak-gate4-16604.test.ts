@@ -43,11 +43,12 @@ describe("invariante topic-dedup-weak (#16604)", () => {
     assert.ok(STAGE_4_RULES.some((r) => r.id === "topic-dedup-weak" && r.stage === 4));
   });
 
+  // Na suíte o agy real é recusado: o CLI cai no Jaccard, sai 0 e diz isso no arquivo.
   it("o CLI do topic-cluster grava o método ao lado do --out", () => {
     withEdition((dir) => {
       const root = resolve(import.meta.dirname, "..");
       const inPath = join(dir, "_internal", "tmp-categorized.json");
-      writeFileSync(inPath, JSON.stringify({ lancamento: [], radar: [], use_melhor: [], video: [] }), "utf8");
+      writeFileSync(inPath, JSON.stringify({ lancamento: [], radar: [{ url: "https://a.com/1", title: "Um assunto" }, { url: "https://b.com/2", title: "Tema diferente" }], use_melhor: [], video: [] }), "utf8");
       const r = spawnSync(
         process.execPath,
         [join(root, "node_modules/tsx/dist/cli.mjs"), join(root, "scripts/topic-cluster.ts"), "--in", inPath, "--out", join(dir, "_internal", "tmp-clustered.json")],
