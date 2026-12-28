@@ -31,6 +31,7 @@ import {
 } from "../scripts/lib/stage4-newsletter-blocks.ts";
 import { snapshotStage4Pregate, writeStage4Pregate, PREGATE_SUMMARY_REL, type CheckRunner } from "../scripts/lib/stage4-pregate.ts";
 import type { RunLogEvent } from "../scripts/lib/run-log.ts";
+import { readDedupBlock } from "../scripts/lib/stage4-dedup.ts"; // #17325: o bloco Dedup também é exigido
 
 const CONSENSUS = [
   "## Assuntos citados em 2+ newsletters (top 10 por score)",
@@ -131,10 +132,10 @@ describe("stage4-newsletter-blocks — check da apresentação (#14917)", () => 
     const dir = tmpEdition();
     try {
       const events: RunLogEvent[] = [];
-      const prose = "📋 REVISÃO EDITORIAL — Edição 261207\n12 newsletters, 140 links, 1 remetente pendente.\nD1 ...";
+      const prose = "📋 REVISÃO EDITORIAL — Edição 261207\n12 newsletters, 140 links, 1 remetente pendente.\nD1 ...\n" + readDedupBlock(dir);
       const r = checkGatePresentation(dir, prose, { log: (e) => events.push(e) });
       assert.equal(r.ok, false);
-      assert.deepEqual(r.blocks.map((b) => b.present), [false, false]);
+      assert.deepEqual(r.blocks.map((b) => b.present), [true, false, false]);
       assert.equal(events.length, 1);
       assert.equal(events[0].level, "warn");
       assert.equal(events[0].edition, "261207");
@@ -156,7 +157,7 @@ describe("stage4-newsletter-blocks — check da apresentação (#14917)", () => 
     try {
       const events: RunLogEvent[] = [];
       const indented = CONSENSUS.split("\n").map((l) => `  ${l.replace(/ \| /g, "  |  ")}`).join("\n");
-      const presented = `📋 REVISÃO EDITORIAL\n\n${indented}\n\n${INTAKE_BLOCK}\n━━━ DESTAQUES ━━━\n`;
+      const presented = `📋 REVISÃO EDITORIAL\n\n${indented}\n\n${INTAKE_BLOCK}\n━━━ DESTAQUES ━━━\n${readDedupBlock(dir)}\n`;
       const r = checkGatePresentation(dir, presented, { log: (e) => events.push(e) });
       assert.equal(r.ok, true, JSON.stringify(r.blocks));
       assert.equal(events[0].level, "info");
@@ -174,7 +175,7 @@ describe("stage4-newsletter-blocks — check da apresentação (#14917)", () => 
       assert.equal(blocksMain(["check", "--edition-dir", dir], noop, noop, silentLog), 2);
       writeFileSync(join(dir, GATE_PRESENTATION_REL), "só prosa\n");
       assert.equal(blocksMain(["check", "--edition-dir", dir], noop, noop, silentLog), 1);
-      writeFileSync(join(dir, GATE_PRESENTATION_REL), `${CONSENSUS}\n${INTAKE_BLOCK}`);
+      writeFileSync(join(dir, GATE_PRESENTATION_REL), `${readDedupBlock(dir)}\n${CONSENSUS}\n${INTAKE_BLOCK}`);
       assert.equal(blocksMain(["check", "--edition-dir", dir], noop, noop, silentLog), 0);
       assert.equal(blocksMain(["check"], noop, noop, silentLog), 2);
     } finally {
