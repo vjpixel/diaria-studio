@@ -72,7 +72,8 @@
  * só sai daqui depois que uma edição real confirmar que a Buffer devolve o
  * `externalLink` dos posts de foto — sem ele, o post no ar fica em `sending`
  * e o `scheduled` vencido viraria alarme falso diário. */
-export const FIRE_AND_FORGET_PLATFORMS = new Set<string>(["tiktok"]);
+// `youtube` (#16582): o Short do destaque publica pelo `publishAt` e nenhum check o consulta.
+export const FIRE_AND_FORGET_PLATFORMS = new Set<string>(["tiktok", "youtube"]);
 
 export interface SocialPostLike {
   platform?: string;
