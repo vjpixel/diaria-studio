@@ -1465,7 +1465,8 @@ function emitAstNode(node, out, ctx, extraRedirects, pipeShell) {
     case "ArithmeticCommand":
       emitAstCompoundRedirects(extraRedirects, out, ctx, pipeShell);
       if (node.expression) emitAstArithmeticExpansions(node.expression, out, ctx);
-      else if (/[`$]/.test(node.body ?? "")) throw new ShellAstUnsupported("aritmética sem AST");
+      // Sem `expression` só o `(( ))` vazio; `body` ausente não é vazio (#17488).
+      else if (!/^\s*$/.test(node.body ?? "?")) throw new ShellAstUnsupported("aritmética sem AST");
       return;
     default:
       throw new ShellAstUnsupported(`nó ${node.type}`);
@@ -1612,12 +1613,17 @@ function emitAstPartExpansions(part, out, ctx, inDq = false) {
       return;
     case "ArithmeticExpansion":
       if (part.expression) emitAstArithmeticExpansions(part.expression, out, ctx);
-      else if (/[`$]/.test(part.text ?? "")) throw new ShellAstUnsupported("aritmética sem AST");
+      // Sem `expression` só a aritmética vazia: a conferência é do conteúdo,
+      // porque o próprio marcador tem `$` (#17488).
+      else if (!EMPTY_ARITHMETIC_RE.test(part.text ?? "")) throw new ShellAstUnsupported("aritmética sem AST");
       return;
     default:
       throw new ShellAstUnsupported(`parte ${part.type}`);
   }
 }
+
+/** `$(( ))` e `$[ ]` sem nada dentro. */
+const EMPTY_ARITHMETIC_RE = /^\$(?:\(\(\s*\)\)|\[\s*\])$/;
 
 function emitAstArithmeticExpansions(e, out, ctx) {
   if (!e || typeof e !== "object") throw new ShellAstUnsupported("operando ausente");
@@ -1640,7 +1646,8 @@ function emitAstArithmeticExpansions(e, out, ctx) {
     case "ArithmeticWord":
       // `$x` é só valor; `${ … }`, `$( … )` e crase dentro de uma palavra
       // aritmética não vêm estruturados: volta ao tokenizador.
-      if (/[`]|\$[({[]/.test(e.value ?? "")) throw new ShellAstUnsupported("palavra aritmética");
+      if (typeof e.value !== "string") throw new ShellAstUnsupported("palavra aritmética sem texto");
+      if (/[`]|\$[({[]/.test(e.value)) throw new ShellAstUnsupported("palavra aritmética");
       return;
     case "ArithmeticCommandExpansion":
       emitAstSubshellScript(e.script, undefined, out, ctx);
