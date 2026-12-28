@@ -7,7 +7,7 @@ import { isMainModule, parseArgs } from './lib/cli-args.ts';
 import { normalizeIssues } from './lib/plan-issues-normalize.ts';
 import { notePlanWrite, reconcilePlanWithLocalShadow } from './lib/plan-local-shadow.ts';
 import { planEntryKey, planEntryRef } from './lib/plan-issue-ref.ts';
-import { isPrLeftToItsLane, PR_ACCOUNTED_STATUSES } from './lib/pr-terminal-state.ts';
+import { PR_ACCOUNTED_STATUSES } from './lib/pr-terminal-state.ts';
 import { resolveAgainstMainCheckout } from './lib/main-checkout-root.ts';
 
 type Entry = { number?: number; ref?: string; repo?: string; status?: string; pr?: number; branch?: string; wave?: string; timeline?: { started?: string; merged?: string }; fleet_review?: string; [key: string]: unknown };
@@ -45,7 +45,12 @@ export function recordDispatch(plan: Plan, refs: string[], branch: string, wave:
 /** Terminal unit statuses: the shared PR set (#10430) plus the two that close a unit without a PR. */
 export const TERMINAL_UNIT_STATUSES: ReadonlySet<string> = new Set([...PR_ACCOUNTED_STATUSES, 'pulada', 'entregue-fora-de-codigo']);
 export function isTerminalUnit(e: Entry): boolean {
+  // #17438: `pulada` `pr-em-voo` cuja PR a rodada ASSUMIU segue em voo na onda do dispatch.
+  if (isPrEmVoo(e) && (e.orphan_action === 'merge-via-gate2' || e.orphan_action === 'despachar-fixer')) return false;
   return TERMINAL_UNIT_STATUSES.has(e.status ?? '');
+}
+function isPrEmVoo(e: Entry): boolean {
+  return e.status === 'pulada' && e.motivo === 'pr-em-voo';
 }
 export function mergeFindings(rows: Entry[], pull: Pull): string[] {
   if (!pull.mergedAt) return [];
@@ -61,11 +66,12 @@ export function mergeFindings(rows: Entry[], pull: Pull): string[] {
 }
 /** Status em que `pr` aponta uma PR ainda aberta, não um merge: o `check-pr-terminal-state.ts` precisa do número. */
 const OPEN_PR_STATUSES: ReadonlySet<string> = new Set(['retida-para-editor', 'draft-ci-vermelho']);
-/** `pr` gravada sem merge só passa se a PR está OPEN e toda entrada que a cita está retida, em draft (#17302) ou é de outra lane. */
+/** `pr` gravada sem merge só passa se a PR está OPEN e toda entrada que a cita está retida, em draft (#17302)
+ * ou em `pr-em-voo` com qualquer `orphan_action` (#17438: o validador do plano exige `pr` em todas). */
 export function isExpectedOpenPr(rows: Entry[], pull: Pull): boolean {
   const citing = rows.filter(e => e.pr === pull.number);
   return !pull.mergedAt && pull.state === 'OPEN' && citing.length > 0 &&
-    citing.every(e => OPEN_PR_STATUSES.has(e.status ?? '') || isPrLeftToItsLane(e));
+    citing.every(e => OPEN_PR_STATUSES.has(e.status ?? '') || isPrEmVoo(e));
 }
 export function recordMerge(rows: Entry[], pull: Pull, review: string): void {
   if (!pull.mergedAt || !rows.length) throw new Error('PR não mergeada ou unidade não registrada no dispatch');

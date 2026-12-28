@@ -22,6 +22,10 @@ A coordenadora é quem emite `round_diff_stats` desta rodada — é ela quem enx
 1. Ao aceitar a designação (início do papel de coordenadora), gravar `git rev-parse HEAD` como o commit-base da rodada.
 2. Ao encerrar o papel (revogação, ou fim da sessão) — ou periodicamente após um lote de merges, se a rodada for longa —, rodar `npx tsx scripts/measure-round-diff-stats.ts --base {sha do passo 1} --session-kind interactive`, depois `npx tsx scripts/round-diff-stats-report.ts --check-alarm` e colar a tabela no encerramento reportado ao editor. `--check-alarm` reconcilia sozinho a issue de alarme se a razão de 7d cruzar o limiar — nada a decidir além de colar o output.
 
+## Concessão anterior já usada (#17449)
+
+`grant-merge` recusa sobrescrever uma concessão viva. Quando a beneficiária é de outra máquina, o registro local de consumo dela chega a quem concedeu só pelo sync do Drive, então o `grant-merge` também consulta a marca de consumo no D1 e, se a concessão é de uma PR, se essa PR já mergeou no GitHub. Qualquer das duas provas libera a concessão seguinte; consulta que falha mantém a recusa. `--force` continua sendo o contorno deliberado.
+
 ## Revogação — com critério mecânico
 
 A designação termina quando o editor a revoga na sessão coordenadora, **ou** quando a sessão coordenadora encerra. "Encerrou" não é impressão, é verificável:

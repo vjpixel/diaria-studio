@@ -60,6 +60,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { findTagIdByName } from "./lib/kit-broadcasts.ts";
+import { resolveApoioPreferenciasConfig } from "./lib/shared/apoio-preferencias.ts"; // #17315
 import { listAllKitSubscribers } from "./lib/kit-subscribers.ts";
 import { editionsRoot } from "./lib/edition-paths.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
@@ -129,6 +130,7 @@ const DAY_MS = 24 * 3600 * 1000;
 const VIGIA_GMAIL_WINDOW = 6;
 
 export interface KitFrioPlatformConfig {
+  apoio_preferencias?: unknown;
   kit?: {
     frio?: KitFrioConfig;
     diaria_exclusion_segment?: DiariaExclusionSegmentConfig;
@@ -210,6 +212,10 @@ export async function runKitFrioSync(
   if (!flags.enabled) {
     return { code: 0, disabled: true, dryRun: true, ...empty, summary: "kit.frio.enabled = false — nada a fazer (#11221)." };
   }
+  // #17315: com o resumo semanal ligado, quem desmarcou a diária sai do `frio`.
+  const apoio = resolveApoioPreferenciasConfig(cfg.apoio_preferencias);
+  if (!apoio.ok) return { code: 2, dryRun: true, ...empty, summary: `${apoio.reason} Nenhuma tag aplicada.` };
+  const optoutDiariaTag = apoio.config.semanal.enabled ? apoio.config.diaria.optoutTag : undefined;
   let push = opts.push;
   if (push && !flags.fullyOn) {
     log(`AVISO: kit.frio não está plenamente ligado (${kitFrioNotFullyOnReason(flags)}). Rodando em dry-run (#11221).`);
@@ -306,7 +312,7 @@ export async function runKitFrioSync(
   const apoiadores = deps.apoiadores();
   if (apoiadores !== "sem-protecao" && !apoiadores.ok) log(avisoApoiosIndisponiveis(apoiadores.reason));
   for (const c of actives) {
-    const d = decideKitFrio(c, { nowMs: deps.nowMs, lastSignal, silentStreaks, diariaRecords: diaria, diariaDeliveries, seedEmails });
+    const d = decideKitFrio(c, { nowMs: deps.nowMs, lastSignal, silentStreaks, diariaRecords: diaria, diariaDeliveries, seedEmails, optoutDiariaTag });
     if (d.action === "skip") skipped[d.reason] = (skipped[d.reason] ?? 0) + 1;
     else if (d.action === "keep_frio") keptFrio++;
     else {

@@ -3986,4 +3986,26 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     enabled: false,
     issue: "#16655",
   },
+  {
+    name: "Diaria-Apoio-Semanal",
+    failover: "skip",
+    description:
+      "resumo semanal aos apoiadores que marcaram a opcao (Kit, public: false), sabado 08:00 BRT, #17315",
+    steps: [
+      { key: "kit-sync", script: "scripts/kit-sync.ts" },
+      { key: "send", script: "scripts/publish-apoio-semanal-kit.ts", args: ["--send"] },
+    ],
+    logPath: "apoio-semanal/.publish.log",
+    // Sabado 07:30 BRT: o broadcast sai agendado para as 08:00.
+    schedule: { kind: "weekly", dayOfWeek: "Saturday", hour: 7, minute: 30 },
+    guard: {
+      requiredFile: "editions",
+      abortMessage: "data/editions ausente (junction data/ nao montada?) -- resumo semanal nao enviado.",
+    },
+    // Desligada ate o editor aprovar os textos e ligar
+    // `apoio_preferencias.semanal.enabled` (sem este campo o
+    // Diaria-Remediate-Never-Armed-Tasks armaria sozinho).
+    enabled: false,
+    issue: "#17315",
+  },
 ];

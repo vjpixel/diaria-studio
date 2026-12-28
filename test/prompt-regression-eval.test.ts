@@ -10,7 +10,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -560,5 +560,43 @@ describe("runAgentRepetitions (#8143 item 6 — default dry-run NUNCA spawna cla
       dryRun: true,
     });
     assert.deepEqual(verdictsFromOutcomes(outcomes), []);
+  });
+});
+
+describe("runAgentRepetitions guarda as repetições anteriores (#17441)", () => {
+  it("cada saída anterior vai para archiveDirAbs/r{N}; a última fica no cwd", () => {
+    withTmpDir("prompt-eval-archive-", (root) => {
+      const dir = join(root, "fixture");
+      const archive = join(root, "fixture-repeticoes");
+      mkdirSync(dir);
+      const produced = join(dir, "out.md");
+      const extra = join(dir, "prompt.md");
+      let n = 0;
+      runAgentRepetitions({
+        agent: "social-writer",
+        agentBody: "corpo",
+        input: {},
+        cwd: dir,
+        producedFileAbsPath: produced,
+        extraOutputAbsPaths: [extra],
+        archiveDirAbs: archive,
+        editionDirForGrading: dir,
+        rootDir: dir,
+        repetitions: 3,
+        dryRun: false,
+        model: "claude-sonnet-5-5",
+        tools: ["Read", "Write"],
+        callClaudeCliFn: () => {
+          writeFileSync(produced, `## d1\n\ntexto ${n}\n`, "utf8");
+          writeFileSync(extra, `prompt ${n++}`, "utf8");
+          return JSON.stringify({ usage: { input_tokens: 1, output_tokens: 1 }, num_turns: 1, duration_ms: 1, result: "ok" });
+        },
+      });
+      for (const i of [0, 1]) {
+        assert.match(readFileSync(join(archive, `r${i}`, "out.md"), "utf8"), new RegExp(`texto ${i}`));
+        assert.equal(readFileSync(join(archive, `r${i}`, "prompt.md"), "utf8"), `prompt ${i}`);
+      }
+      assert.match(readFileSync(produced, "utf8"), /texto 2/);
+    });
   });
 });

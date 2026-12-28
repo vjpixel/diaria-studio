@@ -16,7 +16,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runPromptRegressionEval, shouldKeepFixtures, DEFAULT_REPETITIONS, DEFAULT_BASELINE_REF } from "../scripts/eval-prompt-regression.ts";
+import { assertOutWritable, runInEvalFixtures, runPromptRegressionEval, shouldKeepFixtures, DEFAULT_REPETITIONS, DEFAULT_BASELINE_REF } from "../scripts/eval-prompt-regression.ts";
 import { runEvalsForTriggering, withTemporaryEvalFixtures } from "../scripts/run-agent-eval-for-pr.ts";
 
 function withTmpDir<T>(prefix: string, fn: (dir: string) => T): T {
@@ -334,4 +334,74 @@ describe("shouldKeepFixtures", () => {
   for (const [name, input, expected] of cases) {
     it(name, () => assert.equal(shouldKeepFixtures(input), expected));
   }
+});
+
+// #17441: textos gerados numa rodada `--live` não se perdem quando ela falha ou repete.
+describe("eval --live preserva os textos gerados (#17441)", () => {
+  for (const live of [true, false]) {
+    for (const where of ["run", "writeFinal"] as const) {
+      it(`${live ? "--live mantém" : "dry-run apaga"} a pasta quando ${where} lança`, (t) => {
+        const errors: string[] = [];
+        t.mock.method(console, "error", (m: string) => void errors.push(m));
+        let dir = "";
+        const boom = () => {
+          throw new Error("disco cheio");
+        };
+        assert.throws(
+          () =>
+            runInEvalFixtures({
+              live,
+              keep: false,
+              run: (d) => {
+                dir = d;
+                if (where === "run") boom();
+                return {} as never;
+              },
+              writeFinal: boom,
+            }),
+          /disco cheio/,
+        );
+        try {
+          assert.equal(existsSync(dir), live);
+          assert.equal(errors.some((m) => m.includes(dir)), live, "caminho impresso só quando mantida");
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      });
+    }
+  }
+
+  it("--live com rodada e gravação certas apaga a pasta", () => {
+    let dir = "";
+    runInEvalFixtures({ live: true, keep: false, run: (d) => ((dir = d), {} as never), writeFinal: () => {} });
+    assert.equal(existsSync(dir), false);
+  });
+
+  it("assertOutWritable: recusa diretório, não cria nem altera o arquivo", () => {
+    withTmpDir("eval-out-", (root) => {
+      assert.throws(() => assertOutWritable(root), /não pode ser gravado/);
+      const novo = join(root, "sub", "r.json");
+      assertOutWritable(novo);
+      assert.equal(existsSync(novo), false);
+      writeFileSync(join(root, "velho.json"), "conteudo");
+      assertOutWritable(join(root, "velho.json"));
+      assert.equal(readFileSync(join(root, "velho.json"), "utf8"), "conteudo");
+    });
+  });
+
+  it("--out impossível é recusado antes de montar qualquer fixture", () => {
+    withTmpDir("eval-out-cli-", (root) => {
+      const tmp = join(root, "tmp");
+      mkdirSync(tmp, { recursive: true });
+      const script = join(import.meta.dirname, "..", "scripts", "eval-prompt-regression.ts");
+      const r = spawnSync(
+        process.execPath,
+        ["--import", "tsx", script, "--agent", "social-writer", "--reference-editions", "990101", "--editions-dir", root, "--keep-fixtures", "--out", root],
+        { encoding: "utf8", env: { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp } },
+      );
+      assert.equal(r.status, 1, r.stdout);
+      assert.match(r.stderr, /não pode ser gravado/);
+      assert.deepEqual(readdirSync(tmp).filter((d) => d.startsWith("agent-eval-")), []);
+    });
+  });
 });

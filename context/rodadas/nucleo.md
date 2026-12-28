@@ -127,13 +127,13 @@ diferentes. O agrupamento é decisão do coordenador, sem perguntar.
 
 **Campo `pr` antes do merge:** o `check` e o `wave-end` do `plan-record-merge.ts`
 leem `pr` como merge feito e reprovam. Passa só com a PR aberta e toda entrada que
-a cita em `retida-para-editor`, em `draft-ci-vermelho`, ou em `pulada` `pr-em-voo` com
-`orphan_action` `editor` ou `aguardar-ci`: nesses casos, gravar `pr: N`, número
-(`pr-em-voo` com PR em repo diferente do da issue: `"owner/repo#N"`). PR em voo da
-rodada, `merge-via-gate2`, `despachar-fixer` ou `pulada` sem `orphan_action`: sem
-`pr`, o número vai em `nota: "PR #N"`. Vai assumir PR que estava em `editor` ou
-`aguardar-ci`: tirar o `pr` antes do `dispatch`. Desistiu dela sem mergear:
-`orphan_action: "editor"` e `pr`. Fora isso, quem grava `pr` é o
+a cita em `retida-para-editor`, em `draft-ci-vermelho`, ou em `pulada` `pr-em-voo`,
+com qualquer `orphan_action`: nesses casos, gravar `pr: N`, número (`pr-em-voo` com PR
+em repo diferente do da issue: `"owner/repo#N"`). PR em voo da rodada, em outro status:
+sem `pr`, o número vai em `nota: "PR #N"`. Assumir PR de `pr-em-voo` não pede tirar o
+`pr`: com `merge-via-gate2` ou `despachar-fixer`, a unidade segue em voo na onda do
+`dispatch` (o `wave-end` recusa) até mergear ou sair desse `orphan_action`. Desistiu dela
+sem mergear: `orphan_action: "editor"` e `pr`. Fora isso, quem grava `pr` é o
 `plan-record-merge.ts`, depois do merge. PR dessas fechada sem merge: tirar o `pr`
 (o número fica na `nota`). Nenhum script muda o status; a `pr-em-voo` se reavalia
 (o `check-block-staleness.ts` a aponta).

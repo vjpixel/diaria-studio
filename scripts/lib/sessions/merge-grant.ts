@@ -248,7 +248,19 @@ export function grantMergeWindow(
   kind: SessionKind,
   sessionId: string,
   grantedTo: string,
-  meta: { pr?: number; repo?: string; tag?: string; now?: string; force?: boolean } = {},
+  meta: {
+    pr?: number;
+    repo?: string;
+    tag?: string;
+    now?: string;
+    force?: boolean;
+    /**
+     * #17449: chaves de identidade (ver `merge-grant-ledger.ts`) de concessões que o chamador
+     * PROVOU gastas fora deste disco (D1 ou PR mergeada). Elas deixam de
+     * contar como vivas nas duas recusas abaixo, e em mais nada.
+     */
+    spentGrantKeys?: ReadonlySet<string>;
+  } = {},
 ): GrantMergeResult {
   // #7702: quem concede janela precisa ter AUTORIDADE DE MERGE, não só ser
   // uma rodada. `continuo` deixou de qualificar — ela nunca decidiu merge
@@ -318,7 +330,9 @@ export function grantMergeWindow(
   // `pr`) — reconceder a MESMA identidade (só renovar `grantedAt`) não perde
   // informação nenhuma e continua permitido sem `--force`.
   // #11113: a anterior pode ter sido consumida do outro lado (registro da beneficiária).
-  const priorGrant = withLedgerConsumption(existingRecord?.merge_grant, readMergeGrantConsumptions(repoRoot));
+  const consumptions = readMergeGrantConsumptions(repoRoot);
+  for (const key of meta.spentGrantKeys ?? []) consumptions.set(key, now);
+  const priorGrant = withLedgerConsumption(existingRecord?.merge_grant, consumptions);
   const nowMs = Date.parse(now);
   if (
     !meta.force &&
@@ -349,7 +363,7 @@ export function grantMergeWindow(
         s.merge_grant?.pr === meta.pr &&
         // #10618: o mesmo número em repos diferentes é outro PR.
         grantRepoOf(s.merge_grant) === grantRepo &&
-        isMergeGrantLive(s.merge_grant, s.merge_grant?.grantedTo ?? "", nowMs),
+        isMergeGrantLive(withLedgerConsumption(s.merge_grant, consumptions), s.merge_grant?.grantedTo ?? "", nowMs),
     );
     if (clashing) {
       return { ok: false, reason: "pr-already-granted-elsewhere", grant: clashing.merge_grant };
