@@ -2,7 +2,9 @@
  * test/cleanup-tmp-300-main-lender-17504.test.ts (#17504) — o filtro do laço
  * em `main`: pasta `s/{número}` preservada INTEIRA não é replanejada sozinha.
  * Sozinha ela perderia a informação de que outra lê os objetos git dela
- * (`alternates`) e sairia. Roda o script só contra diretórios sintéticos.
+ * (`alternates`) e sairia. Roda o script só contra diretórios sintéticos, e um
+ * `--dry-run` confere isso antes da remoção: no `300` o `/tmp` real tem
+ * trabalho de outras sessões.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -12,6 +14,18 @@ import { join, resolve } from "node:path";
 import { tempDir } from "./_helpers/temp-dir.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
+
+/** Lança se o plano do ensaio citar algo fora das duas raízes sintéticas. */
+function assertPlanIsSynthetic(out: string, claudeDir: string, tmpRoot: string): void {
+  assert.ok(out.includes(`claudeDir=${claudeDir} `), out);
+  assert.ok(out.includes(`tmpRoot=${tmpRoot} `), out);
+  // Os arquivos do cache tsx saem sem caminho no ensaio: só a contagem.
+  assert.match(out, /arquivos do cache tsx: 0\./);
+  const outside = (out.match(/(?<=[\s=])\/[^\s,()]+/g) ?? []).filter(
+    (p) => ![claudeDir, tmpRoot].some((root) => p === root || p.startsWith(`${root}/`)),
+  );
+  assert.deepEqual(outside, [], out);
+}
 
 function age(path: string): void {
   if (lstatSync(path).isDirectory()) for (const n of readdirSync(path)) age(join(path, n));
@@ -45,12 +59,21 @@ describe("#17504 — main não replaneja pasta preservada inteira", () => {
       writeFileSync(join(info, "alternates"), `${join(repo, ".git", "objects")}\n`);
       for (const dir of [stale, lender, borrower]) age(dir);
 
-      const r = spawnSync(
-        process.execPath,
-        ["--import", "tsx", "scripts/cleanup-tmp-300.ts", "--claude-dir", claudeDir, "--tmp-root", tempDir("cleanup-17504-tmp-")],
-        { cwd: ROOT, env, encoding: "utf8", timeout: 120_000 },
-      );
-      assert.equal(r.status, 0, r.stdout + r.stderr);
+      const tmpRoot = realpathSync(tempDir("cleanup-17504-tmp-"));
+      const run = (...extra: string[]) => {
+        const res = spawnSync(
+          process.execPath,
+          ["--import", "tsx", "scripts/cleanup-tmp-300.ts", "--claude-dir", claudeDir, "--tmp-root", tmpRoot, ...extra],
+          { cwd: ROOT, env, encoding: "utf8", timeout: 120_000 },
+        );
+        assert.equal(res.status, 0, res.stdout + res.stderr);
+        return res;
+      };
+      // Trava: se o ensaio falhar aqui, a remoção de verdade não chega a rodar.
+      const dry = run("--dry-run");
+      assertPlanIsSynthetic(dry.stdout, claudeDir, tmpRoot);
+      assert.ok(dry.stdout.includes(`removeria diretório ${stale}`), dry.stdout);
+      const r = run();
       assert.equal(existsSync(stale), false, r.stdout);
       assert.equal(existsSync(join(repo, ".git", "HEAD")), true, r.stdout);
       assert.equal(existsSync(join(lender, "scratchpad", "f")), true, r.stdout);
