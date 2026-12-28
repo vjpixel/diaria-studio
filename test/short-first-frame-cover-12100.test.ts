@@ -155,6 +155,15 @@ describe("#12100 opção 2 — comando do ffmpeg (puro)", () => {
     assert.ok(args.includes("+faststart"));
   });
 
+  it("#17501: áudio mono sai a 128k (192k trava o AAC do ffmpeg 9.1); estéreo segue 192k", () => {
+    const bitrate = (audioChannels: number) => {
+      const args = buildFirstFrameCoverFfmpegArgs({ ...base, probe: { ...PROBE, audioChannels }, frames: 12 });
+      return args[args.indexOf("-b:a") + 1];
+    };
+    assert.equal(bitrate(1), "128k");
+    assert.equal(bitrate(2), "192k");
+  });
+
   it("sem áudio: nenhuma entrada de silêncio e concat a=0", () => {
     const args = buildFirstFrameCoverFfmpegArgs({ ...base, probe: { ...PROBE, hasAudio: false, audioSampleRate: null, audioChannels: null }, frames: 12 });
     assert.ok(!args.some((a) => a.startsWith("anullsrc")));
@@ -521,7 +530,10 @@ describe("#12100 opção 2 — medição pelo oar2 (check-short-feed-cover --ima
   });
 });
 
-const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
+/** Teto de cada ffmpeg/ffprobe do teste: travado, falha em vez de segurar a suíte (#17501). */
+const FF = { timeout: 60_000 };
+
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"], FF).status === 0 && spawnSync("ffprobe", ["-version"], FF).status === 0;
 
 describe("#12100 opção 2 — ffmpeg real (pulado sem ffmpeg na máquina)", () => {
   const audioCases = [
@@ -534,7 +546,10 @@ describe("#12100 opção 2 — ffmpeg real (pulado sem ffmpeg na máquina)", () 
     try {
       const video = join(dir, "v.mp4");
       const cover = join(dir, "c.jpg");
-      const ff = (args: string[]) => assert.equal(spawnSync("ffmpeg", ["-y", "-loglevel", "error", ...args]).status, 0);
+      const ff = (args: string[]) => {
+        const r = spawnSync("ffmpeg", ["-y", "-loglevel", "error", ...args], FF);
+        assert.equal(r.status, 0, r.error?.message ?? String(r.stderr));
+      };
       const audioIn = ac.channels === null ? [] : ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"];
       const audioOut = ac.channels === null ? [] : ["-c:a", "aac", "-ac", String(ac.channels)];
       ff(["-f", "lavfi", "-i", "color=blue:size=180x320:rate=30", ...audioIn, "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", ...audioOut, video]);
@@ -542,12 +557,12 @@ describe("#12100 opção 2 — ffmpeg real (pulado sem ffmpeg na máquina)", () 
       const before = readFileSync(video);
       const deps: FirstFrameCoverDeps = {
         runFfprobe: (a) => {
-          const r = spawnSync("ffprobe", a, { encoding: "utf8" });
-          return r.status === 0 ? { ok: true, stdout: r.stdout } : { ok: false, error: r.stderr };
+          const r = spawnSync("ffprobe", a, { ...FF, encoding: "utf8" });
+          return r.status === 0 ? { ok: true, stdout: r.stdout } : { ok: false, error: r.error?.message ?? r.stderr };
         },
         runFfmpeg: (a) => {
-          const r = spawnSync("ffmpeg", a, { encoding: "utf8" });
-          return r.status === 0 ? { ok: true } : { ok: false, error: r.stderr };
+          const r = spawnSync("ffmpeg", a, { ...FF, encoding: "utf8" });
+          return r.status === 0 ? { ok: true } : { ok: false, error: r.error?.message ?? r.stderr };
         },
         makeTempDir: () => mkdtempSync(join(dir, "tmp-")),
         writeFile: (p, b) => writeFileSync(p, b),
@@ -559,14 +574,14 @@ describe("#12100 opção 2 — ffmpeg real (pulado sem ffmpeg na máquina)", () 
       assert.ok(readFileSync(video).equals(before), "o vertical original foi alterado");
       const out = join(dir, "out.mp4");
       writeFileSync(out, r.ok ? r.bytes : Buffer.alloc(0));
-      const probe = parseVerticalProbe(spawnSync("ffprobe", buildVerticalProbeArgs(out), { encoding: "utf8" }).stdout);
+      const probe = parseVerticalProbe(spawnSync("ffprobe", buildVerticalProbeArgs(out), { ...FF, encoding: "utf8" }).stdout);
       assert.equal(probe.width, 180);
       assert.equal(probe.height, 320);
       assert.equal(probe.hasAudio, ac.channels !== null);
       assert.equal(probe.audioChannels, ac.channels);
       assert.ok(Math.abs(probe.durationSeconds! - 1.4) < 0.1, `duração ${probe.durationSeconds}`);
       // Pixel central do 1º frame: vermelho (capa); depois de 0,4 s: azul (vertical).
-      const px = (ss: string) => spawnSync("ffmpeg", ["-loglevel", "error", "-ss", ss, "-i", out, "-frames:v", "1", "-vf", "crop=2:2:90:160", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).stdout as Buffer;
+      const px = (ss: string) => spawnSync("ffmpeg", ["-loglevel", "error", "-ss", ss, "-i", out, "-frames:v", "1", "-vf", "crop=2:2:90:160", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], FF).stdout as Buffer;
       const [r0, , b0] = px("0");
       assert.ok(r0 > 200 && b0 < 60, `1º frame não é a capa: rgb ${[...px("0")]}`);
       const [r1, , b1] = px("0.7");

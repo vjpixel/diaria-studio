@@ -174,12 +174,13 @@ export function buildFirstFrameCoverFfmpegArgs(input: {
     const sr = probe.audioSampleRate ?? 48000;
     const layout = probe.audioChannels === 1 ? "mono" : "stereo";
     args.push("-f", "lavfi", "-i", `anullsrc=channel_layout=${layout}:sample_rate=${sr}`, "-i", input.video);
+    // Mono a 192k trava o encoder AAC nativo do ffmpeg 9.1 quando o áudio começa em silêncio digital (#17501).
     const filter =
       `${coverChain};[1:a]atrim=end=${leadSeconds},asetpts=PTS-STARTPTS[ca];` +
       `[2:v]setsar=1,fps=${probe.fpsExpr},format=yuv420p[mv];[2:a]aresample=${sr},aformat=channel_layouts=${layout}[ma];` +
       `[cv][ca][mv][ma]concat=n=2:v=1:a=1[v][a]`;
     args.push("-filter_complex", filter, "-map", "[v]", "-map", "[a]");
-    args.push("-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k");
+    args.push("-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", layout === "mono" ? "128k" : "192k");
   } else {
     args.push("-i", input.video);
     const filter = `${coverChain};[1:v]setsar=1,fps=${probe.fpsExpr},format=yuv420p[mv];[cv][mv]concat=n=2:v=1:a=0[v]`;
