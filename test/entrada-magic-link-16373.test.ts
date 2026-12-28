@@ -13,10 +13,13 @@ import worker, { handleGet, resolveApoioIdentity, type Env } from "../workers/re
 import {
   ENTRADA_EMAIL_LIMIT,
   ENTRADA_GLOBAL_LIMIT,
+  ENTRADA_WINDOW_MS,
   EntradaLimiter,
 } from "../workers/retrospectiva/src/entrada-limiter.ts";
 import {
   ENTRADA_IP_LIMIT,
+  ENTRADA_TOKEN_KV_PREFIX,
+  ENTRADA_TOKEN_TTL_SEC,
   handleEntradaPost,
   resolveEntradaAlvo,
 } from "../workers/retrospectiva/src/entrada.ts";
@@ -26,15 +29,21 @@ const APOIADOR = "apoia@example.com";
 
 function fakeKv(seed: Record<string, string> = {}) {
   const store = new Map(Object.entries(seed));
+  const opcoes = new Map<string, KVNamespacePutOptions | undefined>();
   return {
     store,
+    opcoes,
     async get(key: string) {
       return store.get(key) ?? null;
     },
-    async put(key: string, value: string) {
+    async put(key: string, value: string, options?: KVNamespacePutOptions) {
       store.set(key, value);
+      opcoes.set(key, options);
     },
-  } as unknown as KVNamespace & { store: Map<string, string> };
+  } as unknown as KVNamespace & {
+    store: Map<string, string>;
+    opcoes: Map<string, KVNamespacePutOptions | undefined>;
+  };
 }
 
 /** Namespace falso em cima da classe REAL; `blockConcurrencyWhile` serializa como no runtime. */
@@ -43,7 +52,12 @@ function fakeLimiter() {
   let fila: Promise<unknown> = Promise.resolve();
   const obj = new EntradaLimiter({
     storage: {
-      get: async (k: string) => structuredClone(data.get(k)),
+      // A espera deixa pedidos paralelos se cruzarem entre ler e gravar; sem ela a trava não é testada.
+      get: async (k: string) => {
+        const lido = structuredClone(data.get(k)); // lê ANTES de esperar
+        await new Promise((r) => setTimeout(r, 2));
+        return lido;
+      },
       put: async (k: string, v: unknown) => void data.set(k, structuredClone(v)),
     },
     blockConcurrencyWhile: <T>(fn: () => Promise<T>) => {
@@ -122,6 +136,30 @@ describe("POST do link mágico (#16373)", () => {
     assert.match(await (await handleGet(new Request(url), e)).text(), /completo/);
   });
 
+  it("o link aponta para o conteúdo pedido e o token é gravado com validade de 30 dias", async () => {
+    assert.equal(ENTRADA_TOKEN_TTL_SEC, 30 * 24 * 60 * 60);
+    for (const [path, email] of [
+      ["/2611", APOIADOR],
+      ["/manual-de-bolso/2611", "conselho@example.com"],
+      ["/claude-em-dia/261220", "conselho@example.com"],
+    ]) {
+      const e = env();
+      const brevo = fakeBrevo();
+      await pedir(e, brevo, email, path);
+      assert.equal(brevo.sent.length, 1, path);
+      const html: string = brevo.sent[0].body.htmlContent;
+      const token = tokenDoLink(html);
+      assert.deepEqual(
+        [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]),
+        [`${HOST}${path}?t=${token}`],
+      );
+      const kv = e.ALLOWLIST as ReturnType<typeof fakeKv>;
+      const chave = `${ENTRADA_TOKEN_KV_PREFIX}${token}`;
+      assert.equal(kv.store.get(chave), email, path);
+      assert.deepEqual(kv.opcoes.get(chave), { expirationTtl: ENTRADA_TOKEN_TTL_SEC }, path);
+    }
+  });
+
   it("resposta igual para apoiador, desconhecido, e-mail inválido e falha de envio", async () => {
     const e = env();
     const brevo = fakeBrevo();
@@ -166,6 +204,24 @@ describe("POST do link mágico (#16373)", () => {
     const brevo = fakeBrevo();
     await Promise.all(emails.map((email, i) => pedir(e, brevo, email, "/2611", `198.51.100.${i}`)));
     assert.equal(brevo.sent.length, ENTRADA_GLOBAL_LIMIT);
+  });
+
+  it("a vaga do teto global volta depois de 24 h, não antes", async (t) => {
+    const DIA_MS = 24 * 60 * 60 * 1000;
+    assert.equal(ENTRADA_WINDOW_MS, DIA_MS);
+    const inicio = Date.UTC(2026, 11, 27, 12);
+    t.mock.timers.enable({ apis: ["Date"], now: inicio });
+    const ns = fakeLimiter();
+    const stub = ns.get(ns.idFromName("envios"));
+    const reservar = async (hash: string) =>
+      (await (
+        await stub.fetch("https://entrada-limiter/reserve", { method: "POST", body: JSON.stringify({ hash }) })
+      ).json()) as { ok: boolean; motivo?: string };
+    for (let i = 0; i < ENTRADA_GLOBAL_LIMIT; i++) assert.equal((await reservar(`h${i}`)).ok, true);
+    t.mock.timers.setTime(inicio + DIA_MS - 1);
+    assert.deepEqual(await reservar("outro"), { ok: false, motivo: "global" });
+    t.mock.timers.setTime(inicio + DIA_MS);
+    assert.equal((await reservar("outro")).ok, true);
   });
 
   it("#16912: dois e-mails no limite não travam os demais; teto global cheio vai pro log sem e-mail", async (t) => {
