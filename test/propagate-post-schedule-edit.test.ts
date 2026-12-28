@@ -1,6 +1,7 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { propagatePostScheduleEdit, main, sitePageArgv, type PropagateDeps } from '../scripts/propagate-post-schedule-edit.ts';
+import { KitCorruptedTextError } from '../scripts/lib/kit-broadcasts.ts';
 
 function fixture() {
   const events: string[] = [];
@@ -42,6 +43,16 @@ it('refuses draft, sent, aborted and imminent broadcasts before rendering (#1599
     await assert.rejects(propagatePostScheduleEdit(true, deps), /Broadcast precisa/);
     assert.deepEqual(events, []);
   }
+});
+it('recusa local de texto corrompido não anuncia DESAGENDADO nem republica o site (#17412)', async () => {
+  const { deps, events } = fixture();
+  deps.update = async () => { throw new KitCorruptedTextError('content', 'x'); };
+  await assert.rejects(propagatePostScheduleEdit(true, deps), (e: Error) => {
+    assert.match(e.message, /Nada foi alterado/);
+    assert.doesNotMatch(e.message, /DESAGENDADO/);
+    return true;
+  });
+  assert.ok(!events.includes('site'));
 });
 it('refuses concurrent changes before PATCH', async () => {
   const { deps, events } = fixture();
