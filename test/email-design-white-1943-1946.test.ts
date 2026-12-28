@@ -8,7 +8,7 @@
  *           lateral 48 → 32px, depois → 16px (#5176, 260813 — container
  *           fica em 656px, email-safe — Outlook corta acima disso, cf.
  *           checkWideTables)
- *   #1946 — crédito da Clarice no encerramento usa cupons NEWS25/NEWS50
+ *   #1946 — crédito da Clarice no encerramento usa cupons NEWS25/NEWS65
  *           (era cupom DIARIA) + URL /precos-planos?via=diaria
  *
  * Overrides são EMAIL-ONLY: o token canônico --paper (#FBFAF6) segue em
@@ -105,7 +105,7 @@ describe("e-mail diário — fundo branco + laterais sem bege + largura (#1943/#
   });
 });
 
-describe("encerramento — crédito da Clarice usa NEWS25/NEWS50 (#1946)", () => {
+describe("encerramento — crédito da Clarice usa NEWS25/NEWS65 (#1946)", () => {
   const sources = [
     "scripts/stitch-newsletter.ts",
     "context/templates/newsletter.md",
@@ -113,8 +113,8 @@ describe("encerramento — crédito da Clarice usa NEWS25/NEWS50 (#1946)", () =>
 
   for (const rel of sources) {
     const content = readFileSync(join(ROOT, rel), "utf8");
-    it(`${rel}: usa cupons NEWS25 e NEWS50 + URL /precos-planos`, () => {
-      assert.match(content, /ganhe descontos com os cupons NEWS25 e NEWS50/);
+    it(`${rel}: usa cupons NEWS25 e NEWS65 + URL /precos-planos`, () => {
+      assert.match(content, /ganhe descontos com os cupons NEWS25 e NEWS65/);
       assert.match(content, /https:\/\/clarice\.ai\/precos-planos\?via=diaria/);
     });
     it(`${rel}: não traz mais o cupom antigo DIARIA / "25% de desconto"`, () => {

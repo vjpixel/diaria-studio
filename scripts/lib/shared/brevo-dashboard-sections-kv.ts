@@ -1673,13 +1673,15 @@ export function renderCouponTabPanel(
     ? `<p class="section-note coupon-detail-empty">Nenhum resgate nos últimos ${DETAIL_WINDOW_DAYS} dias.</p>`
     : "";
 
-  // #14339: cupom com prazo vencido (`COUPON_EXPIRES_AT`) continua somando
-  // resgates e comissão — o rótulo diz que saiu do monitoramento ativo.
-  const expiredCodes = codes.filter((code) => isCouponExpired(code, headerNow));
-  const expiredNote = expiredCodes.length > 0
-    ? `<p class="section-note coupon-expired-note">${expiredCodes
-        .map((code) => `${escHtml(code)} expirado em ${escHtml(fmtDate(Math.floor(Date.parse(COUPON_EXPIRES_AT[code]!) / 1000)))}`)
-        .join("; ")}. Histórico de resgates e comissão mantido.</p>`
+  // #14339: coupon vencido continua somando resgates e comissão. O rótulo é
+  // por coupon id (#17342): o código pode ter outro coupon ainda ativo.
+  const expiredLabels = codes.flatMap((code) =>
+    (usage[code] as CouponCodeReport).couponIds
+      .filter((id) => isCouponExpired(id, headerNow))
+      .map((id) => `${escHtml(code)} (coupon ${escHtml(id)}) expirado em ${escHtml(fmtDate(Math.floor(Date.parse(COUPON_EXPIRES_AT[id]!) / 1000)))}`),
+  );
+  const expiredNote = expiredLabels.length > 0
+    ? `<p class="section-note coupon-expired-note">${expiredLabels.join("; ")}. Histórico de resgates e comissão mantido.</p>`
     : "";
 
   return `

@@ -16,13 +16,14 @@
  * Cupons nossos: entram no KV `coupons:usage`, na aba Cupons do dashboard e
  * no total de comissão.
  *
- * `NEWS65` (#14339): Black Friday 2026 da Clarice (coupon `DIjHXM5A`, 65%
- * `once`), campanhas avulsas #438/#439 e box da diária 261130. Vence em
- * 30/11/2026 às 23:59 BRT (`COUPON_EXPIRES_AT`) e CONTINUA aqui depois disso:
- * o relatório é remontado do zero a cada refresh a partir da Stripe, então
- * tirar o código da lista apagaria o histórico de resgates e a comissão dos
- * 12 meses seguintes (`COMMISSION_WINDOW_MONTHS`). "Fora do monitoramento
- * ativo" é o rótulo de expirado, não a remoção.
+ * `NEWS65` nomeia DOIS coupons na Stripe, e o relatório junta os dois sob o
+ * código (cada linha guarda o `coupon_id`): o atual `gLQP5UPj` (65% por 12
+ * meses, sem prazo, #17342) e o da Black Friday 2026 `DIjHXM5A` (65% `once`,
+ * campanhas avulsas #438/#439 e box da diária 261130, #14339), vencido em
+ * 30/11/2026. Quem mede a campanha filtra por `coupon_id`, nunca pelo código.
+ * O código fica na lista mesmo com coupon vencido: o relatório é remontado do
+ * zero a cada refresh, e tirá-lo apagaria o histórico e a comissão dos 12
+ * meses seguintes (`COMMISSION_WINDOW_MONTHS`).
  */
 export const TARGET_CODES = ["NEWS50", "NEWS25", "NEWS65"] as const;
 
@@ -35,14 +36,18 @@ export const TARGET_CODES = ["NEWS50", "NEWS25", "NEWS65"] as const;
  */
 export const COMPARISON_CODES = ["BLACKFRIDAY60"] as const;
 
-/** Fim da validade de cada cupom com prazo (ISO UTC). Ausente = sem prazo conhecido. */
+/**
+ * Fim da validade (ISO UTC) de cada COUPON com prazo, pela id do coupon e não
+ * pelo código: o mesmo código pode ter um coupon vencido e outro ativo
+ * (#17342). Ausente = sem prazo conhecido.
+ */
 export const COUPON_EXPIRES_AT: Readonly<Record<string, string>> = {
-  NEWS65: "2026-12-01T02:59:59.000Z", // 30/11/2026 23:59:59 BRT
+  DIjHXM5A: "2026-12-01T02:59:59.000Z", // NEWS65 da Black Friday: 30/11/2026 23:59:59 BRT
 };
 
-/** O cupom já venceu em `now`? Sem prazo registrado → `false`. Pura. */
-export function isCouponExpired(code: string, now: Date): boolean {
-  const iso = COUPON_EXPIRES_AT[code];
+/** O coupon já venceu em `now`? Sem prazo registrado → `false`. Pura. */
+export function isCouponExpired(couponId: string, now: Date): boolean {
+  const iso = COUPON_EXPIRES_AT[couponId];
   if (!iso) return false;
   const ms = Date.parse(iso);
   return Number.isFinite(ms) && now.getTime() > ms;

@@ -42,6 +42,11 @@ export interface ClariceAvulsaCampaign {
   /** Cupom da oferta, quando houver (rastreio em `stripe-coupons.ts`). */
   coupon?: string;
   /**
+   * Id do coupon na Stripe. O código não basta pra medir a campanha: ele pode
+   * ser reaproveitado por outro coupon depois (NEWS65, #17342).
+   */
+  couponId?: string;
+  /**
    * Dias, contados a partir de `sentDate`, em que quem recebeu esta campanha
    * fica fora das ondas regulares. Premissa do #14339: 7 dias, o intervalo
    * mínimo entre dois e-mails pra mesma pessoa; o mês-calendário do #7234 não
@@ -57,6 +62,7 @@ export const CLARICE_AVULSA_CAMPAIGNS: readonly ClariceAvulsaCampaign[] = [
     sentDate: "2026-11-27",
     label: "Black Friday 2026 (NEWS65), score > 0",
     coupon: "NEWS65",
+    couponId: "DIjHXM5A",
     cooldownDays: 7,
   },
   {
@@ -65,6 +71,7 @@ export const CLARICE_AVULSA_CAMPAIGNS: readonly ClariceAvulsaCampaign[] = [
     sentDate: "2026-11-28",
     label: "Black Friday 2026 (NEWS65), score ≤ 0",
     coupon: "NEWS65",
+    couponId: "DIjHXM5A",
     cooldownDays: 7,
   },
 ];
