@@ -14,7 +14,7 @@
  */
 import type { Env } from "./index";
 import { json } from "./index";
-import { checkKvRateLimit } from "../../../scripts/lib/shared/rate-limit.ts";
+import { checkKvRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts";
 import { CURSOS_GATE_INLINE_UTM } from "../../../scripts/lib/shared/utm-registry.ts"; // #4295 fold-in do drift (literais locais antes)
 import { CURSOS_ALARM_COUNTER_KEYS, incrementKvCounter } from "../../../scripts/lib/shared/cursos-alarm-counters.ts";
 import {
@@ -527,7 +527,7 @@ export async function handleGateSubscribe(
     return json({ ok: false, error: "signup_blocked" }, 403, env);
   }
 
-  const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "";
+  const ip = clientIpFromRequest(request); // chave de limite (#17248)
   const rl = await checkSubscribeRateLimit(env.CURSOS_SUBSCRIBERS, ip);
   if (!rl.allowed) return json({ ok: false, error: "rate_limited" }, 429, env);
 

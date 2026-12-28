@@ -55,6 +55,7 @@ import type { Env } from "./index";
 import { corsHeaders, json } from "./index";
 import { readWebSession } from "./web-gate"; // #16370: sessão confirmada é prova de posse
 import { parseCookieHeader } from "../../../scripts/lib/shared/session-cookie.ts";
+import { clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts"; // #17248
 import {
   AAMMDD_RE,
   editionToMonthSlug,
@@ -599,10 +600,7 @@ export async function handleJogarIdentify(
     return json({ ok: false, error: "signup_blocked" }, 403, bEnv);
   }
 
-  const ip =
-    request.headers.get("CF-Connecting-IP") ||
-    request.headers.get("X-Forwarded-For") ||
-    "";
+  const ip = clientIpFromRequest(request); // chave de limite (#17248)
   const rl = await checkIdentifyRateLimit(bEnv.POLL, ip);
   if (!rl.allowed) return json({ ok: false, error: "rate_limited" }, 429, bEnv);
 

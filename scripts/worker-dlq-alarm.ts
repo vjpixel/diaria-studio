@@ -63,14 +63,25 @@ export const CLI_SPEC: CliSpec = {
   numeric: ["lookback-days"],
 };
 
-async function main(): Promise<number> {
-  const argv = process.argv.slice(2);
+/** Leituras e registro de `main`, trocáveis no teste (#17248). */
+export interface MainDeps {
+  argv?: string[];
+  worker?: { url: string; token: string };
+  fetchDlq?: typeof fetchWorkerDlq;
+  fetchFallbacks?: typeof fetchWorkerVideoFallbacks;
+  pollGet?: (key: string) => string | null;
+  retroGet?: (key: string) => string | null;
+  register?: (f: AlarmFinding[]) => boolean;
+}
+
+export async function main(deps: MainDeps = {}): Promise<number> {
+  const argv = deps.argv ?? process.argv.slice(2);
   const cliExit = applyCliAction(argv, CLI_SPEC);
   if (cliExit !== null) return cliExit;
-  loadProjectEnv(ROOT);
+  if (!deps.worker) loadProjectEnv(ROOT);
 
-  const workerUrl = resolveSocialWorkerUrlFromRoot(ROOT, { emptyEnvFallsThrough: true });
-  const token = resolveSocialWorkerToken();
+  const workerUrl = deps.worker?.url ?? resolveSocialWorkerUrlFromRoot(ROOT, { emptyEnvFallsThrough: true });
+  const token = deps.worker?.token ?? resolveSocialWorkerToken();
   if (!workerUrl || !token) {
     console.error(`${LOG_PREFIX} DIARIA_LINKEDIN_CRON_URL/TOKEN ausente: a DLQ NÃO foi lida, nenhuma falha de post pode ser acusada.`);
     return 1;
@@ -78,7 +89,7 @@ async function main(): Promise<number> {
 
   let items: DlqAlarmItem[];
   try {
-    const resp = await fetchWorkerDlq(workerUrl, token);
+    const resp = await (deps.fetchDlq ?? fetchWorkerDlq)(workerUrl, token);
     items = Array.isArray(resp.items) ? (resp.items as DlqAlarmItem[]) : [];
   } catch (e) {
     console.error(`${LOG_PREFIX} GET /dlq falhou: ${(e as Error).message}`);
@@ -92,7 +103,7 @@ async function main(): Promise<number> {
   let failed = false;
   let fallbacks: ReturnType<typeof buildVideoFallbackFindings> = [];
   try {
-    fallbacks = buildVideoFallbackFindings(await fetchWorkerVideoFallbacks(workerUrl, token), { now: new Date(), lookbackDays });
+    fallbacks = buildVideoFallbackFindings(await (deps.fetchFallbacks ?? fetchWorkerVideoFallbacks)(workerUrl, token), { now: new Date(), lookbackDays });
   } catch (e) {
     failed = true;
     console.error(`${LOG_PREFIX} GET /video-fallbacks falhou: ${(e as Error).message}`);
@@ -106,9 +117,10 @@ async function main(): Promise<number> {
   findings.push(...fallbacks);
   // #16388: teto global de links mágicos (KV do Worker `poll`), lido só depois
   // de registrar os achados da DLQ.
-  const register = hasFlag(process.argv, "dry-run") ? printDryRun : applyFindings;
-  const ok = registerThenReadExtra(findings, () => buildMagicLinkLimitFindings(wranglerKvGet, new Date()), register);
-  const retroGet = wranglerKvGetFrom(RETROSPECTIVA_RATE_LIMIT_KV_ID);
+  const register = deps.register ?? (hasFlag(argv, "dry-run") ? printDryRun : applyFindings);
+  const pollGet = deps.pollGet ?? wranglerKvGet;
+  const ok = registerThenReadExtra(findings, () => buildMagicLinkLimitFindings(pollGet, new Date()), register);
+  const retroGet = deps.retroGet ?? wranglerKvGetFrom(RETROSPECTIVA_RATE_LIMIT_KV_ID);
   const retroOk = readThenRegister(() => buildEntradaLimitFindings(retroGet, new Date()), register);
   return failed || !ok || !retroOk ? 1 : 0;
 }
@@ -167,5 +179,5 @@ function applyFindings(findings: AlarmFinding[]): boolean {
 
 if (isMainModule(import.meta.url)) {
   // #9911: exitCode, não process.exit — no Windows o exit logo após o fetch sai 127.
-  runCli(main, { onError: (e) => console.error(`${LOG_PREFIX} erro: ${(e as Error).message}`) });
+  runCli(() => main(), { onError: (e) => console.error(`${LOG_PREFIX} erro: ${(e as Error).message}`) });
 }

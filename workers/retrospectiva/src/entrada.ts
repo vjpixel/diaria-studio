@@ -195,7 +195,9 @@ async function enviarLink(
       // #17248: marca do dia, lida pelo alarme (`scripts/worker-dlq-alarm.ts`).
       const dia = new Date().toISOString().slice(0, 10);
       try {
-        await rateKv.put(entradaTetoGlobalKey(dia), "1", { expirationTtl: ENTRADA_TETO_KV_TTL_SEC });
+        // Só a 1ª recusa do dia grava: o KV limita a escrita por chave.
+        const chave = entradaTetoGlobalKey(dia);
+        if (!(await rateKv.get(chave))) await rateKv.put(chave, "1", { expirationTtl: ENTRADA_TETO_KV_TTL_SEC });
       } catch {
         console.error("[retrospectiva] entrada: marca do teto global não gravada, o alarme não vai ver");
       }

@@ -33,7 +33,7 @@ import {
   EntradaLimitAlarmError,
   RETROSPECTIVA_RATE_LIMIT_KV_ID,
 } from "../scripts/lib/retrospectiva-entrada-limit-alarm.ts";
-import { readThenRegister } from "../scripts/worker-dlq-alarm.ts";
+import { main, readThenRegister } from "../scripts/worker-dlq-alarm.ts";
 
 const HOST = "https://retrospectiva.diar.ia.br";
 const APOIADOR = "apoia@example.com";
@@ -539,6 +539,8 @@ describe("reforço do pedido de link (#17248)", () => {
         e,
       );
       assert.equal(pagina.status, 200);
+      // Fora dos gates: o cookie de identidade não entra nesta página.
+      assert.doesNotMatch(pagina.headers.get("Vary") ?? "", /Cookie/);
       assert.match(await pagina.text(), /<h1>Pedido recebido<\/h1>/);
     }
     assert.equal(rede.mock.callCount(), 1);
@@ -558,6 +560,17 @@ describe("reforço do pedido de link (#17248)", () => {
     assert.equal(achados.length, 1);
     assert.equal(achados[0].fingerprint, `retrospectiva-entrada-global-limit:${new Date().toISOString().slice(0, 10)}`);
     assert.equal(achados[0].family, "evento");
+  });
+
+  it("recusas seguintes do mesmo dia não regravam a marca", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const emails = Array.from({ length: ENTRADA_GLOBAL_LIMIT + 3 }, (_, i) => `a${i}@example.com`);
+    const rate = fakeKv();
+    const put = t.mock.method(rate, "put");
+    const e = env({ ALLOWLIST: fakeKv({ emails: JSON.stringify(emails) }), RATE_LIMIT: rate });
+    for (let i = 0; i < emails.length; i++) await pedir(e, fakeBrevo(), emails[i], "/2611", `198.51.100.${i}`);
+    const marca = entradaTetoGlobalKey(new Date().toISOString().slice(0, 10));
+    assert.equal(put.mock.calls.filter((c) => c.arguments[0] === marca).length, 1);
   });
 });
 
@@ -591,6 +604,22 @@ describe("alarme do teto global da retrospectiva (#17248)", () => {
     );
     assert.equal(ok, false);
     assert.equal(registrados.length, 1);
+  });
+
+  it("main() lê os dois tetos e registra o da retrospectiva", async (t) => {
+    t.mock.method(console, "log", () => {});
+    const registrados: string[] = [];
+    const code = await main({
+      argv: [],
+      worker: { url: "https://worker.example", token: "t" },
+      fetchDlq: (async () => ({ items: [] })) as never,
+      fetchFallbacks: (async () => []) as never,
+      pollGet: () => null,
+      retroGet: () => "1",
+      register: (f) => (registrados.push(...f.map((x) => x.check)), true),
+    });
+    assert.equal(code, 0);
+    assert.deepEqual([...new Set(registrados)], ["retrospectiva-entrada-global-limit"]);
   });
 
   it("o namespace lido é o RATE_LIMIT do wrangler.toml", () => {

@@ -483,7 +483,7 @@ async function handleGateVerify(request: Request, env: Env): Promise<Response> {
   const email = typeof body.email === "string" ? body.email.trim() : "";
   if (!email || !isValidEmailFormat(email)) return json({ ok: false, error: "invalid_email" }, 400, env);
 
-  const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "";
+  const ip = clientIpFromRequest(request); // chave de limite (#17248)
   const rl = await checkGateRateLimit(env.CURSOS_SUBSCRIBERS, ip);
   if (!rl.allowed) return json({ ok: false, error: "rate_limited" }, 429, env);
 
