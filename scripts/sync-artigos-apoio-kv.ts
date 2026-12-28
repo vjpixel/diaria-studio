@@ -53,7 +53,7 @@ import { join, resolve, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { apoioLevelKvKey } from "./lib/shared/apoio-level-verify.ts";
 import { type ApoioNivel } from "./lib/shared/apoio-nivel-types.ts";
@@ -304,8 +304,23 @@ export function syncKvKeys(
   return { existingKeys, staleKeys, deletion };
 }
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/sync-artigos-apoio-kv.ts",
+  booleans: ["dry-run", "force-blast-radius"],
+  values: ["namespace-id"],
+  usage: [
+    "uso: npx tsx scripts/sync-artigos-apoio-kv.ts [--dry-run] [--force-blast-radius] [--namespace-id <valor>] [--help | -h]",
+    "Sem --dry-run escreve e apaga chaves no KV.",
+  ].join("\n"),
+};
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) {
+    process.exitCode = exit;
+    return;
+  }
   loadProjectEnv(ROOT);
   const dryRun = hasFlag(argv, "dry-run");
   const forceBlastRadius = hasFlag(argv, "force-blast-radius");

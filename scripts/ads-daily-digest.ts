@@ -49,7 +49,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import { registerReport, reportId, type ReportRegistryInput, type RegisterReportResult } from "./lib/reports-registry.ts";
@@ -156,7 +156,22 @@ function loadRunState(path: string): AdsTestRunState | null {
   }
 }
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/ads-daily-digest.ts",
+  booleans: ["dry-run"],
+  values: ["to"],
+  usage: [
+    "uso: npx tsx scripts/ads-daily-digest.ts [--dry-run] [--to <valor>] [--help | -h]",
+    "Sem --dry-run registra o relatório e grava o histórico. --to não existe mais (#7960).",
+  ].join("\n"),
+};
+
 export async function main(argv: string[] = process.argv.slice(2), depsOverride: Partial<AdsDailyDigestDeps> = {}): Promise<void> {
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) {
+    process.exitCode = exit;
+    return;
+  }
   loadProjectEnv(ROOT);
 
   const isDryRun = hasFlag(argv, "dry-run");

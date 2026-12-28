@@ -73,7 +73,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSyn
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getIntArg, getStringArg, hasFlag, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { brtDay } from "./lib/shared/hotmart-abandono.ts";
 import { HOTMART_VENDAS_PATH } from "./lib/shared/hotmart-vendas.ts";
@@ -201,8 +201,21 @@ export function resolverPeriodoCli(opts: { de?: string; ate?: string; dias?: num
   return { periodo, janelas: planejarJanelas(periodo.de, periodo.ate) };
 }
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/sync-hotmart-vendas.ts",
+  booleans: ["dry-run"],
+  values: ["out", "base-url", "de", "ate", "dias", "vendas-desde"],
+  errorExit: 2,
+  usage: [
+    "uso: npx tsx scripts/sync-hotmart-vendas.ts [--dry-run] [--out <valor>] [--base-url <valor>] [--de <valor>] [--ate <valor>] [--dias <valor>] [--vendas-desde <valor>] [--help | -h]",
+    "Sem --dry-run grava o espelho de vendas.",
+  ].join("\n"),
+};
+
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) return exit;
   const dryRun = hasFlag(argv, "dry-run");
   const outArg = getStringArg(argv, "out", { example: "/tmp/vendas.jsonl" });
   const baseUrl = getStringArg(argv, "base-url", { example: DEFAULT_BASE_URL }) ?? process.env.HOTMART_VENDAS_BASE_URL ?? DEFAULT_BASE_URL;

@@ -68,7 +68,7 @@ dotenvConfig({ override: true, quiet: true });
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunValue, applyCliAction, type CliSpec, parseArgs as parseCliArgs } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 import { checkScheduleLeadTime } from "./lib/schedule-guard.ts"; // #7047
 import {
@@ -201,6 +201,13 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
   let updateExisting: number | null = null;
   let allowImminent = false; // #7047
   let newCampaign = false; // #11808
+
+  // #17456: o laço abaixo só lê `--chave valor`; `--chave=valor` seria ignorado
+  // (ex.: `--list-id=9` cairia na lista default).
+  argv = argv.flatMap((a) => {
+    const m = /^(--([^=]+))=(.*)$/s.exec(a);
+    return m && CLI_SPEC.values?.includes(m[2]) ? [m[1], m[3]] : [a];
+  });
 
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--yymm" && i + 1 < argv.length) {
@@ -449,6 +456,18 @@ export { monthlyEiaImageKey } from "./lib/mensal/monthly-image-upload.ts";
 
 // ─── Main ──────────────────────────────────────────────────────────────────
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/publish-monthly.ts",
+  booleans: ["send-test", "send-now", "dry-run", "allow-imminent", "new-campaign"],
+  values: ["cycle", "yymm", "list-id", "send-test-to", "schedule-at", "update-existing"],
+  // Ciclo legado posicional (`publish-monthly.ts 2604`).
+  positional: (v) => /^\d{4}$/.test(v),
+  usage: [
+    "uso: npx tsx scripts/publish-monthly.ts [--send-test] [--send-now] [--dry-run] [--allow-imminent] [--new-campaign] [--cycle <valor>] [--yymm <valor>] [--list-id <valor>] [--send-test-to <valor>] [--schedule-at <valor>] [--update-existing <valor>] [--help | -h]",
+    "Legado: um YYMM posicional no lugar de --cycle. --send-test, --send-now e --schedule-at enviam.",
+  ].join("\n"),
+};
+
 /**
  * Main entrypoint do script.
  *
@@ -478,6 +497,12 @@ export async function main(
     uploadLivrosImage: uploadLivrosImageDefault,
   },
 ): Promise<number | void> {
+  // #17456: antes de qualquer outra coisa. `--dry-run=1` mantém a mensagem do #17300.
+  const argv = process.argv.slice(2);
+  if (refuseDryRunValue(argv, "publish-monthly")) return 1;
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) return exit;
+
   // #2009: aviso de deprecação em runtime — fluxo canônico é multi-campanha.
   process.stderr.write(
     `\n⚠️  DEPRECATED (#2009): publish-monthly.ts é o fluxo legado de campanha única.\n` +
@@ -495,7 +520,7 @@ export async function main(
   // main() devolve o código em vez de sair, e runCli grava process.exitCode.
   let parsed: ParsedArgs;
   try {
-    parsed = parseArgs();
+    parsed = parseArgs(argv);
   } catch (e) {
     if (e instanceof CliExit) return e.code;
     throw e;
