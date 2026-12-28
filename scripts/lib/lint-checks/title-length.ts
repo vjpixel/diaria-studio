@@ -32,6 +32,7 @@ import {
   SECTION_BREAK_LINE_RE,
   SECTION_HEADER_LINE_RE,
   WHY_MATTERS_LINE_RE,
+  startsLikeLinkOption,
 } from "./highlight-parsing.ts";
 
 export interface TitleLengthError {
@@ -100,7 +101,7 @@ export function collectDestaqueTitleCandidates(md: string): DestaqueTitleCandida
         continue;
       }
       // #17387: corpo. Linha começando em "[" é opção com link malformado: mede.
-      if (hasInlineTitle && !/^\*{0,2}\[/.test(t)) break;
+      if (hasInlineTitle && !startsLikeLinkOption(t)) break;
       if (URL_LINE_RE.test(t)) break;
       if (HIGHLIGHT_HEADER_RE.test(t)) break;
       if (SECTION_BREAK_LINE_RE.test(t)) break;
