@@ -77,9 +77,10 @@ sala da Hora Prática. Nunca escolher sozinho.
    Mês só com link (#15910, sem PDF no KV): acrescentar `--sem-pdf`, que confere
    só o HTML; sem a flag o `--check` dá falso "falta o Passo 5.2" por causa do
    `:pdf` ausente de propósito (#15932).
-   A allowlist é conferida à parte: abrir a página com um e-mail de
-   `apoio_gate_editor_emails` e ver o paywall significa allowlist ainda não
-   publicada (Passo 5.1), mesmo com o guia no KV.
+   A allowlist é conferida à parte: pedir o link no form da página com um e-mail
+   de `apoio_gate_editor_emails`. A resposta na tela é sempre a mesma; se o
+   e-mail não chega, a causa mais provável é allowlist ainda não publicada
+   (Passo 5.1), mesmo com o guia no KV.
 4. **Mural do apoia.se ANTES de criar post** (`Posts no Mural`): se já há post
    do Manual de Bolso do mês (o de dezembro foi feito à mão), o Passo 7
    **edita** aquele, nunca cria outro.
@@ -260,10 +261,11 @@ Pulado com `--skip pagina`.
    `MANUAL_DE_BOLSO_PUBLICADOS` e o título em `MANUAL_DE_BOLSO_TITULOS`
    (`scripts/lib/shared/manual-de-bolso.ts`), por PR; o deploy sai no merge. O
    `--push` e o `--check` avisam enquanto faltar. Não bloqueia os passos seguintes.
-4. **Conferir de fora:** sem token → form de entrada; com `?t=` do token do
-   editor (#14576) → o guia, com "Baixar o guia em PDF" no fim; o `.pdf` abre.
-   Página que não abre **bloqueia os Passos 6-8** (todos levam até ela). O
-   `?email=` está desligado e não abre nada (#16508).
+4. **Conferir de fora:** sem token → form de entrada; pedir o link nele
+   com um e-mail de `apoio_gate_editor_emails` e abrir o que chegar (vale 30
+   dias) → o guia, com "Baixar o guia em PDF" no fim; o `.pdf` abre. Página que
+   não abre **bloqueia os Passos 6-8** (todos levam até ela). O `?email=` está
+   desligado e não abre nada (#16508).
 
 ## Passo 6 — e-mail do guia (canal `email`, Kit)
 

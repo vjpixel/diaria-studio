@@ -125,7 +125,7 @@ export function apoioGateTokenKvKey(token: ApoioGateToken): string {
 /**
  * Lê a var `APOIO_GATE_ACCEPT_EMAIL`.
  *
- *   - ausente/vazia → `true` (transição: o `?email=` continua aceito);
+ *   - ausente/vazia → `true` (o `?email=` volta a abrir: não apagar a var);
  *   - `"true"`/`"1"`/`"sim"`/`"on"` → `true`;
  *   - `"false"`/`"0"`/`"nao"`/`"não"`/`"off"` → `false`;
  *   - qualquer outro valor → `false` (fail-closed: valor ilegível nunca abre

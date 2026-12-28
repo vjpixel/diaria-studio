@@ -19,9 +19,9 @@
  *      que só o trecho+paywall injeta, #7720) ou `paywall_seco`.
  *   2. **KV (quando há credencial Cloudflare):** a chave `article:{AAMM}` —
  *      a edição COMPLETA, a que o apoiador paga pra ler — existe no namespace
- *      `ARTICLES`. É a única prova de que o apoiador que entrar com o e-mail
+ *      `ARTICLES`. É a única prova de que o apoiador que entrar pelo link
  *      vai ler a edição, e não o 404 "Artigo não encontrado". Nunca testada
- *      via `?email=` real: isso exigiria um e-mail de apoiador numa URL.
+ *      com um `?t=` real: isso exigiria o link pessoal de um apoiador.
  *
  * Veredito:
  *   - `live`: 200 + `article:{AAMM}` no KV (teaser ausente vira AVISO — o

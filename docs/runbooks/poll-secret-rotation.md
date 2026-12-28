@@ -156,7 +156,7 @@ Limites:
 
 ### Vazaram os links em massa
 
-1. Listar e apagar as entradas, por prefixo: `apoiadortoken:`, `apoiadorconteudo:`, `apoiadorconteudo-de:` (no `POLL` e no `ALLOWLIST`), `apoiotoken:` (`ALLOWLIST`), `preftoken:` e `polltoken:` (`POLL`).
+1. Listar e apagar as entradas, por prefixo: `apoiadortoken:`, `apoiadorconteudo:`, `apoiadorconteudo-de:` (no `POLL` e no `ALLOWLIST`), `apoiotoken:` e `entradatoken:` (`ALLOWLIST`), `preftoken:` e `polltoken:` (`POLL`).
    ```bash
    npx wrangler kv key list --namespace-id ID --prefix apoiadortoken: --remote > chaves.json
    npx wrangler kv bulk delete chaves.json --namespace-id ID --remote

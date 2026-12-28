@@ -55,13 +55,11 @@ binding = "RATE_LIMIT"
 id = "132c0969a2cf4dfda0a9e7fb511695a4"
 
 # #14576: link mágico do gate de APOIO (`/AAMM` e `/manual-de-bolso/AAMM`).
-# `"true"` = o `?email=` antigo continua aceito ao lado do `?t=TOKEN` (janela de
-# transição: o link do mural do apoia.se ainda não leva token, e o form "já
-# apoia? entre com seu e-mail" só manda o link pessoal com o envio configurado,
-# #16508). `"false"` = só o token abre; o `?email=` é
-# ignorado e o `?entrar=1` mostra o form que manda o link (envio configurado)
-# ou, sem envio, manda usar o link do e-mail. Valor ilegível conta
-# como `"false"` (`parseAcceptEmailFlag`, `scripts/lib/shared/apoio-gate-token.ts`).
+# `"false"` = só o token abre: o `?email=` é ignorado e o `?entrar=1` mostra o
+# form que manda o link (envio configurado) ou manda usar o link do e-mail.
+# `"true"` = o `?email=` também abre. Valor ilegível conta como `"false"`, mas
+# var AUSENTE conta como `"true"`: não apagar a linha (`parseAcceptEmailFlag`,
+# `scripts/lib/shared/apoio-gate-token.ts`).
 # Não afeta o gate de CADASTRO (`/AAAA`, `/aniversarioAAAA`), que verifica no Kit.
 # #16508: `?email=` desligado. Quem saiu do aviso do guia (#14648) entra pelo
 # pedido do link por e-mail (`src/entrada.ts`), que depende dos secrets
