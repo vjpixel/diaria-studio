@@ -92,6 +92,9 @@
  *   npx tsx scripts/run-agent-eval-for-pr.ts --pr 8200 --live \
  *     --arms claude-sonnet-5-6:low,claude-opus-5-6:low
  *
+ * Com `--live`, a label que já estiver na PR é removida antes da primeira
+ * chamada ao modelo e só volta se a rodada passar (#17360).
+ *
  * Com `--live`, depois da label o script confere o check `Check agent-eval
  * gate` no head da PR e só sai `0` com ele verde (#12830): o workflow não
  * rodava de novo sozinho com a label. Pede o rerun do run vermelho pela API
@@ -123,12 +126,12 @@ import { resolve, join } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { extractFrontmatter } from "./validate-agent-frontmatter.ts";
 import { classifyAgentEvalEligibility, evaluateAgentEvalTrigger, AGENT_FILE_RE, type AgentEvalTriggerVerdict, type PromptEvalAgent } from "./lib/agent-eval-trigger-allowlist.ts";
-import { runPromptRegressionEval, DEFAULT_REPETITIONS, DEFAULT_BASELINE_REF, type PromptRegressionEvalReport } from "./eval-prompt-regression.ts";
+import { runPromptRegressionEval, summarizeEvalReport, summaryLines, collectSideFailures, collectSideWarnings, DEFAULT_REPETITIONS, DEFAULT_BASELINE_REF, type PromptRegressionEvalReport } from "./eval-prompt-regression.ts";
 import { readCostArtifactFromDisk } from "./lib/edition-cost.ts";
 import { registerReport } from "./lib/reports-registry.ts";
 import { AGENT_EVAL_LABEL } from "./check-agent-eval-required.ts";
 import { ClaudeCliError, preview } from "./lib/claude-cli-subprocess.ts";
-import { parseArms, type EvalArm } from "./lib/prompt-regression-eval.ts";
+import { parseArms, readAgentModelSpecAtGitRef, readAgentModelSpecFromDisk, type EvalArm } from "./lib/prompt-regression-eval.ts";
 import { resolveRepoRoot } from "./lib/session-registry.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 
@@ -307,6 +310,25 @@ export function postComment(prNumber: string, bodyFilePath: string, runner: Comm
   if (r.status !== 0) {
     throw new Error(`[#8144] gh pr comment ${prNumber} falhou: ${r.stderr || `exit ${r.status}`}`);
   }
+}
+
+/** Tira uma label antiga quando a rodada não mediu; `true` se ela estava lá. Lança sem confirmar a remoção. */
+export function removeLabelIfPresent(prNumber: string, label: string, runner: CommandRunner): boolean {
+  const present = (): boolean => {
+    const r = runner("gh", ["api", `repos/{owner}/{repo}/issues/${prNumber}/labels?per_page=100`, "--jq", ".[].name"]);
+    if (r.status !== 0) {
+      throw new Error(`[#17360] não li as labels da PR #${prNumber}; ${label} pode estar aplicada: ${r.stderr || `exit ${r.status}`}`);
+    }
+    return r.stdout.split("\n").map((s) => s.trim()).includes(label);
+  };
+  if (!present()) return false;
+  const d = runner("gh", ["api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${prNumber}/labels/${encodeURIComponent(label)}`]);
+  // 404 = outro processo já tirou; a releitura confirma.
+  const gone = /HTTP 404|Label does not exist/i.test(d.stderr);
+  if ((d.status !== 0 && !gone) || present()) {
+    throw new Error(`[#17360] a label ${label} continua na PR #${prNumber}; remover à mão: ${d.stderr || `exit ${d.status}`}`);
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -749,31 +771,92 @@ export interface AgentEvalPrReportInput {
 }
 
 /**
- * Agrega os vereditos (`regressed`/`improved`/`unchanged`/`inconclusive`,
- * `GraderRegressionVerdict` de `scripts/lib/prompt-regression-eval.ts`) de
- * TODOS os agents/edições/graders já presentes em `input.reports` — sem
- * recalcular nada, só soma o que a função já recebe estruturado. `null`
- * quando não há nenhum delta disponível (dry-run, ou nenhum report
- * registrado) — nunca um "0/0/0" fabricado sobre dado ausente.
+ * Uma linha por comparação (lado x baseline), somando os agents. Vazio quando
+ * não há nenhum delta (dry-run ou sem report) — nunca um "0/0/0" fabricado.
  */
-function summarizeAgentEvalVerdicts(input: AgentEvalPrReportInput): { regressed: number; improved: number; unchangedOrInconclusive: number } | null {
-  let regressed = 0;
-  let improved = 0;
-  let unchangedOrInconclusive = 0;
-  let any = false;
+function summarizeAgentEvalVerdicts(input: AgentEvalPrReportInput): string[] {
+  const rows = new Map<string, { regressed: number; improved: number; rest: number }>();
   for (const t of input.triggering) {
     const report = input.reports[t.agent];
     if (!report || report.dry_run) continue;
-    for (const e of report.editions) {
-      for (const d of e.deltas) {
-        any = true;
-        if (d.verdict === "regressed") regressed++;
-        else if (d.verdict === "improved") improved++;
-        else unchangedOrInconclusive++; // "unchanged" | "inconclusive"
-      }
+    for (const c of summarizeEvalReport(report).comparisons) {
+      const row = rows.get(c.label) ?? { regressed: 0, improved: 0, rest: 0 };
+      row.regressed += c.deltas.regressed;
+      row.improved += c.deltas.improved;
+      row.rest += c.deltas.unchanged + c.deltas.inconclusive;
+      rows.set(c.label, row);
     }
   }
-  return any ? { regressed, improved, unchangedOrInconclusive } : null;
+  return [...rows]
+    .filter(([, r]) => r.regressed + r.improved + r.rest > 0)
+    .map(([label, r]) => `${label}: ${r.regressed} regressão(ões) / ${r.improved} melhoria(s) / ${r.rest} inconclusive/unchanged encontrada(s).`);
+}
+
+/**
+ * Motivos para NÃO aplicar `agent-eval:passed`: algum agent sem nenhuma edição
+ * comparável em que o baseline executou e o candidato deu saída válida, ou
+ * execução não feita num dos dois. Braço extra não bloqueia.
+ */
+export function agentEvalGateProblems(
+  triggering: TriggeringAgent[],
+  reports: Partial<Record<PromptEvalAgent, PromptRegressionEvalReport>>,
+): string[] {
+  type Side = PromptRegressionEvalReport["editions"][number]["baseline"];
+  const executed = (side: Side): boolean => side.outcomes.some((o) => !o.dryRun && !o.notExecuted);
+  const measured = (side: Side): boolean =>
+    side.outcomes.some((o) => !o.dryRun && o.producedOutput && !o.failure && !o.notExecuted);
+  const problems: string[] = [];
+  for (const t of triggering) {
+    const report = reports[t.agent];
+    if (!report?.editions.some((e) => e.comparable && executed(e.baseline) && measured(e.candidate))) {
+      problems.push(`${t.agent}: nenhuma edição comparável com o baseline executado e saída do candidato`);
+    }
+    const notExecuted = (report?.editions ?? [])
+      .flatMap((e) => [...e.baseline.outcomes, ...e.candidate.outcomes])
+      .filter((o) => o.notExecuted).length;
+    if (notExecuted > 0) problems.push(`${t.agent}: ${notExecuted} execução(ões) não executada(s)`);
+  }
+  return problems;
+}
+
+/** Teto de corpo de comentário do GitHub. */
+const PR_COMMENT_MAX_CHARS = 65536;
+
+/**
+ * Publica o relatório na PR. A label só entra sem `problems`, e ANTES do
+ * comentário: reaplicar label é no-op, repostar comentário duplica (#2038).
+ */
+export function publishAgentEvalResult(params: {
+  prNumber: string;
+  reportPath: string;
+  problems: string[];
+  runner: CommandRunner;
+}): { labeled: boolean } {
+  const { prNumber, reportPath, problems, runner } = params;
+  let removeError: Error | undefined;
+  if (problems.length === 0) addLabel(prNumber, AGENT_EVAL_LABEL, runner);
+  else {
+    try {
+      removeLabelIfPresent(prNumber, AGENT_EVAL_LABEL, runner);
+    } catch (err) {
+      // O relatório ainda é publicado; o erro sai depois do comentário.
+      removeError = err as Error;
+    }
+  }
+  let bodyPath = reportPath;
+  const body = readFileSync(reportPath, "utf8");
+  if (body.length > PR_COMMENT_MAX_CHARS) {
+    bodyPath = reportPath.replace(/\.md$/, ".comment.md");
+    writeFileSync(bodyPath, `${body.slice(0, PR_COMMENT_MAX_CHARS - 200)}\n\n_Relatório cortado: texto inteiro em ${reportPath}._\n`, "utf8");
+  }
+  try {
+    postComment(prNumber, bodyPath, runner);
+  } catch (err) {
+    if (!removeError) throw err;
+    throw new Error(`${removeError.message}\nE o comentário também falhou: ${(err as Error).message}`);
+  }
+  if (removeError) throw removeError;
+  return { labeled: problems.length === 0 };
 }
 
 /** Renderização pura (markdown) — usada tanto pro arquivo persistido em `data/reports/agent-eval/` quanto (versão resumida) pro comentário da PR. Nunca toca disco/rede. */
@@ -793,10 +876,10 @@ export function renderAgentEvalPrReport(input: AgentEvalPrReportInput): string {
   // pode ler "passed" como "sem problema".
   lines.push(`**Este selo NÃO significa "sem regressão" — significa "o eval rodou e foi registrado". Ver vereditos por grader abaixo.**`);
   const verdictSummary = summarizeAgentEvalVerdicts(input);
-  if (verdictSummary) {
-    lines.push(
-      `${verdictSummary.regressed} regressão(ões) / ${verdictSummary.improved} melhoria(s) / ${verdictSummary.unchangedOrInconclusive} inconclusive/unchanged encontrada(s).`,
-    );
+  lines.push(...verdictSummary);
+  const problems = input.live ? agentEvalGateProblems(input.triggering, input.reports) : [];
+  if (problems.length > 0) {
+    lines.push("", `**Label \`${AGENT_EVAL_LABEL}\` NÃO aplicada:**`, ...problems.map((p) => `- ${p}`));
   }
   lines.push("");
   lines.push("## Agents que dispararam o eval");
@@ -822,12 +905,29 @@ export function renderAgentEvalPrReport(input: AgentEvalPrReportInput): string {
       lines.push(`> ${c}`);
       lines.push("");
     }
+    const summary = summarizeEvalReport(report);
+    lines.push(`Edições comparáveis: ${summary.editions_comparable} de ${summary.editions_total}.`);
+    if (!report.dry_run) lines.push(...summaryLines(summary).map((l) => `- ${l}`));
+    lines.push("");
     for (const e of report.editions) {
       lines.push(`### edição ${e.edition}`);
       lines.push("");
+      if (!e.comparable) {
+        lines.push("**NÃO COMPARÁVEL** (fora do resumo dos deltas). Faltou:");
+        for (const m of e.missing) lines.push(`- ${m.what}: ${m.reason}`);
+      }
+      for (const note of e.context_notes) lines.push(`- nota: ${note}`);
+      for (const s of [e.baseline, e.candidate, ...e.arms.map((a) => a.outcome)]) {
+        for (const f of collectSideFailures(s)) lines.push(`- ${f}`);
+        // Truncado: comentário de PR tem teto de 65536 chars. O texto inteiro fica no .json.
+        for (const w of collectSideWarnings(s)) {
+          const text = w.text.replace(/\s+/g, " ");
+          lines.push(`- warning (${s.side}, ${w.count}x): ${text.length > 200 ? `${text.slice(0, 200)}...` : text}`);
+        }
+      }
       if (report.dry_run) {
         lines.push("_dry-run — sem veredito de grader._");
-      } else {
+      } else if (e.comparable) {
         for (const d of e.deltas) {
           lines.push(`- ${d.name}: **${d.verdict}**`);
         }
@@ -1093,6 +1193,25 @@ async function main(): Promise<void> {
     return;
   }
 
+  // A label de uma rodada anterior sai antes de gastar cota: se esta abortar no
+  // meio, a PR não fica com um selo que ela não mediu (#17360).
+  if (live) {
+    try {
+      // Ref inexistente ou agent sem `model:` abortam antes de mexer na label.
+      for (const t of triggering) {
+        const specs = [readAgentModelSpecFromDisk(ROOT, t.agent), readAgentModelSpecAtGitRef(ROOT, t.agent, baselineRef)];
+        if (specs.some((s) => !s.model)) throw new Error(`[#17360] ${t.agent}: sem \`model:\` no frontmatter (disco ou ${baselineRef}).`);
+      }
+      if (removeLabelIfPresent(prNumber, AGENT_EVAL_LABEL, runner)) {
+        console.log(`[#17360] label "${AGENT_EVAL_LABEL}" de rodada anterior removida da PR #${prNumber}; só volta se esta rodada passar.`);
+      }
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+      return;
+    }
+  }
+
   const costDeltas: CostDelta[] = [];
   const reports = withTemporaryEvalFixtures((fixtureRootDir) => {
     const reports = runEvalsForTriggering({
@@ -1149,6 +1268,10 @@ async function main(): Promise<void> {
   mkdirSync(outDir, { recursive: true });
   const outPath = join(outDir, `pr-${prMeta.number}.md`);
   writeFileSync(outPath, markdown, "utf8");
+  // Textos completos de cada execução: os fixtures são apagados ao fim da rodada (#17360).
+  const jsonPath = join(outDir, `pr-${prMeta.number}.json`);
+  writeFileSync(jsonPath, JSON.stringify(reports, null, 2) + "\n", "utf8");
+  console.log(`[#17360] textos de cada execução em ${jsonPath}`);
   const relOutPath = `data/reports/agent-eval/pr-${prMeta.number}.md`;
 
   console.log(`[#11462] relatório gravado em ${outPath}`);
@@ -1162,29 +1285,19 @@ async function main(): Promise<void> {
     console.error(`[#8144] registro em data/reports/index.jsonl falhou (fail-soft, relatório já foi escrito em disco): ${registerResult.error}`);
   }
 
-  // Self-review (#2038): label ANTES do comentário, deliberado — POST de
-  // label já presente é um no-op idempotente, então um
-  // retry após falha de rede aqui nunca duplica nada. Se a ORDEM fosse
-  // invertida (comentário primeiro), um retry depois de um `addLabel` que
-  // falhasse re-postaria um 2º comentário idêntico antes de tentar a label
-  // de novo — a ordem atual evita essa classe de duplicação sem precisar de
-  // um mecanismo de dedup dedicado.
+  const problems = agentEvalGateProblems(triggering, reports);
+  // Reusa o arquivo persistido como --body-file (rule #6004: nunca montar o
+  // corpo via printf/echo -e).
   try {
-    addLabel(prNumber, AGENT_EVAL_LABEL, runner);
+    publishAgentEvalResult({ prNumber, reportPath: outPath, problems, runner });
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
     return;
   }
 
-  // Reusa o mesmo arquivo persistido em disco (outPath) como --body-file do
-  // comentário — nunca um 2º arquivo temporário duplicado, e nunca monta o
-  // corpo via printf/echo -e (rule #6004, CLAUDE.md/overnight-dispatch-rules
-  // item 19: `%` em taxa/CTR corromperia o corpo em silêncio).
-  try {
-    postComment(prNumber, outPath, runner);
-  } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
+  if (problems.length > 0) {
+    console.error(`[#17360] relatório publicado SEM a label "${AGENT_EVAL_LABEL}": ${problems.join("; ")}`);
     process.exit(1);
     return;
   }

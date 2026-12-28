@@ -81,6 +81,6 @@ describe("#9403 — removal declaration conta contra o merge-base", () => {
       fileURLToPath(new URL("../scripts/check-pr-removal-declaration.ts", import.meta.url)),
       "utf8",
     );
-    assert.match(src, /getDiffLineStats\(baseSha, headSha, \{ mergeBase: true \}\)/);
+    assert.match(src, /getDiffLineStats\(baseSha, headSha, \{ mergeBase: true, excludeLockfiles: true \}\)/);
   });
 });

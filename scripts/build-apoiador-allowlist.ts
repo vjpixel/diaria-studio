@@ -17,7 +17,7 @@
  * resolvido pra a lista de e-mails que qualificam.
  *
  * Uso:
- *   npx tsx scripts/build-apoiador-allowlist.ts [--manual-de-bolso] [--out <path>] [--push] [--allow-partial] [--force-blast-radius]
+ *   npx tsx scripts/build-apoiador-allowlist.ts [--manual-de-bolso] [--out data/...] [--list] [--push] [--allow-partial] [--force-blast-radius]
  *
  * `--manual-de-bolso` (#14545): monta a allowlist do **Manual de Bolso**
  * (Conselho e Núcleo, R$ 25+, `MANUAL_DE_BOLSO_NIVEIS`) e grava na chave
@@ -25,7 +25,10 @@
  * `/manual-de-bolso/AAMM`. Guards (dado faltando, falha transiente, blast
  * radius contra a chave atual, e-mails de editor) valem iguais.
  *
- * Sem `--out`: imprime o JSON (array de e-mails) em stdout.
+ * A saída padrão traz só contagem por nível: endereço é dado pessoal e o
+ * terminal vai pro histórico da sessão (#17344). `--list` imprime o JSON (array
+ * de e-mails) em stdout e tira a máscara do diff e dos avisos; `--out` grava o
+ * JSON num arquivo dentro de `data/`.
  * `--push` (+ credenciais Cloudflare no env): grava no KV `ALLOWLIST` via
  * `uploadTextToWorkerKV` — mesmo padrão de `scripts/clarice-db-summary.ts`.
  * Recusa o push (fail-closed) se `buildApoiosData` reportou erro (data/
@@ -45,7 +48,7 @@
  * mesmo padrão do `data.error`) — `--allow-partial` é o escape hatch
  * explícito pra prosseguir mesmo assim (ex: 1-2 falhas pontuais em centenas
  * de contatos, cenário onde recusar sempre tornaria o push impraticável),
- * sempre logando os e-mails afetados.
+ * sempre logando os e-mails afetados (mascarados sem `--list`).
  *
  * **Guard de blast radius (#7688):** antes do push, o script LÊ a allowlist
  * atual do KV e compara. Se as remoções passarem de 30%
@@ -73,10 +76,10 @@
  * apoiador incluído. O namespace agora é lido do `wrangler.toml` (ver
  * `apoiadorAllowlistKvNamespaceId` abaixo).
  */
-import { writeFileSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { resolve, dirname, relative, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, getArg, hasFlag, isMainModule, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { buildApoiosData, computeRewardGroup, type ContactWithStatus, type RewardGroup } from "./lib/apoios-data.ts";
 import { uploadTextToWorkerKV, getTextFromWorkerKV } from "./lib/cloudflare-kv-upload.ts";
@@ -88,6 +91,7 @@ import {
 } from "./lib/shared/kit-apoio-tag.ts";
 import { mergeEditorEmails, normalizeGateEmail, readApoioGateEditorEmails } from "./lib/apoio-gate-editor-emails.ts";
 import { MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY, MANUAL_DE_BOLSO_NIVEIS } from "./lib/shared/manual-de-bolso.ts";
+import { maskEmail, maskEmailsInText } from "./lib/shared/email-mask.ts";
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dir, "..");
@@ -187,6 +191,22 @@ export function findTransientFailureContacts(contacts: ContactWithStatus[]): Con
   return contacts.filter((c) => c.status.label === "sem_dados");
 }
 
+/**
+ * Pura: quantos apoiadores (contatos, não e-mails) há em cada nível de
+ * `niveis`, com o mesmo critério de `computeApoiadorAllowlist`.
+ */
+export function countApoiadoresByNivel(
+  contacts: ContactWithStatus[],
+  niveis: readonly RewardGroup[] = RETROSPECTIVA_DO_MES_NIVEIS,
+): Array<{ nivel: RewardGroup; apoiadores: number }> {
+  return niveis.map((nivel) => ({
+    nivel,
+    apoiadores: contacts.filter(
+      (c) => c.status.label === "apoiando" && computeRewardGroup(c.status.monthlyValue) === nivel,
+    ).length,
+  }));
+}
+
 // ── guard de blast radius (#7688) ─────────────────────────────────────────
 
 /**
@@ -209,9 +229,10 @@ export function parseCurrentAllowlist(raw: string | null, kvKey: string = APOIAD
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
-  } catch (e) {
+  } catch {
+    // A mensagem do parser fica de fora: ela cita trecho do conteúdo (e-mails).
     throw new Error(
-      `a allowlist atual no KV não é JSON válido (${(e as Error).message}) — recusando comparar contra ela. ` +
+      "a allowlist atual no KV não é JSON válido — recusando comparar contra ela. " +
         `Conferir a chave '${kvKey}' no namespace ALLOWLIST antes de sobrescrever.`,
     );
   }
@@ -302,7 +323,8 @@ export function evaluateAllowlistBlastRadius(
  *     no cenário em que o operador mais precisa saber que não sabe.
  */
 export type AllowlistPushDecision =
-  | { action: "refuse"; reason: string }
+  /** `blast` só na recusa por queda acima do limiar: é quem o editor precisa ver. */
+  | { action: "refuse"; reason: string; blast?: AllowlistBlastRadius }
   | { action: "push"; blast: AllowlistBlastRadius }
   | { action: "push-unverified"; reason: string };
 
@@ -356,6 +378,7 @@ export async function decideAllowlistPush(opts: {
   if (blast.blocked) {
     return {
       action: "refuse",
+      blast,
       reason:
         `${blast.saem.length}/${blast.currentCount} remoções (${(blast.ratio * 100).toFixed(1)}%) — acima do ` +
         `limiar de ${(APOIO_TAG_BLAST_RADIUS_THRESHOLD * 100).toFixed(0)}%. Quem sai perde acesso ` +
@@ -390,131 +413,204 @@ export function resolveAllowlistTarget(argv: readonly string[]): AllowlistTarget
   return { produto: "Retrospectiva do Mês", perdaDeAcesso: "às Retrospectivas do Mês já publicadas", niveis: RETROSPECTIVA_DO_MES_NIVEIS, kvKey: APOIADOR_ALLOWLIST_KV_KEY };
 }
 
-async function main(): Promise<void> {
-  const argv = process.argv.slice(2);
-  loadProjectEnv(REPO_ROOT);
+/** Contrato de linha de comando — flag desconhecida recusa antes de qualquer leitura (#17344). */
+export const APOIADOR_ALLOWLIST_CLI: CliSpec = {
+  script: "scripts/build-apoiador-allowlist.ts",
+  booleans: ["manual-de-bolso", "list", "push", "allow-partial", "force-blast-radius"],
+  values: ["out"],
+  usage: [
+    "uso: npx tsx scripts/build-apoiador-allowlist.ts [--manual-de-bolso] [--out data/<arquivo>] [--list]",
+    "         [--push] [--allow-partial] [--force-blast-radius] [--help | -h]",
+    "",
+    "Sem --push é ensaio: nada é gravado no KV. A saída padrão traz só contagem por nível.",
+    "  --list   imprime os endereços (JSON em stdout) e tira a máscara do diff e dos avisos",
+    "  --out    grava o JSON de endereços num arquivo dentro de data/",
+    "Flag desconhecida, argumento solto ou flag sem o valor esperado sai 1 sem rodar nada.",
+  ].join("\n"),
+};
 
-  const target = resolveAllowlistTarget(argv);
+/** I/O injetável, pra testar a saída sem CRM nem KV reais. */
+export interface AllowlistRunDeps {
+  repoRoot: string;
+  loadEnv: (root: string) => void;
+  loadData: (root: string) => Promise<{ contacts: ContactWithStatus[]; error: string | null }>;
+  readEditors: (root: string) => string[];
+  kvNamespaceId: () => string;
+  readKv: (key: string, kvNamespaceId: string) => Promise<string | null>;
+  writeKv: (payload: string, key: string, kvNamespaceId: string) => Promise<void>;
+}
+
+const DEFAULT_DEPS: AllowlistRunDeps = {
+  repoRoot: REPO_ROOT,
+  loadEnv: loadProjectEnv,
+  // #14654: só lê o CRM — nunca reescreve `contacts.jsonl` com o marco da caneca.
+  loadData: (root) => buildApoiosData(root, { persistNucleoMugs: false }),
+  readEditors: readApoioGateEditorEmails,
+  kvNamespaceId: apoiadorAllowlistKvNamespaceId,
+  readKv: (key, kvNamespaceId) => getTextFromWorkerKV(key, { kvNamespaceId }),
+  writeKv: async (payload, key, kvNamespaceId) => {
+    await uploadTextToWorkerKV(payload, key, { kvNamespaceId, contentType: "application/json" });
+  },
+};
+
+/** Devolve o exit code. */
+export async function runAllowlist(argv: readonly string[], deps: AllowlistRunDeps = DEFAULT_DEPS): Promise<number> {
+  const cliExit = applyCliAction(argv, APOIADOR_ALLOWLIST_CLI);
+  if (cliExit !== null) return cliExit;
+  const args = [...argv];
+
+  const list = hasFlag(args, "list");
+  const show = (email: string) => (list ? email : maskEmail(email));
+  const safe = (text: string) => (list ? text : maskEmailsInText(text));
+
+  const outPath = getArg(args, "out");
+  const outFile = outPath ? resolve(deps.repoRoot, outPath) : null;
+  if (outFile) {
+    const rel = relative(resolve(deps.repoRoot, "data"), outFile);
+    if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      console.error(
+        `[build-apoiador-allowlist] --out precisa ser um arquivo dentro de data/ (recebido "${outPath}"): ` +
+          "a lista tem dado pessoal.",
+      );
+      return 1;
+    }
+  }
+
+  deps.loadEnv(deps.repoRoot);
+
+  const target = resolveAllowlistTarget(args);
   console.error(
     `[build-apoiador-allowlist] alvo: ${target.produto} — níveis ${target.niveis.join("/")}, chave KV "${target.kvKey}".`,
   );
 
-  // #14654: só lê o CRM — nunca reescreve `contacts.jsonl` com o marco da caneca.
-  const data = await buildApoiosData(REPO_ROOT, { persistNucleoMugs: false });
+  const data = await deps.loadData(deps.repoRoot);
   const apoiadores = computeApoiadorAllowlist(data.contacts, target.niveis);
   // #9491: e-mails de editor/QA (config) entram sempre — ver cabeçalho.
-  const editors = readApoioGateEditorEmails(REPO_ROOT);
+  const editors = deps.readEditors(deps.repoRoot);
   const { merged: allowlist, editorsOnly } = mergeEditorEmails(apoiadores, editors);
   const payload = JSON.stringify(allowlist);
   console.error(
-    `[build-apoiador-allowlist] ${apoiadores.length} apoiador(es) + ${editorsOnly.length} e-mail(s) de editor ` +
-      `(apoio_gate_editor_emails) = ${allowlist.length} na allowlist.`,
+    "[build-apoiador-allowlist] apoiadores por nível: " +
+      countApoiadoresByNivel(data.contacts, target.niveis)
+        .map((n) => `${n.nivel}=${n.apoiadores}`)
+        .join(" · "),
+  );
+  console.error(
+    `[build-apoiador-allowlist] ${apoiadores.length} e-mail(s) de apoiador + ${editorsOnly.length} e-mail(s) de ` +
+      `editor (apoio_gate_editor_emails) = ${allowlist.length} na allowlist.`,
   );
 
-  const outPath = getArg(argv, "out");
-  if (outPath) {
-    writeFileSync(resolve(REPO_ROOT, outPath), payload, "utf-8");
+  if (outFile) {
+    mkdirSync(dirname(outFile), { recursive: true });
+    writeFileSync(outFile, payload, "utf-8");
     console.error(`[build-apoiador-allowlist] gravado em ${outPath} (${allowlist.length} e-mails)`);
-  } else {
-    console.log(payload);
   }
+  if (list) console.log(payload);
 
   if (data.error) {
     console.error(
-      `[build-apoiador-allowlist] aviso: buildApoiosData reportou erro (dados podem estar incompletos): ${data.error}`,
+      `[build-apoiador-allowlist] aviso: buildApoiosData reportou erro (dados podem estar incompletos): ${safe(data.error)}`,
     );
   }
 
-  if (hasFlag(argv, "push")) {
-    if (data.error) {
-      console.error(
-        "[build-apoiador-allowlist] RECUSANDO --push: dados de apoio incompletos/indisponíveis " +
-          "(ver aviso acima) — nunca sobrescreve a allowlist do KV com dado parcial.",
-      );
-      process.exit(1);
-      return;
-    }
-
-    const transientFailures = findTransientFailureContacts(data.contacts);
-    if (transientFailures.length > 0) {
-      const affectedEmails = transientFailures.flatMap((c) => c.emails).sort();
-      if (!hasFlag(argv, "allow-partial")) {
-        console.error(
-          `[build-apoiador-allowlist] RECUSANDO --push: ${transientFailures.length} contato(s) com falha ` +
-            'TRANSIENTE de checkBacker (status "sem_dados" — distinto de "não apoia", que é resultado ' +
-            "válido) — allowlist parcial nunca sobrescreve a anterior silenciosamente. E-mail(s) afetado(s): " +
-            `${affectedEmails.join(", ")}. Re-tente, ou use --allow-partial pra prosseguir mesmo assim ` +
-            "(decisão consciente do editor, sempre logada).",
-        );
-        process.exit(1);
-        return;
-      }
-      console.error(
-        `[build-apoiador-allowlist] aviso: prosseguindo com --allow-partial apesar de ${transientFailures.length} ` +
-          `contato(s) com falha transiente de checkBacker. E-mail(s) afetado(s): ${affectedEmails.join(", ")}.`,
-      );
-    }
-
-    const kvNamespaceId = apoiadorAllowlistKvNamespaceId();
-
-    // #7688: LER antes de escrever por cima. Até aqui o script era o único
-    // sync de audiência do projeto sem guard de blast radius — e nem sequer
-    // consultava o estado anterior, então uma leitura parcial do apoia.se que
-    // derrubasse metade dos apoiadores seria aplicada sem nada acusar.
-    const decision = await decideAllowlistPush({
-      next: allowlist,
-      force: hasFlag(argv, "force-blast-radius"),
-      kvKey: target.kvKey,
-      perdaDeAcesso: target.perdaDeAcesso,
-      // Só quem NÃO é apoiador conta como editor no diff: editor que também
-      // apoia segue no diff de apoiadores (achado do review da PR #9494).
-      editors: editorsOnly,
-      readCurrent: () => getTextFromWorkerKV(target.kvKey, { kvNamespaceId }),
-    });
-
-    if (decision.action === "refuse") {
-      console.error(`[build-apoiador-allowlist] RECUSANDO --push: ${decision.reason}`);
-      process.exit(1);
-      return;
-    }
-
-    if (decision.action === "push-unverified") {
-      // Sem diff aqui de propósito — ver `decideAllowlistPush`.
-      console.error(`[build-apoiador-allowlist] aviso: ${decision.reason}`);
-    } else {
-      const { blast } = decision;
-      console.error(
-        `[build-apoiador-allowlist] diff vs KV: +${blast.entram.length} entram · -${blast.saem.length} saem · ` +
-          `${blast.inalterados.length} já corretos (apoiadores na allowlist atual: ${blast.currentCount}) · ` +
-          `editor: +${blast.editores.entram.length} entram, ${blast.editores.inalterados.length} já presentes.`,
-      );
-      // Lista explícita, como os syncs vizinhos — quem revisa precisa ver QUEM
-      // perde acesso, não só quantos.
-      for (const e of blast.entram) console.error(`[build-apoiador-allowlist]   + ${e}`);
-      for (const e of blast.saem) console.error(`[build-apoiador-allowlist]   - ${e}`);
-      for (const e of blast.editores.entram) console.error(`[build-apoiador-allowlist]   + ${e} (editor)`);
-      for (const e of blast.editores.inalterados) console.error(`[build-apoiador-allowlist]   = ${e} (editor)`);
-    }
-
-    console.error(
-      `[build-apoiador-allowlist] --push: enviando ${allowlist.length} e-mail(s) pro KV ALLOWLIST...`,
-    );
-    await uploadTextToWorkerKV(payload, target.kvKey, {
-      kvNamespaceId,
-      contentType: "application/json",
-    });
-    console.error(`[build-apoiador-allowlist] push concluído.`);
-  } else {
+  if (!hasFlag(args, "push")) {
     console.error(
       `[build-apoiador-allowlist] dry-run (default) — ${allowlist.length} e-mail(s) computados, ` +
         "NENHUM push ao KV. Use --push para gravar.",
     );
+    return 0;
   }
+
+  if (data.error) {
+    console.error(
+      "[build-apoiador-allowlist] RECUSANDO --push: dados de apoio incompletos/indisponíveis " +
+        "(ver aviso acima) — nunca sobrescreve a allowlist do KV com dado parcial.",
+    );
+    return 1;
+  }
+
+  const transientFailures = findTransientFailureContacts(data.contacts);
+  if (transientFailures.length > 0) {
+    const affected = transientFailures.flatMap((c) => c.emails).sort().map(show).join(", ");
+    if (!hasFlag(args, "allow-partial")) {
+      console.error(
+        `[build-apoiador-allowlist] RECUSANDO --push: ${transientFailures.length} contato(s) com falha ` +
+          'TRANSIENTE de checkBacker (status "sem_dados" — distinto de "não apoia", que é resultado ' +
+          "válido) — allowlist parcial nunca sobrescreve a anterior silenciosamente. E-mail(s) afetado(s): " +
+          `${affected}. Re-tente, ou use --allow-partial pra prosseguir mesmo assim ` +
+          "(decisão consciente do editor, sempre logada).",
+      );
+      return 1;
+    }
+    console.error(
+      `[build-apoiador-allowlist] aviso: prosseguindo com --allow-partial apesar de ${transientFailures.length} ` +
+        `contato(s) com falha transiente de checkBacker. E-mail(s) afetado(s): ${affected}.`,
+    );
+  }
+
+  const kvNamespaceId = deps.kvNamespaceId();
+
+  // #7688: LER antes de escrever por cima. Até aqui o script era o único
+  // sync de audiência do projeto sem guard de blast radius — e nem sequer
+  // consultava o estado anterior, então uma leitura parcial do apoia.se que
+  // derrubasse metade dos apoiadores seria aplicada sem nada acusar.
+  const decision = await decideAllowlistPush({
+    next: allowlist,
+    force: hasFlag(args, "force-blast-radius"),
+    kvKey: target.kvKey,
+    perdaDeAcesso: target.perdaDeAcesso,
+    // Só quem NÃO é apoiador conta como editor no diff: editor que também
+    // apoia segue no diff de apoiadores (achado do review da PR #9494).
+    editors: editorsOnly,
+    readCurrent: () => deps.readKv(target.kvKey, kvNamespaceId),
+  });
+
+  const maskHint = list ? "" : " (endereços mascarados; --list mostra completos)";
+
+  if (decision.action === "refuse") {
+    console.error(`[build-apoiador-allowlist] RECUSANDO --push: ${safe(decision.reason)}`);
+    if (decision.blast) {
+      console.error(`[build-apoiador-allowlist] quem SAIRIA${maskHint}:`);
+      for (const e of decision.blast.saem) console.error(`[build-apoiador-allowlist]   - ${show(e)}`);
+    }
+    return 1;
+  }
+
+  if (decision.action === "push-unverified") {
+    // Sem diff aqui de propósito — ver `decideAllowlistPush`.
+    console.error(`[build-apoiador-allowlist] aviso: ${safe(decision.reason)}`);
+  } else {
+    const { blast } = decision;
+    console.error(
+      `[build-apoiador-allowlist] diff vs KV: +${blast.entram.length} entram · -${blast.saem.length} saem · ` +
+        `${blast.inalterados.length} já corretos (apoiadores na allowlist atual: ${blast.currentCount}) · ` +
+        `editor: +${blast.editores.entram.length} entram, ${blast.editores.inalterados.length} já presentes${maskHint}.`,
+    );
+    // Lista explícita, como os syncs vizinhos — quem revisa precisa ver QUEM
+    // perde acesso, não só quantos.
+    for (const e of blast.entram) console.error(`[build-apoiador-allowlist]   + ${show(e)}`);
+    for (const e of blast.saem) console.error(`[build-apoiador-allowlist]   - ${show(e)}`);
+    for (const e of blast.editores.entram) console.error(`[build-apoiador-allowlist]   + ${show(e)} (editor)`);
+    for (const e of blast.editores.inalterados) console.error(`[build-apoiador-allowlist]   = ${show(e)} (editor)`);
+  }
+
+  console.error(
+    `[build-apoiador-allowlist] --push: enviando ${allowlist.length} e-mail(s) pro KV ALLOWLIST...`,
+  );
+  await deps.writeKv(payload, target.kvKey, kvNamespaceId);
+  console.error(`[build-apoiador-allowlist] push concluído.`);
+  return 0;
 }
 
 if (isMainModule(import.meta.url)) {
-  main().catch((e) => {
-    console.error(`build-apoiador-allowlist: erro fatal: ${(e as Error).message}`);
-    process.exit(1);
-  });
+  const list = process.argv.includes("--list");
+  runAllowlist(process.argv.slice(2))
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((e) => {
+      const msg = (e as Error).message;
+      console.error(`build-apoiador-allowlist: erro fatal: ${list ? msg : maskEmailsInText(msg)}`);
+      process.exit(1);
+    });
 }

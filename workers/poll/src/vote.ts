@@ -1477,7 +1477,18 @@ async function updateStatsCounter(
     // sido inicializado (edição com votos anteriores ao deploy do DO, #2223).
     // O DO só usa este valor quando seu próprio storage está `undefined` — nunca
     // sobrescreve um estado real já gravado nele (mesmo que zerado).
-    const kvBaselineRaw = await env.POLL.get(statsKey);
+    // #17331: a marca é lida ANTES do increment — falha de leitura depois dele
+    // derrubaria o voto antes do guard e o retry contaria de novo. `null` = leitura falhou.
+    const [kvBaselineRaw, stale] = await Promise.all([
+      env.POLL.get(statsKey),
+      env.POLL.get(`stats-do-stale:${edition}`).then(
+        (v) => v !== null,
+        (e) => {
+          console.error(JSON.stringify({ event: "stats_stale_flag_read_error", edition, error: String(e) }));
+          return null;
+        },
+      ),
+    ]);
     // Self-review #3115: JSON.parse envolto em try/catch — um `stats:{edition}`
     // corrompido no KV não deve derrubar o voto inteiro (throw não-capturado
     // aqui propagaria por updateStatsCounter, que não tem try/catch no call
@@ -1497,7 +1508,19 @@ async function updateStatsCounter(
       body: JSON.stringify({ choice, correct, kvBaseline }),
     });
     if (doResp.ok) {
-      const { stats } = await doResp.json() as { ok: true; stats: StatsCounterData };
+      const { stats: doStats } = await doResp.json() as { ok: true; stats: StatsCounterData };
+      // Sem saber se há marca, não mexe no espelho: o DO tem o voto, e a correção do KV sobrevive.
+      if (stale === null) return;
+      let stats = doStats;
+      // #17331: com o DO marcado como defasado, soma o voto no KV em vez de espelhar o DO por cima.
+      if (stale && kvBaseline) {
+        stats = {
+          total: kvBaseline.total + 1,
+          voted_a: kvBaseline.voted_a + (choice === "A" ? 1 : 0),
+          voted_b: kvBaseline.voted_b + (choice === "B" ? 1 : 0),
+          correct_count: kvBaseline.correct_count + (correct === true ? 1 : 0),
+        };
+      }
       // Espelha no KV para compat com leitores externos (não-autoritativo).
       // Falha do espelho não propaga — o DO é a fonte de verdade.
       try {

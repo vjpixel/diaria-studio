@@ -779,6 +779,9 @@ export interface MergeTrainBatchResult {
   /** #17345: `ciPendingPr` cuja pendência é rerun de checks já verdes no
    * mesmo commit — `runMergeTrain` espera em vez de abandonar. */
   ciRerunPr?: number;
+  /** #17376: PRs do lote cujo HEAD, relido sob o merge lock, difere do commit
+   * integrado no PR-trem (ou não pôde ser conferido). Nada foi mergeado. */
+  headMismatchPrs?: number[];
   /** #13461: com o merge lock em mãos, a base remota NÃO estava contida no
    * HEAD que ia ser mergeado — o CI verde desse HEAD é de uma base antiga e
    * não prova a combinação com o que entrou depois. Nada foi mergeado;
@@ -804,6 +807,17 @@ export function readPrHeadSha(runner: TrainRunner, prNumber: number): { ok: true
   } catch (e) {
     return { ok: false, reason: `PR #${prNumber}: JSON malformado de gh pr view (headRefOid): ${e instanceof Error ? e.message : String(e)}` };
   }
+}
+
+/** #17376: motivo pelo qual o HEAD atual do PR não é o commit que o PR-trem
+ * validou; `null` = é o mesmo. Sem SHA integrado ou HEAD ilegível também
+ * reprovam. */
+function headMismatchReason(runner: TrainRunner, prNumber: number, integratedSha: string | undefined): string | null {
+  if (integratedSha === undefined) return `PR #${prNumber} sem registro do commit integrado`;
+  const head = readPrHeadSha(runner, prNumber);
+  if (!head.ok) return `HEAD ilegível (${head.reason})`;
+  if (head.sha === integratedSha) return null;
+  return `PR #${prNumber} mudou de commit depois da integração (integrado ${integratedSha.slice(0, 12)}, atual ${head.sha.slice(0, 12)})`;
 }
 
 export type BaseFreshness =
@@ -963,6 +977,8 @@ function retryPullAfterDiscardingIdenticalCopies(
  * Merge de verdade: revalida o Gate 2 de CADA PR original do lote
  * (`revalidateGate2` — estado pode ter mudado desde a descoberta), adquire
  * o merge lock cross-sessão (`session-registry.ts merge-lock-acquire`),
+ * confere sob o lock a base e o HEAD de cada PR contra `integratedShas`
+ * (#17376),
  * squash-merge do PR-trem com 1 commit fechando todas as issues do lote,
  * confirma o merge via estado real (`confirmMerged`, #573), atualiza o
  * checkout local (`syncLocalCheckoutAfterMerge`, #11615) (janela protegida do lock — só isso, ver docstring de
@@ -1037,6 +1053,23 @@ export function mergeTrainBatch(
     }
     if (fresh.verdict === "unknown") {
       return { ok: false, error: `base atual não verificável sob o lock, sem merge do PR-trem #${trainPrNumber} (#13461): ${fresh.reason}` };
+    }
+    // #17376: o CI do PR-trem vale para o commit integrado de cada PR; commit
+    // novo ficaria fora da master e a PR seria fechada como mergeada. Só quem
+    // não integrou nada (sem `integratedShas`) pula a conferência.
+    const integrated = opts.integratedShas;
+    if (integrated) {
+      const mismatches = pendingPrs.flatMap((pr) => {
+        const reason = headMismatchReason(runner, pr, integrated[pr]);
+        return reason ? [{ pr, reason }] : [];
+      });
+      if (mismatches.length > 0) {
+        return {
+          ok: false,
+          headMismatchPrs: mismatches.map((m) => m.pr),
+          error: `sem merge do PR-trem #${trainPrNumber} (#17376): ${mismatches.map((m) => m.reason).join("; ")}`,
+        };
+      }
     }
     const merge = runner.exec("gh", [
       "pr",
@@ -1362,6 +1395,7 @@ export interface TrainBatchOutcome {
     | "threads-bloqueantes"
     | "threads-ilegiveis"
     | "gate2-pendente"
+    | "head-divergente"
     | "indeterminate"
     | "retido"
     | "retido-ilegivel";
@@ -1398,6 +1432,7 @@ export function trainHasRealFailure(outcomes: readonly TrainBatchOutcome[], reti
         o.status === "threads-bloqueantes" ||
         o.status === "threads-ilegiveis" ||
         o.status === "gate2-pendente" ||
+        o.status === "head-divergente" ||
         o.status === "indeterminate" ||
         o.status === "retido-ilegivel",
     )
@@ -1444,6 +1479,20 @@ export function gate2PendingOutcome(batch: TrainBatch, result: MergeTrainBatchRe
     batch,
     status: "gate2-pendente",
     detail: `PR #${result.ciPendingPr}: CI ainda pendente na revalidação do Gate 2 (não é lock) — reexecutar o trem quando o CI fechar: ${result.error ?? "sem detalhe"}`,
+  };
+}
+
+/**
+ * Outcome `head-divergente` (#17376): o HEAD de um PR do lote não é o commit
+ * integrado, ou não pôde ser conferido. Terminal para o lote inteiro, sem
+ * bissecção nem repetição: uma nova invocação do trem integra o HEAD atual.
+ */
+export function headMismatchOutcome(batch: TrainBatch, result: MergeTrainBatchResult): TrainBatchOutcome | undefined {
+  if (result.ok || result.headMismatchPrs === undefined) return undefined;
+  return {
+    batch,
+    status: "head-divergente",
+    detail: `HEAD não confere com o commit integrado (não é lock nem CI vermelho) — PRs do lote seguem abertas; conferir o commit novo e reexecutar o trem: ${result.error ?? "sem detalhe"}`,
   };
 }
 
@@ -1550,7 +1599,6 @@ export async function runMergeTrain(
   const mergeAwaitingRerun = async (
     attempt: () => MergeTrainBatchResult | Promise<MergeTrainBatchResult>,
     expectedSha: (pr: number) => string | undefined,
-    heldShas: Record<number, string> = {},
   ): Promise<MergeTrainBatchResult> => {
     let result = await attempt();
     let deadline: number | undefined;
@@ -1562,14 +1610,6 @@ export async function runMergeTrain(
       runner.warn(`PR #${pr}: checks já verdes rodando de novo no mesmo commit — esperando fechar (#17345)`);
       const waited = await waitForSameCommitRerun(runner, pr, sha, { deadline, intervalMs: ciPollIntervalMs });
       if (!waited.ready) return waited.failure;
-      // A espera abre janela para push nas OUTRAS PRs do lote: o que o
-      // PR-trem validou é o commit integrado.
-      for (const [num, held] of Object.entries(heldShas)) {
-        const head = readPrHeadSha(runner, Number(num));
-        if (!head.ok || head.sha !== held) {
-          return { ok: false, error: `PR #${num} mudou de commit durante a espera do rerun (#17345): ${head.ok ? head.sha.slice(0, 12) : head.reason}` };
-        }
-      }
       result = await attempt();
     }
     return result;
@@ -1731,7 +1771,7 @@ export async function runMergeTrain(
         }
         return res;
       };
-      const mergeResult = await mergeAwaitingRerun(mergeWithLockRetry, (p) => integ.integratedShas?.[p], integ.integratedShas);
+      const mergeResult = await mergeAwaitingRerun(mergeWithLockRetry, (p) => integ.integratedShas?.[p]);
       // O PR-trem SÓ é fechado explicitamente se o merge não aconteceu —
       // se mergeou, `gh pr merge` já fecha o PR-trem sozinho (é o próprio
       // objeto mergeado).
@@ -1826,11 +1866,13 @@ export async function runMergeTrain(
         // IDs das threads (#12734): sob `lock-blocked`, quem lia só o status
         // ia investigar sessão concorrente; erro de leitura das threads vira
         // `threads-ilegiveis`; CI de um PR original ainda pendente vira
-        // `gate2-pendente` (#14814). O resto (CI regrediu, claims,
+        // `gate2-pendente` (#14814); HEAD diferente do integrado vira
+        // `head-divergente` (#17376). O resto (CI regrediu, claims,
         // gh pr merge falhou por outro motivo) segue no rótulo genérico.
         outcomes.push({
           ...(threadsBlockedOutcome(batch, mergeResult) ??
-            gate2PendingOutcome(batch, mergeResult) ?? { batch, status: "lock-blocked", detail: `merge falhou (não-lock): ${mergeResult.error}` }),
+            gate2PendingOutcome(batch, mergeResult) ??
+            headMismatchOutcome(batch, mergeResult) ?? { batch, status: "lock-blocked", detail: `merge falhou (não-lock): ${mergeResult.error}` }),
           ciRuns: 1,
         });
       }

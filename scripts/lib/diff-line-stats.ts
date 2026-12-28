@@ -22,12 +22,17 @@ export interface DiffLineStats {
   removed: number;
 }
 
+const LOCKFILE_PATH = /(^|\/)package-lock\.json$/;
+
 /**
  * Parseia a saída de `git diff --numstat` (formato `{added}\t{removed}\t{path}`
  * por linha; arquivo binário vem como `-\t-\t{path}`, tratado como 0/0 mas
  * ainda soma em `files`). Linhas vazias são ignoradas.
+ *
+ * `excludeLockfiles` (#17368): `package-lock.json` conta em `files`, mas não em
+ * added/removed. É saída do npm, e o bot que o regenera não declara remoção.
  */
-export function parseNumstat(output: string): DiffLineStats {
+export function parseNumstat(output: string, opts: { excludeLockfiles?: boolean } = {}): DiffLineStats {
   let added = 0;
   let removed = 0;
   let files = 0;
@@ -36,8 +41,9 @@ export function parseNumstat(output: string): DiffLineStats {
     if (!line) continue;
     const parts = line.split("\t");
     if (parts.length < 3) continue;
-    const [addedStr, removedStr] = parts;
+    const [addedStr, removedStr, path] = parts;
     files += 1;
+    if (opts.excludeLockfiles && LOCKFILE_PATH.test(path)) continue;
     if (addedStr !== "-") added += Number.parseInt(addedStr, 10) || 0;
     if (removedStr !== "-") removed += Number.parseInt(removedStr, 10) || 0;
   }
@@ -85,7 +91,7 @@ export function formatRatio(ratio: number | null, added: number): string {
 export function getDiffLineStats(
   baseRef: string,
   headRef: string,
-  opts: { cwd?: string; spawnFn?: typeof spawnSync; mergeBase?: boolean } = {},
+  opts: { cwd?: string; spawnFn?: typeof spawnSync; mergeBase?: boolean; excludeLockfiles?: boolean } = {},
 ): DiffLineStats {
   const spawnFn = opts.spawnFn ?? spawnSync;
   const range = `${baseRef}${opts.mergeBase ? "..." : ".."}${headRef}`;
@@ -97,7 +103,7 @@ export function getDiffLineStats(
   if (r.status !== 0) {
     throw new Error(`git diff --numstat ${range} falhou: ${r.stderr || `exit ${r.status}`}`);
   }
-  return parseNumstat(r.stdout ?? "");
+  return parseNumstat(r.stdout ?? "", opts);
 }
 
 /**

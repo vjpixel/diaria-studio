@@ -123,6 +123,66 @@ Saída (`summarizeLeitores`):
 
 **Só leitura local** — nunca chama a API Beehiiv ao vivo. Depende de `data/beehiiv-backup/{YYYY-MM-DD}/subscribers.jsonl` já existir (task `Diaria-Beehiiv-Backup`, ver `docs/beehiiv-backup-setup.md`); sem snapshot disponível, o comando sai com erro explícito em vez de degradar silenciosamente pra zero.
 
+## Clique de verificador automático de e-mail (#17332, medido em 28/12/2026)
+
+Verificador de link de e-mail corporativo pode clicar nos links da edição logo depois do envio, e o Kit registra como clique do assinante. **Esta seção só mede: `leitor-v1` e o cálculo do CTR não mudaram.**
+
+### Método
+
+`scripts/medir-cliques-automaticos.ts` (regra em `scripts/lib/cliques-automaticos.ts`), só leitura:
+
+- Frequência e links saem do store unificado (`data/diaria-subscribers/`): 75 edições diárias do Kit, de 08/09 a 24/12/2026 (broadcast com 10 ou mais URLs clicadas). Só entra quem recebeu ao menos 5.
+- O horário não está em nenhum snapshot (o `ts` do store é o do envio). Vem de `GET /v4/subscribers/{id}/stats`, restrito ao dia do envio: minutos entre `last_sent` e `last_clicked`. Foi consultado nas 20 edições mais recentes, para quem clica em 50% ou mais (40 pessoas) e uma amostra de 30 entre os demais que clicam.
+- Marcado = frequência, mediana de links distintos por edição clicada e fração de cliques rápidos acima do nível, com ao menos 3 horários medidos.
+- Endereços internos e de teste ficam fora (1).
+- O script também imprime a distribuição dos frequentes por fração de cliques em até 10 minutos e os pares dos marcados sobre os cliques únicos por link do Kit (`data/kit-cache/broadcasts/`). Consulta que falha fica sem horário e é contada em `consultas_falhas`.
+
+```bash
+npx tsx scripts/medir-cliques-automaticos.ts --fetch --cache <arquivo em data/ ou pasta temporária>
+```
+
+O cache guarda id de assinante: apagar depois de usar.
+
+### Quantos
+
+| Nível | Clica em | Links por edição | Clique até | Fração rápida | Marcados | Em grupo de domínio |
+|---|---|---|---|---|---|---|
+| estrito | ≥80% | ≥5 | 10 min | ≥80% | 7 | 5 |
+| intermediário | ≥60% | ≥3 | 30 min | ≥60% | 8 | 5 |
+| frouxo | ≥50% | ≥2 | 60 min | ≥50% | 8 | 5 |
+
+São 7 ou 8 de 1.316 elegíveis (0,5% a 0,6%), nenhum em provedor público de e-mail. Cinco são do mesmo domínio (domínio corporativo A); os outros estão em domínios isolados.
+
+O número depende pouco do limiar porque os dois grupos se separam: dos 34 frequentes com horário suficiente, 26 têm no máximo 20% dos cliques em até 10 minutos e 8 têm 80% ou mais, sem ninguém no meio. Nos marcados do nível intermediário, 75 de 113 cliques medidos saíram em até 5 minutos e 107 em até 10 (mediana de 4 minutos).
+
+### Quanto pesam
+
+Régua: `leitor-v1` cross-plataforma com edição canônica (seção do `leitor-store` acima), sem os internos. Entre parênteses, o recorte que tira só os 5 do domínio corporativo A.
+
+| Medida | Com todos | Sem os 8 (sem os 5) |
+|---|---|---|
+| Leitores `leitor-v1` | 471 | 464, −1,5% (467) |
+| CTR agregado da base (ativos) | 6,40% | 5,97% (6,16%) |
+| CTR por edição (mediana de quem clicou ÷ entregues) | 6,28% | 5,66% (5,98%) |
+
+No clique **por link** o peso é outro. Os 8 somam 5.269 pares (assinante, link clicado). Isso é 34% dos 15.445 cliques únicos por link que o Kit informa nas 75 edições, e 52% dos 10.209 pares que o store capturou. Os 34% são a leitura conservadora.
+
+### Limites
+
+- Indício forte, não prova. Ninguém confirmou que são robôs.
+- O Kit só dá a hora do **último** clique. Se a pessoa clica horas depois do verificador, a edição conta como lenta: a medida erra para menos. Verificador que clica tarde, em poucos links ou raramente não aparece.
+- Horário só das 20 edições mais recentes e da amostra descrita. O grupo de controle quase não tem 3 horários por pessoa (27 de 30), então pouco diz sobre o leitor ocasional.
+- A captura por link do store é parcial (10.209 de 15.445) e o filtro por URL do Kit é aproximado.
+- Só Kit: Beehiiv e Brevo entram no `leitor-v1`, mas não têm essa medida.
+- Não foi medido o efeito no CAC por leitor, por canal, nem na ordenação dos links por clique.
+
+### Recomendação (pendente do editor)
+
+1. **Clique por link:** tirar os marcados das análises que somam ou comparam cliques por link. É onde a distorção é grande (ao menos um terço).
+2. **`leitor-v1`:** manter como está. O efeito é de 7 leitores (1,5%). Se o editor quiser tirá-los, a regra de versionamento acima pede um `leitor-v2`, sem recalcular o histórico.
+3. **CTR:** ao citar, informar que os marcados respondem por cerca de 0,4 ponto do CTR da base e 0,6 ponto do CTR por edição.
+4. Usar o nível intermediário e refazer a lista a cada medição, sem lista fixa de endereços ou domínios no repo.
+
 ## Mapa de origem recuperada (`scripts/build-origem-map.ts`)
 
 Complementar a `leitor-v1`: `promoteBeehiivSubscription`/`activateSubscription` (via score ou clique, #4530) fazem `DELETE`+`CREATE` na subscription Beehiiv pra reativar contatos Pending, e o `CREATE` novo sobrescreve `utm_source`/`utm_medium`/`utm_campaign`/`referring_site` com os valores do próprio evento de reativação (`utm_source: "brevo-diaria"` nas duas vias — ver `scripts/lib/shared/utm-registry.ts`), perdendo a origem de aquisição ORIGINAL do contato (#5231 é o conserto in-band da causa raiz; este script é reconstrução OFFLINE, só para análise — **nenhuma escrita na Beehiiv**).

@@ -13,6 +13,8 @@
  * o guard falha só quando a declaração está AUSENTE, nunca por causa do
  * TAMANHO do diff em si.
  *
+ * `package-lock.json` não conta nas linhas (#17368).
+ *
  * O diff é medido contra o MERGE-BASE (`BASE_SHA...HEAD_SHA`, #9403), não
  * contra o tip atual do master — senão o que o master avançou depois da
  * criação do branch entra na contagem (falso positivo).
@@ -63,7 +65,7 @@ async function main(): Promise<void> {
   try {
     // #9403: merge-base (3 pontos) — conta só o que o PR introduziu, não o
     // que o master ganhou depois da criação do branch.
-    stats = getDiffLineStats(baseSha, headSha, { mergeBase: true });
+    stats = getDiffLineStats(baseSha, headSha, { mergeBase: true, excludeLockfiles: true });
   } catch (e) {
     console.error(`[#7115] git diff falhou: ${(e as Error).message}`);
     process.exit(2);

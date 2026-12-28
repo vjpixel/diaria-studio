@@ -42,10 +42,24 @@
  * há execução real).
  */
 
-import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { createReplayFixture } from "./lib/replay-stage-input.ts";
+import { resolveEditionDir } from "./lib/find-current-edition.ts";
+import {
+  findApprovedTitleLeaks,
+  findTitleLeaks,
+  materializeContext,
+  materializeSources,
+  materializeUseMelhor,
+  materializeYoutubeResearch,
+  readPublishedDestaques,
+  type MissingItem,
+} from "./lib/prompt-eval-context.ts";
+import { REQUIRED_READS } from "../.claude/hooks/require-writer-context-reads.mjs";
+import { resolveRepoRoot } from "./lib/session-registry.ts";
+import { urlsMatch } from "./lib/url-utils.ts";
 import { writeCostArtifact, type AgentCostEntry } from "./lib/edition-cost.ts";
 import { applyStage2Caps, type ApprovedJson } from "./lib/apply-stage2-caps.ts";
 import {
@@ -90,6 +104,7 @@ interface EditionSideOutcome {
   outcomes: AgentRunOutcome[];
 }
 
+
 interface EditionEvalResult {
   edition: string;
   baseline: EditionSideOutcome;
@@ -97,6 +112,10 @@ interface EditionEvalResult {
   deltas: GraderDelta[];
   /** Braços extras (`--arms`): corpo do candidato em outros modelos/effort, comparados ao baseline (#9003). */
   arms: Array<{ arm: EvalArm; outcome: EditionSideOutcome; deltas: GraderDelta[] }>;
+  /** `false` quando faltou fonte ou contexto: fica fora do resumo dos deltas (#17360). */
+  comparable: boolean;
+  missing: MissingItem[];
+  context_notes: string[];
 }
 
 export interface PromptRegressionEvalReport {
@@ -107,78 +126,290 @@ export interface PromptRegressionEvalReport {
   editions: EditionEvalResult[];
   /** Ressalvas de leitura do relatório (#12183 item 6) — ex.: baseline e candidato medem textos diferentes. */
   caveats?: string[];
+  summary?: EvalReportSummary;
+}
+
+export interface EvalReportSummary {
+  editions_total: number;
+  editions_comparable: number;
+  not_comparable: string[];
+  /** Vereditos de cada lado contra o baseline, só nas edições comparáveis e sem "não executado". */
+  comparisons: Array<{ side: string; label: string; editions: number; deltas: Record<GraderDelta["verdict"], number> }>;
+  /** Por lado, em TODAS as edições: sem arquivo gravado, saída inválida e não executado. */
+  sides: Array<{ side: string; failed: number; invalid: number; not_executed: number; runs: number }>;
+  not_executed: number;
+}
+
+export function comparisonLabel(side: string): string {
+  return `${side === "candidate" ? "candidato" : side.replace(/^arm:/, "")} x baseline`;
+}
+
+export function summarizeEvalReport(report: Pick<PromptRegressionEvalReport, "editions">): EvalReportSummary {
+  const comparisons = new Map<string, EvalReportSummary["comparisons"][number]>();
+  const sides = new Map<string, EvalReportSummary["sides"][number]>();
+  for (const e of report.editions) {
+    for (const { outcome, deltas } of [{ outcome: e.candidate, deltas: e.deltas }, ...e.arms]) {
+      const side = outcome.side;
+      const row = comparisons.get(side) ?? {
+        side,
+        label: comparisonLabel(side),
+        editions: 0,
+        deltas: { regressed: 0, improved: 0, unchanged: 0, inconclusive: 0 },
+      };
+      comparisons.set(side, row);
+      if (!e.comparable || skipped(e.baseline) || skipped(outcome)) continue;
+      row.editions++;
+      for (const d of deltas) row.deltas[d.verdict]++;
+    }
+    for (const s of [e.baseline, e.candidate, ...e.arms.map((a) => a.outcome)]) {
+      const row = sides.get(s.side) ?? { side: s.side, failed: 0, invalid: 0, not_executed: 0, runs: 0 };
+      for (const o of s.outcomes) {
+        if (o.dryRun) continue;
+        row.runs++;
+        if (o.notExecuted) row.not_executed++;
+        else if (o.failure?.kind === "invalid-output") row.invalid++;
+        else if (!o.producedOutput) row.failed++;
+      }
+      sides.set(s.side, row);
+    }
+  }
+  const notComparable = report.editions.filter((e) => !e.comparable).map((e) => e.edition);
+  return {
+    editions_total: report.editions.length,
+    editions_comparable: report.editions.length - notComparable.length,
+    not_comparable: notComparable,
+    comparisons: [...comparisons.values()],
+    sides: [...sides.values()],
+    not_executed: [...sides.values()].reduce((n, s) => n + s.not_executed, 0),
+  };
+}
+
+/** Linhas do resumo, iguais no terminal e no markdown da PR. */
+export function summaryLines(summary: EvalReportSummary): string[] {
+  return [
+    ...summary.comparisons.map((c) => {
+      const t = c.deltas;
+      return `deltas ${c.label} (${c.editions} edição(ões)): ${t.regressed} regressed, ${t.improved} improved, ${t.unchanged} unchanged, ${t.inconclusive} inconclusive`;
+    }),
+    ...summary.sides.flatMap((s) => [
+      `sem arquivo gravado (${s.side}): ${s.failed} de ${s.runs} execuções`,
+      ...(s.invalid ? [`saída inválida (${s.side}): ${s.invalid} de ${s.runs} execuções`] : []),
+      ...(s.not_executed ? [`NÃO EXECUTADO (${s.side}): ${s.not_executed} de ${s.runs} execuções`] : []),
+    ]),
+  ];
+}
+
+/** Execução não feita, ou nenhuma edição comparável: a rodada não mediu. */
+export function exitCodeFor(report: Pick<PromptRegressionEvalReport, "summary">): number {
+  const s = report.summary;
+  if (!s) return 0;
+  return s.not_executed > 0 || s.editions_comparable === 0 ? 1 : 0;
+}
+
+const skipped = (s: EditionSideOutcome): boolean => s.outcomes.some((o) => o.notExecuted);
+
+/** Uma linha por falha do modelo e por execução não feita, com o motivo. */
+export function collectSideFailures(side: { side: string; outcomes: AgentRunOutcome[] }): string[] {
+  return side.outcomes.flatMap((o) => {
+    const where = `${side.side}, repetição ${o.repetitionIndex}`;
+    const oneLine = (t: string): string => t.replace(/\s+/g, " ").slice(0, 400);
+    if (o.notExecuted) return [`não executado (${where}): ${oneLine(o.notExecuted)}`];
+    return o.failure ? [`falha ${o.failure.kind} (${where}): ${oneLine(o.failure.reason)}`] : [];
+  });
+}
+
+/** `warnings` distintos de um lado, com a contagem; resposta sem JSON entra como item próprio. */
+export function collectSideWarnings(side: { outcomes: AgentRunOutcome[] }): Array<{ text: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const o of side.outcomes) {
+    if (o.dryRun || o.notExecuted) continue;
+    for (const w of o.agentWarnings ?? ["(resposta sem campo warnings legível: warnings desconhecidos)"]) {
+      counts.set(w, (counts.get(w) ?? 0) + 1);
+    }
+  }
+  return [...counts].map(([text, count]) => ({ text, count }));
+}
+
+/** O material de UMA edição, montado uma vez e copiado para cada lado. */
+interface EditionMaterial {
+  stagingDir: string;
+  input: Record<string, unknown>;
+  outPathRel: string;
+  extraOutputRel: string[];
+  missing: MissingItem[];
+  notes: string[];
 }
 
 /**
- * Constrói o input do agent (payload de coordenador) pro fixture já
- * materializado em `testDir`. Lança se `_internal/01-approved.json` estiver
- * ausente/malformado no fixture — sinal de que `--stage 2` não copiou o
- * esperado.
- *
- * **Nota deliberada:** em produção o coordenador passa `_internal/
- * 01-approved-capped.json` pro `writer-destaque` (mesmo `highlights[]`,
- * pool capado de tamanho pro Stage 2) e `01-approved.json` pro
- * `social-writer` (ver `## Input` dos 2 agents). O preset `"2"` de
- * `replay-stage-input.ts` só congela `_internal/01-approved.json` — usamos
- * esse arquivo pros dois lados aqui; os `highlights[]` (o que ambos os
- * agents de fato consomem) são idênticos entre as duas variantes, o "cap"
- * afeta só o tamanho do POOL de descarte, irrelevante pro replay de 1
- * destaque/post social.
+ * Em produção o coordenador passa `_internal/01-approved-capped.json`; o preset
+ * "2" do fixture só congela `01-approved.json`, então o capped é derivado dele
+ * com o mesmo `applyStage2Caps`.
  */
-function buildInputForFixture(agent: PromptEvalAgent, testDir: string): { input: Record<string, unknown>; producedFileAbsPath: string } {
+function prepareEditionMaterial(params: {
+  agent: PromptEvalAgent;
+  edition: string;
+  editionsRootDir: string;
+  fixtureRootDir?: string;
+  rootDir: string;
+  agentBodies: string[];
+}): EditionMaterial {
+  const { agent, edition, rootDir } = params;
+  const manifest = createReplayFixture({
+    editionsRootDir: params.editionsRootDir,
+    referenceAammdd: edition,
+    outputRootDir: params.fixtureRootDir,
+    stage: "2",
+    label: `${agent}-${edition}-material`,
+    force: true,
+  });
+  const testDir = join(params.fixtureRootDir ?? params.editionsRootDir, manifest.test_dir_name);
   const approvedJsonPath = join(testDir, "_internal", "01-approved.json");
   if (!existsSync(approvedJsonPath)) {
     throw new Error(`eval-prompt-regression: _internal/01-approved.json ausente em ${testDir} — fixture incompleto.`);
   }
+  const approved = JSON.parse(readFileSync(approvedJsonPath, "utf8")) as ApprovedJson;
+  const { approved: capped } = applyStage2Caps(approved);
+  const cappedPath = join(testDir, "_internal", "01-approved-capped.json");
+  writeFileSync(cappedPath, JSON.stringify(capped, null, 2) + "\n", "utf8");
 
-  if (agent === "writer-destaque") {
-    const article = readApprovedHighlight(approvedJsonPath, WRITER_DESTAQUE_SLOT);
-    const otherTitles = readApprovedHighlightTitles(approvedJsonPath).filter((_, idx) => idx !== WRITER_DESTAQUE_SLOT - 1);
-    // #8168 fleet review, finding 5: diferente de `readApprovedHighlight` (que LANÇA se
-    // url/title estiverem ausentes), `readApprovedHighlightTitles` devolve "" em silêncio por
-    // título ausente — e uma edição de 2 destaques (legítima, CLAUDE.md "2 ou 3, nunca 4") sempre
-    // produz só 1 peer title aqui. Nunca lançar (regressão pra edições de 2 destaques), só avisar
-    // antes de injetar peer title vazio num prompt REAL (--live gasta token mesmo assim).
-    if (otherTitles.length < 2 || otherTitles.slice(0, 2).some((t) => !t)) {
-      console.warn(
-        `[eval-prompt-regression] fixture com peer title incompleto (highlights totais no fixture: ${otherTitles.length + 1}, esperado 3) — peer_titles vai incluir string vazia no prompt real do writer-destaque. Esperado pra edições legítimas de 2 destaques; nunca deveria passar despercebido.`,
-      );
-    }
-    const peerTitles: [string, string] = [otherTitles[0] ?? "", otherTitles[1] ?? ""];
-    const outPathRel = `_internal/02-d${WRITER_DESTAQUE_SLOT}-draft.md`;
-    const imagePromptOutPathRel = `_internal/02-d${WRITER_DESTAQUE_SLOT}-prompt.md`;
-    const input = buildWriterDestaqueInput({
-      destaqueN: WRITER_DESTAQUE_SLOT,
-      article,
-      categoryLabel: article.category ?? "NOTÍCIAS",
-      peerTitles,
-      editionDateIso: new Date().toISOString(),
-      outPathRel,
-      imagePromptOutPathRel,
-    });
-    return { input, producedFileAbsPath: join(testDir, outPathRel) };
+  const context = materializeContext({ agent, rootDir, testDir, edition });
+  const missing = [...context.missing];
+  const notes = [...context.notes];
+  const referenceDir = resolveEditionDir(params.editionsRootDir, edition);
+
+  const editionRoots = [rootDir];
+  try {
+    editionRoots.push(resolveRepoRoot(rootDir));
+  } catch {
+    // fora de um repo git: só rootDir
+  }
+  const published = readPublishedDestaques([
+    referenceDir,
+    ...editionRoots.map((r) => resolveEditionDir(join(r, "data", "editions"), edition)),
+  ]);
+  if (!published?.length) {
+    notes.push("02-reviewed.md sem destaques legíveis: vazamento de título publicado não verificado");
   }
 
-  const outPathRel = "_internal/03-social.tmp.md";
-  const input = buildSocialWriterInput({ approvedJsonPathRel: "_internal/01-approved.json", outDirRel: "." });
-  return { input, producedFileAbsPath: join(testDir, outPathRel) };
+  let input: Record<string, unknown>;
+  let outPathRel: string;
+  let extraOutputRel: string[] = [];
+  const extraMaterials: string[] = [];
+  let leakTitles = (published ?? []).map((d) => d.title);
+
+  if (agent === "writer-destaque") {
+    const article = readApprovedHighlight(cappedPath, WRITER_DESTAQUE_SLOT);
+    const peerTitles = readApprovedHighlightTitles(cappedPath).filter((_, idx) => idx !== WRITER_DESTAQUE_SLOT - 1);
+    // #8168: `readApprovedHighlightTitles` devolve "" em silêncio; edição de 2
+    // destaques é legítima, então só avisa.
+    if (peerTitles.length < 2 || peerTitles.some((t) => !t)) {
+      console.warn(
+        `[eval-prompt-regression] fixture com peer title incompleto (highlights totais no fixture: ${peerTitles.length + 1}, esperado 3). Esperado em edições legítimas de 2 destaques.`,
+      );
+    }
+    // Com título publicado na URL do slot, só ele. Sem nenhum (URL trocada depois
+    // do approved), valem os órfãos: os que não casam com outro slot.
+    const otherUrls = (capped.highlights ?? [])
+      .filter((_, idx) => idx !== WRITER_DESTAQUE_SLOT - 1)
+      .map((h) => h.article?.url ?? (h as { url?: string }).url ?? "");
+    const own = (published ?? []).filter((d) => urlsMatch(d.url, article.url));
+    const orphans = (published ?? []).filter((d) => !otherUrls.some((u) => u && urlsMatch(d.url, u)));
+    leakTitles = (own.length ? own : orphans).map((d) => d.title);
+    if (published?.length && !leakTitles.length) {
+      notes.push("02-reviewed.md só tem títulos de outros destaques: vazamento de título não verificado");
+    }
+    let categoryLabel = own[0]?.label;
+    if (!categoryLabel) {
+      categoryLabel = article.category ?? "NOTÍCIAS";
+      notes.push(`category_label: rótulo publicado não encontrado para a URL do destaque; usado "${categoryLabel}" em todos os lados`);
+    }
+    outPathRel = `_internal/02-d${WRITER_DESTAQUE_SLOT}-draft.md`;
+    const imagePromptRel = `_internal/02-d${WRITER_DESTAQUE_SLOT}-prompt.md`;
+    extraOutputRel = [imagePromptRel];
+    const sources = materializeSources(referenceDir, testDir, [[WRITER_DESTAQUE_SLOT, article.url]]);
+    missing.push(...sources.missing);
+    notes.push(...sources.notes);
+    const youtube = materializeYoutubeResearch(referenceDir, testDir, article.url);
+    if (youtube.note) notes.push(youtube.note);
+    if (youtube.path) extraMaterials.push(youtube.path);
+    input = buildWriterDestaqueInput({
+      destaqueN: WRITER_DESTAQUE_SLOT,
+      article,
+      categoryLabel,
+      peerTitles,
+      editionDate: edition,
+      sourceTextPathRel: sources.paths[`d${WRITER_DESTAQUE_SLOT}`],
+      youtubeTitleResearchPathRel: youtube.path,
+      outPathRel,
+      imagePromptOutPathRel: imagePromptRel,
+    });
+  } else {
+    outPathRel = "_internal/03-social.tmp.md";
+    const slots = readApprovedHighlightTitles(cappedPath)
+      .slice(0, 3)
+      .map((_, i) => [i + 1, readApprovedHighlight(cappedPath, (i + 1) as 1 | 2 | 3).url] as const);
+    if (slots.length === 0) missing.push({ kind: "source", what: "highlights", reason: "01-approved.json sem destaques" });
+    const sources = materializeSources(referenceDir, testDir, slots);
+    const um = materializeUseMelhor(referenceDir, testDir);
+    missing.push(...sources.missing, ...(um.missing ? [um.missing] : []));
+    notes.push(...sources.notes, ...(um.note ? [um.note] : []));
+    input = buildSocialWriterInput({
+      approvedJsonPathRel: "_internal/01-approved-capped.json",
+      outDirRel: ".",
+      outPathRel,
+      sourceTextPathsRel: { ...sources.paths, ...(um.sourcePath ? { um: um.sourcePath } : {}) },
+      useMelhorPostPathRel: um.postPath,
+    });
+  }
+
+  if (published) {
+    const read = (rel: string) => (existsSync(join(testDir, rel)) ? [{ what: rel, text: readFileSync(join(testDir, rel), "utf8") }] : []);
+    missing.push(
+      ...findTitleLeaks(
+        leakTitles,
+        [
+          ...[...REQUIRED_READS[agent], ...extraMaterials].flatMap(read),
+          ...params.agentBodies.map((text) => ({ what: `.claude/agents/${agent}.md`, text })),
+        ],
+      ),
+    );
+    const gate1Path = [referenceDir, ...editionRoots.map((r) => resolveEditionDir(join(r, "data", "editions"), edition))]
+      .map((d) => join(d, "_internal", "01-approved.gate1.json"))
+      .find((p) => existsSync(p));
+    let gate1: unknown = null;
+    if (gate1Path) {
+      try {
+        gate1 = JSON.parse(readFileSync(gate1Path, "utf8"));
+      } catch (err) {
+        notes.push(`01-approved.gate1.json ilegível, tratado como ausente: ${(err as Error).message}`);
+      }
+    }
+    const inApproved = findApprovedTitleLeaks(leakTitles, "_internal/01-approved-capped.json", capped, gate1);
+    missing.push(...inApproved.missing);
+    notes.push(...inApproved.notes);
+  }
+  // Os 2 corpos repetem o mesmo vazamento.
+  const unique = [...new Map(missing.map((m) => [`${m.what}\n${m.reason}`, m])).values()];
+  return { stagingDir: testDir, input, outPathRel, extraOutputRel, missing: unique, notes };
 }
 
 function runSideForEdition(params: {
   agent: PromptEvalAgent;
   edition: string;
   side: string;
+  /** Letra do diretório de trabalho: o nome não pode dizer ao agent que lado ele é. */
+  slot: string;
   agentBody: string;
+  material: EditionMaterial;
   editionsRootDir: string;
   fixtureRootDir?: string;
+  rootDir: string;
   repetitions: number;
   dryRun: boolean;
-  live: boolean;
-  model?: string;
-  effort?: string;
+  spec: AgentModelSpec;
   callClaudeCliFn?: CallClaudeCliFn;
 }): EditionSideOutcome {
-  const label = `${params.agent}-${params.edition}-${params.side.replace(/[^A-Za-z0-9.-]+/g, "_")}`;
+  const label = `${params.agent}-${params.edition}-${params.slot}`;
   const manifest = createReplayFixture({
     editionsRootDir: params.editionsRootDir,
     referenceAammdd: params.edition,
@@ -188,46 +419,36 @@ function runSideForEdition(params: {
     force: true,
   });
   const testDir = join(params.fixtureRootDir ?? params.editionsRootDir, manifest.test_dir_name);
-
-  // #8168 fleet review, finding 3: `newsletter-lint-gate-blocking`
-  // (`gradeStage2LintReport`) exige `_internal/01-approved-capped.json`, que o preset "2" de
-  // `replay-stage-input.ts` nunca copia (só congela `01-approved.json`). Deriva o capped a
-  // partir do approved já presente no fixture, reusando o MESMO helper puro que a produção usa
-  // (`applyStage2Caps`) — nunca uma aproximação inventada. Sem isso, o grader ficava
-  // permanentemente not-evaluable pros dois agents (achado unânime do fleet review).
-  const approvedJsonPathForCaps = join(testDir, "_internal", "01-approved.json");
-  if (existsSync(approvedJsonPathForCaps)) {
-    const approved = JSON.parse(readFileSync(approvedJsonPathForCaps, "utf8")) as ApprovedJson;
-    const { approved: capped } = applyStage2Caps(approved);
-    writeFileSync(join(testDir, "_internal", "01-approved-capped.json"), JSON.stringify(capped, null, 2) + "\n", "utf8");
-  }
-
-  const { input, producedFileAbsPath } = buildInputForFixture(params.agent, testDir);
+  // Todos os lados partem do MESMO material, sem reler a edição (#17360).
+  cpSync(params.material.stagingDir, testDir, {
+    recursive: true,
+    force: true,
+    filter: (src) => !src.endsWith("replay-manifest.json"),
+  });
 
   const outcomes = runAgentRepetitions({
     agent: params.agent,
     agentBody: params.agentBody,
-    input,
+    input: params.material.input,
     cwd: testDir,
-    producedFileAbsPath,
+    producedFileAbsPath: join(testDir, params.material.outPathRel),
+    extraOutputAbsPaths: params.material.extraOutputRel.map((rel) => join(testDir, rel)),
     editionDirForGrading: testDir,
-    rootDir: ROOT,
+    rootDir: params.rootDir,
     repetitions: params.repetitions,
     dryRun: params.dryRun,
-    model: params.model,
-    effort: params.effort,
+    model: params.spec.model,
+    effort: params.spec.effort,
+    tools: params.spec.tools,
     callClaudeCliFn: params.callClaudeCliFn,
   });
 
-  if (params.live && !params.dryRun) {
-    // #8168 fleet review, finding 4: repetições com `usage === null` (falha de parse do JSON de
-    // resposta do CLI) eram filtradas fora de `costEntries` sem nenhum log — se TODAS as
-    // repetições de um lado falhassem o parse, `writeCostArtifact` nem era chamado, silêncio
-    // total contradizendo "custo MEDIDO, não estimado" (docstring do módulo).
+  if (!params.dryRun) {
+    // #8168: repetição com `usage === null` sai do custo medido; avisar.
     for (const o of outcomes) {
-      if (!o.dryRun && o.usage === null) {
+      if (o.usage === null && !o.notExecuted) {
         console.error(
-          `[eval-prompt-regression] ${label} repetição ${o.repetitionIndex}: usage null (JSON da resposta do CLI não parseou) — esta repetição NÃO entra em cost.json, custo medido fica incompleto pra ela.`,
+          `[eval-prompt-regression] ${label} (${params.side}) repetição ${o.repetitionIndex}: usage null (JSON da resposta do CLI não parseou) — esta repetição NÃO entra em cost.json, custo medido fica incompleto pra ela.`,
         );
       }
     }
@@ -235,7 +456,7 @@ function runSideForEdition(params: {
       .filter((o) => o.usage !== null)
       .map((o) => ({
         stage: 2,
-        agent_type: `${params.agent}-eval-${params.side}`,
+        agent_type: `${params.agent}-eval`,
         subagent_tokens: o.usage!.subagent_tokens,
         tool_uses: o.usage!.tool_uses,
         duration_ms: o.usage!.duration_ms,
@@ -246,7 +467,7 @@ function runSideForEdition(params: {
     }
   }
 
-  return { side: params.side, model: params.model, effort: params.effort, edition: params.edition, testDirName: manifest.test_dir_name, outcomes };
+  return { side: params.side, model: params.spec.model, effort: params.spec.effort, edition: params.edition, testDirName: manifest.test_dir_name, outcomes };
 }
 
 export function runPromptRegressionEval(params: {
@@ -266,6 +487,8 @@ export function runPromptRegressionEval(params: {
   readAgentModelSpecAtGitRefFn?: typeof readAgentModelSpecAtGitRef;
   /** Braços extras (`--arms`, #9003): rodam o corpo do candidato nesses modelos/effort. */
   arms?: EvalArm[];
+  /** Chamado após cada edição com o relatório até ali (o CLI grava o `--out` parcial). */
+  onEdition?: (partial: PromptRegressionEvalReport) => void;
 }): PromptRegressionEvalReport {
   const readDisk = params.readAgentBodyFromDiskFn ?? readAgentBodyFromDisk;
   const readRef = params.readAgentBodyAtGitRefFn ?? readAgentBodyAtGitRef;
@@ -295,71 +518,82 @@ export function runPromptRegressionEval(params: {
     }
   }
 
-  const editions: EditionEvalResult[] = params.referenceEditions.map((edition) => {
-    const baseline = runSideForEdition({
-      agent: params.agent,
-      edition,
-      side: "baseline",
-      agentBody: baselineBody,
-      model: baselineSpec.model,
-      effort: baselineSpec.effort,
-      editionsRootDir: params.editionsRootDir,
-      fixtureRootDir: params.fixtureRootDir,
-      repetitions: params.repetitions,
-      dryRun: params.dryRun,
-      live: !params.dryRun,
-      callClaudeCliFn: params.callClaudeCliFn,
-    });
-    const candidate = runSideForEdition({
-      agent: params.agent,
-      edition,
-      side: "candidate",
-      agentBody: candidateBody,
-      model: candidateSpec.model,
-      effort: candidateSpec.effort,
-      editionsRootDir: params.editionsRootDir,
-      fixtureRootDir: params.fixtureRootDir,
-      repetitions: params.repetitions,
-      dryRun: params.dryRun,
-      live: !params.dryRun,
-      callClaudeCliFn: params.callClaudeCliFn,
-    });
-
-    const baselineConsistency = checkRepetitionConsistency(verdictsFromOutcomes(baseline.outcomes));
-    const candidateConsistency = checkRepetitionConsistency(verdictsFromOutcomes(candidate.outcomes));
-    const deltas = compareBaselineVsCandidate(baselineConsistency, candidateConsistency);
-
-    const arms = (params.arms ?? []).map((arm) => {
-      const outcome = runSideForEdition({
-        agent: params.agent,
-        edition,
-        side: `arm:${arm.model}${arm.effort ? `:${arm.effort}` : ""}`,
-        agentBody: candidateBody,
-        editionsRootDir: params.editionsRootDir,
-        fixtureRootDir: params.fixtureRootDir,
-        repetitions: params.repetitions,
-        dryRun: params.dryRun,
-        live: !params.dryRun,
-        model: arm.model,
-        effort: arm.effort,
-        callClaudeCliFn: params.callClaudeCliFn,
-      });
-      const armConsistency = checkRepetitionConsistency(verdictsFromOutcomes(outcome.outcomes));
-      return { arm, outcome, deltas: compareBaselineVsCandidate(baselineConsistency, armConsistency) };
-    });
-
-    return { edition, baseline, candidate, deltas, arms };
-  });
-
   const cardsCaveat = carouselCardsSourceCaveat(params.agent, baselineBody, candidateBody);
-  return {
+  const caveats = [
+    ...(cardsCaveat ? [cardsCaveat] : []),
+    ...(params.dryRun
+      ? []
+      : ["ressalva: o replay entrega os arquivos de fonte e contexto, mas não prova que o agent os leu (em produção o hook require-writer-context-reads exige a leitura)."]),
+  ];
+  const editions: EditionEvalResult[] = [];
+  const buildReport = (): PromptRegressionEvalReport => ({
     agent: params.agent,
     baseline_ref: params.baselineRef,
     repetitions: params.repetitions,
     dry_run: params.dryRun,
     editions,
-    caveats: cardsCaveat ? [cardsCaveat] : [],
-  };
+    caveats,
+    summary: summarizeEvalReport({ editions }),
+  });
+
+  for (const edition of params.referenceEditions) {
+    const material = prepareEditionMaterial({
+      agent: params.agent,
+      edition,
+      editionsRootDir: params.editionsRootDir,
+      fixtureRootDir: params.fixtureRootDir,
+      rootDir: params.rootDir,
+      agentBodies: [candidateBody, baselineBody],
+    });
+    const run = (side: string, slot: string, agentBody: string, spec: AgentModelSpec): EditionSideOutcome =>
+      runSideForEdition({
+        slot,
+        agent: params.agent,
+        edition,
+        side,
+        agentBody,
+        spec,
+        material,
+        editionsRootDir: params.editionsRootDir,
+        fixtureRootDir: params.fixtureRootDir,
+        rootDir: params.rootDir,
+        repetitions: params.repetitions,
+        dryRun: params.dryRun,
+        callClaudeCliFn: params.callClaudeCliFn,
+      });
+
+    try {
+      const baseline = run("baseline", "a", baselineBody, baselineSpec);
+      const candidate = run("candidate", "b", candidateBody, candidateSpec);
+      const baselineConsistency = checkRepetitionConsistency(verdictsFromOutcomes(baseline.outcomes));
+      // Com execução não feita não há veredito a mostrar.
+      const compare = (side: EditionSideOutcome): GraderDelta[] =>
+        skipped(baseline) || skipped(side)
+          ? []
+          : compareBaselineVsCandidate(baselineConsistency, checkRepetitionConsistency(verdictsFromOutcomes(side.outcomes)));
+      const arms = (params.arms ?? []).map((arm, i) => {
+        // Braço = corpo e ferramentas do candidato, em outro modelo/effort.
+        const side = `arm:${arm.model}${arm.effort ? `:${arm.effort}` : ""}`;
+        const outcome = run(side, String.fromCharCode("c".charCodeAt(0) + i), candidateBody, { ...arm, tools: candidateSpec.tools });
+        return { arm, outcome, deltas: compare(outcome) };
+      });
+      editions.push({
+        edition,
+        baseline,
+        candidate,
+        deltas: compare(candidate),
+        arms,
+        comparable: material.missing.length === 0,
+        missing: material.missing,
+        context_notes: material.notes,
+      });
+    } finally {
+      rmSync(material.stagingDir, { recursive: true, force: true });
+    }
+    params.onEdition?.(buildReport());
+  }
+
+  return buildReport();
 }
 
 function formatReport(report: PromptRegressionEvalReport): string {
@@ -369,8 +603,18 @@ function formatReport(report: PromptRegressionEvalReport): string {
     lines.push(`  dry-run: nenhum "claude" real foi chamado — ${report.editions.length} edição(ões) x 2 lados (baseline/candidato) x ${report.repetitions} repetição(ões) planejadas.`);
   }
   for (const c of report.caveats ?? []) lines.push(`  ${c}`);
+  const summary = summarizeEvalReport(report);
+  lines.push(`  edições comparáveis: ${summary.editions_comparable} de ${summary.editions_total}`);
+  if (!report.dry_run) lines.push(...summaryLines(summary).map((l) => `  ${l}`));
   for (const e of report.editions) {
-    lines.push(`  edição ${e.edition}:`);
+    lines.push(`  edição ${e.edition}:${e.comparable ? "" : " NÃO COMPARÁVEL"}`);
+    for (const m of e.missing) lines.push(`    faltou ${m.what}: ${m.reason}`);
+    for (const note of e.context_notes) lines.push(`    nota: ${note}`);
+    for (const s of [e.baseline, e.candidate, ...e.arms.map((a) => a.outcome)]) {
+      for (const f of collectSideFailures(s)) lines.push(`    ${f}`);
+      for (const w of collectSideWarnings(s)) lines.push(`    warning (${s.side}, ${w.count}x): ${w.text}`);
+    }
+    if (!e.comparable) continue;
     for (const d of e.deltas) {
       lines.push(`    ${d.name}: ${d.verdict}`);
     }
@@ -430,6 +674,12 @@ function main(): void {
   // fixture root de teste) quando o default não resolve.
   const editionsRootDir = values["editions-dir"] ? resolve(ROOT, values["editions-dir"]) : resolve(ROOT, "data", "editions");
 
+  const writeOut = (r: PromptRegressionEvalReport): void => {
+    const absOut = resolve(ROOT, outPath!);
+    mkdirSync(dirname(absOut), { recursive: true });
+    writeFileSync(absOut, JSON.stringify(r, null, 2) + "\n", "utf8");
+  };
+
   let report: PromptRegressionEvalReport;
   try {
     report = runPromptRegressionEval({
@@ -441,19 +691,22 @@ function main(): void {
       dryRun: !live,
       rootDir: ROOT,
       arms,
+      onEdition: outPath ? writeOut : undefined,
     });
   } catch (e) {
     console.error(`[error] ${(e as Error).message}`);
     process.exit(1);
   }
 
-  if (outPath) {
-    const absOut = resolve(ROOT, outPath);
-    mkdirSync(dirname(absOut), { recursive: true });
-    writeFileSync(absOut, JSON.stringify(report, null, 2) + "\n", "utf8");
-  }
+  if (outPath) writeOut(report);
 
   console.log(json ? JSON.stringify(report, null, 2) : formatReport(report));
+  if (exitCodeFor(report) !== 0) {
+    console.error(
+      `[error] rodada sem medição completa: ${report.summary?.not_executed} execução(ões) não executada(s), ${report.summary?.editions_comparable} edição(ões) comparável(eis) (motivos acima e no JSON).`,
+    );
+    process.exitCode = exitCodeFor(report);
+  }
 }
 
 if (isMainModule(import.meta.url)) {
