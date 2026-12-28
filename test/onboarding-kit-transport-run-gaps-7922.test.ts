@@ -23,7 +23,8 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -54,6 +55,23 @@ function runScript(configPath: string, storePath: string, extraArgs: string[] = 
   const args = ["tsx", resolve(__ROOT, "scripts/onboarding-kit-transport-run.ts"), "--config", configPath, "--store", storePath, ...extraArgs];
   if (realStoreBaseline === undefined) realStoreBaseline = fingerprintRealStore();
   return spawnSync("npx", args, { cwd: __ROOT, encoding: "utf8", env, shell: process.platform === "win32" });
+}
+
+/** Assíncrono porque o servidor HTTP do teste roda neste processo:
+ *  `spawnSync` bloquearia o event loop e ele nunca responderia. */
+function runScriptAsync(configPath: string, storePath: string, kitApiUrl: string, extraArgs: string[] = []) {
+  const env = { ...process.env, KIT_API_KEY: "fixture_fake_kit_key_do_not_use", KIT_API_URL: kitApiUrl };
+  const args = ["--import", "tsx", resolve(__ROOT, "scripts/onboarding-kit-transport-run.ts"), "--config", configPath, "--store", storePath, ...extraArgs];
+  if (realStoreBaseline === undefined) realStoreBaseline = fingerprintRealStore();
+  return new Promise<{ status: number | null; stdout: string; stderr: string }>((done, reject) => {
+    const child = spawn(process.execPath, args, { cwd: __ROOT, env, timeout: 30_000 });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => { stdout += d; });
+    child.stderr.on("data", (d) => { stderr += d; });
+    child.on("error", reject);
+    child.on("close", (status) => done({ status, stdout, stderr }));
+  });
 }
 
 function writeIsolatedConfig(dir: string, kitTransportEnabled: boolean | undefined = true): string {
@@ -111,7 +129,22 @@ describe("onboarding-kit-transport-run.ts — gap #2: store corrompido (#7922 au
 });
 
 describe("onboarding-kit-transport-run.ts — gap #3: summary.skips (#7922 audit pós-merge)", () => {
-  it("candidato barrado por snippet ausente aparece em summary.skips, nunca some em silêncio", () => {
+  it("candidato barrado por snippet ausente aparece em summary.skips, nunca some em silêncio", async () => {
+    // A entrada `active` sem e-mail 1 é relida antes do plano (#17275).
+    const server = createServer((req, res) => {
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/subscribers/1") {
+        // https://developers.kit.com/api-reference/subscribers/get-a-subscriber
+        res.end(JSON.stringify({ subscriber: { id: 1, email_address: "novo@example.com", state: "active" } }));
+      } else if (req.url === "/subscribers/1/stats") {
+        // https://developers.kit.com/api-reference/subscribers/list-stats-for-a-subscriber
+        res.end(JSON.stringify({ subscriber: { id: 1, stats: { sent: 0, opened: 0, clicked: 0 } } }));
+      } else {
+        res.writeHead(401); // rota inesperada falha sem backoff
+        res.end(JSON.stringify({ errors: ["fixture failure"] }));
+      }
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     const dir = mkdtempSync(join(tmpdir(), "diaria-kit-transport-skips-"));
     try {
       const configPath = writeIsolatedConfig(dir, true);
@@ -129,11 +162,8 @@ describe("onboarding-kit-transport-run.ts — gap #3: summary.skips (#7922 audit
               subscription_id: "1",
               email: "novo@example.com",
               status_detectado: "active",
-              // `created_at: null` — sem âncora, então `selectCandidatesNeedingRefresh`
-              // não marca esta entrada como precisando de refresh via rede
-              // (só o status importa pro e-mail 1, já está "active"): o
-              // teste exercita `summary.skips` sem precisar de nenhuma
-              // chamada real à API do Kit.
+              // Mesmo sem âncora (`created_at: null`), `active` sem e-mail 1
+              // é relido (#17275): a consulta vai para o servidor local.
               created_at: null,
               detected_at: new Date().toISOString(),
               email1_sent_at: null,
@@ -152,7 +182,9 @@ describe("onboarding-kit-transport-run.ts — gap #3: summary.skips (#7922 audit
       // `motivo: "snippet_ausente"` em `buildRunPlan`.
       mkdirSync(snippetsDir, { recursive: true });
 
-      const result = runScript(configPath, storePath, ["--snippets-dir", snippetsDir]);
+      const addr = server.address();
+      assert.ok(addr && typeof addr === "object");
+      const result = await runScriptAsync(configPath, storePath, `http://127.0.0.1:${addr.port}`, ["--snippets-dir", snippetsDir]);
 
       assert.equal(result.status, 0, `esperava exit 0 (dry-run), obteve ${result.status}. stdout: ${result.stdout} stderr: ${result.stderr}`);
       const summary = JSON.parse(result.stdout);
@@ -165,6 +197,7 @@ describe("onboarding-kit-transport-run.ts — gap #3: summary.skips (#7922 audit
       assert.equal(summary.skips[0].entry, undefined, "summary.skips não deve vazar a entry bruta (PII)");
       assertRealStoreUntouched();
     } finally {
+      await new Promise<void>((done) => server.close(() => done()));
       rmSync(dir, { recursive: true, force: true });
     }
   });
