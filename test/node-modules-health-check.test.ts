@@ -31,6 +31,8 @@ interface RunResult {
 function runScript(opts: {
   nodeModules: string | null; // null = saudável (usa tmpdir vazio com .bin/tsx fake)
   prefillStateWithNow?: boolean;
+  /** Comando do check 3 (dependências x lockfile); default: passa. */
+  depsCheckCmd?: string;
 }): RunResult {
   const sandbox = mkdtempSync(join(tmpdir(), "nmhc-test-"));
   // Cenários determinísticos: NUNCA depender do estado systemd real da máquina
@@ -78,6 +80,7 @@ exit 0
     // cooldown pequeno pro caso "alerta de novo após expirar"; grande pro caso cooldown ativo
     DIARIA_ALERT_COOLDOWN_SECS: opts.prefillStateWithNow ? "14400" : "1",
     DIARIA_FAILED_UNITS_CMD: failedUnitsCmd,
+    DIARIA_DEPS_CHECK_CMD: opts.depsCheckCmd ?? "true",
   };
 
   let status = 0;
@@ -135,6 +138,17 @@ describe("node-modules-health-check.sh (#6030)", { skip: process.platform === "w
       r.ghCalls.some((c) => c.startsWith("issue create")),
       `esperava gh issue create, chamadas: ${JSON.stringify(r.ghCalls)}`
     );
+  });
+
+  it("#17442: dependência defasada (exit 3) → alerta", () => {
+    const r = runScript({ nodeModules: null, depsCheckCmd: "echo 'unbash diferente'; exit 3" });
+    assert.equal(r.status, 0);
+    assert.ok(r.ghCalls.some((c) => c.startsWith("issue create")), JSON.stringify(r.ghCalls));
+  });
+
+  it("#17442: check de dependências quebrado também alerta", () => {
+    const r = runScript({ nodeModules: null, depsCheckCmd: "exit 1" });
+    assert.ok(r.ghCalls.some((c) => c.startsWith("issue create")), JSON.stringify(r.ghCalls));
   });
 
   it("cooldown ativo (alerta recente) → NÃO chama gh de novo", () => {

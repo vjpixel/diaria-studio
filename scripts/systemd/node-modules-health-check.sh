@@ -6,7 +6,7 @@
 # ERR_MODULE_NOT_FOUND → e os PRÓPRIOS alarmes (todos tsx no mesmo checkout)
 # morrem junto, ninguém é avisado.
 #
-# Este script não depende de nada dentro de node_modules:
+# Os checks 1 e 2 e o alerta não dependem de nada dentro de node_modules:
 #   - sh + coreutils + gh (CLI GitHub, pré-autenticado nesta máquina).
 #   - Notificação = issue no GitHub (mesmo canal da rede de alarmes tsx,
 #     mas por caminho independente).
@@ -15,6 +15,8 @@
 #   1. node_modules/.bin/tsx existe no checkout.
 #   2. Units diaria-*.service --user em estado failed (sweep barato, redundância
 #      com Diaria-Systemd-Failed-Units-Alarm — que é tsx e morre na mesma causa).
+#   3. (#17442) versão instalada bate com o package-lock.json. Roda em tsx, só
+#      quando o check 1 passou: as tasks chamam syncCode() e nada instala aqui.
 #
 # Dedupe/cooldown: arquivo de estado com timestamp do último alerta; sem alerta
 # repetido antes de ALERT_COOLDOWN_SECS (default 4h). Se o gh falhar (rede),
@@ -33,6 +35,8 @@ FAILED_UNITS_CMD="${DIARIA_FAILED_UNITS_CMD:-systemctl --user list-units 'diaria
 STATE_FILE="${DIARIA_HEALTH_STATE:-$HOME/.cache/diaria/node-modules-health.state}"
 FALLBACK_FILE="${DIARIA_HEALTH_FALLBACK:-$HOME/.cache/diaria/node-modules-health.ALERT}"
 ALERT_COOLDOWN_SECS="${DIARIA_ALERT_COOLDOWN_SECS:-14400}"
+DEFAULT_DEPS_CHECK_CMD='timeout 60 "$TSX_BIN" "$CHECKOUT/scripts/check-node-modules-integrity.ts" --lockfile-only --root "$CHECKOUT"'
+DEPS_CHECK_CMD="${DIARIA_DEPS_CHECK_CMD:-$DEFAULT_DEPS_CHECK_CMD}"
 ALERT_LABELS="bug,P1,alarm"
 
 mkdir -p "$(dirname "$STATE_FILE")"
@@ -43,6 +47,19 @@ problems=""
 if [ ! -x "$TSX_BIN" ]; then
     problems="$problems
 - \`$TSX_BIN\` ausente ou não-executável — tasks systemd do checkout falham com ERR_MODULE_NOT_FOUND (modo do incidente #6030)."
+fi
+
+# --- Check 3: dependências x lockfile (#17442) -----------------------------
+if [ -x "$TSX_BIN" ]; then
+    deps_out=$(eval "$DEPS_CHECK_CMD" 2>&1)
+    deps_status=$?
+    if [ "$deps_status" -eq 3 ]; then
+        problems="$problems
+- Dependências defasadas: $deps_out. Rodar \`npm install --no-save\` no checkout principal."
+    elif [ "$deps_status" -ne 0 ]; then
+        problems="$problems
+- Comparação das dependências com o lockfile não rodou (exit $deps_status): $(printf '%s' "$deps_out" | tail -n 5)"
+    fi
 fi
 
 # --- Check 2: units diaria-* failed ----------------------------------------
@@ -88,7 +105,7 @@ Detecções:$problems
 
 _Alarme gerado por \`scripts/systemd/node-modules-health-check.sh\` — caminho INDEPENDENTE de node/tsx (a rede tsx de alarmes morre junto com o checkout, achado estrutural do #6030). Cooldown ${ALERT_COOLDOWN_SECS}s; reabre/recomenta se persistir._"
 
-title="[diar.ia.br] node-modules health-check: checkout não-executável ou units failed"
+title="[diar.ia.br] node-modules health-check: checkout com problema (tsx, dependências ou units)"
 marker="node-modules health-check"
 
 # Dedupe: se já existe issue aberta deste alarme, comenta nela em vez de criar outra.
