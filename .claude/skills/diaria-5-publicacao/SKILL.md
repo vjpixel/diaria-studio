@@ -44,7 +44,7 @@ Stage 5 dispatcha, hoje, **8 canais** — lista completa em `.claude/agents/orch
 
 - `/diaria-5-publicacao all AAMMDD` — roda publicação paralela (todos os canais acima) + auto-reporter
 - `/diaria-5-publicacao newsletter AAMMDD` — re-dispara só a newsletter (Kit); útil pra fix isolado após template errado
-- `/diaria-5-publicacao social AAMMDD` — re-dispara só os canais sociais (LinkedIn, Facebook, Instagram, Threads, Twitter/X, TikTok); útil pra retry de social falhado sem regerar a newsletter
+- `/diaria-5-publicacao social AAMMDD` — re-dispara só os canais sociais (LinkedIn, Facebook, Instagram, Threads, Twitter/X, TikTok e o Short do destaque); útil pra retry de social falhado sem regerar a newsletter
 
 **Opt-out por canal (#1326):** flag `--skip {canal[,canal...]}` (CSV) ignora dispatch dos canais listados. Canais válidos: `newsletter`, `linkedin`, `facebook`, `instagram`, `threads`, `twitter`, `brevo`, `tiktok` (#14859), `youtube` (#10659; desde o #12588 `--skip youtube` significa "publicar sem o link do vídeo no D1" e sem o Short do destaque, #16582; o horizontal nunca sobe por aqui; ver `VALID` em `scripts/lib/publish-consent.ts`). Default = tudo auto. Exemplos:
 - `/diaria-5-publicacao AAMMDD --skip newsletter` — só canais sociais/Brevo automáticos, newsletter manual
