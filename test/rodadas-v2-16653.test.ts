@@ -183,9 +183,9 @@ describe("#16653 — regras que não podem se perder", () => {
       ["N", /\*\*Com `--dry-run`, nada do núcleo tem efeito externo:\*\* pular o passo 6; nenhum comando leva `--apply`; não rodar `route-issue\.ts`; nenhuma label, comentário, claim, despacho, review ou merge\./],
     ]],
     ["campo pr antes do merge só nas exceções do plan-record-merge", [
-      ["N", /Passa só com a PR aberta e toda entrada que a cita em `retida-para-editor`, em `draft-ci-vermelho`, ou em `pulada` `pr-em-voo` com `orphan_action` `editor` ou `aguardar-ci`/],
-      ["N", /PR em voo da rodada, `merge-via-gate2`, `despachar-fixer` ou `pulada` sem `orphan_action`: sem `pr`, o número vai em `nota: "PR #N"`\./],
-      ["N", /Vai assumir PR que estava em `editor` ou `aguardar-ci`: tirar o `pr` antes do `dispatch`\./],
+      ["N", /Passa só com a PR aberta e toda entrada que a cita em `retida-para-editor`, em `draft-ci-vermelho`, ou em `pulada` `pr-em-voo`, com qualquer `orphan_action`/],
+      ["N", /PR em voo da rodada, em outro status: sem `pr`, o número vai em `nota: "PR #N"`\./],
+      ["N", /Assumir PR de `pr-em-voo` não pede tirar o `pr`: com `merge-via-gate2` ou `despachar-fixer`, a unidade segue em voo na onda do `dispatch`/],
       ["N", /PR dessas fechada sem merge: tirar o `pr` \(o número fica na `nota`\)\./],
       ["N", /Registrar a branch, antes de mergear ou de despachar fixer\.\*\* Só PR com `orphanAction: despachar-fixer` pula os itens 1 a 4, e só para despachar o fixer; com a CI verde, ela volta ao item 1\. Qualquer outra com CI vermelha falha no item 1\. O registro do merge só acha a unidade pelo `branch` do `dispatch`\. .{0,120}plan-record-merge\.ts dispatch --plan \{plano\} --issues N --branch \{branch da PR\} --wave \{id\}`, com uma onda só dela\./],
       ["N", /Até mergear, a issue fica `pulada`, `pr-em-voo`, com `orphan_action` e `nota: "PR #N"`: é o que `npx tsx scripts\/check-block-staleness\.ts --plan \{plano\}` lê para avisar que a CI terminou\./],
@@ -355,8 +355,8 @@ describe("#17435 — v2 bate com o código sobre pr-em-voo e o campo pr", () => 
     const accepts = (row: Record<string, unknown>) => isExpectedOpenPr([{ ...row, pr: 9 }], open);
     for (const status of ["retida-para-editor", "draft-ci-vermelho"]) assert.ok(accepts({ status }), status);
     const lane = (orphan_action?: string) => accepts({ status: "pulada", motivo: "pr-em-voo", orphan_action });
-    for (const a of ["editor", "aguardar-ci"]) assert.ok(lane(a), a);
-    for (const a of ["merge-via-gate2", "despachar-fixer", undefined]) assert.ok(!lane(a), String(a));
+    for (const a of ["editor", "aguardar-ci", "merge-via-gate2", "despachar-fixer", undefined]) assert.ok(lane(a), String(a));
+    assert.ok(!accepts({ status: "pulada", motivo: "decisao-adiada" }));
     // Toda entrada que cita a PR precisa estar numa exceção, e a PR, aberta.
     assert.ok(!isExpectedOpenPr([{ status: "retida-para-editor", pr: 9 }, { status: "pendente", pr: 9 }], open));
     assert.ok(!isExpectedOpenPr([{ status: "retida-para-editor", pr: 9 }], { ...open, state: "CLOSED" }));

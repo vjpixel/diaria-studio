@@ -193,7 +193,7 @@ describe('PR aberta gravada em unidade retida ou em draft (#17302)', () => {
       assert.equal(isExpectedOpenPr([{ number: 1, status, pr: 90 }, { number: 2, status: 'mergeada', pr: 90 }], open), false);
     }
     assert.equal(isExpectedOpenPr([{ number: 1, status: 'pulada', motivo: 'pr-em-voo', orphan_action: 'editor', pr: 90 }], open), true);
-    assert.equal(isExpectedOpenPr([{ number: 1, status: 'pulada', motivo: 'pr-em-voo', orphan_action: 'despachar-fixer', pr: 90 }], open), false);
+    assert.equal(isExpectedOpenPr([{ number: 1, status: 'pulada', motivo: 'pr-em-voo', orphan_action: 'despachar-fixer', pr: 90 }], open), true);
     assert.equal(isExpectedOpenPr([{ number: 1, status: 'pulada', motivo: 'decisao-adiada', pr: 90 }], open), false);
     for (const status of ['mergeada', 'pendente', undefined]) {
       assert.equal(isExpectedOpenPr([{ number: 1, status, pr: 90 }], open), false, String(status));
@@ -218,6 +218,34 @@ describe('PR aberta gravada em unidade retida ou em draft (#17302)', () => {
         const res = run('mergeada', ...args);
         assert.equal(res.status, 1);
         assert.match(res.stderr, /mas não mergeou/);
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+// Forma do `gh` falso: `gh pr view --json number,headRefName,mergedAt,state`, conferida na PR #17486.
+describe('#17438 ensaio: a rodada assume PR aberta de pr-em-voo sem tirar o pr', () => {
+  it('check antes e depois do dispatch, e merge registrado ao fim', { skip: FAKE_GH_SKIP_WIN32 }, () => {
+    const dir = mkdtempSync(join(tmpdir(), 'plan-17438-'));
+    try {
+      const path = join(dir, 'plan.json');
+      const branch = 'overnight/fix-17409-x';
+      const fake = (pr: Record<string, unknown>) => writeFakeGh(dir, `#!/usr/bin/env node\nconst p = ${JSON.stringify(pr)};\nconsole.log(JSON.stringify(process.argv.includes('list') ? (p.mergedAt ? [p] : []) : p));\n`);
+      const run = (...args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', resolve('scripts/plan-record-merge.ts'), ...args, '--plan', path], { encoding: 'utf8', env: fakeGhEnv(dir) });
+      for (const orphan_action of ['merge-via-gate2', 'despachar-fixer']) {
+        fake({ number: 17411, headRefName: branch, mergedAt: null, state: 'OPEN' });
+        writeFileSync(path, JSON.stringify({ issues: { '17409': { status: 'pulada', motivo: 'pr-em-voo', orphan_action, pr: 17411 } } }));
+        assert.equal(run('check').status, 0);
+        const dispatch = run('dispatch', '--issues', '17409', '--branch', branch, '--wave', 'ensaio');
+        assert.equal(dispatch.status, 0, dispatch.stderr);
+        const check = run('check');
+        assert.equal(check.status, 0, check.stderr);
+        assert.match(run('wave-end', '--wave', 'ensaio').stderr, /unidade em voo/);
+        fake({ number: 17411, headRefName: branch, mergedAt: '2999-01-01T00:00:00Z', state: 'MERGED' });
+        assert.match(run('check').stderr, /mergeada sem registro completo/);
+        const merge = run('--pr', '17411', '--fleet-review', 'done');
+        assert.equal(merge.status, 0, merge.stderr);
+        assert.equal(JSON.parse(readFileSync(path, 'utf8')).issues['17409'].status, 'mergeada');
       }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
