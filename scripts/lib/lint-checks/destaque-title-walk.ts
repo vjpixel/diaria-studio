@@ -8,11 +8,10 @@
  * quase idêntica, mantida sincronizada só por comentário ("mesmo critério
  * do parseDestaques").
  *
- * `title-length.ts` continua com parser PRÓPRIO (não migrado aqui) — ele é
- * deliberadamente mais permissivo (não usa `looksLikeTitleOption`, não
- * quebra a coleta ao encontrar corpo, só pula linhas óbvias de corpo) porque
- * precisa capturar títulos malformados de 60+ chars que `looksLikeTitleOption`
- * rejeitaria como corpo. Ver docstring de `title-length.ts`.
+ * `title-length.ts` continua com parser PRÓPRIO (não migrado aqui): não usa
+ * `looksLikeTitleOption`, porque precisa medir títulos de 60+ chars que ele
+ * rejeitaria como corpo. Os dois compartilham `startsLikeLinkOption`, a regra
+ * de onde começa o corpo depois de um título com link (#17387/#17398).
  *
  * Contrato: dado o índice da linha de header (`HIGHLIGHT_HEADER_RE` já
  * validado pelo chamador) e a `category` extraída do header, percorre as
@@ -23,8 +22,10 @@
  *   - section break `---` (`SECTION_BREAK_LINE_RE`)
  *   - header de seção secundária que NÃO seja a própria categoria
  *     (`SECTION_HEADER_LINE_RE && t !== category`)
- *   - (só quando `isTitleCandidate` é fornecido) linha plain-text que não
- *     parece título — encerra a coleta em vez de virar título.
+ *   - depois de um título com link, linha que não começa em "[" nem repete a
+ *     categoria (#17398).
+ *   - linha plain-text que não parece título (`isTitleCandidate`) — encerra a
+ *     coleta em vez de virar título.
  *
  * ## Decisão consciente (#2778): `t !== category` também vale para `extractAllTitles`
  *
@@ -51,8 +52,8 @@
  *   - inline link (`[título](url)`) → título = texto do link.
  *   - inline link com texto residual colado (`[título](url) resto`) → título
  *     = texto do link, `resto` descartado (#6743 — ver nota abaixo).
- *   - plain-text (formato legado) → título = linha inteira, só se
- *     `isTitleCandidate(linha)` retornar true (quando fornecido).
+ *   - plain-text (formato legado, ou opção com link malformado) → título =
+ *     linha inteira, só se `isTitleCandidate(linha)` retornar true.
  *
  * ## Fix (#6743): fallback pra `parseInlineLinkWithTrailing` antes do break
  *
@@ -78,6 +79,7 @@ import {
   SECTION_BREAK_LINE_RE,
   SECTION_HEADER_LINE_RE,
   WHY_MATTERS_LINE_RE,
+  startsLikeLinkOption,
 } from "./highlight-parsing.ts";
 
 export interface DestaqueTitleLine {
@@ -101,8 +103,8 @@ export interface DestaqueTitleWalkResult {
  * @param startIndex - Índice (0-based) da 1ª linha após o header DESTAQUE.
  * @param category - Categoria extraída do header (grupo 2 de `HIGHLIGHT_HEADER_RE`),
  *   usada para não quebrar a coleta caso uma linha de corpo repita o texto da categoria.
- * @param isTitleCandidate - Filtro para linhas plain-text (formato legado, sem
- *   inline link): retorna `false` para encerrar a coleta (linha de corpo).
+ * @param isTitleCandidate - Filtro para linhas plain-text (formato legado ou
+ *   link malformado): retorna `false` para encerrar a coleta (linha de corpo).
  *   Inline links NUNCA passam por este filtro (sempre viram título).
  */
 export function walkDestaqueTitles(
@@ -113,6 +115,7 @@ export function walkDestaqueTitles(
 ): DestaqueTitleWalkResult {
   const titles: DestaqueTitleLine[] = [];
   let j = startIndex;
+  let hasLinkTitle = false;
   while (j < lines.length) {
     const t = lines[j].trim();
     if (t === "") {
@@ -123,6 +126,7 @@ export function walkDestaqueTitles(
     const inline = parseInlineLink(t);
     if (inline) {
       titles.push({ title: inline.title, line: j + 1 });
+      hasLinkTitle = true;
       j++;
       continue;
     }
@@ -132,9 +136,12 @@ export function walkDestaqueTitles(
     const inlineWithTrailing = parseInlineLinkWithTrailing(t);
     if (inlineWithTrailing) {
       titles.push({ title: inlineWithTrailing.title, line: j + 1 });
+      hasLinkTitle = true;
       j++;
       continue;
     }
+    // #17398: corpo. A linha igual à categoria fica fora (#2778).
+    if (hasLinkTitle && t !== category && !startsLikeLinkOption(t)) break;
     if (URL_LINE_RE.test(t)) break;
     if (WHY_MATTERS_LINE_RE.test(t)) break;
     if (HIGHLIGHT_HEADER_RE.test(t)) break;
