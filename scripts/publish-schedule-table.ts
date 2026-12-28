@@ -17,7 +17,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 import { buildScheduleTable, renderScheduleTableMarkdown } from "./lib/diaria/publish-schedule-table.ts";
 import { listShortsRegistryFiles, readShortsRegistry } from "./lib/diaria/shorts-published-store.ts";
@@ -70,4 +70,7 @@ function main(): void {
   }
 }
 
-if (isMainModule(import.meta.url)) main();
+if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-schedule-table.ts")) process.exit(2); // #17292
+  main();
+}
