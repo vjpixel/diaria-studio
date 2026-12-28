@@ -13,6 +13,11 @@
  * `--execute` grava o agregado no DO e no KV (#17331, exige ADMIN_SECRET), e é
  * o que apaga a pendência `stats-do-pending` deixada por uma purga.
  *
+ * Com a marca `stats-do-stale`, o número do `/stats` é APROXIMADO até o rebuild
+ * (votos simultâneos somam no KV sem serialização). Não rodar em edição que
+ * está recebendo votos: a listagem do KV atrasa até cerca de 60 s, e um voto
+ * recém-gravado pode ficar fora da recontagem.
+ *
  * Caso real (260603): editor votou pra testar + deletou; counters
  * `stats:260601`/`stats:260602` ficaram inflados (14/9) vs votos reais (8/7),
  * publicando 44% quando o real era 57%.
@@ -74,6 +79,8 @@ export interface StatsRecord {
 export function computeStatsFromVotes(votes: VoteRecord[]): StatsRecord {
   const stats: StatsRecord = { total: 0, voted_a: 0, voted_b: 0, correct_count: 0 };
   for (const v of votes) {
+    // Mesmo critério do handleAdminCorrect: registro com choice fora de A/B não conta.
+    if (v.choice !== "A" && v.choice !== "B") continue;
     stats.total += 1;
     if (v.choice === "A") stats.voted_a += 1;
     else if (v.choice === "B") stats.voted_b += 1;
@@ -178,7 +185,8 @@ async function rebuild({ edition, brand, execute, ops, doTarget, allowZero }: Re
   }
 
   const counted = Math.max(current?.total ?? 0, before?.ok ? (before.stats?.total ?? 0) : 0);
-  if (rebuilt.total === 0 && counted > 0 && !allowZero) {
+  // Com pendência, zero é o esperado (a purga levou o último voto): o comando impresso tem que funcionar.
+  if (rebuilt.total === 0 && counted > 0 && !allowZero && (await ops.get(`${bp}stats-do-pending:${edition}`)) === null) {
     console.error(
       `[rebuild-stats] ERRO: nenhum voto encontrado e o contador atual é ${counted}. ` +
         "Conferir --edition/--brand; para zerar de fato, repetir com --allow-zero.",

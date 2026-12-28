@@ -17,7 +17,7 @@ import {
   type StatsResyncFetchFn,
 } from "../scripts/lib/stats-do-resync.ts";
 import { runKvPoll, type RemoteCtx } from "../scripts/lib/lgpd-remote.ts";
-import { rebuildStats } from "../scripts/rebuild-stats.ts";
+import { computeStatsFromVotes, rebuildStats } from "../scripts/rebuild-stats.ts";
 import type { Brand } from "../scripts/lib/shared/poll-core.ts";
 import { makeTrackedKv } from "./_helpers/make-tracked-kv.ts";
 
@@ -171,6 +171,38 @@ describe("purga: desconto no DO StatsCounter (#17331)", () => {
   });
 });
 
+describe("voto com a marca e recuperação zerada", () => {
+  it("leitura da marca falhando: o voto conta uma vez e o espelho não é sobrescrito", async (t) => {
+    const s = setup();
+    t.mock.method(console, "error", () => {});
+    const get = s.kv.get.bind(s.kv);
+    t.mock.method(s.kv, "get", async (key: string, ...rest: unknown[]) => {
+      if (key === `stats-do-stale:${EDITION}`) throw new Error("KV get falhou");
+      return (get as (...a: unknown[]) => Promise<string | null>)(key, ...rest);
+    });
+    await s.vote("a@x.com");
+    await s.vote("a@x.com");
+    assert.equal(await s.doTotal(), 1);
+    assert.equal(await s.ops.get(`stats:${EDITION}`), null);
+  });
+
+  it("só um voto, purga com DO fora: o comando impresso resolve sem --allow-zero", async () => {
+    const s = setup();
+    await s.vote("a@x.com");
+    await s.purge([voteKey("a@x.com")], "", "diaria", { ...s.target, fetchFn: s.down });
+    const [pending] = await listStatsDoPending("diaria", s.ops.list);
+    assert.ok(!pending.command.includes("--allow-zero"));
+    assert.equal(await s.rebuild(), 0);
+    assert.equal(await s.doTotal(), 0);
+    assert.deepEqual(await listStatsDoPending("diaria", s.ops.list), []);
+  });
+
+  it("recontagem ignora choice fora de A/B", () => {
+    const stats = computeStatsFromVotes([{ choice: "A", correct: true }, { choice: "C" as "A", correct: true }]);
+    assert.deepEqual(stats, { total: 1, voted_a: 1, voted_b: 0, correct_count: 1 });
+  });
+});
+
 describe("marcas e ciclo da Clarice (#17382)", () => {
   for (const [brand, edition] of [["clarice", "2607-08"], ["clarice", EDITION], ["web", EDITION]] as const) {
     it(`${brand} ${edition}: desconta no KV e no DO da marca`, async () => {
@@ -252,6 +284,11 @@ describe("rebuild-stats", () => {
 describe("esquecimento LGPD com stats semeado (#17331)", () => {
   async function run(s: ReturnType<typeof setup>, opts: { down?: boolean; secret?: boolean } = {}) {
     const original = globalThis.fetch;
+    // KV REST falso, no formato documentado pela Cloudflare:
+    // https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/keys/methods/list/
+    // (envelope `{ success, result: [{ name }] }`) e
+    // https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/get/
+    // (valor cru; chave ausente é 4xx).
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input));
       const value = url.pathname.match(/\/values\/(.+)$/)?.[1];
@@ -297,12 +334,12 @@ describe("esquecimento LGPD com stats semeado (#17331)", () => {
     assert.equal(await s.total(), 2);
   });
 
-  it("falha do DO: falhou com o comando, e repetir continua falhando", async () => {
+  it("falha do DO: aviso com o comando, sem mudar o status, também na repetição", async () => {
     const s = setup();
     await s.seed("clarice", "2607-08", emails);
     for (let i = 0; i < 2; i++) {
       const r = await run(s, { down: true });
-      assert.equal(r.status, "falhou");
+      assert.equal(r.status, i === 0 ? "ok" : "nada", r.detail);
       assert.match(r.detail, /--edition 2607-08 --brand clarice --execute/);
     }
     assert.equal(await s.total("2607-08", "clarice"), 2);

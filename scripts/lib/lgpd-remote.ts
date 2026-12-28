@@ -534,7 +534,9 @@ export async function runKvPoll(ctx: RemoteCtx): Promise<StoreResult> {
   }
   const adminSecret = ctx.env.ADMIN_SECRET || ctx.env.POLL_ADMIN_SECRET;
   const problems: string[] = [];
-  const unsynced: string[] = []; // #17331: contadores por acertar, sem ADMIN_SECRET
+  // #17331: contador agregado por acertar não é dado pessoal: vira aviso no detail, nunca muda o status
+  // (status "falhou" seguraria o apagamento nos outros stores).
+  const warnings: string[] = [];
   let count = 0;
   // Identidades de cada marca, inclusive as anônimas vinculadas: apelido, placar
   // arquivado e log de voto delas também saem.
@@ -583,7 +585,7 @@ export async function runKvPoll(ctx: RemoteCtx): Promise<StoreResult> {
       for (const key of [...counted, ...snapshots]) await ops.delete(key);
       await deleteVotesAndAdjustStats(ops, votes, bp, undefined, async (edition, delta) => {
         if (!adminSecret) {
-          unsynced.push(await markStatsDoPending(brand, edition, ops.put, "ADMIN_SECRET ausente"));
+          warnings.push(await markStatsDoPending(brand, edition, ops.put, "ADMIN_SECRET ausente"));
           return false;
         }
         const failure = await subtractStatsDo(brand, edition, delta, {
@@ -592,7 +594,7 @@ export async function runKvPoll(ctx: RemoteCtx): Promise<StoreResult> {
           fetchFn: ctx.pollFetch ?? dohFetch,
           put: ops.put,
         });
-        if (failure) problems.push(failure);
+        if (failure) warnings.push(failure);
         return !failure;
       });
       for (const key of [...rest, ...pending]) await ops.delete(key);
@@ -623,17 +625,24 @@ export async function runKvPoll(ctx: RemoteCtx): Promise<StoreResult> {
   // Por último: se a rodada falhar antes, a repetição ainda acha a identidade anônima pelo vínculo.
   if (ctx.execute) for (const key of links) await ops.delete(key);
   if (ctx.execute) {
-    // Pendência de uma rodada anterior: sem isto, repetir diria sucesso (os votos já saíram).
-    for (const brand of POLL_BRANDS) {
-      for (const p of await listStatsDoPending(brand, ops.list)) {
-        const target = adminSecret ? problems : unsynced;
-        if (!target.some((m) => m.includes(p.command))) target.push(p.message);
+    // Pendência de uma rodada anterior: os votos já saíram, só a listagem a mostra.
+    try {
+      for (const brand of POLL_BRANDS) {
+        for (const p of await listStatsDoPending(brand, ops.list)) {
+          if (!warnings.some((m) => m.includes(p.command))) warnings.push(p.message);
+        }
       }
+    } catch (e) {
+      warnings.push(`pendências de contador do É IA? não conferidas: ${(e as Error).message}`);
     }
   }
-  if (problems.length > 0) return { status: "falhou", detail: problems.join("; ") };
-  if (ctx.execute && !adminSecret) return { status: "nao_verificado", detail: ["KV tratado; ADMIN_SECRET ausente, contador do É IA? não apagado", ...unsynced].join("; ") };
-  return summary(ctx, count, "chave(s)");
+  const result: StoreResult =
+    problems.length > 0
+      ? { status: "falhou", detail: problems.join("; ") }
+      : ctx.execute && !adminSecret
+        ? { status: "nao_verificado", detail: "KV tratado; ADMIN_SECRET ausente, contador do É IA? não apagado" }
+        : summary(ctx, count, "chave(s)");
+  return { ...result, detail: [result.detail, ...warnings].join("; ") };
 }
 
 export async function runKvForm(ctx: RemoteCtx): Promise<StoreResult> {
