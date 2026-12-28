@@ -46,6 +46,11 @@ function compile(makeSource: string | ((dir: string) => string)): string | null 
       process.execPath,
       [
         join(REPO_ROOT, "node_modules/typescript/lib/tsc.js"),
+        // #17372: o TS 7 recusa arquivo solto com tsconfig no cwd (TS5112), e
+        // sem ele nenhum @types entra; o módulo real importa `node:`.
+        "--ignoreConfig",
+        "--types",
+        "node",
         "--noEmit",
         "--strict",
         "--target",
