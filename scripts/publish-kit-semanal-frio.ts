@@ -79,7 +79,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { getBroadcast, type KitBroadcastDetail } from "./lib/kit-client.ts";
 import {
@@ -733,6 +733,7 @@ async function main(): Promise<void> {
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-kit-semanal-frio.ts", ["push"])) process.exit(2); // #17292
   main().catch((e) => {
     process.stderr.write(`[publish-kit-semanal-frio] erro fatal: ${(e as Error).message}\n`);
     process.exitCode = 1;

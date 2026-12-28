@@ -209,7 +209,7 @@ loadProjectEnv();
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts"; // #15052
 import { resolveWeeklyEditionDirs } from "./lib/select-weekly-d1.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
@@ -3003,6 +3003,7 @@ async function cancelForReschedule(args: {
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-weekly-social.ts")) process.exit(1); // #17292
   main().catch((e) => {
     console.error("Fatal error:", e);
     process.exit(1);
