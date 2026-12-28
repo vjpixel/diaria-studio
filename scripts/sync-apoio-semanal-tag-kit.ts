@@ -21,7 +21,7 @@ import { maskForLog } from "./lib/shared/email-mask.ts";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
+import { applyCliAction, type CliSpec, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import type { KitConfig } from "./lib/kit-config.ts";
 import { runKitApoioTagSync, type KitApoioTagSyncDeps, type KitApoioTagSyncResult } from "./lib/kit-apoio-tag-sync.ts";
@@ -65,7 +65,19 @@ export async function syncApoioSemanalTag(opts: ApoioSemanalSyncOptions): Promis
   });
 }
 
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/sync-apoio-semanal-tag-kit.ts",
+  booleans: ["push", "dry-run", "show-emails"],
+  usage: [
+    "uso: npx tsx scripts/sync-apoio-semanal-tag-kit.ts [--push] [--show-emails] [--help | -h]",
+    "",
+    "Sem --push é dry-run. Flag desconhecida sai 2 sem rodar nada.",
+  ].join("\n"),
+};
+
 export async function main(rootDir: string = ROOT, argv: string[] = process.argv.slice(2)): Promise<number> {
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) return cliExit === 0 ? 0 : 2;
   loadProjectEnv(rootDir);
   const log = (msg: string) => process.stderr.write(`${LOG_PREFIX} ${msg}\n`);
   let kitConfig: KitConfig | undefined;

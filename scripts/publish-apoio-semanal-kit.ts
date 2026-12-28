@@ -26,7 +26,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
+import { applyCliAction, type CliSpec, hasFlag, isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { getBroadcast, KitApiError, listAllBroadcasts } from "./lib/kit-client.ts";
 import {
@@ -47,6 +47,7 @@ import { formatAAMMDD, parseAAMMDD } from "./lib/weekly-linkedin-cycle.ts";
 import { matchPostsToWindow, type ClickWindowPost } from "./lib/weekly-linkedin-clicks.ts";
 import {
   findScopedIntentionalErrorLeaks,
+  formatIntentionalErrorAdvisory,
   formatIntentionalErrorLeaks,
   loadWindowIntentionalErrors,
   readReviewedMdScrubbed,
@@ -135,13 +136,18 @@ function buildEmail(
   if (editions.length === 0) {
     throw new ApoioSemanalGuardError(`nenhuma edição com 02-reviewed.md na janela ${window.join(", ")}.`);
   }
+  if (editions.length < window.length) {
+    const fora = window.filter((d) => !editions.some((e) => e.date === d));
+    opts.log(`AVISO: sem 02-reviewed.md para ${fora.join(", ")}: o resumo sai sem essa(s) edição(ões).`);
+  }
   const windowPosts: Map<string, ClickWindowPost> = matchPostsToWindow(loadPosts(opts.rootDir), window);
   const sel = selectApoioSemanal(editions, windowPosts);
   if (!sel.porClique) {
     opts.log("AVISO: clique em metade das edições ou menos: destaques = D1 das mais recentes, sem falar em cliques.");
   }
   const email = renderApoioSemanalEmail(sel, opts.saturday);
-  const { blocking } = findScopedIntentionalErrorLeaks(email.segments, loadWindowIntentionalErrors(editionsRootDir, window));
+  const { blocking, advisory } = findScopedIntentionalErrorLeaks(email.segments, loadWindowIntentionalErrors(editionsRootDir, window));
+  if (advisory.length > 0) opts.log(`AVISO: ${formatIntentionalErrorAdvisory(advisory, "resumo semanal")}`);
   if (blocking.length > 0) throw new ApoioSemanalGuardError(formatIntentionalErrorLeaks(blocking, "resumo semanal"));
   return { email, porClique: sel.porClique };
 }
@@ -285,7 +291,20 @@ export async function runApoioSemanal(opts: ApoioSemanalRunOptions): Promise<Apo
   }
 }
 
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/publish-apoio-semanal-kit.ts",
+  booleans: ["send", "dry-run"],
+  values: ["saturday"],
+  usage: [
+    "uso: npx tsx scripts/publish-apoio-semanal-kit.ts [--saturday AAMMDD] [--send] [--help | -h]",
+    "",
+    "Sem --send é dry-run (só grava a prévia). Flag desconhecida sai 2 sem rodar nada.",
+  ].join("\n"),
+};
+
 export async function main(rootDir: string = ROOT, argv: string[] = process.argv.slice(2)): Promise<number> {
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) return cliExit === 0 ? 0 : 2;
   loadProjectEnv(rootDir);
   const log = (msg: string) => process.stderr.write(`${LOG_PREFIX} ${msg}\n`);
   const { values } = parseArgs(argv);
