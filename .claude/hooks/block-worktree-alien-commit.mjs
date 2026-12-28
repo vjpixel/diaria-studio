@@ -1465,7 +1465,8 @@ function emitAstNode(node, out, ctx, extraRedirects, pipeShell) {
     case "ArithmeticCommand":
       emitAstCompoundRedirects(extraRedirects, out, ctx, pipeShell);
       if (node.expression) emitAstArithmeticExpansions(node.expression, out, ctx);
-      else if (/[`$]/.test(node.body ?? "")) throw new ShellAstUnsupported("aritmética sem AST");
+      // Sem `expression` só o `(( ))` vazio; `body` ausente não é vazio (#17488).
+      else if (!/^\s*$/.test(node.body ?? "?")) throw new ShellAstUnsupported("aritmética sem AST");
       return;
     default:
       throw new ShellAstUnsupported(`nó ${node.type}`);
