@@ -59,6 +59,32 @@ describe("session closure evidence", () => {
       assert.equal(result.errors.length, 1, failing);
     }
   });
+  it("retries a fetch that lost a ref lock race, in both fetch calls (#17311)", () => {
+    const lock = "Command failed: git fetch\nerror: cannot lock ref 'refs/remotes/origin/master': is at a but expected b";
+    for (const upstream of ["origin/feature/own\t\n", ""]) {
+      let attempts = 0;
+      const result = checkSessionClose("/repo", session, [], (cmd, args) => {
+        if (args[0] === "fetch" && attempts++ === 0) throw new Error(lock);
+        if (args[0] === "for-each-ref") return upstream;
+        return clean(cmd, args);
+      });
+      assert.equal(attempts, 2);
+      assert.deepEqual(result.errors, []);
+      assert.equal(result.canClose, true);
+    }
+  });
+  it("still blocks on a persistent ref lock and never retries other fetch failures (#17311)", () => {
+    for (const [message, expected] of [["error: cannot lock ref 'refs/remotes/origin/master'", 3], ["offline", 1]] as const) {
+      let attempts = 0;
+      const result = checkSessionClose("/repo", session, [], (cmd, args) => {
+        if (args[0] === "fetch") { attempts++; throw new Error(message); }
+        return clean(cmd, args);
+      });
+      assert.equal(attempts, expected, message);
+      assert.equal(result.canClose, false);
+      assert.equal(result.errors.length, 1);
+    }
+  });
   it("discovers branch locations and includes explicit worktrees", () => {
     const result = checkSessionClose("/repo", { ...session, worktrees: [] }, ["extra"], (cmd, args) => {
       if (args[0] === "worktree") return "worktree /repo/moved\nbranch refs/heads/feature/own\n\n";
