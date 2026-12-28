@@ -42,7 +42,7 @@ import { findTagIdByName } from "./lib/kit-broadcasts.ts";
 import { fetchTagMembers } from "./lib/kit-apoio-tag-sync.ts";
 import { updateSubscriberFields } from "./lib/kit-subscribers.ts";
 import { computePollToken, pollTokenKvKey } from "./lib/shared/poll-token.ts";
-import { makeEpocaReader } from "./lib/apoiador-credenciais.ts";
+import { makeEpocaReader, assertSegredoCoerente, resolveApoiadorSecrets } from "./lib/apoiador-credenciais.ts";
 import { putTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { ballotKey, parseCicloVotacao, validarCedula, eleitorHash, type BallotTema, type CandidatoTema, prazoEncerrado } from "./lib/shared/voto-tema-core.ts";
 import {
@@ -56,6 +56,7 @@ import {
   writeBallotToKv,
 } from "./lib/voto-tema-channel.ts";
 import { checkRevisao } from "./lib/voto-tema-revisao.ts";
+import { separarEsquecidos, makeRemoverChaves, type RemoverChaves } from "./lib/apoiador-esquecidos.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[voto-tema-open]";
@@ -117,10 +118,14 @@ export interface IncrementalDeps {
   closed: () => Promise<boolean>;
   members: () => Promise<{ id: number; email: string }[]>;
   prepare: (member: { id: number; email: string }) => Promise<void>;
+  /** Apaga o que já estava no KV de quem pediu exclusão (#16499). */
+  removeForgotten?: RemoverChaves;
+  log?: (msg: string) => void;
   write: (ballot: BallotTema) => Promise<void>;
   now: () => Date;
 }
-/** Só acrescenta hashes com token preparado; nunca troca opções, prazo ou votos. */
+/** Só acrescenta hashes com token preparado (e retira os de quem pediu exclusão);
+ * nunca troca opções, prazo ou votos. */
 export async function addNewVoters(deps: IncrementalDeps): Promise<number> {
   const original = await deps.read();
   const assertOpen = async () => {
@@ -130,8 +135,11 @@ export async function addNewVoters(deps: IncrementalDeps): Promise<number> {
   };
   await assertOpen();
   const hashes = new Set(original!.eleitores);
+  const lgpd = await separarEsquecidos(await deps.members(), (m) => m.email, deps.removeForgotten, deps.log ?? (() => {}));
+  let removed = 0;
+  for (const m of lgpd.forgotten) if (hashes.delete(await eleitorHash(m.email))) removed++;
   let added = 0;
-  for (const member of await deps.members()) {
+  for (const member of lgpd.kept) {
     const hash = await eleitorHash(member.email);
     if (hashes.has(hash)) continue;
     await assertOpen();
@@ -139,10 +147,17 @@ export async function addNewVoters(deps: IncrementalDeps): Promise<number> {
     hashes.add(hash);
     added++;
   }
-  if (!added) return 0;
+  const falhaLgpd = () => {
+    if (lgpd.failed > 0) throw new Error(`${lgpd.failed} pessoa(s) fora por LGPD seguem com entradas no KV; rode de novo.`);
+  };
+  if (!added && !removed) {
+    falhaLgpd();
+    return 0;
+  }
   await assertOpen();
   if (JSON.stringify(await deps.read()) !== JSON.stringify(original)) throw new VotoTemaGuardError("Cédula mudou durante o sync; repetir após concluir a outra operação.");
   await deps.write({ ...original!, eleitores: [...hashes] });
+  falhaLgpd();
   return added;
 }
 
@@ -182,6 +197,8 @@ async function runUnlocked(options: RunOptions): Promise<void> {
     if (!kit.ok) throw new VotoTemaGuardError(kit.reason);
     const secret = process.env.POLL_SECRET;
     if (!secret) throw new VotoTemaGuardError("POLL_SECRET ausente.");
+    // #16499: sem o segredo do apoiador em uso, a remoção LGPD deixaria tokens para trás.
+    await assertSegredoCoerente(resolveApoiadorSecrets());
     const epocaDe = makeEpocaReader();
     const added = await addNewVoters({
       read: () => readBallotFromKv(ciclo, kv),
@@ -197,6 +214,8 @@ async function runUnlocked(options: RunOptions): Promise<void> {
         await updateSubscriberFields(member.id, { [KIT_VOTO_TOKEN_FIELD]: token }, kit.config);
       },
       write: (ballot) => writeBallotToKv(ciclo, ballot, kv),
+      removeForgotten: makeRemoverChaves(),
+      log,
       now: () => new Date(),
     });
     log(`${added} novo(s) eleitor(es) preparados. Entregar link individual após gate humano; o broadcast antigo não é reenviado automaticamente.`);
@@ -266,16 +285,27 @@ async function runUnlocked(options: RunOptions): Promise<void> {
   }
   log(`eleitorado: ${members.length} apoiador(es) (tag "${tagName}", id=${tagId}).`);
 
+  // #16499: fora dos tokens e do eleitorado (o hash sai do endereço).
+  await assertSegredoCoerente(resolveApoiadorSecrets());
+  const lgpd = await separarEsquecidos(members, (m) => m.email, makeRemoverChaves(), log);
+  const eleitorado = lgpd.kept;
+  if (eleitorado.length === 0) {
+    throw new VotoTemaGuardError(
+      `todos os ${members.length} apoiador(es) da tag pediram exclusão de dados (LGPD); cédula não gravada. ` +
+        `Se o ciclo já está aberto, rode com --push --incremental para tirar os hashes deles.`,
+    );
+  }
+
   // #16386: lidas antes de qualquer escrita; falha aqui aborta (nunca época 0
   // por engano, que devolveria a vida ao token revogado).
   const epocaDe = makeEpocaReader();
   const epocas = new Map<string, number>();
-  for (const member of members) epocas.set(member.email, await epocaDe(member.email));
+  for (const member of eleitorado) epocas.set(member.email, await epocaDe(member.email));
 
   const eleitoresHashes: string[] = [];
   let patched = 0;
   const failures: { email: string; error: string }[] = [];
-  for (const member of members) {
+  for (const member of eleitorado) {
     const token = await computePollToken(pollSecret, member.email, epocas.get(member.email));
     eleitoresHashes.push(await eleitorHash(member.email));
     try {
@@ -300,11 +330,11 @@ async function runUnlocked(options: RunOptions): Promise<void> {
   try {
     await writeBallotToKv(ciclo, ballot, kvConfig);
   } catch (e) {
-    throw new Error(ballotWriteFailureMessage(ciclo, patched, members.length, (e as Error).message));
+    throw new Error(ballotWriteFailureMessage(ciclo, patched, eleitorado.length, (e as Error).message));
   }
 
   log(
-    `cédula gravada (ciclo ${ciclo}): ${patched}/${members.length} eleitor(es) com token pronto` +
+    `cédula gravada (ciclo ${ciclo}): ${patched}/${eleitorado.length} eleitor(es) com token pronto` +
       (failures.length ? `, ${failures.length} falha(s) — reveja antes de enviar.` : "."),
   );
   log(
@@ -312,6 +342,9 @@ async function runUnlocked(options: RunOptions): Promise<void> {
       `${ciclo} --dry-run (rascunho — NUNCA envie sem test-send + conferência de audiência).`,
   );
 
+  if (lgpd.failed > 0) {
+    throw new Error(`${lgpd.failed} pessoa(s) fora por LGPD seguem com entradas no KV; rode de novo com --force.`);
+  }
   if (failures.length > 0) {
     throw new Error(
       `${failures.length} eleitor(es) sem token pronto: ${failures.map((f) => f.email).join(", ")}. A cédula ` +

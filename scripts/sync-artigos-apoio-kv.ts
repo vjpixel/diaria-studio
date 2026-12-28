@@ -56,6 +56,8 @@ import { fileURLToPath } from "node:url";
 import { getArg, hasFlag, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { apoioLevelKvKey } from "./lib/shared/apoio-level-verify.ts";
+import { splitForgotten } from "./lib/lgpd-forget-ledger.ts";
+import { separarContatosEsquecidos } from "./lib/apoiador-esquecidos.ts";
 import { type ApoioNivel } from "./lib/shared/apoio-nivel-types.ts";
 import { readApoiaSeEnv, defaultCacheDir, competenceMonth } from "./lib/apoia-se.ts";
 import { loadApoioOverrides, applyApoioOverrides } from "./lib/apoio-overrides.ts";
@@ -115,6 +117,31 @@ export function withEditorRows(
   editors: readonly string[],
 ): Array<{ email: string; nivel: ApoioNivel }> {
   return [...rows, ...editors.map((email) => ({ email, nivel: EDITOR_APOIO_NIVEL }))];
+}
+
+/**
+ * #16499: monta o que o sync grava, sem quem pediu exclusão (o contato inteiro,
+ * editor incluído). `forgottenKeys` são apagadas mesmo com as remoções
+ * bloqueadas; endereço dividido com contato mantido fica.
+ */
+export async function buildSyncPlan(desired: readonly DesiredApoioLevel[], editors: readonly string[]) {
+  const contatos = separarContatosEsquecidos(desired);
+  const editores = splitForgotten(editors, (e) => e);
+  const { rows, protectedEmails } = rowsFromDesiredLevels(contatos.kept);
+  const forgotten = [...new Set([...contatos.emails, ...editores.forgotten])];
+  const entries = await buildKvBulkEntries(withEditorRows(rows, editores.kept));
+  // Quem pediu exclusão nunca está no conjunto mantido: o contato dele saiu inteiro.
+  const mantidas = new Set([
+    ...entries.map((e) => e.key),
+    ...(await Promise.all(protectedEmails.map((e) => apoioLevelKvKey(e)))),
+  ]);
+  const forgottenKeys = await Promise.all(forgotten.map((e) => apoioLevelKvKey(e)));
+  return {
+    entries,
+    protectedEmails,
+    editors: editores.kept,
+    forgottenKeys: new Set(forgottenKeys.filter((k) => !mantidas.has(k))),
+  };
 }
 
 export interface DeletionDecision {
@@ -290,17 +317,23 @@ export function syncKvKeys(
     /** Chaves fora do denominador do guard (e-mails de editor, #9491) — não
      *  são apoiadores, então não diluem a razão de remoção. */
     excludeFromCount?: ReadonlySet<string>;
+    /** #16499: quem pediu exclusão sai do KV sem passar por `decide`. */
+    forgottenKeys?: ReadonlySet<string>;
   } = {},
 ): { existingKeys: string[]; staleKeys: string[]; deletion: DeletionDecision } {
   const existingKeys = ops.listApoio(namespaceId, accountId);
-  const staleKeys = diffStaleApoioKeys(existingKeys, entries).filter((k) => !opts.protectedKeys?.has(k));
-  const countedExisting = opts.excludeFromCount
-    ? existingKeys.filter((k) => !opts.excludeFromCount!.has(k)).length
-    : existingKeys.length;
+  const forgotten = existingKeys.filter((k) => opts.forgottenKeys?.has(k));
+  const staleKeys = diffStaleApoioKeys(existingKeys, entries).filter(
+    (k) => !opts.protectedKeys?.has(k) && !opts.forgottenKeys?.has(k),
+  );
+  const countedExisting = existingKeys.filter(
+    (k) => !opts.excludeFromCount?.has(k) && !opts.forgottenKeys?.has(k),
+  ).length;
   const deletion = opts.decide ? opts.decide(staleKeys.length, countedExisting) : { allowed: true };
 
   if (entries.length > 0) ops.put(entries, namespaceId, accountId); // lança => delete nunca roda
-  if (deletion.allowed) ops.bulkDelete(staleKeys, namespaceId, accountId);
+  const toDelete = [...forgotten, ...(deletion.allowed ? staleKeys : [])];
+  if (deletion.allowed || toDelete.length > 0) ops.bulkDelete(toDelete, namespaceId, accountId);
   return { existingKeys, staleKeys, deletion };
 }
 
@@ -359,10 +392,11 @@ async function main(): Promise<void> {
   const overrides = loadApoioOverrides(ROOT);
   if (overrides.length > 0) desired = applyApoioOverrides(desired, overrides);
 
-  const { rows, protectedEmails } = rowsFromDesiredLevels(desired);
   // #9491: e-mails de editor/QA (config) entram sempre — ver cabeçalho.
-  const editors = readApoioGateEditorEmails(ROOT);
-  const entries = await buildKvBulkEntries(withEditorRows(rows, editors));
+  const { entries, protectedEmails, editors, forgottenKeys } = await buildSyncPlan(desired, readApoioGateEditorEmails(ROOT));
+  if (forgottenKeys.size > 0) {
+    process.stderr.write(`${LOG_PREFIX} ${forgottenKeys.size} e-mail(s) fora por LGPD (pediram exclusão de dados).\n`);
+  }
   const protectedKeys = new Set(await Promise.all(protectedEmails.map((e) => apoioLevelKvKey(e))));
   const byLevel: Record<string, number> = {};
   for (const e of entries) byLevel[e.value] = (byLevel[e.value] ?? 0) + 1;
@@ -393,6 +427,7 @@ async function main(): Promise<void> {
   const editorKeys = new Set(await Promise.all(editors.map((e) => apoioLevelKvKey(e))));
   const { existingKeys, staleKeys, deletion } = syncKvKeys(entries, namespaceId, accountId, defaultKvSyncOps, {
     protectedKeys,
+    forgottenKeys,
     excludeFromCount: editorKeys,
     decide: (staleCount, existingCount) =>
       decideStaleDeletion({ staleCount, existingCount, sourceDegraded, forceBlastRadius }),

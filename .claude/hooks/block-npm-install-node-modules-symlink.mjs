@@ -1,5 +1,6 @@
 // PreToolUse hook (#7763) — recusa `npm ci` / `npm install` quando o
-// `node_modules` do diretório alvo é symlink/junction pra FORA dele.
+// `node_modules` do diretório alvo é symlink/junction pra FORA dele, ou contém
+// `node_modules/node_modules` apontando para si mesmo (#17555).
 //
 // Por que hook, e não `preinstall` do package.json (tentado e descartado na
 // PR #7774): o `npm ci` remove a árvore antiga ANTES de disparar qualquer
@@ -21,8 +22,8 @@
 // irmãos). A paridade com `scripts/lib/worktree-node-modules-guard.ts` é
 // travada por teste (`test/worktree-node-modules-guard.test.ts`).
 
-import { lstatSync, readlinkSync } from "node:fs";
-import { isAbsolute, relative, resolve as resolvePath, sep } from "node:path";
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve as resolvePath, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ansiCQuoteEnd } from "./lib/shell-quote-strip.mjs";
 
@@ -357,10 +358,52 @@ export function nodeModulesEscapesDir(dir) {
 }
 
 /**
- * Percorre os segmentos rastreando o `cd`, e devolve `{ dir, target }` do
- * primeiro `npm install`-like cujo `node_modules` escapa do diretório.
+ * #17555: caminho de `node_modules/node_modules` quando ele é link para o
+ * próprio `node_modules` (sobra de `ln -s` repetido); senão `null`. Espelha o
+ * `self-link` de `checkNestedNodeModules` na lib.
  */
-export function findBlockedNpmInstall(command, cwd, inspect = nodeModulesEscapesDir) {
+export function nodeModulesSelfLink(dir) {
+  const nm = resolvePath(dir, "node_modules");
+  const nested = resolvePath(nm, "node_modules");
+  try {
+    return lstatSync(nested).isSymbolicLink() && realpathSync(nested) === realpathSync(nm) ? nested : null;
+  } catch {
+    return null; // ausente, quebrado ou ilegível: não é o link para si mesmo
+  }
+}
+
+/**
+ * Diretório cujo `node_modules` o npm mexe quando roda de uma subpasta: o 1º
+ * ancestral (ou o próprio `dir`) com `workspaces` no `package.json`; sem
+ * nenhum, o 1º com `node_modules`. Não passa da raiz do repo (`.git`).
+ */
+function npmRootAbove(dir) {
+  let firstWithModules = null;
+  for (let d = resolvePath(dir); ; d = dirname(d)) {
+    try {
+      if (JSON.parse(readFileSync(resolvePath(d, "package.json"), "utf8")).workspaces) return d;
+    } catch {
+      // sem package.json ou ilegível: não é a raiz de workspaces
+    }
+    if (!firstWithModules && existsSync(resolvePath(d, "node_modules"))) firstWithModules = d;
+    if (existsSync(resolvePath(d, ".git")) || dirname(d) === d) return firstWithModules;
+  }
+}
+
+/** #17555: link para si mesmo no diretório pedido ou na raiz em que o npm opera. */
+export function findSelfLinkForNpm(dir) {
+  const direct = nodeModulesSelfLink(dir);
+  if (direct) return direct;
+  const root = npmRootAbove(dir);
+  return root ? nodeModulesSelfLink(root) : null;
+}
+
+/**
+ * Percorre os segmentos rastreando o `cd`, e devolve `{ dir, target }` do
+ * primeiro `npm install`-like cujo `node_modules` escapa do diretório, ou
+ * `{ dir, selfLink }` quando ele contém o link para si mesmo.
+ */
+export function findBlockedNpmInstall(command, cwd, inspect = nodeModulesEscapesDir, inspectSelf = findSelfLinkForNpm) {
   let current = cwd;
   for (const segment of commandSegments(command)) {
     const cd = cdTarget(segment);
@@ -373,11 +416,22 @@ export function findBlockedNpmInstall(command, cwd, inspect = nodeModulesEscapes
     const dir = prefix ? (isAbsolute(prefix) ? prefix : resolvePath(current, prefix)) : current;
     const target = inspect(dir);
     if (target) return { dir, target };
+    const selfLink = inspectSelf(dir);
+    if (selfLink) return { dir, selfLink };
   }
   return null;
 }
 
-export function blockReason({ dir, target }) {
+export function blockReason({ dir, target, selfLink }) {
+  if (selfLink) {
+    return (
+      `[GUARD #17555] BLOQUEADO: \`${selfLink}\` é um link para o próprio \`node_modules\` em que está ` +
+      "(sobra de `ln -s` repetido). Com ele no lugar, o `npm install` prevê remover os pacotes vistos pelo link. " +
+      `Remova só o link, sem \`-r\` e sem barra no fim, numa chamada SEPARADA: \`unlink "${selfLink}"\`. ` +
+      "Este hook olha o disco antes de o comando rodar, então `unlink ... && npm install` é negado de novo; " +
+      "repita o npm na chamada seguinte."
+    );
+  }
   return (
     `[GUARD #7763] BLOQUEADO: \`node_modules\` de ${dir} é symlink/junction para ${target} — fora desse diretório. ` +
     "`npm ci`/`npm install` APAGA a árvore antiga antes de reinstalar: seguindo o link, ele esvazia o alvo " +
@@ -398,10 +452,15 @@ export function appliesTo(payload) {
   const command = payload.tool_input?.command;
   if (typeof command !== "string") return false;
   let inspected = false;
-  findBlockedNpmInstall(command, payload.cwd || process.cwd(), () => {
-    inspected = true;
-    return null;
-  });
+  findBlockedNpmInstall(
+    command,
+    payload.cwd || process.cwd(),
+    () => {
+      inspected = true;
+      return null;
+    },
+    () => null,
+  );
   return inspected;
 }
 
