@@ -128,6 +128,20 @@ por acaso) e o cache só tinha os modelos `base` e `small`: daí o venv próprio
 Neo segue com o Python do usuário (`python` do PATH); um `~/.venv-video-montagem`
 criado lá passa a ter prioridade sobre ele.
 
+Windows (PowerShell, sem `uv`, #17349). O mesmo venv e o ffmpeg servem ao
+rodízio de formatos do carrossel do Instagram (`docs/carrossel-narrativo.md`),
+que pede ainda o Codex CLI logado:
+
+```powershell
+winget install --id Gyan.FFmpeg -e   # abrir um terminal novo depois
+python -m venv "$env:USERPROFILE\.venv-video-montagem"
+& "$env:USERPROFILE\.venv-video-montagem\Scripts\python.exe" -m pip install -r scripts/video/montagem-requirements.txt
+```
+
+Para a montagem, baixar também o modelo de transcrição (o `python -c` do bloco Linux), trocando o
+caminho do Python. O `run-edition-stages.ts --check-image-generators` avisa antes
+da Etapa 1 quando falta algo para o rodízio.
+
 GPU na transcrição (#13477). O `transcribe_words.py` tenta a CUDA e cai na CPU em
 int8 com `[aviso]` se ela não carregar; `DIARIA_WHISPER_DEVICE=cpu` força a CPU. Na
 GPU o compute type é o melhor que ela suporta (#13989): `int8_float16` no Neo,
