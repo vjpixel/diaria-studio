@@ -107,9 +107,9 @@
  *     `instagram_collaborators` entram como collab (aceitam o convite no app);
  *     depois do publish o script relê os collaborators da mídia e avisa se o
  *     convite foi descartado (#10820). No dry-run confere também se o token da
- *     página tem `instagram_content_publish` (#10820). Na @diar.ia.br o
- *     container é criado com `video_url` (R2) em vez do rupload, sem teto de
- *     duração (#11355); as outras autoras seguem no rupload. Acima do teto de
+ *     página tem `instagram_content_publish` (#10820). Na @diar.ia.br e na @vjpixel (#15224) o
+ *     container é criado com `video_url` (R2) em vez do rupload
+ *     (#11355); as outras autoras seguem no rupload. Acima do teto de
  *     duração DA AUTORA (`instagram_api_max_seconds_by_account`, #10916) vira
  *     passo guiado no Chrome: o `--publish` gera a versão comprimida em
  *     `_internal/`, mirando 9,5 MB (abaixo do limite de 10 MB do file_upload;
@@ -197,7 +197,7 @@
  * 27/10/2026) quem publica é o timer do 300 (`publishing.shorts.instagram_backend`
  * = "timer-300", default): `scripts/shorts-instagram-timer.ts` roda esta CLI com
  * `--only instagram --publish --instagram-timer` no horário do vertical, com
- * o vídeo no R2 e o container por `video_url` (@diar.ia.br, #11355; o rupload
+ * o vídeo no R2 e o container por `video_url` (#11355/#15224; o rupload
  * para em ~32,5 s de processamento e recusa os verticais reais), e as outras
  * rodadas devolvem o `instagram` como `skip_delegated`. A rodada do timer grava no
  * registro próprio (`06-shorts-published.instagram-timer.json`), confere

@@ -231,7 +231,7 @@ npx tsx scripts/publish-shorts.ts --corte {slug} --date {AAMMDD} --at {HH:MM} --
 Conferir no JSON do plano: um item por destino do `--only`, `corte_videos`
 com `exists: true` para `youtube_shorts` e `instagram`, a legenda de cada
 item igual à do `captionsFile`, e os `warnings` (repetir todos no gate). O
-`instagram` com vídeo acima do teto da @vjpixel (40 s) vem `guided`: é o
+`instagram` com vídeo acima do teto da @vjpixel (75 s, #15224) vem `guided`: é o
 Passo 5.
 
 ## Passo 3 — Gate único do editor
@@ -393,9 +393,11 @@ o caso normal: o `linkedin_profile` sai pelo timer do 300 depois do horário.
    Sessão fora do Neo: relatar a collab pendente, sem dono, com o prompt já
    preenchido para a próxima sessão no Neo criar a task.
 
-## Passo 5 — Instagram guiado (acima de 40 s)
+## Passo 5 — Instagram guiado (acima de 75 s)
 
-Só quando o item `instagram` do plano veio `guided`, e só na máquina Windows
+Só quando o item `instagram` do plano veio `guided`, ou quando o timer
+alarmou que o Reels falhou pela API (#15224; aí não há versão comprimida
+pronta: gerar uma de até 10 MB), e só na máquina Windows
 do editor (Claude in Chrome). Autora e collabs saem do `instagram_author` e
 do `instagram_collab` do preset (hoje **@vjpixel**, a conta da automação de AULA e do Ads, com a
 @diar.ia.br em collab: o oposto da edição, que é feita pela @diar.ia.br). O
