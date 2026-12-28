@@ -49,6 +49,7 @@ import {
   type BasePrepOpts,
   type ActiveSubscriberRow,
 } from "../scripts/onboarding-form-base-prep.ts";
+import { KitCorruptedTextError } from "../scripts/lib/kit-broadcasts.ts";
 
 const DAY = 86_400;
 const T0 = Math.floor(Date.parse("2026-11-01T12:00:00Z") / 1000);
@@ -508,6 +509,16 @@ describe("onboarding-form-base-prep: audiência do rascunho não confirmada", ()
       assert.deepEqual(after.people, {});
       assert.match(after.base_invite?.last_error ?? "", /NÃO confirmada/);
     }
+  });
+
+  it("#17409: recusa por texto corrompido não marca tentativa (nada foi criado)", async () => {
+    const { err, inv } = await draftWith({
+      createBroadcast: async () => {
+        throw new KitCorruptedTextError("subject", "x");
+      },
+    });
+    assert.match(err!.message, /texto corrompido/);
+    assert.equal(inv().create_attempted_at, null);
   });
 
   it("createBroadcast sem resposta: a próxima montagem recusa (o Kit pode ter criado o rascunho)", async () => {

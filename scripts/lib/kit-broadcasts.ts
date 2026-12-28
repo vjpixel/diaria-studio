@@ -165,10 +165,42 @@ export interface CreateBroadcastInput {
   subscriber_filter: KitAudienceFilter;
 }
 
+/**
+ * #17409: sinais de UTF-8 lido como Latin-1/cp1252. Depois de Ã vem um byte de
+ * continuação (0x80-0xBF, ou o caractere que o cp1252 dá a ele). Ficam de fora
+ * … ‘ ’ ” – — », que aparecem depois de um Ã legítimo em caixa alta
+ * ("AMANHÃ…"). Â só é português antes de letra ("CÂMARA").
+ */
+const CORRUPTED_TEXT_RE =
+  /\u00C3[\u0080-\u00BA\u00BC-\u00BF\u20AC\u201A\u0192\u201E\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u017D\u201C\u2022\u02DC\u2122\u0161\u203A\u0153\u017E\u0178]|\u00C2(?![A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF])|\uFFFD/;
+
+/** Lançado ANTES do POST: nada foi criado no Kit. */
+export class KitCorruptedTextError extends Error {
+  constructor(field: string, excerpt: string) {
+    super(
+      `[kit-broadcasts] createBroadcast recusado: texto corrompido em "${field}" (perto de ${JSON.stringify(excerpt)}). ` +
+        "Regrave a origem em UTF-8 antes de criar o broadcast.",
+    );
+    this.name = "KitCorruptedTextError";
+  }
+}
+
+/** Exportada para quem grava estado ou cancela outro envio ANTES de criar. */
+export function assertNoCorruptedText(input: Pick<CreateBroadcastInput, "subject" | "preview_text" | "content">): void {
+  for (const field of ["subject", "preview_text", "content"] as const) {
+    const value = input[field];
+    const match = value ? CORRUPTED_TEXT_RE.exec(value) : null;
+    if (match) {
+      throw new KitCorruptedTextError(field, value!.slice(Math.max(0, match.index - 20), match.index + 20));
+    }
+  }
+}
+
 export async function createBroadcast(
   input: CreateBroadcastInput,
   config?: KitConfig,
 ): Promise<KitBroadcastDetail> {
+  assertNoCorruptedText(input);
   const data = await kitFetch<{ broadcast: KitBroadcastDetail } | undefined>("/broadcasts", {
     method: "POST",
     body: input,
