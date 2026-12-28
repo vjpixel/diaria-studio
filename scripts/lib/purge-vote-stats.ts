@@ -97,7 +97,9 @@ export async function deleteVotesAndAdjustStats(
     if (!own) return;
     const key = statsDoPendingKey(brand, edition);
     try {
-      if ((await ops.get(key)) === own) await ops.delete(key);
+      // `null` também apaga: o KV guarda a leitura negativa de antes do PUT por até ~60 s.
+      const current = await ops.get(key);
+      if (current === null || current === own) await ops.delete(key);
     } catch (e) {
       console.warn(
         `[purge] ${bp}stats:${edition} JÁ foi descontado, mas a pendência ${key} não saiu (${(e as Error).message}). ` +

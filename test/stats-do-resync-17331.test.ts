@@ -414,6 +414,14 @@ describe("purga interrompida entre o DELETE e o desconto (#17399)", () => {
     assert.deepEqual(await listStatsDoPending("diaria", { ...s.ops, list }), []);
   });
 
+  it("releitura da própria marca ainda em cache como ausente: retira mesmo assim", async () => {
+    const s = setup();
+    await s.seed("diaria", EDITION, emails);
+    const get = async (k: string) => (k === pendingKey ? null : s.ops.get(k));
+    await deleteVotesAndAdjustStats({ ...s.ops, get }, [voteKey("a@x.com")], "");
+    assert.equal(await s.ops.get(pendingKey), null);
+  });
+
   it("sem voto a apagar, nenhuma marca é gravada", async (t) => {
     const s = setup();
     const put = t.mock.method(s.ops, "put");
