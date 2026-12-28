@@ -372,6 +372,9 @@ Exit ≠ 0: relatar o `reason` do JSON e parar (códigos no cabeçalho do script
 Na semanal dividida, exit 3/4/5 pode ser só a de terça, com a de segunda já
 agendada (o `reason` diz); repetir o mesmo comando pula a de segunda e tenta a
 de terça. Exit 5 é cota da conta: não repetir antes de ela virar.
+Exit 8 é o pedido de exclusão (LGPD, #16499): registro ilegível, ou a releitura
+da lista ainda mostra quem pediu; resolver a causa do `reason` e repetir. No
+Passo 7, o mesmo caso sai como exit 10, sem criar campanha.
 
 ## Fora de escopo desta skill
 

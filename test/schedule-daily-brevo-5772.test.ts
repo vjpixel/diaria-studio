@@ -45,6 +45,7 @@ function makeDeps(overrides: Partial<ScheduleDailyBrevoDeps> = {}): ScheduleDail
     checkQuota:
       overrides.checkQuota ??
       (async () => ({ check: { ok: true as const, consumed: 0, available: 300 }, warnings: [] })),
+    removeForgotten: overrides.removeForgotten ?? (async () => {}),
   };
 }
 

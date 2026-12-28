@@ -71,8 +71,8 @@
  * divisão (`--force` recria) — nenhuma campanha criada; também `--force` com
  * campanha já agendada (estado local `scheduled` ou releitura fora de
  * `draft`/`suspended`) ou com a releitura falhando (#14140); 10 registro de
- * exclusões (LGPD) ilegível, ou a Brevo não confirmou a saída da lista de quem
- * pediu exclusão (#16499, `lib/brevo-diaria-lgpd.ts`). A cota da CONTA (#6146) NÃO tem exit
+ * exclusões (LGPD) ilegível ou sumido, ou quem pediu exclusão segue na lista
+ * depois da remoção (#16499, `lib/brevo-diaria-lgpd.ts`). A cota da CONTA (#6146) NÃO tem exit
  * code aqui de propósito — vira aviso, porque rascunho não consome cota e o
  * dia do envio ainda não é conhecido; o gate duro é a Etapa 6.
  *
@@ -149,6 +149,7 @@ import { brevoPost, brevoPut, brevoGetList, brevoListContacts, brevoGetCampaign 
 import { run as injectPollTokenBrevo, DEFAULT_POLL_KV_NAMESPACE_ID } from "./inject-poll-token-brevo.ts"; // #4517
 import { runInjectReativarToken as injectReativarToken } from "./inject-reativar-token-brevo.ts"; // #8194
 import { EDITOR_SEED_EMAILS } from "./lib/editor-copy.ts"; // #4631
+import { loadForgetGuard } from "./lib/lgpd-forget-ledger.ts"; // #16499
 import { removeForgottenFromBrevoLists, brevoForgottenListDeps } from "./lib/brevo-diaria-lgpd.ts"; // #16499
 import { applyKitActiveExclusionGuard } from "./lib/brevo-kit-active-exclusion.ts"; // #6485
 import { resolveKitConfig } from "./lib/kit-config.ts"; // #6485
@@ -1238,6 +1239,15 @@ export async function main(rootDirOverride?: string): Promise<void> {
   // return (#8190) — ela já rodou antes de qualquer `await` de rede desta
   // função, inclusive antes do guard de exclusão Kit-ativo; aqui só a
   // injeção de fato, que já sabe que as credenciais existem.
+  // #16499: registro ilegível ou sumido sai com 10 aqui, antes de o injetor tropeçar nele.
+  try {
+    loadForgetGuard();
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message} Nenhuma campanha criada nem atualizada.`);
+    process.exitCode = 10;
+    return;
+  }
+
   const injectionResult = await injectPollTokenBrevo({
     dryRun: false,
     force: false,
@@ -1249,6 +1259,15 @@ export async function main(rootDirOverride?: string): Promise<void> {
       kvNamespaceId: process.env.POLL_KV_NAMESPACE_ID ?? DEFAULT_POLL_KV_NAMESPACE_ID,
     },
   });
+  // Avisa antes de qualquer saída: depois do guard abaixo a pessoa deixa a lista
+  // e o injetor não a encontra mais para tentar de novo.
+  if (injectionResult.forgotten_removal_failed > 0) {
+    const aviso =
+      `LGPD (#16499): as chaves KV de ${injectionResult.forgotten_removal_failed} pessoa(s) com pedido de exclusão ` +
+      "não foram apagadas e não haverá nova tentativa por aqui. Rode o scripts/lgpd-forget.ts de novo para o endereço.";
+    log(`AVISO: ${aviso}`);
+    logEvent({ edition: basename(editionDir), stage: 5, agent: "publish-daily-brevo", level: "warn", message: aviso }, rootDir);
+  }
   if (injectionResult.failed > 0) {
     // #4532 (achado type-design): cita os e-mails que falharam (até 10) em
     // vez de só a contagem — sem isso o operador tinha que garimpar stderr

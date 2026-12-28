@@ -40,7 +40,7 @@
  *   7 — `brevo-diaria-published.json` existe mas está ilegível (#16446): nada
  *       agendado; conferir o painel da Brevo e corrigir o arquivo
  *   8 — LGPD (#16499): registro de exclusões ilegível, ou quem pediu exclusão
- *       não saiu da lista de envio; nada agendado nesta rodada
+ *       segue na lista de envio; nada novo agendado nesta rodada
  *
  * Semanal dividida (#11286): com `terca_campaign_id` no estado, depois da
  * campanha de segunda confirmada agenda também a de terça, 24h depois (mesmo
@@ -118,7 +118,7 @@ export interface ScheduleDailyBrevoDeps {
     excludeListId?: number,
   ) => Promise<{ check: AccountQuotaCheck; warnings: string[] }>;
   /** #16499: tira das listas quem pediu exclusão. Lança ⇒ nada é agendado. */
-  removeForgotten?: (listIds: number[]) => Promise<void>;
+  removeForgotten: (listIds: number[]) => Promise<void>;
 }
 
 export async function scheduleDailyBrevo(
@@ -154,20 +154,39 @@ export async function scheduleDailyBrevo(
         "diária foi pulado/falhou na Etapa 5, ou --skip brevo foi usado).",
     };
   }
-  // #16499: o pedido pode ter chegado depois da Etapa 5. Só listas com campanha
-  // ainda por agendar; agendada já congelou os destinatários.
+  // #16499: o pedido pode ter chegado depois da Etapa 5. A campanha já agendada
+  // para este mesmo instante fica fora: supõe-se (a documentação da Brevo não foi
+  // conferida nisso) que mexer na lista não altera quem a receberá.
+  const jaAgendada = (gravado: string | undefined, pedido: string | null) =>
+    gravado !== undefined && pedido !== null && Date.parse(gravado) === Date.parse(pedido);
+  const mainAgendada = published.status === "scheduled" && jaAgendada(published.scheduled_at, scheduledAtIso);
+  // #11689 — defesa final contra passado, fora o caso já agendado (idempotente) e
+  // antes de tocar na Brevo; vale mesmo com basename de edição irreconhecível.
+  // Margem pequena (o gate já exigiu 15 min) pra não deixar agendamento parcial.
+  if (!mainAgendada) {
+    const pastCheck = checkScheduledAtNotPast(scheduledAtIso, options.now, { minLeadMs: FINAL_GUARD_MIN_LEAD_MS });
+    if (!pastCheck.ok) return { ok: false, code: 6, reason: pastCheck.reason };
+  }
   const pendingLists = [
-    ...(published.status === "scheduled" ? [] : [published.list_id]),
-    ...(published.terca_list_id !== undefined && !published.terca_scheduled_at ? [published.terca_list_id] : []),
+    ...(mainAgendada ? [] : [published.list_id]),
+    ...(published.terca_list_id !== undefined &&
+    typeof published.terca_campaign_id === "number" &&
+    !jaAgendada(published.terca_scheduled_at, tercaScheduledAt(scheduledAtIso))
+      ? [published.terca_list_id]
+      : []),
   ];
-  if (pendingLists.length > 0 && deps.removeForgotten) {
+  if (pendingLists.length > 0) {
     try {
       await deps.removeForgotten(pendingLists);
     } catch (e) {
-      return { ok: false, code: 8, reason: `${(e as Error).message} Nada agendado.` };
+      const estado =
+        published.status === "scheduled"
+          ? `Nada novo agendado nesta rodada; a campanha ${published.campaign_id} já estava agendada (${published.scheduled_at}).`
+          : "Nada agendado.";
+      return { ok: false, code: 8, reason: `${(e as Error).message} ${estado}` };
     }
   }
-  const main = await scheduleMainCampaign(editionDir, published, scheduledAtIso, deps, options.now);
+  const main = await scheduleMainCampaign(editionDir, published, scheduledAtIso, deps);
   if (!main.ok) return main;
   const state = main.state;
   const mainResult: ScheduleDailyBrevoResult & { ok: true } = main.result;
@@ -272,7 +291,6 @@ async function scheduleMainCampaign(
   published: BrevoDiariaPublished,
   scheduledAtIso: string,
   deps: ScheduleDailyBrevoDeps,
-  now?: Date,
 ): Promise<CampaignScheduleOutcome> {
   const campaignId = published.campaign_id;
 
@@ -296,12 +314,6 @@ async function scheduleMainCampaign(
       };
     }
   }
-
-  // #11689 — defesa final contra passado, DEPOIS do atalho idempotente e ANTES
-  // da cota/PUT; vale mesmo com basename de edição irreconhecível. Margem
-  // pequena (o gate já exigiu 15 min) pra não deixar agendamento parcial.
-  const pastCheck = checkScheduledAtNotPast(scheduledAtIso, now, { minLeadMs: FINAL_GUARD_MIN_LEAD_MS });
-  if (!pastCheck.ok) return { ok: false, code: 6, reason: pastCheck.reason };
 
   // #6146: checado DEPOIS do short-circuit de idempotência acima (uma
   // campanha já agendada não deve ser reprovada por cota — o compromisso já

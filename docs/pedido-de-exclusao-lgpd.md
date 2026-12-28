@@ -124,7 +124,7 @@ Antes de enviar ou importar, estes caminhos consultam o registro e pulam quem pe
 
 Os geradores de allowlist e de token em KV também consultam (#16499): `build-apoiador-allowlist.ts`, `apoiador-tokens.ts`, `apoio-gate-tokens.ts`, `apoio-preferencias-tokens.ts`, `voto-tema-open.ts` (cédula inclusive), o test-send do voto, `inject-poll-token-brevo.ts`, `sync-artigos-apoio-kv.ts`, `apoiador-nucleo-desde.ts` e `sync-cursos-subscribers-kv.ts`. O pedido vence o nível de apoio, e o que já estava no KV sai na rodada seguinte de cada um, desde que a fonte dele (apoia.se, Kit ou lista da Brevo) ainda mostre a pessoa: o registro guarda só o HMAC. O relatório de cupons (`coupons:usage`) é regravado pela CI, sem acesso ao registro: ele só omite o e-mail de quem tem o metadata `lgpd_esquecido` no cliente da Stripe (passo manual acima), a partir do refresh seguinte.
 
-A diária pela Brevo tira da lista de envio quem pediu exclusão, na criação da campanha e no agendamento; se o registro não puder ser lido ou a Brevo não confirmar a saída, nada é criado nem agendado. O test-send do voto recusa a tag que tenha alguém com pedido.
+A diária pela Brevo tira da lista de envio quem pediu exclusão, na criação da campanha e no agendamento; se o registro não puder ser lido, ou a releitura da lista ainda mostrar a pessoa depois da remoção, nada novo é criado nem agendado. O test-send do voto recusa a tag que tenha alguém com pedido.
 
 ## Limites
 

@@ -204,12 +204,15 @@ interface RouterOpts {
    * `/v3/smtp/statistics/aggregatedReport`. Default 0 ("conta zerada"), que
    * é o dia normal e mantém estes casos testando o que sempre testaram. */
   transactionalRequestsToday?: number;
-  /** #16499 — a Brevo não confirma a saída em `contacts/remove`. */
+  /** #16499 — `contacts/remove` não tira ninguém. */
   removeFails?: boolean;
+  /** #16499 — o DELETE do KV responde 500. */
+  kvDeleteFails?: boolean;
 }
 
 function installRouter(opts: RouterOpts): void {
   calls = [];
+  const removidos = new Set<string>();
   const {
     totalSubscribers,
     attributesExist = true,
@@ -218,6 +221,7 @@ function installRouter(opts: RouterOpts): void {
     listContactsStatus,
     transactionalRequestsToday = 0,
     removeFails = false,
+    kvDeleteFails = false,
   } = opts;
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -258,16 +262,17 @@ function installRouter(opts: RouterOpts): void {
         const offset = Number(url.searchParams.get("offset") ?? "0");
         const limit = Number(url.searchParams.get("limit") ?? "50");
         const pageIdx = offset / limit;
-        const page = contactsPages[pageIdx] ?? [];
+        const page = (contactsPages[pageIdx] ?? []).filter((c) => !removidos.has(c.email ?? ""));
         return jsonRes(200, { contacts: page, count: contactsPages.flat().length });
       }
       if (method === "PUT" && url.pathname.startsWith("/v3/contacts/") && !url.pathname.startsWith("/v3/contacts/lists")) {
         return putStatus >= 200 && putStatus < 300 ? noContentRes(putStatus) : jsonRes(putStatus, { message: "erro" });
       }
-      // https://developers.brevo.com/reference/removecontactfromlist (201, `contacts.success`/`failure`)
+      // OpenAPI `removeContactFromList` (https://api.brevo.com/v3/swagger_definition_v3.yml), exemplo `emailsArray`.
       if (method === "POST" && url.pathname === `/v3/contacts/lists/${LIST_ID}/contacts/remove`) {
         const { emails } = body as { emails: string[] };
-        return jsonRes(201, { contacts: removeFails ? { success: [], failure: emails } : { success: emails, failure: [] } });
+        if (!removeFails) for (const e of emails) removidos.add(e);
+        return jsonRes(201, removeFails ? { success: [], failure: emails } : { success: emails, failure: [] });
       }
       if (method === "POST" && url.pathname === "/v3/emailCampaigns") {
         return jsonRes(201, { id: 999 });
@@ -279,6 +284,9 @@ function installRouter(opts: RouterOpts): void {
       if (method === "GET" && url.pathname === "/v3/account") {
         return jsonRes(200, { plan: [{ type: "free", credits: 0, creditsType: "sendLimit" }] });
       }
+    }
+    if (url.hostname === "api.cloudflare.com" && method === "DELETE") {
+      return jsonRes(kvDeleteFails ? 500 : 200, { success: !kvDeleteFails, errors: [], messages: [] });
     }
     if (url.hostname === "api.cloudflare.com" && method === "PUT" && url.pathname.includes("/storage/kv/namespaces/")) {
       return jsonRes(200, { success: true, result: {} });
@@ -714,7 +722,7 @@ describe("publish-daily-brevo.ts main() — pedido de exclusão (#16499)", () =>
     assert.ok(!out.includes(FORA));
   });
 
-  it("Brevo não confirma a saída: exit 10, nenhuma campanha", async () => {
+  it("segue na lista depois da remoção: exit 10, nenhuma campanha", async () => {
     const out = await rodar(comPedido(), { removeFails: true });
     assert.equal(process.exitCode, 10);
     assert.ok(!criou());
@@ -725,8 +733,17 @@ describe("publish-daily-brevo.ts main() — pedido de exclusão (#16499)", () =>
     const ledger = join(lgpdDir, "sumido", "forget-ledger.jsonl");
     mkdirSync(join(lgpdDir, "sumido"), { recursive: true });
     writeFileSync(forgetSignalPath(ledger), "{}\n");
-    await assert.rejects(rodar(ledger), /registro de exclusões/);
+    const out = await rodar(ledger);
+    assert.equal(process.exitCode, 10);
+    assert.match(out, /registro de exclusões/);
     assert.ok(!criou());
+  });
+
+  it("chaves KV não apagadas: aviso manda rodar o lgpd-forget, sem barrar", async () => {
+    const out = await rodar(comPedido(), { kvDeleteFails: true });
+    assert.match(out, /AVISO: LGPD.*chaves KV de 1 pessoa.*lgpd-forget/);
+    assert.ok(criou());
+    assert.ok(!out.includes(FORA));
   });
 
   it("registro vazio: nenhuma listagem a mais nem remoção", async () => {

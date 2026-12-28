@@ -165,6 +165,7 @@ describe("agendadores: defesa final contra passado (#11689)", () => {
         putSchedule: boom,
         getCampaign: boom,
         checkQuota: boom,
+        removeForgotten: boom,
       };
       const r = await scheduleDailyBrevo(dir, PAST, deps as never, { now: NOW, allowOtherDate: true });
       assert.equal(r.ok, false);
@@ -198,6 +199,7 @@ describe("agendadores: defesa final contra passado (#11689)", () => {
         putSchedule: boom,
         getCampaign: boom,
         checkQuota: boom,
+        removeForgotten: boom,
       } as never,
       { now: NOW, allowOtherDate: true },
     );
