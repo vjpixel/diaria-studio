@@ -140,7 +140,8 @@ describe("watcher de recadastro — fiação (#7660)", () => {
 
       assert.equal(r.status, 0, `stderr: ${r.stderr}`);
       assert.match(r.stdout, /SEMEAR/);
-      assert.match(r.stdout, new RegExp(EMAIL));
+      assert.match(r.stdout, /v\*\*\*@example\.com/, "nomeia quem, mascarado (#17274)");
+      assert.doesNotMatch(r.stdout, new RegExp(EMAIL));
       assert.equal(readFileSync(storePath, "utf8"), antesStore, "dry-run não toca o store");
       assert.equal(readFileSync(watchlistPath, "utf8"), antesWl, "dry-run não toca a watchlist");
     } finally {
