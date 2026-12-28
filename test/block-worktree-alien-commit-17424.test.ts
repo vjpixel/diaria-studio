@@ -125,6 +125,7 @@ describe("#17424: campo obrigatório ausente cai no tokenizador", () => {
     ["ArithmeticUnary", "operand", `(( -${S} ))`],
     ["ArithmeticTernary", "consequent", `(( 1 ? ${S} : 2 ))`],
     ["ArithmeticGroup", "expression", `(( (${S}) ))`],
+    ["ArithmeticWord", "value", `(( \${a:-${S}} ))`],
   ];
   for (const [type, key, command] of cases) {
     it(`${type}.${key}`, () => {
@@ -137,6 +138,16 @@ describe("#17424: campo obrigatório ausente cai no tokenizador", () => {
       } finally {
         setShellParserForTest(previous);
       }
+    });
+  }
+});
+
+describe("#17488: aritmética vazia segue lida pela AST", () => {
+  for (const empty of ["$(( ))", "$(())", "$((\n))", "$[ ]", "$[]"]) {
+    it(JSON.stringify(empty), () => {
+      // O tokenizador partiria o statement em vários segmentos.
+      const words = parserEntries(`echo ${empty} a`)?.map((e) => e.words);
+      assert.deepEqual(words, [["echo", empty, "a"]]);
     });
   }
 });
