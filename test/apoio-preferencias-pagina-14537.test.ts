@@ -463,7 +463,7 @@ describe("relatório de opt-outs (#14537)", () => {
     });
     const report = await readOptOutReport(storeDepsFrom(POLL));
     assert.equal(report.total, 2);
-    assert.deepEqual(report.porEmail, { retrospectiva: 0, "claude-semanal": 1, stack: 2, guia: 0, "hora-pratica": 0, diaria: 0 });
+    assert.deepEqual(report.porEmail, { retrospectiva: 0, "claude-semanal": 1, stack: 2, guia: 0, "hora-pratica": 0, semanal: 0, diaria: 0 });
     assert.equal(report.invalid.length, 1);
 
     const text = formatOptOutReport(report);

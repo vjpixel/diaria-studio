@@ -132,13 +132,48 @@ export async function loadSyncOptOut(
     log(`preferências do apoio: piloto desligado (apoio_preferencias.enabled = false), opt-outs não lidos.`);
     return undefined;
   }
+  const snapshot = await readPrefStoreOrRefuse(
+    deps,
+    "sem o store, quem pediu para não receber este e-mail voltaria para a tag.",
+    log,
+  );
+  const hashes = optOutHashesFor(snapshot, kind);
+  log(`preferências do apoio: ${hashes.size} opt-out(s) para "${kind}" (${snapshot.records.size} registro(s) lidos).`);
+  return { kind, hashes };
+}
+
+/** Pure: hashes que MARCARAM um e-mail opt-in (#17315). Registro ilegível não
+ *  conta: sem escolha legível, a pessoa não pediu. */
+export function optInHashesFor(snapshot: PrefStoreSnapshot, kind: ApoioEmailKind): Set<string> {
+  const out = new Set<string>();
+  for (const [hash, r] of snapshot.records) if (r.optins?.includes(kind)) out.add(hash);
+  return out;
+}
+
+/** Como `loadSyncOptOut`, para um kind opt-in (#17315): os hashes que marcaram.
+ *  O chamador confere a chave do e-mail antes; erro de leitura lança. */
+export async function loadSyncOptIn(
+  kind: ApoioEmailKind,
+  log: (msg: string) => void,
+  deps?: PrefStoreDeps,
+): Promise<SyncOptOut> {
+  const snapshot = await readPrefStoreOrRefuse(deps, "sem o store, a tag seria esvaziada por engano.", log);
+  const hashes = optInHashesFor(snapshot, kind);
+  log(`preferências do apoio: ${hashes.size} marcaram "${kind}" (${snapshot.records.size} registro(s) lidos).`);
+  return { kind, hashes };
+}
+
+async function readPrefStoreOrRefuse(
+  deps: PrefStoreDeps | undefined,
+  consequencia: string,
+  log: (msg: string) => void,
+): Promise<PrefStoreSnapshot> {
   let snapshot: PrefStoreSnapshot;
   try {
     snapshot = await readPrefStore(deps ?? defaultPrefStoreDeps());
   } catch (e) {
     throw new ApoioPreferenciasError(
-      `não consegui ler as preferências do apoio no KV (${(e as Error).message}). Recusando o sync: sem o ` +
-        "store, quem pediu para não receber este e-mail voltaria para a tag.",
+      `não consegui ler as preferências do apoio no KV (${(e as Error).message}). Recusando o sync: ${consequencia}`,
     );
   }
   if (snapshot.invalid.length > 0) {
@@ -148,9 +183,7 @@ export async function loadSyncOptOut(
         snapshot.invalid.join(", "),
     );
   }
-  const hashes = optOutHashesFor(snapshot, kind);
-  log(`preferências do apoio: ${hashes.size} opt-out(s) para "${kind}" (${snapshot.records.size} registro(s) lidos).`);
-  return { kind, hashes };
+  return snapshot;
 }
 
 /**
@@ -177,9 +210,11 @@ export function withApoioPrefFooter(rootDir: string, html: string, log: (msg: st
  *  ilegíveis à parte. Só leitura do KV. */
 export async function readOptOutReport(
   deps: PrefStoreDeps,
-): Promise<{ total: number; porEmail: Record<ApoioEmailKind, number>; invalid: string[] }> {
+): Promise<{ total: number; porEmail: Record<ApoioEmailKind, number>; invalid: string[]; optinsSemanal?: number }> {
   const snapshot = await readPrefStore(deps);
+  const optinsSemanal = optInHashesFor(snapshot, "semanal").size;
   return {
+    ...(optinsSemanal > 0 ? { optinsSemanal } : {}),
     total: snapshot.records.size,
     porEmail: countOptOutsByKind([...snapshot.records.values()]),
     invalid: snapshot.invalid,
