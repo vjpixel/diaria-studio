@@ -169,10 +169,13 @@ pule direto pra `gh issue view` improvisado. Ele:
    amostra, não os últimos N), resolve o estado de qualquer dependência
    declarada (#7707) e classifica em 11 grupos —
    `scripts/lib/desbloqueia-scan.ts`, testado em `test/desbloqueia-scan.test.ts`:
-   - **`reivindicadas`** (#16606) — outra sessão tem claim `diaria-claim`
-     ativa (campo `claim`: `kind`, `host`, `at`): há trabalho em curso.
-     **Nunca** perguntar, comentar nem rotear; só contar no relatório
-     (Passo 5). Vale para qualquer bucket e vence os demais grupos.
+   - **`reivindicadas`** (#16606) — outra sessão tem claim ativa, no
+     comentário `diaria-claim` ou só no registro `data/sessions/` (#17340;
+     campo `claim`: `kind`, `host`, `at`, ou `fonte: "registro"` sem `at`): há
+     trabalho em curso. **Nunca** perguntar, comentar nem rotear; só contar no
+     relatório (Passo 5). Vale para qualquer bucket e vence os demais grupos.
+     `registroNaoConferido` no JSON = o registro não foi lido: avisar e rodar o
+     scan de novo antes de perguntar.
    - **`jaDestravadas`** — existe `decisao-editor` mais recente que o
      `updatedAt` da issue. A resposta já está na thread.
    - **`bloqueioConfirmado`** — sem decisão nova, mas existe
@@ -410,6 +413,19 @@ resposta padrão aqui é **decidir e registrar**, não perguntar:
 Nunca deixar uma `semSinalNaoTriadas` sem roteamento: a issue voltaria
 idêntica na varredura seguinte, e o custo de ler a thread foi gasto à toa.
 
+**Antes de CADA bateria, reconferir as claims (#17340).** Vale para todo lote
+de `AskUserQuestion` (Passos 3, 3b e 3c), porque uma claim pode ter chegado
+depois do scan. Rodar, com as issues que o lote vai citar, inclusive as que
+entraram por fora do scan (`--issues`, comentário lido, pedido do editor), sem
+`--announce`:
+
+`npx tsx scripts/check-pre-dispatch-claim.ts --issues {N,owner/repo#N} --session-id "$CLAUDE_CODE_SESSION_ID"`
+
+Ler o `reasons` de cada issue no JSON, não o exit: `registry`, `github-claim`
+ou `plan-em-voo` tira a issue do lote (contar como reivindicada no Passo 5).
+`pr-aberta` sozinho não é claim. `cannot-verify`: não perguntar, reportar o
+erro.
+
 ## Passo 3 — bateria de perguntas (só `precisaPergunta`)
 
 Nenhum outro grupo entra aqui — `semSinalNaoTriadas` (triagem, Passo 2b) e
@@ -621,7 +637,9 @@ chamada, nunca corte do total).
 **Gravar pelo script, em lote (#16835).** Juntar as respostas num plano JSON e
 aplicar com `scripts/desbloqueia-apply.ts`, sem sequência à mão nem script
 temporário. Ele comenta, relê a thread e roteia na ordem abaixo, e pula issue
-fechada, reivindicada por outra sessão ou com comentário novo.
+fechada, reivindicada por outra sessão ou com comentário novo. A exceção é o
+item `decisao` (#17341): em issue só reivindicada, o marcador é gravado sem
+rotear (`gravada-sem-rota`); barrado sem nada publicado, sai `nao-gravada`.
 
 1. Gravar o plano com Write no scratchpad (pode conter teor privado). `plano` é
    um id único desta rodada; cada item leva o `ref` e o `threadFile` do scan:
@@ -635,7 +653,11 @@ fechada, reivindicada por outra sessão ou com comentário novo.
    O dry-run não avalia as regras de roteamento: `simulado` ainda pode falhar
    ao rotear.
 3. Rodar sem `--dry-run`, em foreground, com `timeout: 600000`. A saída traz
-   uma linha por item (`ok`, `ja-aplicado`, `pulado`, `falhou`) e o resumo.
+   uma linha por item (`ok`, `ja-aplicado`, `pulado`, `falhou`,
+   `gravada-sem-rota`, `nao-gravada`), o resumo e a lista de refs das decisões
+   gravadas sem roteamento e não gravadas, que vão para o relatório (Passo 5).
+   `nao-gravada` não muda o exit: tratar como o `pulado` do item 4 e, se não
+   der para gravar, dizer ao editor que a resposta não está na issue.
 4. Falhou: corrigir a causa e rodar o mesmo arquivo de novo. O que saiu `ok`
    fica intocado e comentário já publicado não sai de novo. Pulado por
    comentário novo: reler a thread, refazer o `threadFile` com o scan
@@ -803,6 +825,8 @@ Varridas: N candidatas (bloqueada/develop/·sem sinal/fora-de-rodada)
   {G} ·sem sinal triadas sem pergunta — {G1} confirmadas overnight (triada-overnight),
        {G2} viraram develop, {G3} viraram bloqueada
   {K} reivindicadas por outra sessão — nem perguntadas, comentadas nem roteadas (#16606)
+  Decisões gravadas sem roteamento (issue reivindicada, #17341): #... ou nenhuma
+  Decisões NÃO gravadas na issue: #... (motivo e a resposta, se puder ser pública) ou nenhuma
   {J} develop já revisadas, sem mudança — nem relidas nem comentadas (#15009)
   {I} não perguntadas nesta rodada — cooldown de adiamento ativo (#...), ou editor dispensou o lote nesta rodada (#..., #...)
   {F} erro de leitura — não foi possível ler a thread, ninguém foi perguntado (rodar de novo: #...)
