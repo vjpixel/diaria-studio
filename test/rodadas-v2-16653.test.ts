@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEVELOP_PULADA_MOTIVOS } from "../scripts/lib/develop-plan-motivo.ts";
+import { isExpectedOpenPr } from "../scripts/plan-record-merge.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FILES = {
@@ -148,7 +150,7 @@ describe("#16653 — regras que não podem se perder", () => {
       ["N", /PR `retido-para-editor` nunca é mergeada, e só o editor tira a label\./],
       ["N", /3\. `npx tsx scripts\/check-pr-retido-gate\.ts --pr N`\. 1: retida, de fork ou de autor sem vínculo: não mergear, comentar e seguir\./],
       ["N", /2\. `npx tsx scripts\/check-pr-retido-gate\.ts --pr N` com exit 0\./],
-      ["N", /gravar `status: "retida-para-editor"` no plano \(terminal\), sem `pr` \(seção 3\)\./],
+      ["N", /gravar `status: "retida-para-editor"` no plano \(terminal\), com `pr` \(seção 3\)\./],
       ["DV", /`retida-para-editor`, `entregue-fora-de-codigo` e `pulada`\./],
     ]],
     ["exits que permitem mergear", [
@@ -180,12 +182,13 @@ describe("#16653 — regras que não podem se perder", () => {
       ["DV", /`--dry-run`: até a tabela, \*\*sem nenhum efeito externo\*\*\. Pular o `sync-issue-labels` do início; nada leva `--apply`; nenhuma label, rota, comentário, claim, fixer, review, merge ou pergunta\./],
       ["N", /\*\*Com `--dry-run`, nada do núcleo tem efeito externo:\*\* pular o passo 6; nenhum comando leva `--apply`; não rodar `route-issue\.ts`; nenhuma label, comentário, claim, despacho, review ou merge\./],
     ]],
-    ["campo pr só depois do merge", [
-      ["N", /\*\*Nunca gravar o campo `pr` no plano antes do merge\*\*, nem de PR órfã, nem de PR da rodada em voo, em draft ou retida: o `check` e o `wave-end` do `plan-record-merge\.ts` leem `pr` como merge feito e reprovam\./],
-      ["N", /Até lá, o número vai em `nota: "PR #N"`\./],
+    ["campo pr antes do merge só nas exceções do plan-record-merge", [
+      ["N", /Passa só com a PR aberta e a entrada em `retida-para-editor`, em `draft-ci-vermelho`, ou em `pulada` `pr-em-voo` com `orphan_action` `editor` ou `aguardar-ci`/],
+      ["N", /PR em voo da rodada, `merge-via-gate2`, `despachar-fixer` ou `pulada` sem `orphan_action`: sem `pr`, o número vai em `nota: "PR #N"`\./],
+      ["N", /Vai assumir PR que estava em `editor` ou `aguardar-ci`: tirar o `pr` antes do `dispatch`\./],
       ["N", /Registrar a branch, antes de mergear ou de despachar fixer\.\*\* Só PR com `orphanAction: despachar-fixer` pula os itens 1 a 4, e só para despachar o fixer; com a CI verde, ela volta ao item 1\. Qualquer outra com CI vermelha falha no item 1\. O registro do merge só acha a unidade pelo `branch` do `dispatch`\. .{0,120}plan-record-merge\.ts dispatch --plan \{plano\} --issues N --branch \{branch da PR\} --wave \{id\}`, com uma onda só dela\./],
       ["N", /Até mergear, a issue fica `pulada`, `pr-em-voo`, com `orphan_action` e `nota: "PR #N"`: é o que `npx tsx scripts\/check-block-staleness\.ts --plan \{plano\}` lê para avisar que a CI terminou\./],
-      ["DV", /gravar `orphan_action` e `nota`, sem `pr`, e deixar a issue `pendente`, revista ao fim de cada unidade; com `orphan_action: "editor"`, `nao-destravavel-na-sessao`\./],
+      ["DV", /`pr-em-voo`, PR de outra lane, com `orphan_action` e `pr`/],
     ]],
     ["retomada preserva o plano", [
       ["N", /\*\*Só em `fresh` ou `derived-after-collision`\*\*, gravar no `\{plano\}`/],
@@ -284,9 +287,8 @@ describe("#16653 — regras que não podem se perder", () => {
     ["não fazer no develop fecha com evidência", [
       ["DV", /`fechada-durante-a-sessao`, com `fechada_evidencia`; também para a issue encerrada porque o editor respondeu "não fazer"\./],
     ]],
-    ["retida e draft ganham pr só no fechamento", [
-      ["N", /Antes do passo 1, depois do último merge e do último `wave-end`:\*\* gravar `pr` nas unidades `retida-para-editor` e `draft-ci-vermelho`, como número puro, sem aspas nem `#`: texto é ignorado\./],
-      ["N", /Se ainda houver merge ou `wave-end` depois, tirar o `pr` delas antes e gravar de novo no fim\./],
+    ["retida e draft levam pr até o fechamento", [
+      ["N", /toda unidade `retida-para-editor` e `draft-ci-vermelho` tem `pr`, como número puro, sem aspas nem `#`: texto é ignorado\./],
       ["N", /É o que faz o passo 1 reprovar PR retida sem a label\./],
       ["N", /primeiro o `dispatch` do passo 5 do gate extra, depois `dev-fixer` na branch da PR/],
     ]],
@@ -338,4 +340,21 @@ describe("#16653 — regras que não podem se perder", () => {
       }
     });
   }
+});
+
+describe("#17435 — v2 bate com o código sobre pr-em-voo e o campo pr", () => {
+  it("o develop-v2 lista todo motivo de pulada do código", () => {
+    const list = raw.DV.slice(raw.DV.indexOf("Motivos de `pulada`"), raw.DV.indexOf("`nao-tentada` não é terminal"));
+    // `deixado-para-o-helios` é alias legado: aceito na leitura, nunca gravado.
+    const missing = DEVELOP_PULADA_MOTIVOS.filter((m) => m !== "deixado-para-o-helios" && !list.includes(`\`${m}\``));
+    assert.deepEqual(missing, []);
+  });
+  it("as exceções do núcleo são as que o plan-record-merge aceita", () => {
+    const open = { number: 9, headRefName: "x", mergedAt: null, state: "OPEN" };
+    const accepts = (row: Record<string, unknown>) => isExpectedOpenPr([{ ...row, pr: 9 }], open);
+    for (const status of ["retida-para-editor", "draft-ci-vermelho"]) assert.ok(accepts({ status }), status);
+    const lane = (orphan_action?: string) => accepts({ status: "pulada", motivo: "pr-em-voo", orphan_action });
+    for (const a of ["editor", "aguardar-ci"]) assert.ok(lane(a), a);
+    for (const a of ["merge-via-gate2", "despachar-fixer", undefined]) assert.ok(!lane(a), String(a));
+  });
 });
