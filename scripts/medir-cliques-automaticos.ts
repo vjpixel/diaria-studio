@@ -6,7 +6,11 @@
  * `/v4/subscribers/{id}/stats` do Kit. Imprime só contagens e percentuais.
  *
  *   npx tsx scripts/medir-cliques-automaticos.ts [--db P] [--cache P] [--fetch]
- *     [--env-root DIR] [--timing-edicoes 20] [--controle 30] [--json]
+ *     [--kit-cache DIR] [--env-root DIR] [--timing-edicoes 20] [--controle 30] [--json]
+ *
+ * Os cliques únicos por link do Kit (denominador conservador) vêm de
+ * `clicks[].unique_clicks` em `data/kit-cache/broadcasts/{id}.json`, cópia de
+ * https://developers.kit.com/api-reference/broadcasts/get-link-clicks-for-a-broadcast
  *
  * Sem `--fetch` usa só o que já está no `--cache` (sem cache, ninguém tem
  * horário e nada é marcado). O cache guarda id de assinante: manter em `data/`
@@ -17,6 +21,8 @@
  * https://developers.kit.com/api-reference/subscribers/list-stats-for-a-subscriber
  */
 import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -36,7 +42,16 @@ import {
   LEITOR_DIARIA_PLATFORMS,
 } from "./lib/leitor-store.ts";
 import { buildCanonicalEdicaoMapFromEvents } from "./lib/diaria-subscribers-edicao-canonica.ts";
-import { avaliarNivel, NIVEIS, RECEBIDAS_MIN, type PessoaCliques, type ResultadoNivel } from "./lib/cliques-automaticos.ts";
+import {
+  avaliarNivel,
+  distribuirRapidos,
+  NIVEIS,
+  RECEBIDAS_MIN,
+  type PessoaCliques,
+  type ResultadoNivel,
+} from "./lib/cliques-automaticos.ts";
+
+const DEFAULT_KIT_CACHE = resolve(dirname(fileURLToPath(import.meta.url)), "..", "data/kit-cache/broadcasts");
 
 /** Edição diária: broadcast com 10+ URLs clicadas (avisos e reenvios têm 1 ou 2). */
 export const URLS_MIN_EDICAO = 10;
@@ -140,6 +155,61 @@ export function minutosDoStats(res: KitStats): number | null {
   return Number.isFinite(m) && m >= 0 ? m : null;
 }
 
+/** Soma os cliques únicos por link; edição sem arquivo legível é contada à parte. */
+export function somarCliquesKit(dir: string, edicoes: readonly string[]) {
+  let cliques = 0;
+  let semCache = 0;
+  for (const e of edicoes) {
+    try {
+      const b = JSON.parse(readFileSync(join(dir, `${e}.json`), "utf8")) as { clicks?: { unique_clicks?: number }[] };
+      if (!Array.isArray(b.clicks)) throw new Error("sem clicks");
+      cliques += b.clicks.reduce((s, l) => s + (l.unique_clicks ?? 0), 0);
+    } catch {
+      semCache++;
+    }
+  }
+  return { cliques, semCache };
+}
+
+export interface Consulta {
+  /** `idDoKit:edição`. */
+  chave: string;
+  buscar: () => Promise<number | null>;
+  gravar: (minutos: number) => void;
+}
+
+/**
+ * Preenche os horários a partir do cache e, com `consultar`, do Kit. Consulta
+ * que falha fica sem horário e fora do cache, para ser refeita na próxima.
+ */
+export async function medirHorarios(
+  consultas: readonly Consulta[],
+  cache: Record<string, number | null>,
+  consultar: boolean,
+  aCada: () => void = () => {},
+) {
+  let chamadas = 0;
+  let falhas = 0;
+  let primeiraFalha: string | undefined;
+  for (const q of consultas) {
+    if (!(q.chave in cache)) {
+      if (!consultar) continue;
+      if (++chamadas % 100 === 0) aCada();
+      try {
+        cache[q.chave] = await q.buscar();
+      } catch (e) {
+        falhas++;
+        // A mensagem do Kit pode trazer o id do assinante no caminho.
+        primeiraFalha ??= (e instanceof Error ? e.message : String(e)).replace(/\d{4,}/g, "N");
+        continue;
+      }
+    }
+    const m = cache[q.chave];
+    if (m !== null && m !== undefined) q.gravar(m);
+  }
+  return { chamadas, falhas, primeiraFalha };
+}
+
 const resumoMinutos = (ps: readonly PessoaCliques[]) => {
   const xs = ps.flatMap((p) => [...p.minutos.values()]);
   const ate = (n: number) => (xs.length ? Math.round((xs.filter((m) => m <= n).length / xs.length) * 1000) / 10 : 0);
@@ -160,34 +230,44 @@ async function main(): Promise<void> {
   const fetch = hasFlag(argv, "fetch");
   if (fetch) loadProjectEnv(getStringArg(argv, "env-root"));
   const pace = createRequestPacer(600);
-  let chamadas = 0;
+  const consultas: Consulta[] = [];
   for (const p of [...amostra.frequentes, ...amostra.controle]) {
     const kitId = c.kitIds.get(p.key);
     if (!kitId) continue;
     const minutos = p.minutos as Map<string, number>;
     for (const e of p.clicadas) {
       if (!recentes.has(e)) continue;
-      const k = `${kitId}:${e}`;
-      if (!(k in cache)) {
-        if (!fetch) continue;
-        await pace();
-        const d = c.datas.get(e)!;
-        cache[k] = minutosDoStats(
-          await kitFetch<KitStats>(`/subscribers/${kitId}/stats?email_sent_after=${d}&email_sent_before=${diaSeguinte(d)}`),
-        );
-        if (++chamadas % 100 === 0) {
-          console.error(`[cliques-automaticos] ${chamadas} consultas`);
-          if (cachePath) writeFileAtomic(cachePath, JSON.stringify(cache));
-        }
-      }
-      const m = cache[k];
-      if (m !== null && m !== undefined) minutos.set(e, m);
+      consultas.push({
+        chave: `${kitId}:${e}`,
+        buscar: async () => {
+          await pace();
+          const d = c.datas.get(e)!;
+          return minutosDoStats(
+            await kitFetch<KitStats>(`/subscribers/${kitId}/stats?email_sent_after=${d}&email_sent_before=${diaSeguinte(d)}`),
+          );
+        },
+        gravar: (m) => minutos.set(e, m),
+      });
     }
   }
-  if (cachePath && chamadas > 0) writeFileAtomic(cachePath, JSON.stringify(cache));
+  const salvar = () => {
+    if (cachePath) writeFileAtomic(cachePath, JSON.stringify(cache));
+  };
+  const horarios = await medirHorarios(consultas, cache, fetch, salvar);
+  if (horarios.chamadas > 0) salvar();
+  if (horarios.falhas > 0) {
+    console.error(`[cliques-automaticos] ${horarios.falhas} consulta(s) falharam; 1ª: ${horarios.primeiraFalha}`);
+    // Tudo falhou (chave, rede): o resultado não vale.
+    if (horarios.falhas === horarios.chamadas) process.exitCode = 1;
+  }
 
   const niveis: ResultadoNivel[] = NIVEIS.map((n) => avaliarNivel(c.pessoas, c.edicoes, n));
+  const kit = somarCliquesKit(getStringArg(argv, "kit-cache") ?? DEFAULT_KIT_CACHE, c.edicoes);
   const saida = {
+    consultas_falhas: horarios.falhas,
+    cliques_unicos_por_link_no_kit: kit.cliques,
+    edicoes_sem_cache_do_kit: kit.semCache,
+    frequentes_por_fracao_ate_10_min: distribuirRapidos(amostra.frequentes, 10),
     edicoes: c.edicoes.length,
     janela: [c.datas.get(c.edicoes[0]), c.datas.get(c.edicoes.at(-1)!)],
     edicoes_com_horario: recentes.size,
@@ -195,7 +275,11 @@ async function main(): Promise<void> {
     assinantes_elegiveis: c.pessoas.filter((p) => p.recebidas.size >= RECEBIDAS_MIN).length,
     internos_fora: c.internos,
     horario: { frequentes: resumoMinutos(amostra.frequentes), controle: resumoMinutos(amostra.controle) },
-    niveis,
+    niveis: niveis.map((r) => ({
+      ...r,
+      dosCliquesDoKitPct:
+        kit.semCache === 0 && kit.cliques > 0 ? (r.impacto.paresDosMarcados / kit.cliques) * 100 : null,
+    })),
   };
   if (hasFlag(argv, "json")) {
     console.log(JSON.stringify(saida, null, 2));
@@ -203,7 +287,7 @@ async function main(): Promise<void> {
   }
   const f = (n: number) => n.toFixed(2);
   console.log(JSON.stringify({ ...saida, niveis: undefined }, null, 2));
-  for (const r of niveis) {
+  for (const r of saida.niveis) {
     const linha = (rotulo: string, n: number, i: ResultadoNivel["impacto"]) =>
       console.log(
         `  ${rotulo}: ${n} fora | leitores ${i.leitores} -> ${i.leitoresSemMarcados} | CTR base ${f(i.ctrBasePct)} -> ` +
@@ -215,6 +299,10 @@ async function main(): Promise<void> {
         `sem horário ${r.tempo["sem-medida"]}); concentração ${JSON.stringify(r.concentracao)}`,
     );
     linha("todos os marcados", r.marcados, r.impacto);
+    console.log(
+      `  pares dos marcados ${r.impacto.paresDosMarcados} de ${r.impacto.paresCapturados} capturados; ` +
+        `sobre os cliques únicos do Kit: ${r.dosCliquesDoKitPct === null ? "indisponível" : `${f(r.dosCliquesDoKitPct)}%`}`,
+    );
     linha("só em grupo de domínio", r.marcadosEmGrupo, r.impactoSoEmGrupo);
   }
 }

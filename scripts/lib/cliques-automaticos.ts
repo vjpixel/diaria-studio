@@ -86,6 +86,30 @@ export function marcar(pessoas: readonly PessoaCliques[], n: Nivel): Set<string>
   );
 }
 
+export interface DistribuicaoRapidos {
+  ate_20_pct: number;
+  entre: number;
+  de_80_pct_ou_mais: number;
+  sem_horario: number;
+}
+
+/** Pessoas por fração de cliques até `minutosMax`; "sem horário" = menos de `HORARIOS_MIN`. */
+export function distribuirRapidos(pessoas: readonly PessoaCliques[], minutosMax: number): DistribuicaoRapidos {
+  const d: DistribuicaoRapidos = { ate_20_pct: 0, entre: 0, de_80_pct_ou_mais: 0, sem_horario: 0 };
+  for (const p of pessoas) {
+    const xs = [...p.minutos.values()];
+    if (xs.length < HORARIOS_MIN) {
+      d.sem_horario++;
+      continue;
+    }
+    const f = xs.filter((m) => m <= minutosMax).length / xs.length;
+    if (f <= 0.2) d.ate_20_pct++;
+    else if (f >= 0.8) d.de_80_pct_ou_mais++;
+    else d.entre++;
+  }
+  return d;
+}
+
 export interface Concentracao {
   grupos: { rotulo: string; pessoas: number }[];
   emGrupo: number;
@@ -125,6 +149,8 @@ export interface Impacto {
   ctrEdicaoSemMarcadosPct: number;
   /** Parcela dos pares (assinante, link clicado) que vem dos marcados. */
   cliquesPorLinkDosMarcadosPct: number;
+  paresCapturados: number;
+  paresDosMarcados: number;
 }
 
 const pct = (a: number, b: number) => (b > 0 ? (a / b) * 100 : 0);
@@ -185,6 +211,8 @@ export function medirImpacto(
     ctrEdicaoPct: mediana(porEdicao) ?? 0,
     ctrEdicaoSemMarcadosPct: mediana(porEdicaoSem) ?? 0,
     cliquesPorLinkDosMarcadosPct: pct(paresMarcados, pares),
+    paresCapturados: pares,
+    paresDosMarcados: paresMarcados,
   };
 }
 

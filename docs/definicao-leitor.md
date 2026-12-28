@@ -135,6 +135,7 @@ Verificador de link de e-mail corporativo pode clicar nos links da edição logo
 - O horário não está em nenhum snapshot (o `ts` do store é o do envio). Vem de `GET /v4/subscribers/{id}/stats`, restrito ao dia do envio: minutos entre `last_sent` e `last_clicked`. Foi consultado nas 20 edições mais recentes, para quem clica em 50% ou mais (40 pessoas) e uma amostra de 30 entre os demais que clicam.
 - Marcado = frequência, mediana de links distintos por edição clicada e fração de cliques rápidos acima do nível, com ao menos 3 horários medidos.
 - Endereços internos e de teste ficam fora (1).
+- O script também imprime a distribuição dos frequentes por fração de cliques em até 10 minutos e os pares dos marcados sobre os cliques únicos por link do Kit (`data/kit-cache/broadcasts/`). Consulta que falha fica sem horário e é contada em `consultas_falhas`.
 
 ```bash
 npx tsx scripts/medir-cliques-automaticos.ts --fetch --cache <arquivo em data/ ou pasta temporária>

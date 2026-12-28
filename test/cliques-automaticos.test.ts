@@ -3,9 +3,13 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   avaliarNivel,
   classificarTempo,
+  distribuirRapidos,
   marcar,
   medirImpacto,
   NIVEIS,
@@ -15,8 +19,10 @@ import {
 import {
   coletar,
   diaSeguinte,
+  medirHorarios,
   minutosDoStats,
   selecionarAmostra,
+  somarCliquesKit,
 } from "../scripts/medir-cliques-automaticos.ts";
 import {
   ensureSubscriber,
@@ -94,6 +100,9 @@ test("saída agregada não leva domínio nem chave; provedor público fica fora 
 });
 
 test("minutos saem do próprio envio; dois envios no dia ficam sem medida", () => {
+  // Formato de GET /v4/subscribers/{id}/stats:
+  // https://developers.kit.com/api-reference/subscribers/list-stats-for-a-subscriber
+  // after inclusivo / before exclusivo não está na doc: conferido ao vivo em 28/12/2026.
   const stats = { sent: 1, last_sent: "2026-12-23T09:00:00Z", last_clicked: "2026-12-23T09:05:00Z" };
   assert.equal(minutosDoStats({ subscriber: { stats } }), 5);
   assert.equal(minutosDoStats({ subscriber: { stats: { ...stats, sent: 2 } } }), null);
@@ -137,4 +146,54 @@ test("amostra: frequentes e controle separados e determinísticos", () => {
   const a = selecionarAmostra(pessoas, 1);
   assert.deepEqual(a.frequentes.map((p) => p.key), ["1"]);
   assert.deepEqual(a.controle.map((p) => p.key), ["2"]);
+});
+
+test("distribuição por fração de clique rápido", () => {
+  const d = distribuirRapidos(
+    [
+      pessoa("a"),
+      pessoa("b", { minutos: [200, 300, 400] }),
+      pessoa("c", { minutos: [2, 300] }),
+      pessoa("d", { minutos: [2, 3, 400, 500] }),
+    ],
+    10,
+  );
+  assert.deepEqual(d, { ate_20_pct: 1, entre: 1, de_80_pct_ou_mais: 1, sem_horario: 1 });
+});
+
+test("pares dos marcados sobre os cliques únicos do Kit; edição sem cache é contada", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cliques-kit-"));
+  try {
+    // Formato de clicks[]: https://developers.kit.com/api-reference/broadcasts/get-link-clicks-for-a-broadcast
+    writeFileSync(join(dir, "b0.json"), JSON.stringify({ clicks: [{ unique_clicks: 12 }, { unique_clicks: 8 }] }));
+    assert.deepEqual(somarCliquesKit(dir, ["b0", "b1"]), { cliques: 20, semCache: 1 });
+    const i = medirImpacto([pessoa("a"), pessoa("b", { links: 1 })], new Set(["a"]), ED);
+    assert.equal(i.paresDosMarcados, 150);
+    assert.equal(i.paresCapturados, 175);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("consulta que falha não aborta, não entra no cache e é contada", async () => {
+  const cache: Record<string, number | null> = { "1:a": 4 };
+  const gravados: number[] = [];
+  const gravar = (m: number) => void gravados.push(m);
+  const q = (chave: string, buscar: () => Promise<number | null>) => ({ chave, buscar, gravar });
+  const r = await medirHorarios(
+    [
+      q("1:a", async () => assert.fail("já está no cache")),
+      q("1:b", async () => {
+        throw new Error("Kit 404 em /subscribers/123456/stats");
+      }),
+      q("1:c", async () => 7),
+    ],
+    cache,
+    true,
+  );
+  assert.deepEqual(gravados, [4, 7]);
+  assert.equal(r.falhas, 1);
+  assert.equal(r.chamadas, 2);
+  assert.equal("1:b" in cache, false);
+  assert.doesNotMatch(r.primeiraFalha!, /123456/);
 });
