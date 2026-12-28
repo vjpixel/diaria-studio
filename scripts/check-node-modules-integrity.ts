@@ -16,7 +16,11 @@
  * pacote, sem levar os outros junto. Não instala nem apaga nada (importar
  * carrega binário nativo, mas não escreve no disco); imprime o reparo.
  *
- * Uso: npx tsx scripts/check-node-modules-integrity.ts [--root DIR] [--json]
+ * `--lockfile-only` (#17442) não importa dependência: só compara a versão
+ * instalada com a do `package-lock.json`. É o que o health-check de 15 min do
+ * `300` roda. Nesse modo o exit é 0 (bate), 3 (defasado) ou 2 (não comparou).
+ *
+ * Uso: npx tsx scripts/check-node-modules-integrity.ts [--root DIR] [--json] [--lockfile-only]
  * Exit: 0 = íntegro; 1 = pacote pela metade ou import que derrubou o processo;
  *       2 = sem node_modules/package.json.
  */
@@ -91,9 +95,18 @@ export function checkNodeModulesIntegrity(root: string, timeoutMs = 60_000): Imp
   return directDependencies(root).map((pkg) => classifyImportProbe(probeImport(root, pkg, timeoutMs), nodeModulesDir));
 }
 
-function main(): number {
+/** 3, e não 1: quem chama distingue "defasado" de "o check quebrou". */
+async function checkLockfile(root: string): Promise<number> {
+  const { compareNodeModules } = await import("./lib/sync-code-install.ts");
+  const { status, detail } = compareNodeModules(root);
+  console.log(detail);
+  return status === "ok" ? 0 : status === "fail" ? 3 : 2;
+}
+
+async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   const root = resolve(args.values["root"] ?? process.cwd());
+  if (args.flags.has("lockfile-only")) return checkLockfile(root);
   if (!existsSync(join(root, "package.json")) || !existsSync(join(root, "node_modules"))) {
     console.error(`[check-node-modules-integrity] ${root} sem package.json ou node_modules (rodar npm ci).`);
     return 2;
@@ -105,5 +118,5 @@ function main(): number {
 }
 
 if (isMainModule(import.meta.url)) {
-  process.exit(main());
+  void main().then((code) => process.exit(code));
 }
