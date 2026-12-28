@@ -152,7 +152,7 @@ import {
   type KitEngagementCache,
 } from "./lib/kit-engagement-cache.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, retidosMessage, retencaoStore, type RetencaoStore, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
 import { registrarEAvisarAmbiguo } from "./lib/reinscricao-ambigua-alarm.ts"; // #16998
 import { blacklistHasExplanation, fetchBrevoContactState, unsubscribeKitSemAbertura } from "./evaluate-brevo-diaria.ts";
 import { logEvent } from "./lib/run-log.ts";
@@ -221,6 +221,8 @@ export interface KitSemAberturaDeps {
   unsubscribeKit: (subscriberId: number) => Promise<void>;
   /** #16442 — lista local de quem ficou sem decisão. */
   registrarAmbiguo?: RegistrarAmbiguo;
+  /** #17284 — quem ficou fora de uma liberação por lista. */
+  retencao?: RetencaoStore;
   ingestBrevo: (email: string) => Promise<void>;
   tagKit: (tagId: number, subscriberId: number) => Promise<void>;
   /**
@@ -409,19 +411,25 @@ export async function runKitSemAberturaSync(
   // #16442 — saídas acumuladas: o teto é conferido sobre o total antes de escrever.
   const maxUnsubs = opts.maxUnsubs ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
   const pendingExits: { email: string; subscriberId: number }[] = [];
-  let exitCapExceeded = false;
+  let exitBlocked: string | undefined;
   let onlyIdsLogged = false;
   const flushExits = async (): Promise<void> => {
     const exits = pendingExits.splice(0);
-    const { release, capExceeded } = selectExits(exits, (x) => x.subscriberId, maxUnsubs, opts.onlyIds);
+    const { release, eligible, capExceeded, retidos, erroRetencao } = selectExits(exits, (x) => x.subscriberId, maxUnsubs, opts.onlyIds, { store: deps.retencao, push });
     // `finish` esvazia de novo a fila já vazia: repetir diria "0 liberado(s)".
     if (opts.onlyIds && (!onlyIdsLogged || exits.length > 0)) {
       onlyIdsLogged = true;
-      log(onlyIdsMessage(exits.map((x) => x.subscriberId), opts.onlyIds, "only-ids"));
+      log(onlyIdsMessage(exits.map((x) => x.subscriberId), opts.onlyIds, "only-ids", push));
+    }
+    if (retidos.length > 0) log(`warn: ${retidosMessage(retidos, "sync-kit-sem-abertura-to-brevo.ts")}`);
+    if (erroRetencao) {
+      exitBlocked = "retenção de descadastros indisponível, nenhum feito";
+      log(`ERRO: ${erroRetencao}`);
+      return;
     }
     if (capExceeded) {
-      exitCapExceeded = true;
-      log(`ERRO: ${capExceededMessage(exits.map((x) => x.subscriberId), maxUnsubs, "sync-kit-sem-abertura-to-brevo.ts")}`);
+      exitBlocked = `teto de ${maxUnsubs} descadastros excedido, nenhum feito`;
+      log(`ERRO: ${capExceededMessage(eligible.map((x) => x.subscriberId), maxUnsubs, "sync-kit-sem-abertura-to-brevo.ts")}`);
       return;
     }
     for (const { email, subscriberId } of release) {
@@ -455,8 +463,8 @@ export async function runKitSemAberturaSync(
   const finish = async (build: () => KitSemAberturaRunResult): Promise<KitSemAberturaRunResult> => {
     await flushExits();
     const r = build();
-    if (!exitCapExceeded) return r;
-    return { ...r, code: 2, summary: `teto de ${maxUnsubs} descadastros excedido, nenhum feito. ${r.summary}` };
+    if (!exitBlocked) return r;
+    return { ...r, code: 2, summary: `${exitBlocked}. ${r.summary}` };
   };
   if (push) {
     for (const o of orphans) {
@@ -838,7 +846,7 @@ export async function runKitSemAberturaSync(
     }
   }
   await flushExits();
-  if (exitCapExceeded) {
+  if (exitBlocked) {
     return finish(() => ({ code: 2, dryRun: !push, ...base, failed, reconciled, orphansReturnedToKit, optedOutExited, optOutAmbiguous, summary: "ninguém movido." }));
   }
   const counts = {
@@ -1200,6 +1208,7 @@ async function main(): Promise<void> {
     isBrevoBlacklisted: (email) => readBrevoBlacklisted(apiKey, email),
     ...productionOptOutDeps(apiKey, kitCfg.config.apiKey, kitPacer), // #16442
     registrarAmbiguo: (id, motivo) => registrarEAvisarAmbiguo("sync-kit-sem-abertura", id, motivo),
+    retencao: retencaoStore(),
     ingestBrevo: (email) => ingestWithOrigin(apiKey, listId, email),
     tagKit: (tagId, id) => tagAndConfirm(tagId, id, kitPacer),
     untagKit: (tagId, id) => untagAndConfirm(tagId, id, kitPacer),

@@ -397,7 +397,7 @@ import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { brevoGet, brevoPut } from "./lib/brevo-client.ts";
 import { syncTransactionalUnsubs, transactionalUnsubDeps } from "./sync-brevo-transactional-unsubs-to-kit.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, retidosMessage, retencaoStore, type RetencaoStore, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
 import { registrarEAvisarAmbiguo } from "./lib/reinscricao-ambigua-alarm.ts"; // #16998
 import { eventTimestampMs, latestEventTime } from "./lib/brevo-stats.ts";
 import {
@@ -2002,6 +2002,8 @@ export interface RunEvaluationParams {
   maxUnsubs?: number;
   /** `--only-ids-kit-sem-abertura`: só estes ids do Kit são descadastrados por pedido. */
   onlyIdsKitSemAbertura?: ReadonlySet<number>;
+  /** #17284 — quem ficou fora de uma liberação por lista. Ausente ⇒ sem retenção. */
+  retencaoDescadastro?: RetencaoStore;
   /** #10437 — injetável em teste; default = POST unsubscribe + GET singular no Kit. */
   unsubscribeKitSemAberturaDeps?: UnsubscribeKitSemAberturaDeps;
   /**
@@ -2500,6 +2502,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
     registrarKitAmbiguo,
     maxUnsubs = MAX_KIT_UNSUBSCRIBES_PER_RUN,
     onlyIdsKitSemAbertura,
+    retencaoDescadastro,
     unsubscribeKitSemAberturaDeps,
     kitEnvioBrevoTagDeps,
     semanalDesdeMs, // #11226
@@ -3701,16 +3704,23 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
   // Só pedido da pessoa conta no teto: bounce e bloqueio administrativo seguem.
   const isRequest = (x: (typeof kitExits)[number]) => x.exitReason === "native_unsubscribe" || x.exitReason === "native_complaint";
   const requests = kitExits.filter(isRequest);
-  const selection = selectExits(requests, (x) => x.subscriberId, maxUnsubs, onlyIdsKitSemAbertura);
+  const retencao = { store: retencaoDescadastro, push };
+  const selection = selectExits(requests, (x) => x.subscriberId, maxUnsubs, onlyIdsKitSemAbertura, retencao);
   if (onlyIdsKitSemAbertura) {
     const queueIds = push ? requests.map((x) => x.subscriberId) : dryRunRequestIds;
-    log(`kit-sem-abertura: ${onlyIdsMessage(queueIds, onlyIdsKitSemAbertura, "only-ids-kit-sem-abertura")}`);
+    log(`kit-sem-abertura: ${onlyIdsMessage(queueIds, onlyIdsKitSemAbertura, "only-ids-kit-sem-abertura", push)}`);
   }
-  if (selection.capExceeded) {
-    log(`ERRO (kit-sem-abertura): ${capExceededMessage(requests.map((x) => x.subscriberId), maxUnsubs, "evaluate-brevo-diaria.ts", "only-ids-kit-sem-abertura")}`);
-    for (const { contact } of requests) {
+  // Dry-run não enfileira em `requests`: a consulta da retenção usa a fila simulada.
+  const retidos = push || onlyIdsKitSemAbertura
+    ? selection.retidos
+    : selectExits(dryRunRequestIds, (id) => id, maxUnsubs, undefined, retencao).retidos;
+  if (retidos.length > 0) log(`warn (kit-sem-abertura): ${retidosMessage(retidos, "evaluate-brevo-diaria.ts", "only-ids-kit-sem-abertura")}`);
+  if (selection.erroRetencao || selection.capExceeded) {
+    log(`ERRO (kit-sem-abertura): ${selection.erroRetencao ?? capExceededMessage(selection.eligible.map((x) => x.subscriberId), maxUnsubs, "evaluate-brevo-diaria.ts", "only-ids-kit-sem-abertura")}`);
+    const reason = selection.erroRetencao ? "retenção de descadastros indisponível" : `teto de ${maxUnsubs} descadastros por execução excedido`;
+    for (const { contact } of selection.eligible) {
       failed++;
-      failedContacts.push({ email: contact.email, reason: `teto de ${maxUnsubs} descadastros por execução excedido` });
+      failedContacts.push({ email: contact.email, reason });
     }
   }
   const released = new Set(selection.release);
@@ -4044,6 +4054,7 @@ export async function main(): Promise<number> {
     registrarKitAmbiguo: (id, motivo) => registrarEAvisarAmbiguo("evaluate", id, motivo), // #16442
     maxUnsubs,
     onlyIdsKitSemAbertura: onlyIds["only-ids-kit-sem-abertura"],
+    retencaoDescadastro: retencaoStore(), // #17284
     kitDoiFormId: platformConfig.kit?.doiFormId, // #9835
     kitDoiResendFormId: platformConfig.kit?.doiResendFormId, // #9986
     semanalDesdeMs: evaluateSemanalDesdeMs(semanal, store.contacts, log), // #11226

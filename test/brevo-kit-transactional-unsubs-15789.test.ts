@@ -5,6 +5,7 @@ import {
   listTransactionalBlocks, opensFilter, syncTransactionalUnsubs, transactionalUnsubDeps,
   type TransactionalBlock, type UnsubSyncDeps,
 } from "../scripts/sync-brevo-transactional-unsubs-to-kit.ts";
+import { KIT_ORIGEM_CADASTRO_FIELD_NAME, KIT_SCORE_PROMOTION_SIGNUP_MARKER } from "../scripts/lib/shared/kit-signup-origin.ts";
 
 const NOW = Date.parse("2026-12-16T02:00:00Z");
 const AT = "2026-10-04T12:30:00Z";
@@ -147,6 +148,38 @@ describe("spam em e-mail transacional é saída (#16824)", () => {
     f.deps.getReaders = async () => new Set(["a@example.com"]);
     assert.equal((await f.run()).preserved, 1);
     assert.deepEqual(f.cancelled, []);
+  });
+});
+
+describe("spam antigo ambíguo não anula o descadastro posterior (#17280)", () => {
+  // Spam em 10/09, cadastro criado pela automação em 15/09 (spam ambíguo), descadastro em 04/10.
+  const setup = (readers: string[]) => {
+    const f = fixture([
+      block("a@example.com", { blockedAt: "2026-09-10T00:00:00Z", reason: { code: "contactFlaggedAsSpam" } }),
+      block("a@example.com"),
+    ]);
+    f.deps.getSubscriber = async (email) => ({ id: 1, email_address: email, state: "active",
+      created_at: "2026-09-15T00:00:00Z", fields: { [KIT_ORIGEM_CADASTRO_FIELD_NAME]: KIT_SCORE_PROMOTION_SIGNUP_MARKER } });
+    f.deps.getReaders = async () => new Set(readers);
+    const exits: string[] = [];
+    const ambiguos: number[] = [];
+    f.deps.logUnsubscribe = (_id, _email, exit) => { exits.push(exit); };
+    f.deps.registrarAmbiguo = (id) => { ambiguos.push(id); };
+    return { ...f, exits, ambiguos };
+  };
+
+  it("sem leitura desde o descadastro: cancela como transactional_unsubscribe", async () => {
+    const f = setup([]);
+    const r = await f.run();
+    assert.deepEqual([r.cancelled, r.ambiguous], [1, 0]);
+    assert.deepEqual([f.exits, f.ambiguos], [["transactional_unsubscribe"], []]);
+  });
+
+  it("com leitura depois do descadastro: segue para o registro de ambíguos", async () => {
+    const f = setup(["a@example.com"]);
+    const r = await f.run();
+    assert.deepEqual([r.cancelled, r.ambiguous, r.preserved], [0, 1, 0]);
+    assert.deepEqual([f.cancelled, f.ambiguos], [[], [1]]);
   });
 });
 
