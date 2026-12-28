@@ -283,6 +283,14 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     }
   }
 
+  // #17456: com `--cycle`/`--yymm`, o posicional seria ignorado em silêncio e o
+  // envio sairia para o outro ciclo.
+  const positional = parseCliArgs(argv).positional.find((a) => /^\d{4}$/.test(a));
+  if (positional && (cycleRaw || yymm)) {
+    process.stderr.write(`ERRO: ciclo posicional "${positional}" junto de --cycle/--yymm: passe só um.\n`);
+    throw new CliExit(1);
+  }
+
   // Aceita --cycle 2605-06 (novo) ou --yymm 2605 (legado).
   // --cycle tem prioridade; --yymm deriva o ciclo com aviso.
   let cycle = "";

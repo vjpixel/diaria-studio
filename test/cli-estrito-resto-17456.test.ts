@@ -109,6 +109,13 @@ describe("#17456 formas aceitas em silêncio antes", () => {
     assert.equal(parsed.cycle, "2605-06");
   });
 
+  it("publish-monthly recusa posicional junto de --cycle ou --yymm", () => {
+    for (const flag of [["--cycle", "2605-06"], ["--cycle=2605-06"], ["--yymm", "2605"]]) {
+      assert.throws(() => parseMonthly(["2604", ...flag, "--send-now"]), { code: 1 }, flag.join(" "));
+    }
+    assert.equal(parseMonthly(["2604", "--list-id", "9"]).cycle, "2604-05");
+  });
+
   it("posicional só passa quando o spec declara, e um só", () => {
     const spec = { script: "x", positional: (v: string) => /^\d{4}$/.test(v) };
     assert.equal(resolveCliAction(["2604"], spec).kind, "run");

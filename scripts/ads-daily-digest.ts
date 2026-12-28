@@ -161,7 +161,7 @@ const CLI_SPEC: CliSpec = {
   booleans: ["dry-run"],
   values: ["to"],
   usage: [
-    "uso: npx tsx scripts/ads-daily-digest.ts [--dry-run] [--to <valor>] [--help | -h]",
+    "uso: npx tsx scripts/ads-daily-digest.ts [--dry-run] [--help | -h]",
     "Sem --dry-run registra o relatório e grava o histórico. --to não existe mais (#7960).",
   ].join("\n"),
 };
