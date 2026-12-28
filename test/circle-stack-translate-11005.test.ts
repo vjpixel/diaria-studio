@@ -200,7 +200,9 @@ describe("#11005 — gate de revisão e agente", () => {
 
   it("agente com model pinado claude-opus-5-6 e effort low, prompt com os itens", () => {
     const md = readFileSync(join(ROOT, ".claude", "agents", `${STACK_TITLE_TRANSLATOR_AGENT}.md`), "utf8");
-    assert.deepEqual(parseAgentModelSpec(md), { model: "claude-opus-5-6", effort: "low" });
+    const spec = parseAgentModelSpec(md);
+    assert.equal(spec.model, "claude-opus-5-6");
+    assert.equal(spec.effort, "low");
     const p = buildStackTitlePrompt("Instrução.", [{ url: "u", title: "t", body: "b" }]);
     assert.match(p, /^Instrução\./);
     assert.match(p, /"url": "u"/);

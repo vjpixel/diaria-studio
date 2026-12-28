@@ -20,11 +20,11 @@ import {
   windowFor,
   type AttributionSend,
 } from "../scripts/lib/clarice-avulsa-report.ts";
-import { avulsasForCoupon, parseDiariaSentAtArg, reportSessionId, resolveSentAt } from "../scripts/clarice-avulsa-report.ts";
+import { avulsasForCoupon, parseDiariaSentAtArg, redemptionsOfCampaignCoupons, reportSessionId, resolveSentAt } from "../scripts/clarice-avulsa-report.ts";
 import { COUPON_EXPIRES_AT, type RedemptionRow } from "../scripts/lib/stripe-coupons.ts";
 import { isAvulsoSessionId } from "../scripts/lib/reports-registry.ts";
 
-const EXPIRES = COUPON_EXPIRES_AT.NEWS65!;
+const EXPIRES = COUPON_EXPIRES_AT.DIjHXM5A!;
 const SENDS: AttributionSend[] = [
   // fora de ordem de propósito: a função ordena
   { key: "diaria-261130", label: "Diária 261130", sentAt: "2026-11-30T09:00:00.000Z" },
@@ -146,6 +146,7 @@ describe("#14339 markdown do relatório", () => {
     title: "Clarice avulsa NEWS65: entrega e resgates",
     generatedAt: "2026-12-01T12:00:00.000Z",
     coupon: "NEWS65",
+    couponId: "DIjHXM5A",
     couponExpiresAt: EXPIRES,
     comparisonCoupon: "BLACKFRIDAY60",
     campaigns: [
@@ -180,6 +181,7 @@ describe("#14339 markdown do relatório", () => {
       title: "t",
       generatedAt: "2026-12-01T12:00:00.000Z",
       coupon: "NEWS65",
+      couponId: "DIjHXM5A",
       couponExpiresAt: EXPIRES,
       comparisonCoupon: null,
       campaigns: [
@@ -236,5 +238,18 @@ describe("#14339 CLI do relatório", () => {
     const id = reportSessionId(new Date("2026-12-01T12:00:00Z"), "NEWS65");
     assert.equal(id, "261201-clarice-avulsa-news65");
     assert.equal(isAvulsoSessionId(id), true);
+  });
+});
+
+describe("#17342 campanha da Black Friday separada do NEWS65 novo", () => {
+  it("só contam os resgates do coupon da campanha, mesmo com o código igual", () => {
+    const rows = [
+      row("2026-11-27T20:00:00Z", { subscription: "sub_bf" }),
+      row("2026-12-28T12:00:00Z", { subscription: "sub_novo", coupon_id: "gLQP5UPj" }),
+    ];
+    const kept = redemptionsOfCampaignCoupons(rows, avulsasForCoupon("NEWS65"));
+    assert.deepEqual(kept.map((r) => r.subscription), ["sub_bf"]);
+    const tally = tallyRedemptionsByWindow(kept, buildRedemptionWindows(SENDS, EXPIRES));
+    assert.equal(tally.at(-1)!.redemptions, 0, "o resgate novo não vira pós-vencimento da campanha");
   });
 });

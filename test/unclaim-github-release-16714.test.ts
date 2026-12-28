@@ -158,7 +158,7 @@ if (${!!opts.hang}) {
     require("node:child_process").execFileSync(process.execPath, [
       "--import", ${JSON.stringify(TSX_LOADER)}, ${JSON.stringify(CLI)},
       "claim-issue", "--kind", "overnight", "--session-id", "s1", "--issue", reclaim,
-    ], { stdio: "ignore" });
+    ], { stdio: "ignore", env: { ...process.env, DIARIA_SESSION_REGISTRY_GH_BIN: "" } });
   }
   const data = {};
   for (const [, alias] of args[3].matchAll(/(i\\d+): repository/g)) data[alias] = ${JSON.stringify(issueData(comment))};

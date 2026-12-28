@@ -62,8 +62,9 @@ describe("#11788 — CLARICE — DIVULGAÇÃO é texto fixo; só o TUTORIAL muda
     assert.ok(!/placeholder/i.test(tpl), "DIVULGAÇÃO não pode voltar a ser placeholder");
     assert.ok(tpl.includes("Escreva melhor em português com a Clarice"));
     assert.ok(tpl.includes("A única IA criada por brasileiros para brasileiros."));
-    assert.ok(tpl.includes("acumulando até 63% de desconto."));
-    assert.ok(tpl.includes("→ [Acesse e use os cupons NEWS25 ou NEWS50](https://clarice.ai/precos-planos?via=diaria)"));
+    assert.ok(tpl.includes("ou 65% de desconto no plano anual."));
+    assert.ok(!/acumulando/.test(tpl), "sem total acumulado (#17342)");
+    assert.ok(tpl.includes("→ [Acesse e use os cupons NEWS25 ou NEWS65](https://clarice.ai/precos-planos?via=diaria)"));
   });
 
   it("CLARICE — TUTORIAL vem do Doc 'Laboratório Clarice' (#11836), com placeholder só de fallback", () => {

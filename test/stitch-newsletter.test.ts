@@ -72,8 +72,8 @@ const SNIPPETS_FIXTURE_ROOT = mkdtempSync(join(tmpdir(), "stitch-snippets-fixtur
     "<!--\nnome: Clarice\ncategoria: Divulgação\n-->\n\n" +
       "**Escreva melhor em português com a Clarice\n\n" +
       "A única IA criada por brasileiros para brasileiros.\n\n" +
-      "Leitores desta newsletter têm 25% de desconto no plano mensal por 3 meses ou 50% de desconto no plano anual, acumulando até 63% de desconto.\n\n" +
-      "→ [Acesse e use os cupons NEWS25 ou NEWS50](https://clarice.ai/precos-planos?via=diaria)**\n",
+      "Leitores desta newsletter têm 25% de desconto no plano mensal por 3 meses ou 65% de desconto no plano anual.\n\n" +
+      "→ [Acesse e use os cupons NEWS25 ou NEWS65](https://clarice.ai/precos-planos?via=diaria)**\n",
   );
   writeFileSync(
     join(dir, "encerramento-social-apoio.md"),
@@ -1538,7 +1538,7 @@ describe("#1938 — boxDivulgacao1 CLARICE auto-injetado entre D1 e D2", () => {
     assert.ok(block, "snippet existe");
     assert.match(block!, /^\*\*\s*Escreva melhor/);
     assert.match(block!, /\*\*$/);
-    assert.match(block!, /NEWS25|NEWS50/);
+    assert.match(block!, /NEWS25|NEWS65/);
     assert.match(block!, /clarice\.ai\/precos-planos\?via=diaria/);
   });
 
@@ -2438,4 +2438,14 @@ describe("remoção do Aprofunde #14529", () => {
     const prosa = "Quem quiser, Aprofunde: o texto segue.\n";
     assert.equal(removeAprofundeBlocks(prosa), prosa);
   });
+});
+
+describe("#17342 rodapé versionado anuncia o NEWS65", () => {
+  for (const file of ["scripts/stitch-newsletter.ts", "context/templates/newsletter.md"]) {
+    it(file, () => {
+      const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+      assert.match(text, /ganhe descontos com os cupons NEWS25 e NEWS65/);
+      assert.doesNotMatch(text, /NEWS50/);
+    });
+  }
 });

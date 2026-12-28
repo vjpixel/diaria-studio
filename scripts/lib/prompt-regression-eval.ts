@@ -73,9 +73,9 @@
  * de `distill-prompt-corrections.ts`.
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { resolve, join } from "node:path";
+import { basename, resolve, join } from "node:path";
 import { checkCarouselTextOverflow } from "./invariant-checks/stage-4.ts";
 import { checkBannedLexicon } from "./lint-checks/banned-lexicon.ts";
 import { checkTitleLengths } from "./lint-checks/title-length.ts";
@@ -96,9 +96,10 @@ export type PromptEvalAgent = (typeof PROMPT_EVAL_AGENTS)[number];
  * teto num caso que hoje falha aos 20, não achar o mínimo exato; se 40 ainda
  * esgotar, `ClaudeCliError.maxTurnsExhausted` deixa isso nomeado no log em
  * vez de "erro inesperado" (não precisa mais adivinhar via 3 hipóteses).
- * `social-writer` não muda — sem sinal de que ele esgota o default.
  */
 export const WRITER_DESTAQUE_REPLAY_MAX_TURNS = 40;
+/** O replay do `social-writer` chegou a 24 turnos medidos (#17240), acima do default de 20, antes de ler o contexto (#17360). */
+export const SOCIAL_WRITER_REPLAY_MAX_TURNS = 40;
 
 export function isPromptEvalAgent(value: string): value is PromptEvalAgent {
   return (PROMPT_EVAL_AGENTS as readonly string[]).includes(value);
@@ -114,6 +115,8 @@ export interface GraderVerdict {
   evaluable: boolean;
   /** `null` quando `!evaluable`. */
   ok: boolean | null;
+  /** O grader não vale para este agent: não é falha de medição (#17388). */
+  notApplicable?: true;
   detail?: unknown;
 }
 
@@ -123,6 +126,10 @@ function evaluableVerdict(name: string, ok: boolean, detail?: unknown): GraderVe
 
 function notEvaluableVerdict(name: string, reason: string): GraderVerdict {
   return { name, evaluable: false, ok: null, detail: { reason } };
+}
+
+function notApplicableVerdict(name: string, reason: string): GraderVerdict {
+  return { ...notEvaluableVerdict(name, reason), notApplicable: true };
 }
 
 /**
@@ -150,7 +157,7 @@ function gradeBannedLexicon(rawText: string): GraderVerdict {
  */
 function gradeTitleLength(agent: PromptEvalAgent, rawText: string): GraderVerdict {
   if (agent !== "writer-destaque") {
-    return notEvaluableVerdict("title-length-52-chars", `agent "${agent}" não escreve título de destaque — grader aplicável só a writer-destaque.`);
+    return notApplicableVerdict("title-length-52-chars", `agent "${agent}" não escreve título de destaque — grader aplicável só a writer-destaque.`);
   }
   try {
     const report = checkTitleLengths(rawText);
@@ -202,7 +209,7 @@ export function carouselCardsSourceCaveat(agent: PromptEvalAgent, baselineBody: 
 
 function gradeCarouselOverflow(agent: PromptEvalAgent, editionDir: string): GraderVerdict {
   if (agent !== "social-writer") {
-    return notEvaluableVerdict("carousel-text-overflow", `agent "${agent}" não escreve o corpo do carrossel — grader aplicável só a social-writer.`);
+    return notApplicableVerdict("carousel-text-overflow", `agent "${agent}" não escreve o corpo do carrossel — grader aplicável só a social-writer.`);
   }
   if (!existsSync(join(editionDir, "03-social.md"))) {
     return notEvaluableVerdict("carousel-text-overflow", "03-social.md ausente no diretório de fixture — grader não avaliável.");
@@ -238,9 +245,12 @@ function gradeCarouselOverflow(agent: PromptEvalAgent, editionDir: string): Grad
  * esta correção, `_internal/02-draft.md` nunca era escrito por ninguém e o
  * grader era `not-evaluable` 100% do tempo pros dois agents).
  */
-function gradeStage2LintReport(editionDir: string, rootDir: string): GraderVerdict {
+function gradeStage2LintReport(agent: PromptEvalAgent, editionDir: string, rootDir: string): GraderVerdict {
   const draftPath = join(editionDir, "_internal", "02-draft.md");
   if (!existsSync(draftPath)) {
+    if (!graderApplies(agent, "newsletter-lint-gate-blocking")) {
+      return notApplicableVerdict("newsletter-lint-gate-blocking", `agent "${agent}" não escreve destaque.`);
+    }
     return notEvaluableVerdict("newsletter-lint-gate-blocking", "_internal/02-draft.md ausente no diretório de fixture — grader não avaliável.");
   }
   try {
@@ -268,8 +278,15 @@ const MECHANICAL_GRADER_NAMES = ["banned-lexicon", "title-length-52-chars", "car
  * como melhoria. Marca os 4 graders `not-evaluable` em vez de fabricar
  * qualquer veredito sobre dado que não existe.
  */
-function missingOutputVerdicts(reason: string): GraderVerdict[] {
-  return MECHANICAL_GRADER_NAMES.map((name) => notEvaluableVerdict(name, reason));
+function missingOutputVerdicts(agent: PromptEvalAgent, reason: string): GraderVerdict[] {
+  return MECHANICAL_GRADER_NAMES.map((name) =>
+    graderApplies(agent, name) ? notEvaluableVerdict(name, reason) : notApplicableVerdict(name, reason),
+  );
+}
+
+function graderApplies(agent: PromptEvalAgent, name: (typeof MECHANICAL_GRADER_NAMES)[number]): boolean {
+  if (name === "banned-lexicon") return true;
+  return name === "carousel-text-overflow" ? agent === "social-writer" : agent === "writer-destaque";
 }
 
 /**
@@ -283,13 +300,13 @@ function missingOutputVerdicts(reason: string): GraderVerdict[] {
  */
 export function runMechanicalGraders(agent: PromptEvalAgent, rawText: string | null, editionDir: string, rootDir: string): GraderVerdict[] {
   if (rawText === null) {
-    return missingOutputVerdicts("agent não produziu o arquivo de output esperado — grader não avalia string vazia fabricada.");
+    return missingOutputVerdicts(agent, "agent não produziu o arquivo de output esperado — grader não avalia string vazia fabricada.");
   }
   return [
     gradeBannedLexicon(rawText),
     gradeTitleLength(agent, rawText),
     gradeCarouselOverflow(agent, editionDir),
-    gradeStage2LintReport(editionDir, rootDir),
+    gradeStage2LintReport(agent, editionDir, rootDir),
   ];
 }
 
@@ -310,6 +327,8 @@ export interface GraderConsistency {
   agreedOk: boolean | null;
   /** `ok`/`null` de cada repetição, na ordem em que rodaram. */
   runs: ReadonlyArray<boolean | null>;
+  /** Todas as repetições marcaram o grader como não aplicável ao agent. */
+  notApplicable?: true;
 }
 
 /**
@@ -335,6 +354,7 @@ export function checkRepetitionConsistency(repetitions: ReadonlyArray<ReadonlyAr
       consistent,
       agreedOk: consistent ? (oks[0] as boolean) : null,
       runs: oks,
+      ...(allPresent && perRun.every((v) => v!.notApplicable) ? { notApplicable: true as const } : {}),
     });
   }
   return result;
@@ -344,7 +364,7 @@ export function checkRepetitionConsistency(repetitions: ReadonlyArray<ReadonlyAr
 // Comparação pareada baseline × candidato (#8143 item 3).
 // ---------------------------------------------------------------------------
 
-export type GraderRegressionVerdict = "regressed" | "improved" | "unchanged" | "inconclusive";
+export type GraderRegressionVerdict = "regressed" | "improved" | "unchanged" | "inconclusive" | "not-applicable";
 
 export interface GraderDelta {
   name: string;
@@ -369,7 +389,9 @@ export function compareBaselineVsCandidate(
     const b = baseline.find((x) => x.name === name) ?? null;
     const c = candidate.find((x) => x.name === name) ?? null;
     let verdict: GraderRegressionVerdict;
-    if (!b?.consistent || !c?.consistent) {
+    if (b?.notApplicable && c?.notApplicable) {
+      verdict = "not-applicable";
+    } else if (!b?.consistent || !c?.consistent) {
       verdict = "inconclusive";
     } else if (b.agreedOk === true && c.agreedOk === false) {
       verdict = "regressed";
@@ -396,6 +418,8 @@ export function stripAgentFrontmatter(md: string): string {
 export interface AgentModelSpec {
   model?: string;
   effort?: string;
+  /** Ferramentas do `tools:`; ausente = o replay ao vivo recusa rodar, nunca libera tudo. */
+  tools?: string[];
 }
 
 /**
@@ -410,6 +434,12 @@ export function parseAgentModelSpec(md: string): AgentModelSpec {
   const spec: AgentModelSpec = {};
   if (!m) return spec;
   for (const line of m[1].split(/\r?\n/)) {
+    const tools = line.match(/^tools:\s*\[?(.*?)\]?\s*$/);
+    if (tools) {
+      const list = tools[1].split(",").map((t) => t.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+      if (list.length > 0) spec.tools = list;
+      continue;
+    }
     const kv = line.match(/^(model|effort):\s*(.+?)\s*$/);
     if (!kv) continue;
     const value = kv[2].replace(/^["']|["']$/g, "");
@@ -526,39 +556,55 @@ export function readApprovedHighlightTitles(approvedJsonPath: string): string[] 
   });
 }
 
-/** Monta o payload EXATO que o coordenador (writer/orchestrator-stage-2) passaria ao `writer-destaque` — ver `## Input` de `.claude/agents/writer-destaque.md`. */
+/**
+ * Payload do `writer-destaque`, com os campos que o `stage-2-run.ts` passa:
+ * `destaque` é o `article` inteiro.
+ */
 export function buildWriterDestaqueInput(params: {
   destaqueN: 1 | 2 | 3;
   article: ApprovedHighlightArticle;
   categoryLabel: string;
-  peerTitles: [string, string];
-  editionDateIso: string;
+  /** Títulos dos outros destaques (1 numa edição de 2). */
+  peerTitles: string[];
+  /** `AAMMDD` da edição, o mesmo que o `stage-2-run.ts` passa. */
+  editionDate: string;
   outPathRel: string;
   imagePromptOutPathRel: string;
+  /** Ausente = sem texto-fonte (#17360). */
+  sourceTextPathRel?: string;
+  /** Só no D1, como na produção. */
+  youtubeTitleResearchPathRel?: string;
 }): Record<string, unknown> {
   return {
     destaque_n: params.destaqueN,
-    destaque: {
-      url: params.article.url,
-      title: params.article.title,
-      category: params.article.category ?? null,
-      summary: params.article.summary ?? "",
-      score: params.article.score ?? null,
-      ...(params.article.cluster_sources ? { cluster_sources: params.article.cluster_sources } : {}),
-    },
+    destaque: params.article,
     category_label: params.categoryLabel,
     peer_titles: params.peerTitles,
-    edition_date: params.editionDateIso,
+    edition_date: params.editionDate,
+    source_url: params.article.url,
     out_path: params.outPathRel,
     image_prompt_out_path: params.imagePromptOutPathRel,
+    ...(params.sourceTextPathRel ? { source_text_path: params.sourceTextPathRel } : {}),
+    ...(params.youtubeTitleResearchPathRel ? { youtube_title_research_path: params.youtubeTitleResearchPathRel } : {}),
   };
 }
 
-/** Monta o payload EXATO que o coordenador passaria ao `social-writer` — ver `## Input` de `.claude/agents/social-writer.md` (só 2 paths, sem objeto inline). */
-export function buildSocialWriterInput(params: { approvedJsonPathRel: string; outDirRel: string }): Record<string, unknown> {
+/** Payload do `social-writer` (`## Input` do agent): só paths, sem objeto inline. */
+export function buildSocialWriterInput(params: {
+  approvedJsonPathRel: string;
+  outDirRel: string;
+  outPathRel?: string;
+  /** `{d1: path, ...}`; vazio = campo omitido (#17360). */
+  sourceTextPathsRel?: Record<string, string>;
+  useMelhorPostPathRel?: string;
+}): Record<string, unknown> {
+  const sources = params.sourceTextPathsRel ?? {};
   return {
     approved_json_path: params.approvedJsonPathRel,
     out_dir: params.outDirRel,
+    ...(params.outPathRel ? { out_path: params.outPathRel } : {}),
+    ...(Object.keys(sources).length > 0 ? { source_text_paths: sources } : {}),
+    ...(params.useMelhorPostPathRel ? { use_melhor_post_path: params.useMelhorPostPathRel } : {}),
   };
 }
 
@@ -575,7 +621,7 @@ export function buildAgentReplayPrompt(agentBody: string, agent: PromptEvalAgent
     "",
     "---",
     "",
-    `Acima está sua instrução completa (corpo de .claude/agents/${agent}.md, sem frontmatter). Você está sendo executado FORA da sessão orquestradora normal, num replay de avaliação de regressão de prompt (#8143) sobre um fixture de edição CONGELADO — o input abaixo é exatamente o payload que o coordenador te passaria em produção.`,
+    `Acima está sua instrução completa (corpo de .claude/agents/${agent}.md, sem frontmatter). Você está sendo executado FORA da sessão orquestradora normal, num replay de avaliação de regressão de prompt (#8143) sobre um fixture de edição CONGELADO — o input abaixo reproduz o payload do coordenador, reconstruído do fixture (o que não pôde ser reconstruído foi omitido).`,
     "",
     "Input (JSON):",
     "```json",
@@ -631,6 +677,42 @@ export function parseClaudeCliJsonResult(raw: string): ParsedCliUsage | null {
   };
 }
 
+/** JSON final da resposta do agent, que pode vir depois de uma frase e dentro de cerca. `null` = ilegível. */
+export function parseAgentResultJson(resultText: string | null): Record<string, unknown> | null {
+  if (resultText === null) return null;
+  // A cerca vem primeiro (a última): a frase antes dela pode ter chave (`d{N}`).
+  const fenced = [...resultText.matchAll(/```[\w-]*[ \t]*\r?\n([\s\S]*?)```/g)].map((m) => m[1]).reverse();
+  for (const candidate of [...fenced, resultText]) {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start < 0 || end < start) continue;
+    try {
+      return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+    } catch {
+      // tenta o próximo trecho
+    }
+  }
+  return null;
+}
+
+/**
+ * `warnings` do JSON final do agent: topo (`writer-destaque`) e `posts[]`
+ * (`social-writer`). `null` = sem campo de warnings legível, que não é o mesmo
+ * que zero warnings (#17360).
+ */
+export function extractAgentWarnings(resultText: string | null): string[] | null {
+  const parsed = parseAgentResultJson(resultText);
+  if (!parsed) return null;
+  if (parsed.warnings === undefined && !Array.isArray(parsed.posts)) return null;
+  const asList = (w: unknown): string[] =>
+    (Array.isArray(w) ? w : w ? [w] : []).map((x) => (typeof x === "string" ? x : JSON.stringify(x)));
+  const out = asList(parsed.warnings);
+  for (const post of (Array.isArray(parsed.posts) ? parsed.posts : []) as Array<{ destaque?: unknown; warnings?: unknown } | null>) {
+    for (const w of asList(post?.warnings)) out.push(`${String(post?.destaque ?? "?")}: ${w}`);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Execução (#8143 item 1) — impura, sempre injetável pra teste.
 // ---------------------------------------------------------------------------
@@ -643,6 +725,8 @@ export interface RunAgentRepetitionsOptions {
   cwd: string;
   /** Path ABSOLUTO onde o agent grava o output principal (destaque/social) — lido de volta após cada repetição. */
   producedFileAbsPath: string;
+  /** Outros arquivos que o agent grava (ex.: prompt de imagem), apagados antes de cada repetição. */
+  extraOutputAbsPaths?: string[];
   /** Diretório de fixture ABSOLUTO usado pelos graders (`03-social.md`/`_internal/02-draft.md`) — normalmente igual a `cwd`. */
   editionDirForGrading: string;
   rootDir: string;
@@ -652,6 +736,8 @@ export interface RunAgentRepetitionsOptions {
   model?: string;
   /** `--effort` do `claude -p` (#9003) — do frontmatter do lado avaliado ou do braço. */
   effort?: string;
+  /** `--tools` do frontmatter do lado avaliado; obrigatório em execução real. */
+  tools?: readonly string[];
   callClaudeCliFn?: (prompt: string, opts: ClaudeCliCallOptions) => string;
 }
 
@@ -670,6 +756,69 @@ export interface AgentRunOutcome {
   producedOutput: boolean;
   verdicts: GraderVerdict[];
   usage: ParsedCliUsage | null;
+  /** Falha do modelo: conta contra o lado. */
+  failure?: { kind: "no-file" | "max-turns" | "invalid-output" | "stop-reason"; reason: string };
+  /** Motivo de a chamada não ter acontecido (cota, rede, crash do CLI): nunca conta contra o modelo. */
+  notExecuted?: string;
+  /** `warnings` devolvidos pelo agent; `null` = resposta sem JSON legível; ausente em dry-run (#17360). */
+  agentWarnings?: string[] | null;
+}
+
+/**
+ * Envelope de erro do `--output-format json`: erro de API (login, limite de uso)
+ * vem com `is_error: true` e `subtype: "success"`, mesmo com saída 0.
+ * Campos (`result`, `errors[]`):
+ * https://code.claude.com/docs/en/agent-sdk/typescript#sdkresultmessage
+ */
+function cliErrorEnvelope(stdout: string): string | null {
+  let e: { is_error?: unknown; subtype?: unknown; result?: unknown; errors?: unknown } | null;
+  try {
+    e = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (e?.is_error !== true || e.subtype === "error_max_turns") return null;
+  const why = (typeof e.result === "string" && e.result) || (Array.isArray(e.errors) ? e.errors.join("; ") : "");
+  return `is_error (subtype=${String(e.subtype ?? "?")}): ${why || "sem result nem errors"}`;
+}
+
+function cliErrorCause(err: ClaudeCliError): string {
+  const envelope = cliErrorEnvelope(err.stdout);
+  if (!envelope) return err.stderr || err.stdout;
+  // Cada parte tem teto próprio: o relatório corta em 400 e um `errors[]` longo sumiria com o stderr.
+  const cut = (t: string, max: number): string => (t.length > max ? `${t.slice(0, max)}...` : t);
+  return err.stderr ? `${cut(envelope, 220)} | stderr: ${cut(err.stderr, 150)}` : envelope;
+}
+
+/**
+ * Falha do MODELO declarada no envelope, qualquer que seja o `is_error` ou o
+ * código de saída. `subtype: "error_max_turns"` e `stop_reason` `max_tokens`/
+ * `refusal`: https://code.claude.com/docs/en/agent-sdk/agent-loop#handle-the-result
+ * A doc não diz se `is_error` vem `true` nos dois `stop_reason` (não
+ * confirmado), então ele não é consultado.
+ */
+function modelStopFailure(stdout: string): AgentRunOutcome["failure"] | null {
+  let e: { subtype?: unknown; stop_reason?: unknown } | null;
+  try {
+    e = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (e?.subtype === "error_max_turns") return { kind: "max-turns", reason: "max-turns esgotado (error_max_turns)" };
+  if (e?.stop_reason === "max_tokens" || e?.stop_reason === "refusal") {
+    return { kind: "stop-reason", reason: `resposta cortada ou recusada (stop_reason=${e.stop_reason})` };
+  }
+  return null;
+}
+
+/** Custo de execução não aproveitada; `null` quando a resposta não traz `usage` (nunca zero inventado). */
+function reportedUsage(stdout: string): ParsedCliUsage | null {
+  try {
+    if (!(JSON.parse(stdout) as { usage?: unknown } | null)?.usage) return null;
+  } catch {
+    return null;
+  }
+  return parseClaudeCliJsonResult(stdout);
 }
 
 /**
@@ -693,6 +842,12 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
     );
   }
 
+  if (!opts.dryRun && !opts.tools?.length) {
+    throw new Error(
+      `[prompt-regression-eval] ${opts.agent}: sem \`tools:\` no frontmatter do lado avaliado; o replay nunca libera todas as ferramentas.`,
+    );
+  }
+
   for (let i = 0; i < opts.repetitions; i++) {
     if (opts.dryRun) {
       outcomes.push({ repetitionIndex: i, dryRun: true, rawText: null, producedOutput: false, verdicts: [], usage: null });
@@ -700,51 +855,88 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
     }
 
     const prompt = buildAgentReplayPrompt(opts.agentBody, opts.agent, opts.input);
-    const maxTurns = opts.agent === "writer-destaque" ? WRITER_DESTAQUE_REPLAY_MAX_TURNS : undefined;
+    const maxTurns = opts.agent === "writer-destaque" ? WRITER_DESTAQUE_REPLAY_MAX_TURNS : SOCIAL_WRITER_REPLAY_MAX_TURNS;
+    // Todas as repetições usam o mesmo diretório: sem apagar, a saída da anterior
+    // contaria como desta (e o agent a leria antes de regravar) (#17360).
+    for (const stale of [
+      opts.producedFileAbsPath,
+      ...(opts.extraOutputAbsPaths ?? []),
+      join(opts.editionDirForGrading, "03-social.md"),
+      join(opts.editionDirForGrading, "_internal", "02-draft.md"),
+    ]) {
+      rmSync(stale, { force: true });
+    }
+
+    const base = { repetitionIndex: i, dryRun: false };
     let raw: string;
     try {
-      raw = callFn(prompt, { cwd: opts.cwd, model: opts.model, effort: opts.effort, outputFormat: "json", maxTurns });
+      raw = callFn(prompt, {
+        cwd: opts.cwd,
+        model: opts.model,
+        effort: opts.effort,
+        tools: opts.tools,
+        strictMcpConfig: true,
+        outputFormat: "json",
+        maxTurns,
+      });
     } catch (err) {
-      // #8405: o erro do subprocesso `claude` tem o stderr/stdout/status
-      // enterrados em `error.message` (`Command failed: <cmd + argv>`).
-      // Reencapsulamos como ClaudeCliError (scripts/lib/claude-cli-subprocess.ts)
-      // e imprimimos os campos legíveis AQUI, no contexto do agente/repetição,
-      // pra que o diagnóstico chegue no log em vez de morrer no `catch` de
-      // quem chamou `runAgentRepetitions` (que imprimia só `error.message`,
-      // ecoando ~30KB de prompt e deixando o stderr invisível).
-      if (err instanceof ClaudeCliError) {
-        // #8942 review (P3): reusa `err.message` (já montada por
-        // `formatMaxTurnsExhaustedMessage` no caso maxTurnsExhausted, ou a
-        // frase genérica caso contrário) em vez de remontar a distinção
-        // aqui — evita a frase "max-turns esgotado" divergir entre este
-        // arquivo, claude-cli-subprocess.ts e run-agent-eval-for-pr.ts.
-        console.error(
-          `[prompt-regression-eval] ${opts.agent} repetição ${i}: ${err.message}\n` +
-            `  stderr: ${preview(err.stderr)}\n` +
-            `  stdout: ${preview(err.stdout)}`,
-        );
-        throw err;
+      // #8405: o stderr/stdout vai para o log e para o resultado; a mensagem
+      // do ClaudeCliError não ecoa o prompt.
+      const cli = err instanceof ClaudeCliError ? err : null;
+      const output = cli ? preview(cliErrorCause(cli), 600) : "";
+      // Causa primeiro: o relatório corta o fim, e a mensagem carrega o comando inteiro (#17360).
+      const message = err instanceof Error ? err.message : String(err);
+      const reason = output ? `${output} | ${message}` : message;
+      console.error(`[prompt-regression-eval] ${opts.agent} repetição ${i}: ${reason}`);
+      const failure = cli?.maxTurnsExhausted
+        ? { kind: "max-turns" as const, reason: cli.message }
+        : cli ? modelStopFailure(cli.stdout) : null;
+      if (cli && failure) {
+        outcomes.push(failedOutcome(base, opts.agent, failure, cli.stdout));
+      } else {
+        outcomes.push({ ...base, rawText: null, producedOutput: false, verdicts: [], usage: cli ? reportedUsage(cli.stdout) : null, notExecuted: reason });
       }
-      throw err;
+      continue;
+    }
+    const stopped = modelStopFailure(raw);
+    if (stopped) {
+      console.error(`[prompt-regression-eval] ${opts.agent} repetição ${i}: ${stopped.reason}`);
+      outcomes.push(failedOutcome(base, opts.agent, stopped, raw));
+      continue;
+    }
+    const errorEnvelope = cliErrorEnvelope(raw);
+    if (errorEnvelope) {
+      console.error(`[prompt-regression-eval] ${opts.agent} repetição ${i}: ${errorEnvelope}`);
+      outcomes.push({ ...base, rawText: null, producedOutput: false, verdicts: [], usage: reportedUsage(raw), notExecuted: errorEnvelope });
+      continue;
     }
     const usage = parseClaudeCliJsonResult(raw);
+    const agentWarnings = extractAgentWarnings(usage?.resultText ?? null);
 
     const producedOutput = existsSync(opts.producedFileAbsPath);
     if (!producedOutput) {
-      // #8168 fleet review, finding crítico (pr-test-analyzer + silent-failure-hunter,
-      // confirmado independentemente pelos dois): o CLI voltou sem lançar exceção, mas o
-      // arquivo esperado nunca apareceu — turnos esgotados, recusa, path errado, truncamento.
-      // NUNCA tratar isso como `rawText: ""` (string vazia passa trivialmente nos 3 graders
-      // de texto, transformando falha total do agent em "improved" na comparação pareada).
-      console.error(
-        `[prompt-regression-eval] repetição ${i} (${opts.agent}): CLI retornou sem lançar exceção, mas ${opts.producedFileAbsPath} não existe no disco — marcando os 4 graders como not-evaluable, nunca fabricando "ok" sobre string vazia.`,
-      );
+      // #8168: sem arquivo, nunca tratar como `rawText: ""` (string vazia passa
+      // nos 3 graders de texto e vira "improved").
+      const reason = `${opts.producedFileAbsPath} não existe no disco`;
+      console.error(`[prompt-regression-eval] repetição ${i} (${opts.agent}): CLI retornou sem erro, mas ${reason}.`);
       const verdicts = runMechanicalGraders(opts.agent, null, opts.editionDirForGrading, opts.rootDir);
-      outcomes.push({ repetitionIndex: i, dryRun: false, rawText: null, producedOutput: false, verdicts, usage });
+      outcomes.push({ ...base, rawText: null, producedOutput: false, verdicts, usage, agentWarnings, failure: { kind: "no-file", reason } });
       continue;
     }
 
     const rawText = readFileSync(opts.producedFileAbsPath, "utf8");
+    const invalid = [
+      ...(rawText.trim() ? [] : ["arquivo de saída vazio"]),
+      ...(parseAgentResultJson(usage?.resultText ?? null)?.written === false ? ["o agent devolveu written: false"] : []),
+      ...(opts.extraOutputAbsPaths ?? [])
+        .filter((p) => !existsSync(p) || !readFileSync(p, "utf8").trim())
+        .map((p) => `${basename(p)} ausente ou vazio`),
+    ];
+    if (invalid.length > 0) {
+      const reason = invalid.join("; ");
+      outcomes.push({ ...base, rawText, producedOutput: true, verdicts: missingOutputVerdicts(opts.agent, reason), usage, agentWarnings, failure: { kind: "invalid-output", reason } });
+      continue;
+    }
     if (opts.agent === "social-writer") {
       writeFileSync(join(opts.editionDirForGrading, "03-social.md"), wrapSocialWriterOutputForGrading(rawText), "utf8");
     } else if (opts.agent === "writer-destaque") {
@@ -756,13 +948,31 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
       writeFileSync(join(opts.editionDirForGrading, "_internal", "02-draft.md"), rawText, "utf8");
     }
     const verdicts = runMechanicalGraders(opts.agent, rawText, opts.editionDirForGrading, opts.rootDir);
-    outcomes.push({ repetitionIndex: i, dryRun: false, rawText, producedOutput: true, verdicts, usage });
+    outcomes.push({ ...base, rawText, producedOutput: true, verdicts, usage, agentWarnings });
   }
 
   return outcomes;
 }
 
-/** Extrai só os `GraderVerdict[]` de execuções não-dry-run — dry-run não produz veredito (não é "0 divergências", é "não rodou"). */
+/** Saída parcial de execução cortada nunca é avaliada. */
+function failedOutcome(
+  base: { repetitionIndex: number; dryRun: boolean },
+  agent: PromptEvalAgent,
+  failure: NonNullable<AgentRunOutcome["failure"]>,
+  stdout: string,
+): AgentRunOutcome {
+  return {
+    ...base,
+    rawText: null,
+    producedOutput: false,
+    verdicts: missingOutputVerdicts(agent, failure.reason),
+    usage: reportedUsage(stdout),
+    agentWarnings: null,
+    failure,
+  };
+}
+
+/** Extrai só os `GraderVerdict[]` de execuções que aconteceram — dry-run e "não executado" não produzem veredito. */
 export function verdictsFromOutcomes(outcomes: ReadonlyArray<AgentRunOutcome>): GraderVerdict[][] {
-  return outcomes.filter((o) => !o.dryRun).map((o) => o.verdicts);
+  return outcomes.filter((o) => !o.dryRun && !o.notExecuted).map((o) => o.verdicts);
 }

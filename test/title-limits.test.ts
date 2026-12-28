@@ -132,3 +132,41 @@ describe("title-limits (#11254)", () => {
     assert.equal(r.errors[0].title, TITULO_75);
   });
 });
+
+describe("#17387: parágrafo do corpo não vira título", () => {
+  const longo = "A Microsoft quer que o governo tenha poder legal para suspender o lançamento, como na aviação";
+  for (const [nome, fim] of [["?", "?"], ["!", "!"], ["aspas", ' "assim"'], ["parêntese", " (assim)"]]) {
+    it(`fim em ${nome} não gera erro`, () => {
+      const md = edition("Título curto").replaceAll("Corpo do destaque.", longo + fim);
+      assert.ok(checkTitleLengths(md).ok);
+      assert.ok(checkTitleCardFit(md).ok);
+      assert.ok(checkTitleEmailSubject(md).ok);
+    });
+  }
+
+  it("título longo no formato antigo (sem link) continua acusado", () => {
+    const md = ["**DESTAQUE 1 | PRODUTO**", "", TITULO_75, "", "https://example.com/1"].join("\n");
+    assert.equal(checkTitleLengths(md).errors.length, 1);
+    assert.equal(checkTitleEmailSubject(md).ok, false);
+  });
+
+  for (const [nome, opcao] of [
+    ["texto após o link", `**[${TITULO_75}](https://example.com/1)** (opção 2)`],
+    ["link malformado", `**[${TITULO_75}]()**`],
+  ]) {
+    it(`opção com ${nome} não esconde as seguintes`, () => {
+      const md = [
+        "**DESTAQUE 1 | PRODUTO**",
+        "**[Título curto](https://example.com/1)**",
+        opcao,
+        `**[${TITULO_75}](https://example.com/1)**`,
+        `${longo}?`,
+      ].join("\n\n");
+      assert.equal(checkTitleLengths(md).errors.length, 2);
+    });
+  }
+
+  it("título longo com link continua acusado", () => {
+    assert.equal(checkTitleEmailSubject(edition(TITULO_75)).ok, false);
+  });
+});

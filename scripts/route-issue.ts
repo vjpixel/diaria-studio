@@ -436,17 +436,25 @@ export interface ClaimRegistryPort {
   unclaim(kind: string, sessionId: string, target: ClaimIssueTarget, tag: string): { ok: boolean; reason: string };
 }
 
+/** Sessões de `listActiveSessions` que seguram `target` (claim vencida já sai
+ * de `claimed_issues_effective`). Compartilhado com o `desbloqueia-scan.ts`. */
+export function claimHoldersFrom(
+  sessions: ReturnType<typeof listActiveSessions>,
+  target: ClaimIssueTarget,
+): ReturnType<ClaimRegistryPort["holders"]> {
+  return sessions
+    .filter((s) =>
+      typeof target === "number"
+        ? s.claimed_issues_effective.includes(target)
+        : (s.claimed_foreign_issues_effective ?? []).includes(`${target.repo}#${target.number}`),
+    )
+    .map((s) => ({ kind: s.kind, sessionId: s.sessionId, machineTag: s.machineTag }));
+}
+
 export function defaultClaimRegistry(cwd: string): ClaimRegistryPort {
   return {
     localTag: machineTag(),
-    holders: (target) =>
-      listActiveSessions(cwd)
-        .filter((s) =>
-          typeof target === "number"
-            ? s.claimed_issues_effective.includes(target)
-            : (s.claimed_foreign_issues_effective ?? []).includes(`${target.repo}#${target.number}`),
-        )
-        .map((s) => ({ kind: s.kind, sessionId: s.sessionId, machineTag: s.machineTag })),
+    holders: (target) => claimHoldersFrom(listActiveSessions(cwd), target),
     unclaim: (kind, sessionId, target, tag) => {
       const r = unclaimIssues(cwd, kind as RegistrySessionKind, sessionId, [target], tag).entries[0];
       return { ok: r.ok, reason: r.reason };

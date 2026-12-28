@@ -73,6 +73,7 @@ import type { SlotSelectionRecord } from "../select-boxes-by-clicks.ts";
 import type { RenderWarningEvent } from "../lib/newsletter-render-html.ts";
 import { runReviewLints, type LintReport } from "./studio-review.ts";
 import { readClariceGateBlock } from "../lib/stage4-clarice-gate-banner.ts"; // #15163
+import { DEDUP_BLOCK_HEADER, readDedupBlock } from "../lib/stage4-dedup.ts"; // #17359
 import {
   questionText,
   readFeedbackFile,
@@ -238,6 +239,21 @@ export interface GateSummary {
    * texto do `{clarice_unavailable_block}` do gate no terminal. "" = Clarice
    * em dia. Aviso forte, nunca bloqueia (não entra no `checklist`/`ok`). */
   clariceUnavailable: string;
+  /** #17359: corpo do bloco "Dedup" do gate no terminal (`readDedupBlock`, sem
+   * o cabeçalho). "" = edição sem `02-reviewed.md`. Texto cru (tem título de
+   * matéria): o client só escreve via `textContent`. Nunca bloqueia (fora do
+   * `checklist`/`ok`). */
+  dedupBlock: string;
+}
+
+/** #17359: fail-soft como o banner da Clarice. */
+export function buildDedupBlock(editionDir: string): string {
+  try {
+    return readDedupBlock(editionDir).replace(`${DEDUP_BLOCK_HEADER}\n`, "");
+  } catch (err) {
+    console.error(`studio-gate: bloco Dedup não lido (${(err as Error).message})`);
+    return "⚠️ Não deu para ler o resultado do dedup nesta edição: conferir antes de aprovar.";
+  }
 }
 
 /** #15163: banner da Clarice para o painel, fail-soft (erro de leitura vira
@@ -607,6 +623,7 @@ export function buildGateSummary(rootDir: string, aammdd: string): GateSummary {
       genericStudy: [],
       multiCited: { available: false, note: "edição não encontrada", items: [] },
       clariceUnavailable: "",
+      dedupBlock: "",
     };
   }
 
@@ -643,5 +660,6 @@ export function buildGateSummary(rootDir: string, aammdd: string): GateSummary {
     genericStudy: buildGenericStudyQuestions(editionDir),
     multiCited: buildMultiCited(editionDir),
     clariceUnavailable: buildClariceUnavailable(editionDir),
+    dedupBlock: buildDedupBlock(editionDir),
   };
 }

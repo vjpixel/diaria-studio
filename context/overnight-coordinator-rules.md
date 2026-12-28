@@ -251,6 +251,8 @@ liberadas mesmo assim). Nunca N `unclaim-issue --issue` seguidos.
 
 **Claim que atravessa máquina (#13154):** o registro vive em `data/sessions/`
 e só chega à outra máquina quando o sync replica (histórico: `docs/rodadas-autonomas-historico.md#dr-13154`).
+O `claim-issue` de kind coordenador já publica o marcador da sessão na issue
+(#17346; aviso no stderr se o `gh` falhar ou se outra sessão já o tem).
 Por isso, logo depois do `claim-issue` e imediatamente antes do dispatch, o
 coordenador roda `npx tsx scripts/check-pre-dispatch-claim.ts --issues A,B,C
 --session-id {id} --kind {kind} --announce` (standalone): reconfere
@@ -260,7 +262,8 @@ unidades em voo no `plan.json` de outra sessão (`plan-em-voo`, #16804: vale
 mesmo com o registro dela encerrado; expira com `report.md`, `preempted_by`
 ou 6h sem atividade; `--ignore-plan-session ID` só para assumir unidades de
 rodada confirmada morta), e grava o marcador desta sessão nas livres. `exit 1` = ocupada (`reasons`
-diz por quem), `exit 2` = não verificável (nunca tratar como livre). Como soltar:
+diz por quem; soltar com `unclaim-issue`, que retira o marcador publicado pelo
+`claim-issue`), `exit 2` = não verificável (nunca tratar como livre). Como soltar:
 parágrafo "Soltar em todo caminho de saída", abaixo. Veredito `autor-sem-vinculo` (#16365,
 também `exit 1`): issue aberta por conta sem vínculo, sem a label
 `autor-aceito`; a unidade sai `pulada` com esse motivo (não é claim de outra

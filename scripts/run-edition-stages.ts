@@ -58,7 +58,11 @@
  * **Gerador de imagem (#17260).** Antes do 1º spawn, e de novo no resumo,
  * avisa quando esta máquina não consegue gerar as imagens da Etapa 3 (ou não
  * deu para verificar). Só aviso: não muda o exit code. Pulado com a Etapa 3 já
- * concluída. `--check-image-generators` faz só essa checagem e sai 0.
+ * concluída. `--check-image-generators` faz só essa checagem (e a de baixo) e
+ * sai 0.
+ *
+ * **Rodízio do carrossel (#17349).** Nos mesmos momentos, avisa o que falta na
+ * máquina para produzir o rodízio (Codex, OpenCV, ffmpeg). Só aviso.
  *
  * Uso:
  *   npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised]
@@ -71,6 +75,7 @@
 import { execFileSync } from "node:child_process";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import { resolveClaudeBin } from "./lib/resolve-claude-bin.ts";
@@ -78,6 +83,7 @@ import { claudeCliEnv } from "./edicao-agendada/run-scheduled-edicao.ts";
 import { intentionalErrorHeadlessWarning } from "./lib/intentional-errors.ts";
 import { classifyClaudeAuthStatus, presentAuthEnvNames } from "./lib/claude-auth-method.ts";
 import { assertSentinel } from "./lib/pipeline-state.ts";
+import { carouselToolsNotice } from "./lib/carousel-rotation-tools.ts";
 import {
   checkImageGenerators,
   formatImageGeneratorNotice,
@@ -241,6 +247,8 @@ export interface MainDeps {
   /** #17260: injetável em teste. Separado de `assertSentinelFn` para não
    * somar chamadas ao fake do laço de stages. */
   imagesStageDoneFn?: (editionDir: string) => boolean;
+  /** #17349: injetável em teste — default confere as ferramentas do rodízio. */
+  carouselNoticeFn?: (platformConfig: () => unknown, aammdd: string) => string | null;
   env: NodeJS.ProcessEnv;
   stdout: (line: string) => void;
   stderr: (line: string) => void;
@@ -261,6 +269,7 @@ export function main(
     stdout = (l: string) => console.log(l),
     stderr = (l: string) => console.error(l),
     repoRootAbs = ROOT,
+    carouselNoticeFn = (config: () => unknown, edition: string) => carouselToolsNotice(config(), edition),
   } = deps;
   const authPreflightFn =
     deps.authPreflightFn ?? ((bin: string, e: NodeJS.ProcessEnv) => claudeAuthPreflight(execFn, bin, e));
@@ -294,12 +303,23 @@ export function main(
     return formatImageGeneratorNotice(check, aammdd);
   };
 
+  // #17349: só aviso; erro da conferência vira texto, nunca exit nem bloqueio.
+  const carouselNotice = (): string | null => {
+    try {
+      return carouselNoticeFn(() => JSON.parse(readFileSync(join(repoRootAbs, "platform.config.json"), "utf8")), aammdd);
+    } catch (e) {
+      return `AVISO (#17349): ferramentas do rodízio do carrossel não conferidas: ${(e as Error).message}`;
+    }
+  };
+
   if (flags.has("check-image-generators")) {
     const dir = resolveEditionDir(join(repoRootAbs, "data", "editions"), aammdd);
-    stdout(
-      imageNotice(dir) ??
-        (imagesStageDone(dir) ? "Etapa 3 já concluída — geradores de imagem não verificados." : "Geradores de imagem: ok."),
-    );
+    const image = imageNotice(dir);
+    const imageLine =
+      image ?? (imagesStageDone(dir) ? "Etapa 3 já concluída — geradores de imagem não verificados." : "Geradores de imagem: ok.");
+    const carousel = carouselNotice();
+    // A skill só repassa a saída que começa com AVISO: avisos vão antes da linha "ok".
+    stdout((image ? [imageLine, carousel] : [carousel, imageLine]).filter(Boolean).join("\n"));
     return 0;
   }
 
@@ -355,6 +375,8 @@ export function main(
   // uma chamada); o resumo final repete o mesmo texto.
   const imageWarning = imageNotice(editionDir);
   if (imageWarning) stderr(imageWarning);
+  const carouselWarning = carouselNotice();
+  if (carouselWarning) stderr(carouselWarning);
 
   const result = runEditionStages({
     aammdd,
@@ -393,10 +415,10 @@ export function main(
 
   const pendingImageWarning = imageWarning && !imagesStageDone(editionDir) ? imageWarning : null;
   if (flags.has("json")) {
-    stdout(JSON.stringify({ ...result, imageGeneratorWarning: pendingImageWarning }, null, 2));
+    stdout(JSON.stringify({ ...result, imageGeneratorWarning: pendingImageWarning, carouselToolsWarning: carouselWarning }, null, 2));
   } else {
     const summary = formatStagesSummary(result, aammdd);
-    stdout(pendingImageWarning ? `${summary}\n${pendingImageWarning}` : summary);
+    stdout([summary, pendingImageWarning, carouselWarning].filter(Boolean).join("\n"));
   }
   return result.exitCode;
 }

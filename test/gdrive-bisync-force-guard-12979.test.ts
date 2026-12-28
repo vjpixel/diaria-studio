@@ -19,7 +19,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -244,15 +244,25 @@ const REAL_RCLONE = process.env.RCLONE_BIN ?? join(homedir(), ".local", "bin", "
 const realRcloneOk = existsSync(REAL_RCLONE) && spawnSync(REAL_RCLONE, ["version"], { encoding: "utf8" }).status === 0;
 
 describe("gdrive-bisync.sh --force com o rclone real em pastas temporárias (#12979)", { skip: process.platform === "win32" ? "script POSIX-only" : !realRcloneOk ? "rclone ausente nesta máquina" : false }, () => {
-  function setup() {
+  /** `beforeAlign` mexe nas sentinelas antes de o mtime delas ser igualado (#17403). */
+  function setup(beforeAlign?: (s1: string, s2: string) => void) {
     const sb = mkdtempSync(join(tmpdir(), "gdrive-bisync-12979-real-"));
     const p1 = join(sb, "nuvem");
     const p2 = join(sb, "espelho");
     mkdirSync(join(p1, "Compartilhada"), { recursive: true });
     mkdirSync(p2);
     for (let i = 1; i <= 6; i++) writeFileSync(join(p1, "Compartilhada", `f${i}.txt`), String(i));
-    writeFileSync(join(p1, ".diaria-bisync-sentinel"), "");
-    writeFileSync(join(p2, ".diaria-bisync-sentinel"), "");
+    const s1 = join(p1, ".diaria-bisync-sentinel");
+    const s2 = join(p2, ".diaria-bisync-sentinel");
+    writeFileSync(s1, "");
+    writeFileSync(s2, "");
+    beforeAlign?.(s1, s2);
+    // rclone 1.75.2: no --resync, sentinela do Path2 mais nova por menos de 1s
+    // deixa as listagens divergentes e o bisync sai 7 (#17403). Escritas
+    // seguidas caem às vezes em ticks diferentes do relógio do kernel.
+    const mtime = new Date("2026-01-01T00:00:00Z");
+    utimesSync(s1, mtime, mtime);
+    utimesSync(s2, mtime, mtime);
     const filters = join(sb, "filters.txt");
     writeFileSync(filters, "- *.tmp\n");
     const env = {
@@ -274,6 +284,17 @@ describe("gdrive-bisync.sh --force com o rclone real em pastas temporárias (#12
     rmSync(join(p2, "Compartilhada"), { recursive: true });
     return { sb, p1, env };
   }
+
+  it("sentinela do espelho escrita depois da do Drive não derruba o --resync de carga (#17403)", () => {
+    let skewNs = 0n;
+    const { sb } = setup((s1, s2) => {
+      utimesSync(s1, 1_700_000_000.1, 1_700_000_000.1);
+      utimesSync(s2, 1_700_000_000.2, 1_700_000_000.2);
+      skewNs = statSync(s2, { bigint: true }).mtimeNs - statSync(s1, { bigint: true }).mtimeNs;
+    });
+    rmSync(sb, { recursive: true, force: true });
+    assert.ok(skewNs > 0n && skewNs < 1_000_000_000n, `cenário não montado: ${skewNs} ns`);
+  });
 
   it("--force recusa e a pasta segue na 'nuvem'; --allow-foreign-deletes apaga", () => {
     const { sb, p1, env } = setup();

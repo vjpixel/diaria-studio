@@ -386,7 +386,7 @@ describe("#14116 stage4-social-reseal seal", () => {
     const r = runSeal(ED, { reason: "humanizador re-rodou (scoped: main_d1) após ajuste X no Stage 4", sections: ["main_d1"] }, deps);
     assert.equal(r.exit, 0);
     assert.deepEqual(calls[0].args, [
-      "--record-run", "--step", "clarice", "--pre", join(ED, POST_HUMANIZER_SNAPSHOT), "--post", join(ED, "03-social.md"), "--edition-dir", ED,
+      "--record-run", "--step", "clarice", "--pre", join(ED, POST_HUMANIZER_SNAPSHOT), "--post", join(ED, "03-social.md"), "--sections", "main_d1", "--edition-dir", ED,
     ]);
     assert.deepEqual(calls[1].args.slice(0, 3), ["--write", "--bypass-reason", "humanizador re-rodou (scoped: main_d1) após ajuste X no Stage 4"]);
     const lintCalls = calls.filter((c) => c.script.endsWith("lint-social-md.ts"));

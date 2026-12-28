@@ -35,10 +35,9 @@ import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
 /**
  * Literais patrocinados que NÃO podem ser reescritos pela Clarice/humanizer.
  *
- * `NEWS65` (#14358): cupom da Black Friday da Clarice, que entra no box da
- * edição 261130 (#14334) e expira em 30/11/2026 às 23:59 BRT. Fica na lista
- * depois da oferta: literal ausente no pré não é checado, então não custa
- * nada e cobre um reaproveitamento do código. Lista mantida à mão, separada
+ * `NEWS65` é o cupom anual vigente (#17342). `NEWS50` continua na lista:
+ * literal ausente no pré não é checado, então não custa nada e cobre um texto
+ * antigo reaproveitado. Lista mantida à mão, separada
  * de `TARGET_CODES` (`scripts/lib/stripe-coupons.ts`); derivar uma da outra
  * fica para depois (proposta de médio prazo da #14358).
  */

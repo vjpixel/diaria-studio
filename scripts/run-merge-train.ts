@@ -65,7 +65,12 @@
  *       threads falhou na revalidação, sem lista confiável),
  *       `gate2-pendente` (#14814 — o CI de um PR original ainda estava
  *       pendente na revalidação do Gate 2; não é lock: reexecutar o trem
- *       quando o CI fechar),
+ *       quando o CI fechar; se a pendência era rodada nova de checks já
+ *       verdes no mesmo commit, o trem já esperou até `--ci-timeout-ms`, #17345),
+ *       `head-divergente` (#17376 — sob o merge lock, o HEAD de um PR do lote
+ *       não era o commit integrado no PR-trem, ou não pôde ser conferido;
+ *       nada mergeado, PRs seguem abertas: conferir o commit novo e
+ *       reexecutar o trem),
  *       `retido-ilegivel` (#10299 — sinal de retenção
  *       ilegível no instante do merge) OU `indeterminate` (falha real de
  *       merge, ou lote sem resolução — não
@@ -546,6 +551,7 @@ async function main() {
   // threads-bloqueantes (#12734 — thread de review aberta barrou o merge) OU
   // threads-ilegiveis (#12734 — leitura das threads falhou na revalidação) OU
   // gate2-pendente (#14814 — CI de um PR original ainda pendente) OU
+  // head-divergente (#17376 — HEAD de um PR diferente do commit integrado) OU
   // indeterminate (#7064 — 2 execuções de reconfirmação discordaram; não é
   // "PR com defeito", mas também não é "resolvido" — precisa de nova
   // invocação do trem, então conta pro exit != 0 pelo mesmo motivo que

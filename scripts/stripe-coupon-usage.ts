@@ -137,7 +137,10 @@ export function summaryLines(
       out.push(`${code}: nenhum promotion_code encontrado.`);
       continue;
     }
-    const expired = isCouponExpired(code, now) ? `  [expirado em ${COUPON_EXPIRES_AT[code]}, histórico mantido]` : "";
+    const expired = entry.couponIds
+      .filter((id) => isCouponExpired(id, now))
+      .map((id) => `  [coupon ${id} expirado em ${COUPON_EXPIRES_AT[id]}, histórico mantido]`)
+      .join("");
     out.push(`${code} (coupon: ${entry.couponIds.join(", ")})${expired}`);
     out.push(`  Resgates (times_redeemed): ${entry.timesRedeemed}`);
     out.push(`  Assinaturas encontradas:   ${entry.rowCount}`);

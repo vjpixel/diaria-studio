@@ -687,8 +687,10 @@ describe("mergeTrainBatch", () => {
       .withLocalOnMaster().on("git", (a) => a[0] === "pull", () => ok())
       .on("gh", (a) => a[0] === "pr" && a[1] === "comment", () => ok())
       .on("gh", (a) => a[0] === "pr" && a[1] === "close", () => ok());
-    // O trem integrou outro SHA: o head lido no fechamento (headShaOf) é commit novo.
-    const result = mergeTrainBatch(runner, 6400, batch, prInfos, { sessionId: "s", kind: "develop", commitTitle: "t", commitBody: "b", integratedShas: { 100: "9".repeat(40), 101: "9".repeat(40) } });
+    // Commit novo depois do merge: a conferência sob o lock passou, o fechamento lê outro HEAD.
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("headRefName,headRefOid,state,isCrossRepository"), (a) =>
+      ok(JSON.stringify({ headRefName: `develop/fix-${a[2]}`, headRefOid: "9".repeat(40), state: "CLOSED", isCrossRepository: false })));
+    const result = mergeTrainBatch(runner, 6400, batch, prInfos, { sessionId: "s", kind: "develop", commitTitle: "t", commitBody: "b", integratedShas: INTEGRATED_SHAS });
     assert.equal(result.ok, true);
     assert.equal(runner.calls.filter((c) => c.cmd === "git" && c.args[0] === "push").length, 0, "nenhuma deleção");
     assert.match(result.error ?? "", /andou depois da integração/);
@@ -734,6 +736,56 @@ describe("mergeTrainBatch", () => {
     const closed = runner.calls.filter((c) => c.cmd === "gh" && c.args[1] === "close").map((c) => c.args[2]);
     assert.deepEqual(closed, ["101"]);
     assert.equal(runner.calls.filter((c) => c.cmd === "gh" && c.args[1] === "comment" && c.args[2] === "100").length, 0);
+  });
+
+  describe("#17376 — HEAD de cada PR contra o commit integrado, sob o lock", () => {
+    const green = () =>
+      new FakeTrainRunner().withGate2Green().withLockOk()
+        .on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok())
+        .withLocalOnMaster().on("git", (a) => a[0] === "pull", () => ok())
+        .on("gh", (a) => a[0] === "pr" && (a[1] === "comment" || a[1] === "close"), () => ok());
+    const headView = (pr: number) => (a: string[]) => a[0] === "pr" && a[1] === "view" && a[2] === String(pr) && a.includes("headRefOid");
+    const call = (runner: FakeTrainRunner, integratedShas: Record<number, string> = INTEGRATED_SHAS) =>
+      mergeTrainBatch(runner, 6400, batch, prInfos, { sessionId: "s", kind: "develop", commitTitle: "t", commitBody: "b", integratedShas });
+    const assertBlocked = (runner: FakeTrainRunner) => {
+      assert.ok(!runner.calls.some((c) => c.cmd === "gh" && c.args[0] === "pr" && ["merge", "close", "comment"].includes(c.args[1])), "sem merge e PRs abertas");
+      assert.ok(runner.calls.some((c) => c.cmd === "npx" && c.args.includes("merge-lock-release")), "lock liberado");
+    };
+
+    it("commit novo com CI verde impede o merge e diz qual PR mudou", () => {
+      const runner = green().on("gh", headView(101), () => ok(JSON.stringify({ headRefOid: "c".repeat(40) })));
+      const result = call(runner);
+      assert.equal(result.ok, false);
+      assert.deepEqual(result.headMismatchPrs, [101]);
+      assert.match(result.error ?? "", /PR #101 mudou de commit/);
+      assertBlocked(runner);
+    });
+
+    it("HEAD ilegível impede o merge", () => {
+      const runner = green().on("gh", headView(100), () => fail("502 Bad Gateway"));
+      const result = call(runner);
+      assert.deepEqual(result.headMismatchPrs, [100]);
+      assert.match(result.error ?? "", /HEAD ilegível.*#100/);
+      assertBlocked(runner);
+    });
+
+    it("integratedShas sem o SHA de uma PR impede o merge", () => {
+      const runner = green();
+      const result = call(runner, { 100: headShaOf(100) });
+      assert.deepEqual(result.headMismatchPrs, [101]);
+      assertBlocked(runner);
+    });
+
+    it("lote sem mudança mergeia, com a conferência entre o lock e o merge", () => {
+      const runner = green();
+      assert.deepEqual(call(runner), { ok: true });
+      const at = (pred: (c: { cmd: string; args: string[] }) => boolean) => runner.calls.findIndex(pred);
+      const lock = at((c) => c.args.includes("merge-lock-acquire"));
+      const read = at((c) => c.cmd === "gh" && headView(101)(c.args));
+      const merge = at((c) => c.cmd === "gh" && c.args[1] === "merge");
+      assert.ok(lock >= 0 && lock < read && read < merge);
+      assert.ok(runner.calls.some((c) => c.args.includes("merge-lock-release")));
+    });
   });
 
   it("revalidação de Gate 2 falhando pra 1 PR do lote: NÃO tenta lock nem merge", () => {
@@ -1329,6 +1381,148 @@ describe("runMergeTrain — máquina de estados de ponta a ponta", () => {
     assert.equal(trainHasRealFailure(outcomes), true);
   });
 
+  it("#17376: commit novo e verde durante a CI do trem termina 'head-divergente', sem bissectar nem repetir", async () => {
+    const runner = fullRunner();
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/9001\n"));
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "view" && a[2] === "101" && a.includes("headRefOid"), () => ok(JSON.stringify({ headRefOid: "c".repeat(40) })));
+    const outcomes = await runMergeTrain(runner, { prs: [100, 101] }, prInfos3.slice(0, 2), { sessionId: "s", kind: "develop", mainCwd: MAIN_CWD });
+    assert.deepEqual(outcomes.map((o) => [o.status, o.batch.prs]), [["head-divergente", [100, 101]]]);
+    assert.match(outcomes[0].detail, /PR #101 mudou de commit/);
+    assert.equal(trainHasRealFailure(outcomes), true);
+    assert.equal(runner.calls.filter((c) => c.cmd === "gh" && c.args[1] === "create").length, 1);
+    assert.ok(!runner.calls.some((c) => c.cmd === "gh" && c.args[1] === "merge"));
+    assert.deepEqual(runner.calls.filter((c) => c.cmd === "gh" && c.args[1] === "close").map((c) => c.args[2]), ["9001"], "só o PR-trem é fechado");
+    assert.ok(runner.calls.some((c) => c.args.includes("merge-lock-release")));
+  });
+
+  describe("#17345 — label refaz os checks de uma PR do lote no mesmo commit", () => {
+    const check = (status: string, conclusion: string | null, minute: string, name = "test") => ({
+      __typename: "CheckRun",
+      name,
+      status,
+      conclusion,
+      startedAt: `2026-12-28T${minute}:00Z`,
+    });
+    const green = check("COMPLETED", "SUCCESS", "00:40");
+    const rerunning = [green, check("IN_PROGRESS", null, "01:29")];
+    const rerunGreen = [green, check("COMPLETED", "SUCCESS", "01:29")];
+    const rerunRed = [green, check("COMPLETED", "FAILURE", "01:29")];
+    const WAIT_JSON = "statusCheckRollup,headRefOid,mergeable";
+
+    /** PR `pr` com checks em rerun; `reads` roteiriza cada leitura da espera
+     * (a última se repete). A revalidação vê o mesmo rollup da última leitura. */
+    function rerunRunner(pr: number, reads: { rollup: unknown[]; head?: string; mergeable?: string }[]) {
+      const runner = fullRunner();
+      runner.advanceMs = 30_000;
+      let current: unknown[] = rerunning;
+      let i = 0;
+      const state = { waitReads: 0, rollupAtMerge: undefined as unknown[] | undefined };
+      runner.on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/9001\n"));
+      runner.on("gh", isRollupFor(pr), () => ok(JSON.stringify({ statusCheckRollup: current })));
+      runner.on("gh", (a) => a[0] === "pr" && a[1] === "view" && a[2] === String(pr) && a.includes(WAIT_JSON), () => {
+        const read = reads[Math.min(i++, reads.length - 1)];
+        state.waitReads++;
+        current = read.rollup;
+        return ok(JSON.stringify({ statusCheckRollup: read.rollup, headRefOid: read.head ?? headShaOf(pr), mergeable: read.mergeable ?? "MERGEABLE" }));
+      });
+      runner.on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => {
+        state.rollupAtMerge = current;
+        return ok();
+      });
+      return { runner, state };
+    }
+    const run = (runner: FakeTrainRunner, prs: number[]) =>
+      runMergeTrain(runner, { prs }, prInfos3.slice(0, prs.length), {
+        sessionId: "s",
+        kind: "develop",
+        mainCwd: MAIN_CWD,
+        ciTimeoutMs: 120_000,
+        ciPollIntervalMs: 30_000,
+      });
+    const merged = (runner: FakeTrainRunner) => runner.calls.some((c) => c.cmd === "gh" && c.args[0] === "pr" && c.args[1] === "merge");
+
+    it("sem commit novo: espera fechar verde e mergeia o lote, nunca com check pendente", async () => {
+      const { runner, state } = rerunRunner(101, [{ rollup: rerunning }, { rollup: rerunGreen }]);
+      const outcomes = await run(runner, [100, 101]);
+      assert.deepEqual(outcomes.map((o) => o.status), ["merged"]);
+      assert.equal(state.waitReads, 2);
+      assert.deepEqual(state.rollupAtMerge, rerunGreen);
+    });
+
+    it("PR solo também espera o rerun", async () => {
+      const { runner, state } = rerunRunner(100, [{ rollup: rerunning }, { rollup: rerunGreen }]);
+      const outcomes = await run(runner, [100]);
+      assert.deepEqual(outcomes.map((o) => o.status), ["solo-merged"]);
+      assert.deepEqual(state.rollupAtMerge, rerunGreen);
+    });
+
+    it("rerun que reprova derruba o lote", async () => {
+      const { runner } = rerunRunner(101, [{ rollup: rerunRed }]);
+      const outcomes = await run(runner, [100, 101]);
+      assert.deepEqual(outcomes.map((o) => o.status), ["lock-blocked"]);
+      assert.match(outcomes[0].detail, /rodada nova reprovou/);
+      assert.equal(merged(runner), false);
+    });
+
+    it("prazo estourado derruba o lote", async () => {
+      const { runner, state } = rerunRunner(101, [{ rollup: rerunning }]);
+      const outcomes = await run(runner, [100, 101]);
+      assert.deepEqual(outcomes.map((o) => o.status), ["gate2-pendente"]);
+      assert.match(outcomes[0].detail, /prazo estourado/);
+      assert.equal(state.waitReads, 4, "120s de prazo / 30s de intervalo");
+      assert.equal(merged(runner), false);
+    });
+
+    it("commit novo na PR derruba na 1ª leitura, mesmo com o CI dele verde", async () => {
+      const { runner, state } = rerunRunner(101, [{ rollup: rerunGreen, head: "c".repeat(40) }]);
+      const outcomes = await run(runner, [100, 101]);
+      assert.deepEqual(outcomes.map((o) => o.status), ["lock-blocked"]);
+      assert.match(outcomes[0].detail, /commit novo/);
+      assert.equal(state.waitReads, 1);
+      assert.equal(merged(runner), false);
+    });
+
+    it("commit novo em OUTRA PR do lote durante a espera derruba o lote", async () => {
+      const { runner } = rerunRunner(101, [{ rollup: rerunGreen }]);
+      let headReads = 0;
+      runner.on("gh", (a) => a[0] === "pr" && a[1] === "view" && a[2] === "100" && a.includes("headRefOid"), () => {
+        headReads++;
+        return ok(JSON.stringify({ headRefOid: "c".repeat(40) }));
+      });
+      const outcomes = await run(runner, [100, 101]);
+      assert.equal(headReads, 1);
+      assert.match(outcomes[0].detail, /PR #100 mudou de commit/);
+      assert.equal(merged(runner), false);
+    });
+
+    it("conflito durante a espera derruba na hora", async () => {
+      const { runner, state } = rerunRunner(101, [{ rollup: rerunning, mergeable: "CONFLICTING" }]);
+      const outcomes = await run(runner, [100, 101]);
+      assert.match(outcomes[0].detail, /conflito/);
+      assert.equal(state.waitReads, 1);
+      assert.equal(merged(runner), false);
+    });
+
+    it("retenção aplicada durante a espera tira a PR na hora", async () => {
+      const { runner, state } = rerunRunner(101, [{ rollup: rerunning }]);
+      runner.on("gh", isRetidoView(101), () => ok(retidoJson()));
+      const outcomes = await run(runner, [100, 101]);
+      assert.ok(outcomes.some((o) => o.status === "retido" && o.batch.prs[0] === 101));
+      assert.equal(state.waitReads, 1);
+    });
+
+    it("check pendente que nunca tinha passado neste commit não é esperado", async () => {
+      const { runner, state } = rerunRunner(101, [{ rollup: rerunning }]);
+      runner.on("gh", isRollupFor(101), () =>
+        ok(JSON.stringify({ statusCheckRollup: [green, check("IN_PROGRESS", null, "01:29", "Check novo")] })),
+      );
+      const outcomes = await run(runner, [100, 101]);
+      assert.deepEqual(outcomes.map((o) => o.status), ["gate2-pendente"]);
+      assert.equal(state.waitReads, 0);
+      assert.equal(merged(runner), false);
+    });
+  });
+
   it("#14814: CI VERMELHO (não pendente) do PR original na revalidação segue no rótulo genérico, sem 'gate2-pendente'", async () => {
     const runner = fullRunner();
     runner.on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/9001\n"));
@@ -1575,6 +1769,8 @@ describe("runMergeTrain — máquina de estados de ponta a ponta", () => {
         created.push(a[a.indexOf("--head") + 1]);
         return ok(`https://github.com/x/y/pull/900${created.length}\n`);
       });
+      // #17376: a branch da B não segue `develop/fix-N`; o commit integrado é o HEAD dela.
+      runner.on("git", (a) => a[0] === "rev-parse" && a[1] === "FETCH_HEAD", () => ok(`${headShaOf(B)}\n`));
       runner.on("gh", isCompareFor(B), () => ok(compareJson(1)));
       runner.on("gh", (a) => a[0] === "pr" && a[1] === "view" && a[2] === "9001" && a.includes("statusCheckRollup"), () => (trainCi === "fail" ? red() : ok(ciPassJson())));
       const merged: string[] = [];

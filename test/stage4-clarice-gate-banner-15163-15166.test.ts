@@ -32,6 +32,7 @@ import {
   recordClariceGateUnavailable,
 } from "../scripts/lib/stage4-clarice-gate-banner.ts";
 import { checkGatePresentation } from "../scripts/lib/stage4-newsletter-blocks.ts";
+import { readDedupBlock } from "../scripts/lib/stage4-dedup.ts"; // #17325: o bloco Dedup também é exigido
 import {
   computeGateContentHashes,
   readStage4DecisionForConsumption,
@@ -72,7 +73,14 @@ function markPending(dir: string, extra: Record<string, string> = {}): void {
   );
 }
 
-const base = `📋 REVISÃO EDITORIAL — Edição 261209\n\n${CONSENSUS}\n${INTAKE}`;
+// Sem resultado de dedup na fixture, o bloco é o mesmo texto para qualquer diretório.
+const dedupNotRun = () => {
+  const dir = tmpEdition();
+  const text = readDedupBlock(dir);
+  cleanup(dir);
+  return text;
+};
+const base = `📋 REVISÃO EDITORIAL — Edição 261209\n\n${dedupNotRun()}\n${CONSENSUS}\n${INTAKE}`;
 const noLog = () => {};
 
 describe("#15166: banner conferido sem caminho e sem horário da última tentativa", () => {

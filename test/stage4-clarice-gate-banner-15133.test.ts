@@ -34,6 +34,7 @@ import {
   injectNewsletterBlocks,
   main as blocksMain,
 } from "../scripts/lib/stage4-newsletter-blocks.ts";
+import { readDedupBlock } from "../scripts/lib/stage4-dedup.ts"; // #17325: o bloco Dedup também é exigido
 import { PREGATE_SUMMARY_REL } from "../scripts/lib/stage4-pregate.ts";
 import { CLARICE_PENDING_REL } from "../scripts/lib/diaria/clarice-pending.ts";
 import { computeSectionHashes } from "../scripts/lib/social-lint-rules.ts";
@@ -121,7 +122,7 @@ describe("banner da Clarice no gate 4 (#15133)", () => {
     const dir = tmpEdition();
     try {
       markNewsletterPending(dir);
-      const base = `📋 REVISÃO EDITORIAL — Edição 261209\n\n${CONSENSUS}\n${INTAKE}`;
+      const base = `📋 REVISÃO EDITORIAL — Edição 261209\n\n${readDedupBlock(dir)}\n${CONSENSUS}\n${INTAKE}`;
 
       const without: RunLogEvent[] = [];
       const r1 = checkGatePresentation(dir, base, { log: (e) => without.push(e) });
@@ -155,10 +156,10 @@ describe("banner da Clarice no gate 4 (#15133)", () => {
     const dir = tmpEdition();
     try {
       const events: RunLogEvent[] = [];
-      const r = checkGatePresentation(dir, `${CONSENSUS}\n${INTAKE}`, { log: (e) => events.push(e) });
+      const r = checkGatePresentation(dir, `${readDedupBlock(dir)}\n${CONSENSUS}\n${INTAKE}`, { log: (e) => events.push(e) });
       assert.equal(r.ok, true);
       assert.equal(r.clarice_unavailable, false);
-      assert.equal(r.blocks.length, 2);
+      assert.equal(r.blocks.length, 3);
       assert.ok(!events.some((e) => e.message.startsWith("gate_clarice_unavailable")));
     } finally {
       cleanup(dir);

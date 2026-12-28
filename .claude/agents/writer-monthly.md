@@ -74,9 +74,9 @@ Exemplo negativo real (ciclo 2606-07, #2794): o writer emitiu `DESTAQUE 1 | BRAS
 
    Use a Clarice para revisar, refinar e humanizar seus textos. Publique com mais segurança, sem perder sua voz.
 
-   Leitores desta newsletter têm 25% de desconto no plano mensal por 3 meses ou 50% de desconto no plano anual, acumulando até 63% de desconto.
+   Leitores desta newsletter têm 25% de desconto no plano mensal por 3 meses ou 65% de desconto no plano anual.
 
-   → [Acesse e use os cupons NEWS25 ou NEWS50](https://clarice.ai/precos-planos?via=diaria)
+   → [Acesse e use os cupons NEWS25 ou NEWS65](https://clarice.ai/precos-planos?via=diaria)
    ```
    CLARICE — DIVULGAÇÃO é texto FIXO (#11788 — idêntico nos ciclos 2607-08 a 2610-11): emitir literalmente como acima, sem parafrasear. O `→` faz o CTA virar botão no render (`renderCtaButton`).
    Entre D2 e D3 **não emitir box nenhum** — só o `---` entre os dois destaques. O espaço é do box de produto nosso do ciclo (#14703, `**DIVULGAÇÃO**`), que `scripts/monthly-produto-box.ts` põe depois de você a partir do snippet de `platform.config.json` → `monthly_produto_box.snippet`. Não emitir `**CADASTRO**` (#12040, saiu do slot: o convite à diária fica no APRESENTAÇÃO e no PARA ENCERRAR), nem `**LIVROS**`, nem placeholder de produto.
@@ -96,14 +96,14 @@ Exemplo negativo real (ciclo 2606-07, #2794): o writer emitiu `DESTAQUE 1 | BRAS
 
    → [{cta}](https://clarice.ai/precos-planos?via=diaria)
    ```
-   Um item numerado por passo, quantos o JSON trouxer (o Doc define). O texto do Doc é a fonte: manter título, ordem e conteúdo dos passos, sem acrescentar passo nem recurso que o Doc não cita; ajuste só para as regras editoriais (sem markdown no corpo, travessão vira vírgula/dois-pontos, humanizador). O CTA aponta sempre para `clarice.ai/precos-planos?via=diaria` e, se citar desconto, usa o mesmo "até N%" do CLARICE — DIVULGAÇÃO acima (hoje 63%), mesmo que o JSON traga outro número.
+   Um item numerado por passo, quantos o JSON trouxer (o Doc define). O texto do Doc é a fonte: manter título, ordem e conteúdo dos passos, sem acrescentar passo nem recurso que o Doc não cita; ajuste só para as regras editoriais (sem markdown no corpo, travessão vira vírgula/dois-pontos, humanizador). O CTA aponta sempre para `clarice.ai/precos-planos?via=diaria` e nunca cita total acumulado ("até N% de desconto"), mesmo que o JSON traga: corte o trecho do desconto e mantenha a ação (#17342).
    **Sem `clarice_tutorial_path`** (conector do Google Docs indisponível, Doc ou log inválido, Doc esgotado ou ciclo fora da lista — a skill avisa no gate 4), emitir o placeholder:
    ```
    **CLARICE — TUTORIAL**
 
    [Placeholder — inserir aqui o primeiro tutorial ainda não usado (ordem do Doc) do "Laboratório Clarice" no Drive (id 1KiuwIGyUP3JDhxoCPxV_EgWINWc-osIsSZ_Y1ZCjIIY): título e passos curtos, com link para saber mais. CTA no formato `→ [texto](url)`, vira botão no render. Muda a cada ciclo.]
    ```
-   CLARICE — TUTORIAL é a única seção Clarice que muda a cada ciclo: o texto vem só do arquivo do tutorial (você não tem acesso ao Drive) — sem ele, placeholder, nunca texto inventado. CLARICE — DIVULGAÇÃO é texto FIXO: emitir literalmente como acima, sem parafrasear. Desconto citado em qualquer outro ponto do draft (ex.: CTA do TUTORIAL) usa o mesmo "até N%" do DIVULGAÇÃO — nunca um segundo número no mesmo e-mail (#11810; `lint-monthly-draft.ts` avisa quando aparecem percentuais "até N% de desconto" diferentes).
+   CLARICE — TUTORIAL é a única seção Clarice que muda a cada ciclo: o texto vem só do arquivo do tutorial (você não tem acesso ao Drive) — sem ele, placeholder, nunca texto inventado. CLARICE — DIVULGAÇÃO é texto FIXO: emitir literalmente como acima, sem parafrasear. Nenhum ponto do draft (ex.: CTA do TUTORIAL) cita total acumulado "até N% de desconto" (#17342; `lint-monthly-draft.ts` avisa, fora do box de produto próprio).
 
 6. **Use Melhor + Radar.** Duas seções compactas, na ordem do `prioritized.md`:
 

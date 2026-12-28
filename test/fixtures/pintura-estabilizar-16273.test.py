@@ -156,6 +156,51 @@ for desvio in (-14, -24, -32):
     larguras = [x.shape[1] for x in p.paineis(folha.transpose(1, 0, 2).copy(), 4, 0)[:4]]
     assert larguras == esperado, f"objeto na horizontal e desvio {desvio}: {larguras}"
 
+# #17322: emenda certa e fraca (visível em parte da largura) e um tampo de mesa a 18 px do pé de todo painel. O
+# tampo atravessa a folha, mas é borda da cena: a troca por linha contínua não pode levar o corte para ele.
+# `tampo` diz a borda do painel onde a mesa está: no pé, ou no topo (o corte iria para mais, não para menos).
+for n in (2, 4):
+    for tampo in ("pé", "topo"):
+        for visivel in (0.2, 0.12):
+            tinta = np.random.default_rng(0)
+            lado = 1200 // n
+            folha = np.full((1200, 1200, 3), 170, np.float32)
+            for a in range(0, 1200, lado):
+                if tampo == "pé":
+                    folha[a + lado - 18 : a + lado] = 60
+                    emenda = folha[a : a + int(lado * 0.3)]
+                else:
+                    folha[a : a + 18] = 60
+                    emenda = folha[a + lado - int(lado * 0.3) : a + lado]
+                emenda[:] = 62  # quase a cor do tampo: ali a emenda some
+                emenda[:, : int(1200 * visivel)] = 90
+            traco = np.zeros((1200, 1200), np.float32)
+            for x, y, v in tinta.uniform([0, 0, -30], [1200, 1200, 30], (8000, 3)):
+                cv2.line(traco, (int(x), int(y)), (int(x) + 60, int(y) - 12), float(v), 4)
+            folha = np.clip(folha + traco[..., None] + tinta.integers(-15, 16, folha.shape), 0, 255).astype(np.uint8)
+            caso = f"tampo no {tampo}, {n}x{n}, emenda em {visivel:.0%}"
+            assert alturas(folha, n) == [lado] * n, f"{caso}: {alturas(folha, n)}"
+            larguras = [x.shape[1] for x in p.paineis(folha.transpose(1, 0, 2).copy(), n, 0)[:n]]
+            assert larguras == [lado] * n, f"{caso}, na horizontal: {larguras}"
+
+# #17281 numa folha 2x2 (a pintura): a regra da linha contínua continua valendo, com a emenda para menos e para mais.
+for desvio in (-18, 18):
+    tinta = np.random.default_rng(0)
+    corte = 600 + desvio
+    folha = np.full((1200, 1200, 3), 110, np.float32)
+    for a, b in ((0, corte), (corte, 1200)):
+        folha[a : a + 180] = 170
+    if desvio < 0:
+        folha[1200 + desvio :, 100:-100] = 230  # o objeto no pé do último painel
+    else:
+        folha[:desvio, 100:-100] = 230  # ou no topo do primeiro
+    traco = np.zeros((1200, 1200), np.float32)
+    for x, y, v in tinta.uniform([0, 0, -30], [1200, 1200, 30], (8000, 3)):
+        cv2.line(traco, (int(x), int(y)), (int(x) + 60, int(y) - 12), float(v), 4)
+    folha = np.clip(folha + traco[..., None] + tinta.integers(-15, 16, folha.shape), 0, 255).astype(np.uint8)
+    achado = alturas(folha, 2)
+    assert abs(achado[0] - corte) <= 1, f"2x2 com objeto e desvio {desvio}: {achado}, esperado {corte}"
+
 # #16669: poses do roteiro deslocadas na horizontal (até 37 px na 261224).
 rng = np.random.default_rng(4)
 fim = np.full((p.H, p.W, 3), 60, np.uint8)

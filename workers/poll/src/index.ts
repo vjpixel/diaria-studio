@@ -63,6 +63,7 @@ import { imageKeyFromPath, serveKvImage, type R2ImageStore } from "../../../scri
 import { DS_COLORS, DS_FONTS } from "./ds-tokens.generated";
 export { VoteDedup } from "./vote-dedup";
 export { StatsCounter } from "./stats-counter";
+import { subtractStats } from "./stats-counter"; // #17331
 import type { StatsCounterData } from "./stats-counter"; // #4563
 export { ScoreCounter } from "./score-counter";
 
@@ -476,6 +477,7 @@ export function requiredSecretsForRoute(
   if (path === "/admin/correct" && method === "POST") return ["ADMIN_SECRET"];
   if (path === "/admin/eiameta" && method === "POST") return ["ADMIN_SECRET"]; // #3984
   if (path === "/admin/purge-score-do" && method === "POST") return ["ADMIN_SECRET"]; // #4474
+  if (path === "/admin/stats-resync" && method === "POST") return ["ADMIN_SECRET"]; // #17331
   return [];
 }
 
@@ -932,6 +934,7 @@ async function handleAdminCorrect(url: URL, env: Env, brand: Brand = "diaria", r
         // Sucesso — limpa uma marca stale de uma correção ANTERIOR que
         // tivesse falhado (self-healing; delete de chave ausente é no-op).
         await env.POLL.delete(staleFlagKey).catch(() => {});
+        await env.POLL.delete(`stats-do-pending:${edition}`).catch(() => {}); // #17331
       }
     } catch (e) {
       console.error(JSON.stringify({ event: "stats_counter_adjust_correct_error", edition, error: String(e) }));
@@ -1132,6 +1135,82 @@ async function handleAdminPurgeScoreDo(request: Request, env: Env): Promise<Resp
     // fail-soft { ok: false, error } que esta rota promete.
     console.error(JSON.stringify({ event: "admin_purge_score_do_error", brand, email_domain: email.split("@")[1] ?? "unknown", error: String(e) }));
     return json({ ok: false, error: "score_counter_do_unreachable" }, 502, env);
+  }
+}
+
+// ── /admin/stats-resync ──────────────────────────────────────────────────────
+
+/**
+ * #17331: lê, desconta ou regrava o DO `StatsCounter` depois de uma remoção de
+ * votos, e mantém o espelho KV (scripts/lib/stats-do-resync.ts). Body
+ * `{ payload, sig }`: `sig` assina `stats-resync:{payload}` com `ADMIN_SECRET`.
+ * Repetir o mesmo pedido é inofensivo: `subtract` tem `opId` e `set` exige o
+ * estado anterior.
+ */
+async function handleAdminStatsResync(request: Request, env: Env): Promise<Response> {
+  let payload = "";
+  let sig = "";
+  let req: Record<string, unknown>;
+  try {
+    const body = (await request.json()) as { payload?: unknown; sig?: unknown };
+    payload = String(body.payload ?? "");
+    sig = String(body.sig ?? "");
+    req = (JSON.parse(payload) ?? {}) as Record<string, unknown>;
+  } catch {
+    return json({ error: "invalid json body" }, 400, env);
+  }
+  if (!sig || !(await hmacVerify(env.ADMIN_SECRET, `stats-resync:${payload}`, sig))) {
+    return json({ error: "invalid signature" }, 403, env);
+  }
+  const edition = typeof req.edition === "string" ? req.edition : "";
+  const brand = parseBrandParam(typeof req.brand === "string" ? req.brand : null);
+  const action = req.action;
+  if (!isValidVoteEditionFormat(edition) || (action !== "read" && action !== "subtract" && action !== "set")) {
+    return json({ error: "invalid params" }, 400, env);
+  }
+  if (!env.STATS_COUNTER) {
+    return json({ ok: false, error: "STATS_COUNTER binding indisponível" }, 503, env);
+  }
+  const kv = brandedEnv(env, brand).POLL;
+  const statsKey = `stats:${edition}`;
+  try {
+    const doStub = env.STATS_COUNTER.get(env.STATS_COUNTER.idFromName(`${brand}:${edition}`));
+    const post = (path: string, body: unknown) =>
+      doStub.fetch(`https://internal/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    if (action === "read") {
+      const res = await doStub.fetch("https://internal/raw", { method: "GET" });
+      if (!res.ok) return json({ ok: false, error: "stats_counter_do_rejected" }, res.status, env);
+      return json({ ok: true, stats: ((await res.json()) as { stats: StatsCounterData | null }).stats }, 200, env);
+    }
+
+    if (action === "subtract") {
+      const delta = req.delta as StatsCounterData;
+      const kvStats = safeParseKv<StatsCounterData>(await kv.get(statsKey), "admin_stats_resync_kv_parse_error", edition);
+      const res = await post("subtract", { opId: req.opId, delta, kvBaseline: kvStats });
+      if (!res.ok) return json({ ok: false, error: "stats_counter_do_rejected" }, res.status, env);
+      const { stats, applied } = (await res.json()) as { stats: StatsCounterData | null; applied: boolean };
+      // Com pendência antiga o DO ainda está inflado: desconta do KV em vez de espelhar o DO.
+      const stale = await kv.get(`stats-do-stale:${edition}`);
+      const mirror = stale ? (applied && kvStats ? subtractStats(kvStats, delta) : null) : stats;
+      if (mirror) await kv.put(statsKey, JSON.stringify(mirror));
+      return json({ ok: true }, 200, env);
+    }
+
+    const stats = (req.stats ?? {}) as StatsCounterData;
+    const res = await post("adjust-correct", { ...stats, expected: req.expected ?? null });
+    if (!res.ok) return json({ ok: false, error: "stats_counter_do_rejected" }, res.status, env);
+    await kv.put(statsKey, JSON.stringify(((await res.json()) as { stats: StatsCounterData }).stats));
+    await kv.delete(`stats-do-stale:${edition}`);
+    await kv.delete(`stats-do-pending:${edition}`);
+    return json({ ok: true }, 200, env);
+  } catch (e) {
+    console.error(JSON.stringify({ event: "admin_stats_resync_error", brand, edition, action, error: String(e) }));
+    return json({ ok: false, error: "stats_resync_failed" }, 502, env);
   }
 }
 
@@ -2256,6 +2335,8 @@ async function routeRequest(request: Request, url: URL, path: string, env: Env, 
     // no sentido de que o body carrega o brand explicitamente (não vem de
     // ?brand=), mesmo racional de handleAdminEiaMeta acima.
     if (path === "/admin/purge-score-do" && request.method === "POST") return handleAdminPurgeScoreDo(request, env);
+    // #17331: como acima, o brand vem no body assinado, não de ?brand=.
+    if (path === "/admin/stats-resync" && request.method === "POST") return handleAdminStatsResync(request, env);
     // #3975: identidade por e-mail no leaderboard do brand web. `bEnv` (não
     // `env` cru) — precisa dos scores BRANDED (`web:score:*`), mesmo padrão
     // de `/vote`/`/set-name`. Client sempre chama com `?brand=web` (ver
@@ -2277,5 +2358,5 @@ async function routeRequest(request: Request, url: URL, path: string, env: Env, 
     if (path.startsWith("/img/") && (request.method === "GET" || request.method === "HEAD")) return handleImage(path, env, request);
     // #1239: /html/{key} migrado pra Worker draft (https://draft.diaria.workers.dev/{edition})
 
-    return json({ error: "not found", endpoints: ["/robots.txt", "/jogar", "/confirmado", "/jogar/arquivo", "/jogar/quiz", "/jogar/quiz/answer", "/jogar/quiz/result", "/jogar/seq-state", "/jogar/subscribe", "/jogar/gate", "/jogar/gate/verify", "/jogar/gate/subscribe", "/jogar/gate/logout", "/jogar/identify", "/confirm-merge", "/embed", "/share/{token}", "/og/{token}", "/quiz-share/{token}", "/quiz-og/{token}", "/vote", "/stats", "/editions", "/leaderboard", "/leaderboard/{YYYY-MM}", "/leaderboard/{YYYY-MM}.json", "/leaderboard/{YYYY}/arquivo", "/leaderboard/{YYYY}/arquivo/{AAMMDD}", "/leaderboard/top1", "/set-name", "/admin/correct", "/admin/eiameta", "/admin/purge-score-do", "/img/{key}"] }, 404, env);
+    return json({ error: "not found", endpoints: ["/robots.txt", "/jogar", "/confirmado", "/jogar/arquivo", "/jogar/quiz", "/jogar/quiz/answer", "/jogar/quiz/result", "/jogar/seq-state", "/jogar/subscribe", "/jogar/gate", "/jogar/gate/verify", "/jogar/gate/subscribe", "/jogar/gate/logout", "/jogar/identify", "/confirm-merge", "/embed", "/share/{token}", "/og/{token}", "/quiz-share/{token}", "/quiz-og/{token}", "/vote", "/stats", "/editions", "/leaderboard", "/leaderboard/{YYYY-MM}", "/leaderboard/{YYYY-MM}.json", "/leaderboard/{YYYY}/arquivo", "/leaderboard/{YYYY}/arquivo/{AAMMDD}", "/leaderboard/top1", "/set-name", "/admin/correct", "/admin/eiameta", "/admin/purge-score-do", "/admin/stats-resync", "/img/{key}"] }, 404, env);
 }

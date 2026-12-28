@@ -149,6 +149,9 @@ describe("renderAgentEvalPrReport (#8144)", () => {
         candidate: { side: "candidate", edition: "260101", testDirName: "test-candidate", outcomes: [] },
         deltas: [{ name: "banned-lexicon", baseline: null, candidate: null, verdict: "unchanged" }],
         arms: [],
+        comparable: true,
+        missing: [],
+        context_notes: [],
       },
     ],
   };
@@ -468,6 +471,9 @@ describe("--arms no run-agent-eval-for-pr (#9043 item 3)", () => {
         candidate: { side: "candidate", edition: "260101", testDirName: "c", outcomes: [] },
         deltas: [],
         arms,
+        comparable: true,
+        missing: [],
+        context_notes: [],
       },
     ],
   });

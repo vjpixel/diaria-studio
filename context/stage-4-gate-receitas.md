@@ -267,7 +267,7 @@ Com o servidor `--watch` vivo, reescrever o arquivo servido basta; sem ele, o
 ## N. Outros pedidos
 
 - **Pesquisa nova** ("busca mais 2 tutoriais"): `npx tsx scripts/check-pending-research.ts --write --edition-dir {EDITION_DIR}/ --bucket {use_melhor|radar|lancamento|video} --request-file {ARG}-request.txt`, sempre, mesmo com a busca bem-sucedida. Desistiu: `--resolve --reason '{motivo}'` (§4d.1 passo 0).
-- **Dedup da edição** (#15127): `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/` ; exit 1 = achado em `violations[]`, 2 = falha. Pares: `scripts/dedup-candidate-pairs.ts` (#15691). Achado ao editor; corte = receita F (pool) ou I (destaque D1-D3).
+- **Dedup da edição** (#15127): `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/` ; exit 1 = achado em `violations[]`, 2 = falha. Já no bloco Dedup (§4c.11); refazer: `stage4-dedup.ts prepare --force`. Corte = receita F (pool) ou I (destaque D1-D3).
 - **Sem vídeo hoje**: rodar os `no_video_steps` de `npx tsx scripts/d1-video-invite-status.ts --edition-dir {EDITION_DIR} --json` e re-apresentar; não é aprovação (§4d, regras de apresentação).
 - **Resposta 🔎** ("1 sim", "2 não"): `npx tsx scripts/generic-study-gate-feedback.ts --edition-dir {EDITION_DIR} --record --answers "N=sim"`, assim que chega. O `sim` do gate nunca vira `--answers`.
 - **`nota: {texto}`**: `npx tsx scripts/set-editor-note.ts --edition-dir {EDITION_DIR} --text-file {arq}` e M (§4d).
