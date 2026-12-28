@@ -5,7 +5,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runDesbloqueioScan, type GhRunFn } from "../scripts/desbloqueia-scan.ts";
@@ -21,12 +21,15 @@ interface Cenario {
   registro?: { sessionId: string; at: string };
   github?: { sessionId: string; at: string };
   repo?: string;
+  dataQuebrado?: boolean;
 }
 
-function scan({ registro, github, repo }: Cenario) {
+function scan({ registro, github, repo, dataQuebrado }: Cenario) {
   const root = mkdtempSync(join(tmpdir(), "desbloqueia-claim-17340-"));
   try {
-    registerSession(root, "develop", "quem-roda", { tag: "zen", startedAt: RECENTE });
+    // `data/` como link sem alvo: o caso do Drive fechado.
+    if (dataQuebrado) symlinkSync(join(root, "sumiu"), join(root, "data"), "junction");
+    else registerSession(root, "develop", "quem-roda", { tag: "zen", startedAt: RECENTE });
     if (registro) {
       registerSession(root, "develop", registro.sessionId, { tag: "300", startedAt: registro.at });
       const target = repo ? { repo, number: 42 } : 42;
@@ -80,6 +83,17 @@ describe("#17340 — claim do registro no desbloqueia-scan", () => {
     const r = scan({ registro: { sessionId: "minha", at: RECENTE }, github: { sessionId: "minha", at: RECENTE } });
     assert.equal(r.reivindicadas.length, 0);
     assert.equal(r.semSinalNaoTriadas.length, 1);
+  });
+
+  it("registro ilegível: o relatório avisa e a claim do GitHub ainda conta", (t) => {
+    t.mock.method(console, "error", () => {});
+    const r = scan({ dataQuebrado: true, github: { sessionId: "outra", at: RECENTE } });
+    assert.match(r.registroNaoConferido ?? "", /registro de sessões NÃO VERIFICÁVEL/);
+    assert.equal(r.reivindicadas.length, 1);
+  });
+
+  it("registro legível: sem o campo", () => {
+    assert.equal("registroNaoConferido" in scan({}), false);
   });
 
   it("outro repo: a claim qualificada do registro conta", () => {

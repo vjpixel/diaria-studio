@@ -613,12 +613,13 @@ describe("#17341 — issue reivindicada por outra sessão", () => {
     assert.match(readFileSync(join(root, "data", "decisoes-privadas", "vjpixel__diaria-studio__1.md"), "utf8"), /TEOR-SIGILOSO/);
   });
 
-  it("comentário novo na issue reivindicada: não grava e avisa", () => {
+  it("comentário novo na issue reivindicada: não grava e cita o comentário, depois a claim", () => {
     const w = world({ 1: {} });
     const itens = [item(w, 1)];
     w.data.get(1)!.comments.push(comment("mudou tudo", "2026-12-24T19:00:00Z"));
     const { results } = run(w, itens, { claimRegistry: holds });
     assert.equal(results[0].status, "nao-gravada", results[0].detail);
+    assert.match(results[0].detail, /^decisão não gravada: comentário novo .*; reivindicada por outra sessão/);
     assert.ok(results[0].decisaoForaDaIssue);
     assert.deepEqual(w.writes, []);
   });

@@ -315,8 +315,13 @@ interface Barriers {
   newComment: string | null;
 }
 
-/** O motivo que se cita, na ordem de precedência. */
-const firstBarrier = (b: Barriers): string | null => b.closed ?? b.claim ?? b.newComment;
+/** O motivo que se cita. Em `decisao` o comentário novo vem antes da claim: é
+ * ele que impede a gravação, e reler a thread resolve. */
+function citedBarrier(item: ApplyItem, b: Barriers): string | null {
+  if (b.closed) return b.closed;
+  if (item.action === "decisao" && b.newComment) return [b.newComment, b.claim].filter(Boolean).join("; ");
+  return b.claim ?? b.newComment;
+}
 
 /** #17341: só a claim barra um item `decisao`. */
 const onlyClaimOnDecision = (item: ApplyItem, b: Barriers): string | null =>
@@ -476,7 +481,7 @@ function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress):
 
   const first = barriers(thread, item, seen, plano, target, d);
   const claimed = onlyClaimOnDecision(item, first);
-  const skip = firstBarrier(first);
+  const skip = citedBarrier(item, first);
   if (skip && !claimed) return halted(skip, posted);
 
   const body = buildComment(item, plano, d.now(), repo, number);
@@ -615,7 +620,7 @@ function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress):
     const late = barriers(thread, item, seen, plano, target, d);
     const lateClaim = onlyClaimOnDecision(item, late);
     if (lateClaim) return recordedOnly(lateClaim);
-    const reason = firstBarrier(late);
+    const reason = citedBarrier(item, late);
     if (reason) return halted(reason, body !== null);
     route();
   }
