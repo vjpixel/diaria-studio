@@ -257,6 +257,11 @@ export interface CliSpec {
    * entrypoints da Stack usam 2, o código de "guard, nada rodou" deles (#15395).
    */
   errorExit?: 1 | 2;
+  /**
+   * Aceita UM argumento posicional que passe no teste (ex.: YYMM legado). Sem
+   * ele, qualquer posicional é recusado.
+   */
+  positional?: (value: string) => boolean;
 }
 
 export type CliAction =
@@ -335,8 +340,11 @@ export function resolveCliAction(argv: readonly string[], spec: CliSpec): CliAct
   if (flagTokens.includes("-h") || flagTokens.includes("--help")) return { kind: "help" };
 
   const parsed = parseArgs(list);
-  if (parsed.positional.length > 0) {
-    return { kind: "error", message: `argumento(s) inesperado(s): ${parsed.positional.join(", ")}` };
+  const extra = [...parsed.positional];
+  const accepted = spec.positional ? extra.findIndex(spec.positional) : -1;
+  if (accepted !== -1) extra.splice(accepted, 1);
+  if (extra.length > 0) {
+    return { kind: "error", message: `argumento(s) inesperado(s): ${extra.join(", ")}` };
   }
   for (const flag of booleans) {
     if (flag in parsed.values) {

@@ -104,7 +104,7 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { brevoGet } from "./lib/brevo-client.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import { EDITOR_SEED_EMAILS } from "./lib/editor-copy.ts";
@@ -351,9 +351,23 @@ export async function handleSuspendedCampaigns(deps: SuspendedCampaignsDeps): Pr
   }
 }
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/check-brevo-diaria-guardrail.ts",
+  booleans: ["dry-run", "unpause"],
+  usage: [
+    "uso: npx tsx scripts/check-brevo-diaria-guardrail.ts [--dry-run] [--unpause] [--help | -h]",
+    "Sem --dry-run persiste o estado e alarma; --unpause limpa a pausa do rollout.",
+  ].join("\n"),
+};
+
 async function main(): Promise<void> {
-  loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) {
+    process.exitCode = exit;
+    return;
+  }
+  loadProjectEnv(ROOT);
   const isDryRun = hasFlag(argv, "dry-run");
   const doUnpause = hasFlag(argv, "unpause");
   const log = (msg: string) => process.stderr.write(`[check-brevo-diaria-guardrail] ${msg}\n`);

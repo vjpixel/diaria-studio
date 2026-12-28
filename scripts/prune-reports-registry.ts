@@ -18,13 +18,26 @@
  */
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { pruneReportsRegistry } from "./lib/reports-registry.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-function main(): void {
-  const result = pruneReportsRegistry(ROOT);
+const CLI_SPEC: CliSpec = {
+  script: "scripts/prune-reports-registry.ts",
+  usage: [
+    "uso: npx tsx scripts/prune-reports-registry.ts [--help | -h]",
+    "Sem flags. REESCREVE o índice de relatórios deste host (data/reports/).",
+  ].join("\n"),
+};
+
+export function main(argv: string[] = process.argv.slice(2), root: string = ROOT): void {
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) {
+    process.exitCode = exit;
+    return;
+  }
+  const result = pruneReportsRegistry(root);
   if (!result.ok) {
     console.error(`[prune-reports-registry] falha: ${result.error}`);
     process.exit(1);
