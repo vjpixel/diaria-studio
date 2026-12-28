@@ -46,6 +46,8 @@ import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { createReplayFixture } from "./lib/replay-stage-input.ts";
+import { resolveEditionDir } from "./lib/find-current-edition.ts";
+import { materializeContext, materializeSources, type MissingItem } from "./lib/prompt-eval-context.ts";
 import { writeCostArtifact, type AgentCostEntry } from "./lib/edition-cost.ts";
 import { applyStage2Caps, type ApprovedJson } from "./lib/apply-stage2-caps.ts";
 import {
@@ -90,6 +92,12 @@ interface EditionSideOutcome {
   outcomes: AgentRunOutcome[];
 }
 
+/** O que faltou ao montar o diretório do replay (#17360); igual em todos os lados da edição. */
+interface FixtureGaps {
+  missing: MissingItem[];
+  notes: string[];
+}
+
 interface EditionEvalResult {
   edition: string;
   baseline: EditionSideOutcome;
@@ -97,6 +105,10 @@ interface EditionEvalResult {
   deltas: GraderDelta[];
   /** Braços extras (`--arms`): corpo do candidato em outros modelos/effort, comparados ao baseline (#9003). */
   arms: Array<{ arm: EvalArm; outcome: EditionSideOutcome; deltas: GraderDelta[] }>;
+  /** `false` quando faltou fonte ou contexto: fica fora do resumo dos deltas (#17360). */
+  comparable: boolean;
+  missing: MissingItem[];
+  context_notes: string[];
 }
 
 export interface PromptRegressionEvalReport {
@@ -107,6 +119,54 @@ export interface PromptRegressionEvalReport {
   editions: EditionEvalResult[];
   /** Ressalvas de leitura do relatório (#12183 item 6) — ex.: baseline e candidato medem textos diferentes. */
   caveats?: string[];
+  summary?: EvalReportSummary;
+}
+
+export interface EvalReportSummary {
+  editions_total: number;
+  editions_comparable: number;
+  not_comparable: string[];
+  /** Vereditos baseline × candidato das edições comparáveis (braços ficam em cada edição). */
+  deltas: Record<GraderDelta["verdict"], number>;
+  /** Execuções sem arquivo gravado, por lado, em TODAS as edições. */
+  no_output: Array<{ side: string; failed: number; runs: number }>;
+}
+
+export function summarizeEvalReport(report: Pick<PromptRegressionEvalReport, "editions">): EvalReportSummary {
+  const deltas: EvalReportSummary["deltas"] = { regressed: 0, improved: 0, unchanged: 0, inconclusive: 0 };
+  const sides = new Map<string, { side: string; failed: number; runs: number }>();
+  for (const e of report.editions) {
+    if (e.comparable) for (const d of e.deltas) deltas[d.verdict]++;
+    for (const s of [e.baseline, e.candidate, ...e.arms.map((a) => a.outcome)]) {
+      const row = sides.get(s.side) ?? { side: s.side, failed: 0, runs: 0 };
+      for (const o of s.outcomes) {
+        if (o.dryRun) continue;
+        row.runs++;
+        if (!o.producedOutput) row.failed++;
+      }
+      sides.set(s.side, row);
+    }
+  }
+  const notComparable = report.editions.filter((e) => !e.comparable).map((e) => e.edition);
+  return {
+    editions_total: report.editions.length,
+    editions_comparable: report.editions.length - notComparable.length,
+    not_comparable: notComparable,
+    deltas,
+    no_output: [...sides.values()],
+  };
+}
+
+/** `warnings` distintos de um lado, com a contagem; resposta sem JSON entra como item próprio. */
+export function collectSideWarnings(side: { outcomes: AgentRunOutcome[] }): Array<{ text: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const o of side.outcomes) {
+    if (o.dryRun) continue;
+    for (const w of o.agentWarnings ?? ["(resposta sem JSON legível: warnings desconhecidos)"]) {
+      counts.set(w, (counts.get(w) ?? 0) + 1);
+    }
+  }
+  return [...counts].map(([text, count]) => ({ text, count }));
 }
 
 /**
@@ -125,7 +185,12 @@ export interface PromptRegressionEvalReport {
  * afeta só o tamanho do POOL de descarte, irrelevante pro replay de 1
  * destaque/post social.
  */
-function buildInputForFixture(agent: PromptEvalAgent, testDir: string): { input: Record<string, unknown>; producedFileAbsPath: string } {
+function buildInputForFixture(
+  agent: PromptEvalAgent,
+  testDir: string,
+  referenceDir: string,
+  edition: string,
+): { input: Record<string, unknown>; producedFileAbsPath: string; extraOutputAbsPaths: string[]; missingSources: MissingItem[] } {
   const approvedJsonPath = join(testDir, "_internal", "01-approved.json");
   if (!existsSync(approvedJsonPath)) {
     throw new Error(`eval-prompt-regression: _internal/01-approved.json ausente em ${testDir} — fixture incompleto.`);
@@ -147,21 +212,36 @@ function buildInputForFixture(agent: PromptEvalAgent, testDir: string): { input:
     const peerTitles: [string, string] = [otherTitles[0] ?? "", otherTitles[1] ?? ""];
     const outPathRel = `_internal/02-d${WRITER_DESTAQUE_SLOT}-draft.md`;
     const imagePromptOutPathRel = `_internal/02-d${WRITER_DESTAQUE_SLOT}-prompt.md`;
+    const sources = materializeSources(referenceDir, testDir, [[WRITER_DESTAQUE_SLOT, article.url]]);
     const input = buildWriterDestaqueInput({
       destaqueN: WRITER_DESTAQUE_SLOT,
       article,
       categoryLabel: article.category ?? "NOTÍCIAS",
       peerTitles,
-      editionDateIso: new Date().toISOString(),
+      editionDate: edition,
+      sourceTextPathRel: sources.paths[`d${WRITER_DESTAQUE_SLOT}`],
       outPathRel,
       imagePromptOutPathRel,
     });
-    return { input, producedFileAbsPath: join(testDir, outPathRel) };
+    return {
+      input,
+      producedFileAbsPath: join(testDir, outPathRel),
+      extraOutputAbsPaths: [join(testDir, imagePromptOutPathRel)],
+      missingSources: sources.missing,
+    };
   }
 
   const outPathRel = "_internal/03-social.tmp.md";
-  const input = buildSocialWriterInput({ approvedJsonPathRel: "_internal/01-approved.json", outDirRel: "." });
-  return { input, producedFileAbsPath: join(testDir, outPathRel) };
+  const slots = readApprovedHighlightTitles(approvedJsonPath)
+    .slice(0, 3)
+    .map((_, i) => [i + 1, readApprovedHighlight(approvedJsonPath, (i + 1) as 1 | 2 | 3).url] as const);
+  const sources = materializeSources(referenceDir, testDir, slots);
+  const input = buildSocialWriterInput({
+    approvedJsonPathRel: "_internal/01-approved.json",
+    outDirRel: ".",
+    sourceTextPathsRel: sources.paths,
+  });
+  return { input, producedFileAbsPath: join(testDir, outPathRel), extraOutputAbsPaths: [], missingSources: sources.missing };
 }
 
 function runSideForEdition(params: {
@@ -171,13 +251,14 @@ function runSideForEdition(params: {
   agentBody: string;
   editionsRootDir: string;
   fixtureRootDir?: string;
+  rootDir: string;
   repetitions: number;
   dryRun: boolean;
   live: boolean;
   model?: string;
   effort?: string;
   callClaudeCliFn?: CallClaudeCliFn;
-}): EditionSideOutcome {
+}): { outcome: EditionSideOutcome; gaps: FixtureGaps } {
   const label = `${params.agent}-${params.edition}-${params.side.replace(/[^A-Za-z0-9.-]+/g, "_")}`;
   const manifest = createReplayFixture({
     editionsRootDir: params.editionsRootDir,
@@ -202,7 +283,14 @@ function runSideForEdition(params: {
     writeFileSync(join(testDir, "_internal", "01-approved-capped.json"), JSON.stringify(capped, null, 2) + "\n", "utf8");
   }
 
-  const { input, producedFileAbsPath } = buildInputForFixture(params.agent, testDir);
+  const context = materializeContext({ agent: params.agent, rootDir: params.rootDir, testDir, edition: params.edition });
+  const referenceDir = resolveEditionDir(params.editionsRootDir, params.edition);
+  const { input, producedFileAbsPath, extraOutputAbsPaths, missingSources } = buildInputForFixture(
+    params.agent,
+    testDir,
+    referenceDir,
+    params.edition,
+  );
 
   const outcomes = runAgentRepetitions({
     agent: params.agent,
@@ -210,8 +298,9 @@ function runSideForEdition(params: {
     input,
     cwd: testDir,
     producedFileAbsPath,
+    extraOutputAbsPaths,
     editionDirForGrading: testDir,
-    rootDir: ROOT,
+    rootDir: params.rootDir,
     repetitions: params.repetitions,
     dryRun: params.dryRun,
     model: params.model,
@@ -246,7 +335,10 @@ function runSideForEdition(params: {
     }
   }
 
-  return { side: params.side, model: params.model, effort: params.effort, edition: params.edition, testDirName: manifest.test_dir_name, outcomes };
+  return {
+    outcome: { side: params.side, model: params.model, effort: params.effort, edition: params.edition, testDirName: manifest.test_dir_name, outcomes },
+    gaps: { missing: [...missingSources, ...context.missing], notes: context.notes },
+  };
 }
 
 export function runPromptRegressionEval(params: {
@@ -296,7 +388,7 @@ export function runPromptRegressionEval(params: {
   }
 
   const editions: EditionEvalResult[] = params.referenceEditions.map((edition) => {
-    const baseline = runSideForEdition({
+    const { outcome: baseline, gaps } = runSideForEdition({
       agent: params.agent,
       edition,
       side: "baseline",
@@ -305,12 +397,13 @@ export function runPromptRegressionEval(params: {
       effort: baselineSpec.effort,
       editionsRootDir: params.editionsRootDir,
       fixtureRootDir: params.fixtureRootDir,
+      rootDir: params.rootDir,
       repetitions: params.repetitions,
       dryRun: params.dryRun,
       live: !params.dryRun,
       callClaudeCliFn: params.callClaudeCliFn,
     });
-    const candidate = runSideForEdition({
+    const { outcome: candidate } = runSideForEdition({
       agent: params.agent,
       edition,
       side: "candidate",
@@ -319,6 +412,7 @@ export function runPromptRegressionEval(params: {
       effort: candidateSpec.effort,
       editionsRootDir: params.editionsRootDir,
       fixtureRootDir: params.fixtureRootDir,
+      rootDir: params.rootDir,
       repetitions: params.repetitions,
       dryRun: params.dryRun,
       live: !params.dryRun,
@@ -330,13 +424,14 @@ export function runPromptRegressionEval(params: {
     const deltas = compareBaselineVsCandidate(baselineConsistency, candidateConsistency);
 
     const arms = (params.arms ?? []).map((arm) => {
-      const outcome = runSideForEdition({
+      const { outcome } = runSideForEdition({
         agent: params.agent,
         edition,
         side: `arm:${arm.model}${arm.effort ? `:${arm.effort}` : ""}`,
         agentBody: candidateBody,
         editionsRootDir: params.editionsRootDir,
         fixtureRootDir: params.fixtureRootDir,
+        rootDir: params.rootDir,
         repetitions: params.repetitions,
         dryRun: params.dryRun,
         live: !params.dryRun,
@@ -348,7 +443,16 @@ export function runPromptRegressionEval(params: {
       return { arm, outcome, deltas: compareBaselineVsCandidate(baselineConsistency, armConsistency) };
     });
 
-    return { edition, baseline, candidate, deltas, arms };
+    return {
+      edition,
+      baseline,
+      candidate,
+      deltas,
+      arms,
+      comparable: gaps.missing.length === 0,
+      missing: gaps.missing,
+      context_notes: gaps.notes,
+    };
   });
 
   const cardsCaveat = carouselCardsSourceCaveat(params.agent, baselineBody, candidateBody);
@@ -359,6 +463,7 @@ export function runPromptRegressionEval(params: {
     dry_run: params.dryRun,
     editions,
     caveats: cardsCaveat ? [cardsCaveat] : [],
+    summary: summarizeEvalReport({ editions }),
   };
 }
 
@@ -369,8 +474,21 @@ function formatReport(report: PromptRegressionEvalReport): string {
     lines.push(`  dry-run: nenhum "claude" real foi chamado — ${report.editions.length} edição(ões) x 2 lados (baseline/candidato) x ${report.repetitions} repetição(ões) planejadas.`);
   }
   for (const c of report.caveats ?? []) lines.push(`  ${c}`);
+  const summary = summarizeEvalReport(report);
+  lines.push(`  edições comparáveis: ${summary.editions_comparable} de ${summary.editions_total}`);
+  if (!report.dry_run) {
+    const t = summary.deltas;
+    lines.push(`  deltas (só comparáveis): ${t.regressed} regressed, ${t.improved} improved, ${t.unchanged} unchanged, ${t.inconclusive} inconclusive`);
+    for (const n of summary.no_output) lines.push(`  sem arquivo gravado (${n.side}): ${n.failed} de ${n.runs} execuções`);
+  }
   for (const e of report.editions) {
-    lines.push(`  edição ${e.edition}:`);
+    lines.push(`  edição ${e.edition}:${e.comparable ? "" : " NÃO COMPARÁVEL"}`);
+    for (const m of e.missing) lines.push(`    faltou ${m.what}: ${m.reason}`);
+    for (const note of e.context_notes) lines.push(`    nota: ${note}`);
+    for (const s of [e.baseline, e.candidate, ...e.arms.map((a) => a.outcome)]) {
+      for (const w of collectSideWarnings(s)) lines.push(`    warning (${s.side}, ${w.count}x): ${w.text}`);
+    }
+    if (!e.comparable) continue;
     for (const d of e.deltas) {
       lines.push(`    ${d.name}: ${d.verdict}`);
     }

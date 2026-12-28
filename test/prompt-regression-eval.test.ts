@@ -353,7 +353,7 @@ describe("buildWriterDestaqueInput / buildSocialWriterInput (#8143 — payload E
       article: { url: "https://x.com", title: "Título X", category: "mercado", summary: "resumo" },
       categoryLabel: "MERCADO",
       peerTitles: ["Peer 1", "Peer 2"],
-      editionDateIso: "2026-09-16T00:00:00.000Z",
+      editionDate: "260916",
       outPathRel: "_internal/02-d1-draft.md",
       imagePromptOutPathRel: "_internal/02-d1-prompt.md",
     });

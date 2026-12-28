@@ -123,7 +123,7 @@ import { resolve, join } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { extractFrontmatter } from "./validate-agent-frontmatter.ts";
 import { classifyAgentEvalEligibility, evaluateAgentEvalTrigger, AGENT_FILE_RE, type AgentEvalTriggerVerdict, type PromptEvalAgent } from "./lib/agent-eval-trigger-allowlist.ts";
-import { runPromptRegressionEval, DEFAULT_REPETITIONS, DEFAULT_BASELINE_REF, type PromptRegressionEvalReport } from "./eval-prompt-regression.ts";
+import { runPromptRegressionEval, summarizeEvalReport, collectSideWarnings, DEFAULT_REPETITIONS, DEFAULT_BASELINE_REF, type PromptRegressionEvalReport } from "./eval-prompt-regression.ts";
 import { readCostArtifactFromDisk } from "./lib/edition-cost.ts";
 import { registerReport } from "./lib/reports-registry.ts";
 import { AGENT_EVAL_LABEL } from "./check-agent-eval-required.ts";
@@ -765,6 +765,7 @@ function summarizeAgentEvalVerdicts(input: AgentEvalPrReportInput): { regressed:
     const report = input.reports[t.agent];
     if (!report || report.dry_run) continue;
     for (const e of report.editions) {
+      if (!e.comparable) continue; // #17360
       for (const d of e.deltas) {
         any = true;
         if (d.verdict === "regressed") regressed++;
@@ -822,12 +823,30 @@ export function renderAgentEvalPrReport(input: AgentEvalPrReportInput): string {
       lines.push(`> ${c}`);
       lines.push("");
     }
+    const summary = summarizeEvalReport(report);
+    lines.push(`Edições comparáveis: ${summary.editions_comparable} de ${summary.editions_total}.`);
+    if (!report.dry_run) {
+      for (const n of summary.no_output) lines.push(`- sem arquivo gravado (${n.side}): ${n.failed} de ${n.runs} execuções`);
+    }
+    lines.push("");
     for (const e of report.editions) {
       lines.push(`### edição ${e.edition}`);
       lines.push("");
+      if (!e.comparable) {
+        lines.push("**NÃO COMPARÁVEL** (fora do resumo dos deltas). Faltou:");
+        for (const m of e.missing) lines.push(`- ${m.what}: ${m.reason}`);
+      }
+      for (const note of e.context_notes) lines.push(`- nota: ${note}`);
+      for (const s of [e.baseline, e.candidate, ...e.arms.map((a) => a.outcome)]) {
+        // Truncado: comentário de PR tem teto de 65536 chars. O texto inteiro fica no .json.
+        for (const w of collectSideWarnings(s)) {
+          const text = w.text.replace(/\s+/g, " ");
+          lines.push(`- warning (${s.side}, ${w.count}x): ${text.length > 200 ? `${text.slice(0, 200)}...` : text}`);
+        }
+      }
       if (report.dry_run) {
         lines.push("_dry-run — sem veredito de grader._");
-      } else {
+      } else if (e.comparable) {
         for (const d of e.deltas) {
           lines.push(`- ${d.name}: **${d.verdict}**`);
         }
@@ -1149,6 +1168,10 @@ async function main(): Promise<void> {
   mkdirSync(outDir, { recursive: true });
   const outPath = join(outDir, `pr-${prMeta.number}.md`);
   writeFileSync(outPath, markdown, "utf8");
+  // Textos completos de cada execução: os fixtures são apagados ao fim da rodada (#17360).
+  const jsonPath = join(outDir, `pr-${prMeta.number}.json`);
+  writeFileSync(jsonPath, JSON.stringify(reports, null, 2) + "\n", "utf8");
+  console.log(`[#17360] textos de cada execução em ${jsonPath}`);
   const relOutPath = `data/reports/agent-eval/pr-${prMeta.number}.md`;
 
   console.log(`[#11462] relatório gravado em ${outPath}`);

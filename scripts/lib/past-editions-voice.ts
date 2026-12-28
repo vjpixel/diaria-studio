@@ -43,7 +43,11 @@ export function voicePathFor(mdPath: string): string {
  * pending no FIM do arquivo, que são justamente as mais novas).
  * Empate de data preserva a ordem original.
  */
-export function buildVoiceExcerpt(md: string, count: number = VOICE_EDITION_COUNT): string {
+export function buildVoiceExcerpt(
+  md: string,
+  count: number = VOICE_EDITION_COUNT,
+  beforeDate?: string,
+): string {
   const lines = md.split("\n");
   const sections: Array<{ date: string; idx: number; lines: string[] }> = [];
   let current: { date: string; idx: number; lines: string[] } | null = null;
@@ -57,14 +61,16 @@ export function buildVoiceExcerpt(md: string, count: number = VOICE_EDITION_COUN
     }
   }
 
-  const picked = [...sections]
+  // `beforeDate` (YYYY-MM-DD, exclusivo): replay de uma edição antiga não pode ver ela mesma nem posteriores (#17360).
+  const eligible = beforeDate ? sections.filter((s) => s.date < beforeDate) : sections;
+  const picked = [...eligible]
     .sort((a, b) => (a.date === b.date ? a.idx - b.idx : a.date < b.date ? 1 : -1))
     .slice(0, count);
 
   const out: string[] = [
     "# Edições recentes — referência de voz/abertura",
     "",
-    `**edições neste recorte:** ${picked.length} (de ${sections.length} em past-editions.md)`,
+    `**edições neste recorte:** ${picked.length} (de ${eligible.length} em past-editions.md)`,
     "",
     "Recorte das edições mais recentes de `data/past-editions.md` (#9978), para os",
     "agentes calibrarem voz e evitarem repetir aberturas. NÃO é a fonte do dedup de",

@@ -73,7 +73,7 @@
  * de `distill-prompt-corrections.ts`.
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
 import { checkCarouselTextOverflow } from "./invariant-checks/stage-4.ts";
@@ -526,15 +526,22 @@ export function readApprovedHighlightTitles(approvedJsonPath: string): string[] 
   });
 }
 
-/** Monta o payload EXATO que o coordenador (writer/orchestrator-stage-2) passaria ao `writer-destaque` — ver `## Input` de `.claude/agents/writer-destaque.md`. */
+/**
+ * Payload do `writer-destaque` (`## Input` do agent). Subconjunto do que o Stage 2
+ * passa: sem `source_url` nem `youtube_title_research_path`, e `destaque` traz só
+ * os campos abaixo.
+ */
 export function buildWriterDestaqueInput(params: {
   destaqueN: 1 | 2 | 3;
   article: ApprovedHighlightArticle;
   categoryLabel: string;
   peerTitles: [string, string];
-  editionDateIso: string;
+  /** `AAMMDD` da edição, o mesmo que o `stage-2-run.ts` passa. */
+  editionDate: string;
   outPathRel: string;
   imagePromptOutPathRel: string;
+  /** Ausente = sem texto-fonte (#17360). */
+  sourceTextPathRel?: string;
 }): Record<string, unknown> {
   return {
     destaque_n: params.destaqueN,
@@ -548,17 +555,25 @@ export function buildWriterDestaqueInput(params: {
     },
     category_label: params.categoryLabel,
     peer_titles: params.peerTitles,
-    edition_date: params.editionDateIso,
+    edition_date: params.editionDate,
     out_path: params.outPathRel,
     image_prompt_out_path: params.imagePromptOutPathRel,
+    ...(params.sourceTextPathRel ? { source_text_path: params.sourceTextPathRel } : {}),
   };
 }
 
-/** Monta o payload EXATO que o coordenador passaria ao `social-writer` — ver `## Input` de `.claude/agents/social-writer.md` (só 2 paths, sem objeto inline). */
-export function buildSocialWriterInput(params: { approvedJsonPathRel: string; outDirRel: string }): Record<string, unknown> {
+/** Payload do `social-writer` (`## Input` do agent): só paths, sem objeto inline; sem `use_melhor_post_path`. */
+export function buildSocialWriterInput(params: {
+  approvedJsonPathRel: string;
+  outDirRel: string;
+  /** `{d1: path, ...}`; vazio = campo omitido (#17360). */
+  sourceTextPathsRel?: Record<string, string>;
+}): Record<string, unknown> {
+  const sources = params.sourceTextPathsRel ?? {};
   return {
     approved_json_path: params.approvedJsonPathRel,
     out_dir: params.outDirRel,
+    ...(Object.keys(sources).length > 0 ? { source_text_paths: sources } : {}),
   };
 }
 
@@ -631,6 +646,32 @@ export function parseClaudeCliJsonResult(raw: string): ParsedCliUsage | null {
   };
 }
 
+/**
+ * `warnings` do JSON final do agent: topo (`writer-destaque`) e `posts[]`
+ * (`social-writer`). `null` = resposta sem JSON legível, que não é o mesmo que
+ * zero warnings (#17360).
+ */
+export function extractAgentWarnings(resultText: string | null): string[] | null {
+  if (resultText === null) return null;
+  const start = resultText.indexOf("{");
+  const end = resultText.lastIndexOf("}");
+  if (start < 0 || end < start) return null;
+  let parsed: { warnings?: unknown; posts?: unknown };
+  try {
+    parsed = JSON.parse(resultText.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+  if (parsed.warnings === undefined && !Array.isArray(parsed.posts)) return null;
+  const asList = (w: unknown): string[] =>
+    (Array.isArray(w) ? w : w ? [w] : []).map((x) => (typeof x === "string" ? x : JSON.stringify(x)));
+  const out = asList(parsed.warnings);
+  for (const post of (Array.isArray(parsed.posts) ? parsed.posts : []) as Array<{ destaque?: unknown; warnings?: unknown } | null>) {
+    for (const w of asList(post?.warnings)) out.push(`${String(post?.destaque ?? "?")}: ${w}`);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Execução (#8143 item 1) — impura, sempre injetável pra teste.
 // ---------------------------------------------------------------------------
@@ -643,6 +684,8 @@ export interface RunAgentRepetitionsOptions {
   cwd: string;
   /** Path ABSOLUTO onde o agent grava o output principal (destaque/social) — lido de volta após cada repetição. */
   producedFileAbsPath: string;
+  /** Outros arquivos que o agent grava (ex.: prompt de imagem), apagados antes de cada repetição. */
+  extraOutputAbsPaths?: string[];
   /** Diretório de fixture ABSOLUTO usado pelos graders (`03-social.md`/`_internal/02-draft.md`) — normalmente igual a `cwd`. */
   editionDirForGrading: string;
   rootDir: string;
@@ -670,6 +713,8 @@ export interface AgentRunOutcome {
   producedOutput: boolean;
   verdicts: GraderVerdict[];
   usage: ParsedCliUsage | null;
+  /** `warnings` devolvidos pelo agent; `null` = resposta sem JSON legível; ausente em dry-run (#17360). */
+  agentWarnings?: string[] | null;
 }
 
 /**
@@ -701,6 +746,17 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
 
     const prompt = buildAgentReplayPrompt(opts.agentBody, opts.agent, opts.input);
     const maxTurns = opts.agent === "writer-destaque" ? WRITER_DESTAQUE_REPLAY_MAX_TURNS : undefined;
+    // Todas as repetições usam o mesmo diretório: sem apagar, a saída da anterior
+    // contaria como desta (e o agent a leria antes de regravar) (#17360).
+    for (const stale of [
+      opts.producedFileAbsPath,
+      ...(opts.extraOutputAbsPaths ?? []),
+      join(opts.editionDirForGrading, "03-social.md"),
+      join(opts.editionDirForGrading, "_internal", "02-draft.md"),
+    ]) {
+      rmSync(stale, { force: true });
+    }
+
     let raw: string;
     try {
       raw = callFn(prompt, { cwd: opts.cwd, model: opts.model, effort: opts.effort, outputFormat: "json", maxTurns });
@@ -728,6 +784,7 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
       throw err;
     }
     const usage = parseClaudeCliJsonResult(raw);
+    const agentWarnings = extractAgentWarnings(usage?.resultText ?? null);
 
     const producedOutput = existsSync(opts.producedFileAbsPath);
     if (!producedOutput) {
@@ -740,7 +797,7 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
         `[prompt-regression-eval] repetição ${i} (${opts.agent}): CLI retornou sem lançar exceção, mas ${opts.producedFileAbsPath} não existe no disco — marcando os 4 graders como not-evaluable, nunca fabricando "ok" sobre string vazia.`,
       );
       const verdicts = runMechanicalGraders(opts.agent, null, opts.editionDirForGrading, opts.rootDir);
-      outcomes.push({ repetitionIndex: i, dryRun: false, rawText: null, producedOutput: false, verdicts, usage });
+      outcomes.push({ repetitionIndex: i, dryRun: false, rawText: null, producedOutput: false, verdicts, usage, agentWarnings });
       continue;
     }
 
@@ -756,7 +813,7 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
       writeFileSync(join(opts.editionDirForGrading, "_internal", "02-draft.md"), rawText, "utf8");
     }
     const verdicts = runMechanicalGraders(opts.agent, rawText, opts.editionDirForGrading, opts.rootDir);
-    outcomes.push({ repetitionIndex: i, dryRun: false, rawText, producedOutput: true, verdicts, usage });
+    outcomes.push({ repetitionIndex: i, dryRun: false, rawText, producedOutput: true, verdicts, usage, agentWarnings });
   }
 
   return outcomes;
