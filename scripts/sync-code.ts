@@ -132,17 +132,21 @@ export function main(deps: SyncCodeCliDeps = {}): void {
         });
   // #16658: com `--install-deps` quem chama é a /diaria-desbloqueia, não uma edição.
   const goesOn = argv.includes("--install-deps") ? "A rodada segue" : "A edição segue";
+  // #17555: com anomalia no node_modules, o aviso não manda instalar.
+  const installHint = dependencies?.anomaly
+    ? "resolva isso antes de instalar."
+    : "rode 'npm install --no-save' no checkout principal.";
   if (dependencies?.status === "failed") {
     result.warnings.push(
       `[sync-code] WARN (#16251): dependências não instaladas — ${dependencies.detail}. ` +
-        `${goesOn}; rode 'npm install --no-save' no checkout principal.`,
+        `${goesOn}; ${installHint}`,
     );
   }
   // #17434: fora do Neo ninguém instala; sem o aviso, o código novo roda com o pacote antigo.
   if (dependencies?.stale) {
     result.warnings.push(
       `[sync-code] WARN (#17434): dependências defasadas — ${dependencies.detail}. ` +
-        `${goesOn}; rode 'npm install --no-save' no checkout principal.`,
+        `${goesOn}; ${installHint}`,
     );
   }
   // #16418: o lock só é consultado com o `node_modules` defasado; processo morto
@@ -153,6 +157,11 @@ export function main(deps: SyncCodeCliDeps = {}): void {
         `${goesOn}. Se não houver 'npm install' rodando, o lock sobrou de uma instalação interrompida: ` +
         `apague esse diretório e rode o sync de novo.`,
     );
+  }
+
+  // #17555: `up_to_date` não tem outro aviso, e o link não pode ficar calado.
+  if (dependencies?.status === "up_to_date" && dependencies.anomaly) {
+    result.warnings.push(`[sync-code] WARN (#17555): ${dependencies.detail}. ${goesOn}.`);
   }
 
   // Sempre imprime JSON do resultado para o orchestrator logar

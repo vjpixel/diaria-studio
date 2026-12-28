@@ -1,11 +1,11 @@
 // Regressão #7763: symlink node_modules → fora do worktree + npm ci = principal vazio
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, symlinkSync, rmSync, mkdirSync, chmodSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, symlinkSync, rmSync, mkdirSync, chmodSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkNodeModulesSymlink, guardBeforeNpmInstall } from "../scripts/lib/worktree-node-modules-guard.ts";
+import { checkNestedNodeModules, checkNodeModulesSymlink, guardBeforeNpmInstall } from "../scripts/lib/worktree-node-modules-guard.ts";
 import { armedBashPreToolUseGuards } from "./_helpers/bash-pretooluse-guards.ts";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -390,5 +390,54 @@ test("hook não nega diretório real aninhado nem link para outro lugar (#17555)
     symlinkSync(join(real, "node_modules"), join(other, "node_modules", "node_modules"), "junction");
     assert.equal(hook.nodeModulesSelfLink(real), null);
     assert.equal(hook.nodeModulesSelfLink(other), null);
+  });
+});
+
+test("hook e lib concordam sobre o link para si mesmo (#17555)", async () => {
+  const hook = await import(`../.claude/hooks/${HOOK_BASENAME}`);
+  withTmp((tmp) => {
+    const nm = join(tmp, "node_modules");
+    const nested = join(nm, "node_modules");
+    const agree = (expected: boolean, label: string) => {
+      assert.equal(hook.nodeModulesSelfLink(tmp) !== null, expected, `hook: ${label}`);
+      assert.equal(checkNestedNodeModules(tmp).kind === "self-link", expected, `lib: ${label}`);
+    };
+    agree(false, "sem node_modules");
+    mkdirSync(nm);
+    agree(false, "diretório real");
+    symlinkSync(nm, nested, "junction");
+    agree(true, "link para si mesmo");
+    assert.equal(hook.nodeModulesSelfLink(tmp), nested);
+    rmSync(nested);
+    mkdirSync(nested);
+    agree(false, "diretório aninhado real");
+    rmSync(nested, { recursive: true });
+    symlinkSync(join(tmp, "nao-existe"), nested, "junction");
+    agree(false, "link quebrado");
+  });
+});
+
+test("hook acha o link na raiz quando o npm roda numa subpasta (#17555)", async () => {
+  const hook = await import(`../.claude/hooks/${HOOK_BASENAME}`);
+  withTmp((tmp) => {
+    const repo = join(tmp, "repo");
+    const nm = join(repo, "node_modules");
+    const poll = join(repo, "workers", "poll");
+    const outside = join(tmp, "fora");
+    for (const d of [join(repo, ".git"), nm, join(poll, "node_modules"), outside]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ workspaces: ["workers/*"] }));
+    writeFileSync(join(poll, "package.json"), "{}");
+    const blocked = (cwd: string, command = "npm install") => hook.findBlockedNpmInstall(command, cwd);
+
+    assert.equal(blocked(poll), null, "subpasta sem link");
+    symlinkSync(nm, join(nm, "node_modules"), "junction");
+    assert.equal(blocked(poll)?.selfLink, join(nm, "node_modules"), "subpasta com link na raiz");
+    assert.ok(blocked(repo, "cd workers/poll && npm install"), "cd até a subpasta");
+    assert.equal(blocked(outside), null, "pasta fora do repo");
+
+    // Sem `workspaces`, vale o 1º ancestral com node_modules.
+    writeFileSync(join(repo, "package.json"), "{ quebrado");
+    rmSync(join(poll, "node_modules"), { recursive: true });
+    assert.ok(blocked(poll), "1º ancestral com node_modules");
   });
 });

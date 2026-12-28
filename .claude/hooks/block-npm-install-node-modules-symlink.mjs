@@ -22,8 +22,8 @@
 // irmãos). A paridade com `scripts/lib/worktree-node-modules-guard.ts` é
 // travada por teste (`test/worktree-node-modules-guard.test.ts`).
 
-import { lstatSync, readlinkSync, realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve as resolvePath, sep } from "node:path";
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve as resolvePath, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ansiCQuoteEnd } from "./lib/shell-quote-strip.mjs";
 
@@ -373,11 +373,37 @@ export function nodeModulesSelfLink(dir) {
 }
 
 /**
+ * Diretório cujo `node_modules` o npm mexe quando roda de uma subpasta: o 1º
+ * ancestral (ou o próprio `dir`) com `workspaces` no `package.json`; sem
+ * nenhum, o 1º com `node_modules`. Não passa da raiz do repo (`.git`).
+ */
+function npmRootAbove(dir) {
+  let firstWithModules = null;
+  for (let d = resolvePath(dir); ; d = dirname(d)) {
+    try {
+      if (JSON.parse(readFileSync(resolvePath(d, "package.json"), "utf8")).workspaces) return d;
+    } catch {
+      // sem package.json ou ilegível: não é a raiz de workspaces
+    }
+    if (!firstWithModules && existsSync(resolvePath(d, "node_modules"))) firstWithModules = d;
+    if (existsSync(resolvePath(d, ".git")) || dirname(d) === d) return firstWithModules;
+  }
+}
+
+/** #17555: link para si mesmo no diretório pedido ou na raiz em que o npm opera. */
+export function findSelfLinkForNpm(dir) {
+  const direct = nodeModulesSelfLink(dir);
+  if (direct) return direct;
+  const root = npmRootAbove(dir);
+  return root ? nodeModulesSelfLink(root) : null;
+}
+
+/**
  * Percorre os segmentos rastreando o `cd`, e devolve `{ dir, target }` do
  * primeiro `npm install`-like cujo `node_modules` escapa do diretório, ou
  * `{ dir, selfLink }` quando ele contém o link para si mesmo.
  */
-export function findBlockedNpmInstall(command, cwd, inspect = nodeModulesEscapesDir, inspectSelf = nodeModulesSelfLink) {
+export function findBlockedNpmInstall(command, cwd, inspect = nodeModulesEscapesDir, inspectSelf = findSelfLinkForNpm) {
   let current = cwd;
   for (const segment of commandSegments(command)) {
     const cd = cdTarget(segment);
@@ -399,9 +425,11 @@ export function findBlockedNpmInstall(command, cwd, inspect = nodeModulesEscapes
 export function blockReason({ dir, target, selfLink }) {
   if (selfLink) {
     return (
-      `[GUARD #17555] BLOQUEADO: \`${selfLink}\` é um link para o próprio \`node_modules\` de ${dir} ` +
+      `[GUARD #17555] BLOQUEADO: \`${selfLink}\` é um link para o próprio \`node_modules\` em que está ` +
       "(sobra de `ln -s` repetido). Com ele no lugar, o `npm install` prevê remover os pacotes vistos pelo link. " +
-      `Remova só o link, sem \`-r\` e sem barra no fim: \`unlink "${selfLink}"\`. Depois repita o comando.`
+      `Remova só o link, sem \`-r\` e sem barra no fim, numa chamada SEPARADA: \`unlink "${selfLink}"\`. ` +
+      "Este hook olha o disco antes de o comando rodar, então `unlink ... && npm install` é negado de novo; " +
+      "repita o npm na chamada seguinte."
     );
   }
   return (

@@ -18,7 +18,8 @@
  *
  * #17555: antes de instalar, `node_modules/node_modules` que aponta para o
  * próprio `node_modules` sai com `unlink` (avisado no `detail`); diretório real
- * ou link para outro lugar ali faz a instalação ser recusada.
+ * ou link para outro lugar ali faz a instalação ser recusada. Quando o sync não
+ * vai instalar, só avisa (`anomaly`), sem remover.
  *
  * #16658: `anyMachine` (flag `--install-deps` do sync) instala também fora do
  * Neo, para a `/diaria-desbloqueia`; as demais guardas continuam valendo.
@@ -57,6 +58,8 @@ export interface DependencyInstallResult {
   blockedByLock?: boolean;
   /** #17434: `skipped` de máquina que não instala sozinha, com o `node_modules` defasado. */
   stale?: boolean;
+  /** #17555: há algo em `node_modules/node_modules` a resolver antes de qualquer `npm install`; o `detail` diz o quê. */
+  anomaly?: boolean;
 }
 
 export interface NpmRun {
@@ -70,6 +73,7 @@ export interface DependencyInstallDeps {
   anyMachine?: boolean;
   runInstall?: (root: string, timeoutMs: number) => NpmRun;
   lock?: SyncLock;
+  unlink?: (path: string) => void;
   /** Tempo que o processo já gastou (o fetch pode levar minutos). */
   elapsedMs?: number;
 }
@@ -141,6 +145,17 @@ export function runNpmInstall(root: string, timeoutMs: number): NpmRun {
   }
 }
 
+/** #17555: caminho sem instalação. Só lê, e acrescenta o aviso ao `detail`. */
+function withNestedWarning(root: string, result: DependencyInstallResult): DependencyInstallResult {
+  const nested = checkNestedNodeModules(root);
+  if (nested.kind === "none") return result;
+  const warning =
+    nested.kind === "self-link"
+      ? `há um link para o próprio node_modules em ${nested.path}: antes de qualquer npm install, remova só o link, numa chamada separada, com unlink "${nested.path}"`
+      : `antes de qualquer npm install, confira: ${nested.reason}`;
+  return { ...result, anomaly: true, detail: `${result.detail}; ${warning}` };
+}
+
 export function installDependenciesIfStale(root: string, deps: DependencyInstallDeps = {}): DependencyInstallResult {
   try {
     // Worktree e link antes da comparação: o `node_modules` ali não é o do checkout.
@@ -149,30 +164,38 @@ export function installDependenciesIfStale(root: string, deps: DependencyInstall
     if (link.blocked) return { status: "skipped", detail: link.reason };
 
     const before = compareNodeModules(root);
-    if (before.status !== "fail") return { status: "up_to_date", detail: before.detail };
+    if (before.status !== "fail") return withNestedWarning(root, { status: "up_to_date", detail: before.detail });
     if (!deps.anyMachine && !(deps.isNeo ?? isNeoMachine)()) {
-      return { status: "skipped", stale: true, detail: `só instala no Neo; ${before.detail}` };
+      return withNestedWarning(root, { status: "skipped", stale: true, detail: `só instala no Neo; ${before.detail}` });
     }
 
     const timeoutMs = Math.min(INSTALL_MAX_TIMEOUT_MS, SYNC_TOTAL_BUDGET_MS - (deps.elapsedMs ?? 0));
     if (timeoutMs < INSTALL_MIN_TIMEOUT_MS) {
-      return { status: "failed", detail: `sem tempo para instalar depois do sync; ${before.detail}` };
+      return withNestedWarning(root, { status: "failed", detail: `sem tempo para instalar depois do sync; ${before.detail}` });
     }
 
     const lock = deps.lock ?? createFileLock(join(root, ".git", "diaria-npm-install.lock"));
     // #16418: não retomamos o lock por pid morto. O npm é filho do sync e pode
     // sobreviver a ele; um segundo `npm install` no mesmo node_modules o corrompe.
     if (!lock.acquire()) {
-      return { status: "skipped", blockedByLock: true, detail: `lock de instalação ocupado (${lock.path}); ${before.detail}` };
+      return withNestedWarning(root, { status: "skipped", blockedByLock: true, detail: `lock de instalação ocupado (${lock.path}); ${before.detail}` });
     }
     try {
       const nested = checkNestedNodeModules(root);
       if (nested.kind === "unsafe") {
-        return { status: "failed", detail: `não instala: ${nested.reason}; ${before.detail}` };
+        return { status: "failed", anomaly: true, detail: `não instala: ${nested.reason}; ${before.detail}` };
       }
       let note = "";
       if (nested.kind === "self-link") {
-        unlinkSync(nested.path); // só o link; falha cai no catch externo, sem instalar
+        try {
+          (deps.unlink ?? unlinkSync)(nested.path); // só o link
+        } catch (e) {
+          return {
+            status: "failed",
+            anomaly: true,
+            detail: `não instala: unlink de ${nested.path} falhou (${(e as Error).message}); ${before.detail}`,
+          };
+        }
         note = `; removido o link para si mesmo ${nested.path}`;
       }
       const run = (deps.runInstall ?? runNpmInstall)(root, timeoutMs);
