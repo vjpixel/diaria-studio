@@ -636,10 +636,11 @@ async function main(): Promise<void> {
 
   // Caminho de teste na linha de comando não alcança a reserva real.
   const isolated = Boolean(getArg(argv, "claude-dir") || getArg(argv, "tmp-root"));
-  const staleFallback = isolated ? [] : collectStaleFallback(fallbackTmpDir(), now, readPathsInUse(fallbackTmpDir()));
+  const staleFallback = (): string[] =>
+    isolated ? [] : collectStaleFallback(fallbackTmpDir(), Date.now(), readPathsInUse(fallbackTmpDir()));
 
   if (isDryRun) {
-    for (const p of staleFallback) console.log(`${LOG_PREFIX} --dry-run: removeria da reserva ${p}`);
+    for (const p of staleFallback()) console.log(`${LOG_PREFIX} --dry-run: removeria da reserva ${p}`);
     for (const d of shortPlan.remove) console.log(`${LOG_PREFIX} --dry-run: removeria diretório ${d.path} (${gb([d])})`);
     for (const d of shortPlan.git) console.log(`${LOG_PREFIX} --dry-run: limparia ${d.path} (${gb([d])}), menos ${d.keep.join(", ")}`);
     for (const d of plan.sessionDirsToRemove) console.log(`${LOG_PREFIX} --dry-run: removeria diretório ${d.path}`);
@@ -661,7 +662,7 @@ async function main(): Promise<void> {
       console.error(`${LOG_PREFIX} falha ao limpar ${path}:`, err);
     }
   }
-  if (!isolated) removeDirs(collectStaleFallback(fallbackTmpDir(), Date.now(), readPathsInUse(fallbackTmpDir())));
+  removeDirs(staleFallback());
   let removedFiles = 0;
   for (const f of plan.outputFilesToRemove) {
     try {

@@ -63,7 +63,7 @@ describe("#17384 — pastas s/{número}", () => {
     assert.deepEqual(paths(plan.git), [clone, worktree].sort());
     const log = describeShortDirPlan(plan).join("\n");
     assert.match(log, /1 candidatas a remoção/);
-    assert.ok(log.includes(`trabalho só local): ${join(clone, "scratchpad", "a", "b", "repo")}`), log);
+    assert.ok(log.includes(`ligado a outro): ${join(clone, "scratchpad", "a", "b", "repo")}`), log);
   });
 
   it("sem verificação de processos, nada sai", () => {
