@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   carregarDesconto,
   criarDesconto,
@@ -12,7 +13,7 @@ import {
 import { avaliarNivel, marcar, NIVEIS, type PessoaCliques } from "../scripts/lib/cliques-automaticos.ts";
 import { loadUnifiedPostsCache } from "../scripts/box-click-report.ts";
 import { loadClicksWithSource } from "../scripts/monthly-click-sections.ts";
-import { motivoParaNaoGravar } from "../scripts/medir-cliques-automaticos.ts";
+import { cliquesPorAssinante, motivoParaNaoGravar } from "../scripts/medir-cliques-automaticos.ts";
 
 // Dados sintéticos: ids e URLs inventados.
 const URL_A = "https://exemplo.invalid/a?utm_source=x";
@@ -90,6 +91,39 @@ describe("desconto de cliques de verificador (#17332)", () => {
     assert.equal(out[2], "2026-12-01,Envio de teste,https://exemplo.invalid/a,1,1,1,100.00");
     assert.equal(out[3], "2026-11-01,Antiga,https://exemplo.invalid/a,100,5,5,5.00");
     assert.match(d.resumo(), /2 clique\(s\)/);
+  });
+
+  it("CSV com data recente fora do artefato sai como PARCIAL, com as datas", () => {
+    const cab = "date,post_title,base_url,unique_opens,verified_clicks,unique_verified_clicks,ctr_pct";
+    const linhaCsv = (data: string) => `${data},T,https://exemplo.invalid/a,100,5,5,5.00`;
+    const d = criarDesconto(carga);
+    d.csv([cab, linhaCsv("2026-12-01"), linhaCsv("2026-12-09"), linhaCsv("2026-08-01")].join("\n"));
+    const r = d.resumo();
+    assert.match(r, /PARCIAL\. .*2 clique\(s\)/);
+    assert.match(r, /1 data\(s\) do CSV posteriores à medição, NÃO descontadas: 2026-12-09/);
+    assert.match(r, /1 data\(s\) do CSV anteriores à primeira edição medida \(Beehiiv\).*2026-08-01/);
+    assert.doesNotMatch(r, /envio do Kit fora do artefato/);
+
+    const muitas = criarDesconto(carga);
+    const dias = ["02", "03", "04", "05", "06", "07", "08"].map((n) => linhaCsv(`2026-12-${n}`));
+    muitas.csv([cab, ...dias].join("\n"));
+    assert.match(muitas.resumo(), /7 data\(s\).*2026-12-08, 2026-12-07, 2026-12-06, 2026-12-05, 2026-12-04 e mais 2/);
+
+    const coberto = criarDesconto(carga);
+    coberto.csv([cab, linhaCsv("2026-12-01")].join("\n"));
+    assert.doesNotMatch(coberto.resumo(), /PARCIAL/);
+  });
+
+  it("os cliques lidos do store usam a mesma chave de assinante de coletar", () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec("CREATE TABLE event (subscriber_id INTEGER, platform TEXT, type TEXT, edicao TEXT, url TEXT)");
+    const ins = db.prepare("INSERT INTO event VALUES (?, ?, ?, '100', ?)");
+    ins.run(7, "kit", "click", URL_A);
+    ins.run(7, "kit", "click", URL_A);
+    ins.run(8, "kit", "click", null);
+    ins.run(9, "beehiiv", "click", URL_A);
+    assert.deepEqual(cliquesPorAssinante(db).map((c) => ({ ...c })), [{ edicao: "100", url: URL_A, key: "7" }]);
+    db.close();
   });
 
   it("ranking das caixas e digest mensal leem o desconto", () => {

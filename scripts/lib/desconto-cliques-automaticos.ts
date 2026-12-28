@@ -97,6 +97,10 @@ export function criarDesconto(carga: CargaDesconto = carregarDesconto()) {
   const descontados = new Map<string, number>();
   const semDado = new Set<string>();
   let semMedicao = 0;
+  // Datas do CSV com clique e sem edição no artefato (o CSV não diz o ESP).
+  const csvAntes = new Set<string>();
+  const csvDentro = new Set<string>();
+  const csvDepois = new Set<string>();
 
   /** Linhas de clique de uma edição do Kit; devolve cópias, nunca muta. */
   function linhas<T extends LinhaClique>(edicao: string | number | undefined, rows: readonly T[]): T[] {
@@ -154,6 +158,14 @@ export function criarDesconto(carga: CargaDesconto = carregarDesconto()) {
       const k = `${r.date}|${r.base_url}`;
       porChave.set(k, [...(porChave.get(k) ?? []), r]);
     }
+    const cobertas = new Set(Object.values(artefato.edicoes).map((e) => e.data));
+    const ordenadas = [...cobertas].sort();
+    for (const r of parsed.data) {
+      if (cobertas.has(r.date) || !(Number(r.unique_verified_clicks) > 0)) continue;
+      if (ordenadas.length === 0 || r.date > ordenadas[ordenadas.length - 1]) csvDepois.add(r.date);
+      else if (r.date < ordenadas[0]) csvAntes.add(r.date);
+      else csvDentro.add(r.date);
+    }
     for (const [id, ed] of Object.entries(artefato.edicoes)) {
       const porBase = new Map<string, number>();
       for (const [url, n] of Object.entries(ed.urls)) {
@@ -189,14 +201,35 @@ export function criarDesconto(carga: CargaDesconto = carregarDesconto()) {
       return `${prefixo} NÃO descontados (${motivo}). Os cliques por link abaixo incluem os verificadores. Gerar: ${COMANDO_REGERAR}`;
     }
     const cliques = [...descontados.values()].reduce((a, b) => a + b, 0);
+    const parcial = semDado.size + csvDentro.size + csvDepois.size > 0 ? "PARCIAL. " : "";
+    // No máximo 5 datas, as mais recentes primeiro.
+    const datas = (s: ReadonlySet<string>) => {
+      const l = [...s].sort().reverse();
+      return `${l.slice(0, 5).join(", ")}${l.length > 5 ? ` e mais ${l.length - 5}` : ""}`;
+    };
     const partes = [
-      `${prefixo} ${artefato.assinantes_marcados} assinante(s) marcado(s), ${cliques} clique(s) por link descontado(s) em ` +
-        `${descontados.size} edição(ões) (piso; medição de ${artefato.gerado_em.slice(0, 10)})`,
+      `${prefixo} ${parcial}${artefato.assinantes_marcados} assinante(s) marcado(s), ${cliques} clique(s) por link descontado(s) em ` +
+        `${descontados.size} edição(ões) do que foi lido (piso; medição de ${artefato.gerado_em.slice(0, 10)})`,
     ];
     if (semDado.size > 0) {
       partes.push(
         `${semDado.size} edição(ões) do Kit SEM dado por assinante, não descontadas (ex.: ${[...semDado].slice(0, 5).join(", ")}); ` +
           `atualizar: ${COMANDO_REGERAR}`,
+      );
+    }
+    if (csvDepois.size > 0) {
+      partes.push(
+        `${csvDepois.size} data(s) do CSV posteriores à medição, NÃO descontadas: ${datas(csvDepois)}; atualizar: ${COMANDO_REGERAR}`,
+      );
+    }
+    if (csvDentro.size > 0) {
+      partes.push(
+        `${csvDentro.size} data(s) do CSV no período medido com envio do Kit fora do artefato, NÃO descontadas: ${datas(csvDentro)}`,
+      );
+    }
+    if (csvAntes.size > 0) {
+      partes.push(
+        `${csvAntes.size} data(s) do CSV anteriores à primeira edição medida (Beehiiv), sem medida e não descontadas: ${datas(csvAntes)}`,
       );
     }
     if (semMedicao > 0) partes.push(`${semMedicao} envio(s) sem medição possível (Beehiiv), não descontados`);
