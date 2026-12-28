@@ -94,8 +94,9 @@ def linha_continua(deitada, a, b, i):
     """Troca o corte `i` quando ele caiu em pincelada solta e há uma linha contínua entre `a` e `b` (#17281).
 
     Cobertura é a fração das colunas que saltam mais que o dobro do entorno. A emenda atravessa a folha; um objeto
-    que muda de painel pode anular a nota dela pela borda espelhada, e sobra a pincelada. Limiares medidos nas folhas
-    da 261223 e 261224: corte errado em pincelada cobre até 0,22; emenda real, 0,35 ou mais."""
+    que muda de painel pode anular a nota dela pela borda espelhada, e sobra a pincelada. Medido nas folhas da 261223
+    e 261224: corte errado em pincelada cobre até 0,22, mas emenda real também desce a 0,20. O 0,25 sozinho não separa
+    os dois; quem protege a emenda fraca é só trocar por uma linha com 0,35 ou mais."""
     topo = max(0, a - 12)
     d = np.abs(np.diff(deitada[topo : b + 14].astype(np.float32), axis=0)).mean(axis=2)
 
