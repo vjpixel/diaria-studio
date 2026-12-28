@@ -1,14 +1,19 @@
 /**
  * test/run-agent-eval-label-inicio-17360.test.ts (#17360)
  *
- * `--live` tira a label `agent-eval:passed` no início da rodada. O script roda
- * de verdade com um `gh` falso no PATH; `--editions-dir` vazio faz a rodada
- * abortar antes de qualquer chamada ao modelo.
+ * `--live` tira a label `agent-eval:passed` antes da primeira chamada ao modelo,
+ * depois das validações que não gastam cota. O script roda de verdade com `gh` e
+ * `claude` falsos (`CLAUDE_BIN`): nenhum modelo é chamado.
+ *
+ * Forma das respostas do `gh api` falso:
+ * - labels: https://docs.github.com/en/rest/issues/labels
+ * - contents (`.content` em base64): https://docs.github.com/en/rest/repos/contents
+ * - pulls (`.base.sha`): https://docs.github.com/en/rest/pulls/pulls
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -34,38 +39,71 @@ if (line.startsWith("pr view")) {
 }
 `;
 
-function run(deleteFails: boolean) {
+const FAKE_CLAUDE = `#!/usr/bin/env node
+require("node:fs").appendFileSync(process.env.GH_LOG, "MODELO\\n");
+process.exit(1);
+`;
+
+/** `edition`: existe uma edição legível, então as validações passam. */
+function run({ edition, deleteFails = false }: { edition: boolean; deleteFails?: boolean }) {
   const dir = mkdtempSync(join(tmpdir(), "agent-eval-label-"));
   try {
     writeFileSync(join(dir, "gh"), FAKE_GH, { mode: 0o755 });
+    writeFileSync(join(dir, "claude"), FAKE_CLAUDE, { mode: 0o755 });
+    const editions = join(dir, "edicoes");
+    if (edition) {
+      const internal = join(editions, "261210", "_internal");
+      mkdirSync(internal, { recursive: true });
+      const article = { url: "https://x.com/um", title: "Um", summary: "resumo" };
+      writeFileSync(join(internal, "01-approved.json"), JSON.stringify({ highlights: [{ article }] }));
+      writeFileSync(join(editions, "261210", "01-categorized.md"), "# pool\n");
+    }
     const log = join(dir, "gh.log");
     const head = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
     const r = spawnSync(
       process.execPath,
-      ["--import", "tsx", resolve("scripts/run-agent-eval-for-pr.ts"), "--pr", "1", "--live", "--editions-dir", join(dir, "vazio")],
+      [
+        "--import", "tsx", resolve("scripts/run-agent-eval-for-pr.ts"), "--pr", "1", "--live",
+        "--editions-dir", editions, "--reports-root", join(dir, "relatorios"),
+      ],
       {
         encoding: "utf8",
-        env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, GH_LOG: log, GH_HEAD: head, GH_DELETE_FAILS: deleteFails ? "1" : "" },
+        env: {
+          ...process.env,
+          PATH: `${dir}${delimiter}${process.env.PATH}`,
+          CLAUDE_BIN: join(dir, "claude"),
+          GH_LOG: log,
+          GH_HEAD: head,
+          GH_DELETE_FAILS: deleteFails ? "1" : "",
+        },
       },
     );
-    return { status: r.status, stderr: r.stderr, calls: existsSync(log) ? readFileSync(log, "utf8") : "" };
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: existsSync(log) ? readFileSync(log, "utf8") : "" };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-describe("label antiga no início da rodada --live (#17360)", { skip: process.platform === "win32" }, () => {
-  it("sai mesmo quando a rodada aborta antes do modelo", () => {
-    const r = run(false);
+describe("label antiga na rodada --live (#17360)", { skip: process.platform === "win32" }, () => {
+  it("falha de validação (sem edição de referência) mantém a label", () => {
+    const r = run({ edition: false });
     assert.equal(r.status, 1);
-    assert.match(r.calls, /-X DELETE .*labels\/agent-eval%3Apassed/);
     assert.match(r.stderr, /Nenhuma edição de referência/);
+    assert.doesNotMatch(r.calls, /DELETE/);
   });
 
-  it("remoção recusada: para ali, sem seguir a rodada", () => {
-    const r = run(true);
+  it("com as validações ok, a label sai com aviso antes do modelo", () => {
+    const r = run({ edition: true });
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /label "agent-eval:passed" de rodada anterior removida/);
+    const [before] = r.calls.split("MODELO");
+    assert.match(before, /-X DELETE .*labels\/agent-eval%3Apassed/);
+  });
+
+  it("remoção recusada: para antes do modelo", () => {
+    const r = run({ edition: true, deleteFails: true });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /continua na PR #1/);
-    assert.doesNotMatch(r.stderr, /Nenhuma edição de referência/);
+    assert.doesNotMatch(r.calls, /MODELO/);
   });
 });

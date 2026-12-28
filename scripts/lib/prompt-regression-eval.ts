@@ -741,7 +741,8 @@ export interface AgentRunOutcome {
 /**
  * Envelope de erro do `--output-format json`: erro de API (login, limite de uso)
  * vem com `is_error: true` e `subtype: "success"`, mesmo com saída 0.
- * https://code.claude.com/docs/en/headless#get-structured-output
+ * Campos (`result`, `errors[]`):
+ * https://code.claude.com/docs/en/agent-sdk/typescript#sdkresultmessage
  */
 function cliErrorEnvelope(stdout: string): string | null {
   let e: { is_error?: unknown; subtype?: unknown; result?: unknown; errors?: unknown } | null;

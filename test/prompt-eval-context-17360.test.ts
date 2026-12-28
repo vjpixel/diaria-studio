@@ -789,6 +789,7 @@ describe("achados do 2º review (#17360)", () => {
 
   it("is_error sem result: o motivo leva errors[] e o stderr", () => {
     withEdition((root) => {
+      // `errors[]`: https://code.claude.com/docs/en/agent-sdk/typescript#sdkresultmessage
       const stdout = JSON.stringify({ is_error: true, subtype: "error_during_execution", errors: ["API 529", "sem retry"] });
       const report = evaluate(root, "writer-destaque", () => {
         throw new ClaudeCliError("claude CLI falhou (status 1)", {
@@ -810,6 +811,14 @@ describe("achados do 2º review (#17360)", () => {
       write(join(root, "context", "editorial-rules.md"), `ex: ${other}\n`);
       assert.equal(evaluate(root, "writer-destaque", (p, c) => produce(p, c)).editions[0].comparable, true);
       assert.equal(evaluate(root, "social-writer", () => OK).editions[0].comparable, false);
+    });
+  });
+
+  it("writer-destaque: URL do D1 trocada com o título publicado no material: não comparável", () => {
+    withEdition((root, dir) => {
+      write(join(dir, "02-reviewed.md"), reviewed.replace(URLS[0], "https://y.com/trocada"));
+      write(join(root, "context", "editorial-rules.md"), `ex: ${title}\n`);
+      assert.equal(evaluate(root, "writer-destaque", (p, c) => produce(p, c)).editions[0].comparable, false);
     });
   });
 
