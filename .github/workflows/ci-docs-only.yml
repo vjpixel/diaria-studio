@@ -23,7 +23,8 @@ jobs:
   classify:
     name: classificar diff
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Cabe as duas tentativas do checkout (3 + 5 min) e o script.
+    timeout-minutes: 10
     outputs:
       docs_only: ${{ steps.check.outputs.docs_only }}
     steps:
