@@ -19,7 +19,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseSource } from "../scripts/lib/ts-ast.ts";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as logic from "../scripts/lib/scheduled-tasks.ts";
@@ -55,12 +56,12 @@ describe("#14121 — split de SCHEDULED_TASKS", () => {
   });
 
   it("todo top-level da tabela é `import type` ou `export const` de dado (sem função, classe nem chamada)", () => {
-    const sf = ts.createSourceFile("scheduled-tasks-table.ts", TABLE_SRC, ts.ScriptTarget.Latest, true);
+    const sf = parseSource("scheduled-tasks-table.ts", TABLE_SRC);
     const bad: string[] = [];
     for (const st of sf.statements) {
       const line = sf.getLineAndCharacterOfPosition(st.getStart()).line + 1;
       if (ts.isImportDeclaration(st)) {
-        if (!st.importClause?.isTypeOnly) bad.push(`linha ${line}: import de valor`);
+        if (st.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword) bad.push(`linha ${line}: import de valor`);
         continue;
       }
       const isExportConst =
@@ -81,10 +82,10 @@ describe("#14121 — split de SCHEDULED_TASKS", () => {
     }
     // E nenhuma função/classe em lugar nenhum do arquivo (nem dentro de uma entrada).
     const visit = (n: ts.Node): void => {
-      if (ts.isArrowFunction(n) || ts.isFunctionExpression(n) || ts.isFunctionDeclaration(n) || ts.isClassLike(n)) {
+      if (ts.isArrowFunction(n) || ts.isFunctionExpression(n) || ts.isFunctionDeclaration(n) || ts.isClassLikeDeclaration(n)) {
         bad.push(`linha ${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}: ${ts.SyntaxKind[n.kind]}`);
       }
-      ts.forEachChild(n, visit);
+      n.forEachChild(visit);
     };
     visit(sf);
     assert.deepEqual(bad, []);

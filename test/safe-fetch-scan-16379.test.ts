@@ -14,7 +14,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseSource } from "../scripts/lib/ts-ast.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ALLOW = JSON.parse(readFileSync(join(ROOT, "test/fixtures/safe-fetch-fixed-destinations.json"), "utf8")) as {
@@ -62,6 +63,7 @@ interface Scan {
 type Declaration = ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;
 
 function declarationIn(binding: Declaration, name: string): Declaration | undefined {
+  if (!binding.name) return undefined;
   if (ts.isIdentifier(binding.name)) return binding.name.text === name ? binding : undefined;
   for (const element of binding.name.elements) {
     const found = ts.isBindingElement(element) ? declarationIn(element, name) : undefined;
@@ -74,7 +76,7 @@ function declarationIn(binding: Declaration, name: string): Declaration | undefi
 function declarationOf(from: ts.Node, name: string): Declaration | undefined {
   for (let scope = from.parent; scope; scope = scope.parent) {
     const bindings: Declaration[] = [];
-    if (ts.isFunctionLike(scope)) bindings.push(...scope.parameters);
+    if (ts.isFunctionLike(scope)) bindings.push(...scope.parameters.filter(ts.isParameterDeclaration));
     if (ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isModuleBlock(scope) || ts.isCaseClause(scope) || ts.isDefaultClause(scope)) {
       for (const s of scope.statements) if (ts.isVariableStatement(s)) bindings.push(...s.declarationList.declarations);
     }
@@ -101,7 +103,7 @@ function defaultsToSafeFetch(callee: ts.Identifier): boolean {
 }
 
 function scan(source: string, file = "x.ts"): Scan {
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const sf = parseSource(file, source);
   const out: Scan = { network: false, safe: false, problems: [] };
   let goto = false;
   let guarded = false;
@@ -113,15 +115,15 @@ function scan(source: string, file = "x.ts"): Scan {
     const p = n.parent;
     if (ts.isPropertyAccessExpression(p) && p.name === n) return /^(globalThis|window|self)$/.test(p.expression.getText());
     const declares =
-      ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p) || ts.isPropertySignature(p) ||
-      ts.isMethodDeclaration(p) || ts.isMethodSignature(p) || ts.isParameter(p) || ts.isVariableDeclaration(p) ||
+      ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p) || ts.isPropertySignatureDeclaration(p) ||
+      ts.isMethodDeclaration(p) || ts.isMethodSignatureDeclaration(p) || ts.isParameterDeclaration(p) || ts.isVariableDeclaration(p) ||
       ts.isFunctionDeclaration(p) || ts.isFunctionExpression(p) || ts.isImportSpecifier(p) || ts.isBindingElement(p);
     return !(declares && p.name === n);
   };
   const visit = (n: ts.Node): void => {
     if (ts.isTypeNode(n)) return;
     if (ts.isIdentifier(n) && isGlobalFetch(n) && !isShadowedFetch(n)) out.network = true;
-    if (ts.isImportDeclaration(n) && !n.importClause?.isTypeOnly) {
+    if (ts.isImportDeclaration(n) && n.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword) {
       const from = (n.moduleSpecifier as ts.StringLiteral).text;
       if (/(^|\/)safe-fetch\.ts$/.test(from)) out.safe = out.network = true;
       if (NETWORK_MODULES.test(from)) out.network = true;
@@ -151,7 +153,7 @@ function scan(source: string, file = "x.ts"): Scan {
         }
       }
     }
-    ts.forEachChild(n, visit);
+    n.forEachChild(visit);
   };
   visit(sf);
   if (goto && !guarded) out.problems.push("page.goto sem guardBrowserPage");
