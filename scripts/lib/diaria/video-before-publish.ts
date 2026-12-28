@@ -23,7 +23,8 @@
  *      `05-youtube-published.json` deste vídeo, o estado relido
  *      (`resolveYouTubeState`, #573) passa pelo mesmo critério do link no D1
  *      (`gateVideoLink`, #10858): privado, estado não confirmado ou agendado
- *      depois do D1 → `link-may-not-open` (#12598), que só AVISA (default
+ *      para depois do que vier antes entre o envio da newsletter do D1 e o post
+ *      do D1 → `link-may-not-open` (#12598), que só AVISA (default
  *      sugerido na issue; bloquear é decisão do editor), no resumo da Etapa 5
  *      e no gate da Etapa 6. Se o registro traz `terminal_upload_status` (o
  *      YouTube marcou o vídeo como failed/rejected/deleted, #12655) →
@@ -70,7 +71,7 @@ export const STAGE5_DONE_FILE = "_internal/.step-5-done.json";
 
 export type VideoBeforePublishStatus =
   | "link-ready"
-  /** #12598: link gravado, mas o registro do upload diz que o vídeo pode não abrir no horário do D1. Só avisa. */
+  /** #12598: link gravado, mas o registro do upload diz que o vídeo pode não abrir no limite (envio da newsletter ou post do D1, o que vier antes). Só avisa. */
   | "link-may-not-open"
   | "no-video-marked"
   /** #12618: edição marcada sem vídeo, mas o convite do vídeo ainda está no cache de imagens ou no HTML final. */
@@ -225,7 +226,7 @@ export interface AssessVideoOptions {
 }
 
 /**
- * #12598: o link gravado abre para o leitor no horário do D1? Só com registro
+ * #12598: o link gravado abre para o leitor no que vier antes (envio da newsletter ou post do D1)? Só com registro
  * do upload DESTE vídeo (mesmo id): link colado à mão de outro vídeo não tem
  * o que conferir. `null` = nada a avisar. Registro ilegível vira aviso (não dá
  * para conferir). O agendado sem auditoria até o envio do D1 passa sem aviso
@@ -271,8 +272,8 @@ export function videoReaderAccess(
   return {
     terminal: false,
     warning:
-      `Link do vídeo pronto (${videoUrl}), mas o vídeo pode não abrir para o leitor no horário do D1: ${gate.reason}. ` +
-      `${videoLinkRemedy(projectAudited)} antes do D1. ` +
+      `Link do vídeo pronto (${videoUrl}), mas o vídeo pode não abrir para o leitor no que vier antes entre o envio da newsletter do D1 e o post do D1: ${gate.reason}. ` +
+      `${videoLinkRemedy(projectAudited)}. ` +
       `Se ele já está público (ou o link foi gravado com link-video-d1.ts --assume-public depois de conferir no Studio), ignore este aviso.`,
   };
 }
@@ -325,7 +326,7 @@ export function assessVideoBeforePublish(editionDir: string, aammdd: string, opt
       null,
       `O vídeo da edição ${aammdd} subiu (${YOUTUBE_PUBLISHED_FILE}), mas ${D1_VIDEO_URL_FILE} não existe${consentNote}. ` +
         `A Etapa 5 não publica sem o link do vídeo no D1 (#12588). Libere o link e rode de novo: ` +
-        `npx tsx scripts/link-video-d1.ts ${aammdd} --save (com --assume-public se ele recusar e o vídeo já estiver público ou agendado antes do D1)`,
+        `npx tsx scripts/link-video-d1.ts ${aammdd} --save (com --assume-public se ele recusar e o vídeo já estiver público ou agendado até o que vier antes entre o envio da newsletter do D1 e o post do D1)`,
     );
   }
   return result(
