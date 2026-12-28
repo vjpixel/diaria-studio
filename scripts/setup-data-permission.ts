@@ -34,7 +34,7 @@ function missingCredentialDeny(root: string): string[] {
   }
 }
 
-const isRecord =(v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
   const norm = (p: string) => {

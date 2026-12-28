@@ -356,6 +356,22 @@ describe("runStage0 --phase preflight", () => {
     assert.equal(await run(0), false);
   });
 
+  it("#17306: sem as regras deny, o aviso fala de credencial legível e não bloqueia", async () => {
+    const stderr = "X está liberada, mas faltam no settings do projeto as regras deny Y";
+    const { exec } = makeFakeExec(happyExecHandlers({
+      "setup-data-permission.ts": () => ({ code: 1, stdout: "", stderr }),
+    }));
+    const { execAsync } = makeFakeExecAsync(happyExecAsyncHandlers());
+    const result = await runStage0(
+      ["--edition", "260423", "--phase", "continue", "--mcp-chrome", "true", "--mcp-gmail", "true"],
+      baseDeps({ exec, execAsync, writeFile: () => {} }),
+    );
+    assert.equal(result.code, 0);
+    const note = result.notes.find((n) => n.includes(stderr));
+    assert.match(note ?? "", /credenciais de data\/ podem ficar legíveis/);
+    assert.doesNotMatch(note ?? "", /pedir aprovação/);
+  });
+
   it("sonda o MCP clarice pelo headersHelper e sinaliza clariceMcp=false com REST saudável (#11312)", async () => {
     const { exec, calls } = makeFakeExec({
       "find-current-edition.ts": () => ({ code: 0, stdout: "data/editions/2604/260423\n", stderr: "" }),
