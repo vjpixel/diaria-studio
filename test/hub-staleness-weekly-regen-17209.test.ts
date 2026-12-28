@@ -12,6 +12,7 @@ import {
   WEEKLY_REGEN_DEADLINE_UTC,
 } from "../scripts/lib/hub-staleness-check.ts";
 import { SCHEDULED_TASKS } from "../scripts/lib/scheduled-tasks.ts";
+import { reportStaleHubs } from "../scripts/hub-staleness-check.ts";
 
 // 18/12/2026 e 25/12/2026 são sextas.
 const missed = (date: string, now: string) => splitByWeeklyRegen([{ date }], new Date(now)).missed.length === 1;
@@ -49,5 +50,41 @@ describe("splitByWeeklyRegen (#17209)", () => {
   it("o CLI aplica o corte ao conjunto que vira issue e e-mail", () => {
     const src = readFileSync(new URL("../scripts/hub-staleness-check.ts", import.meta.url), "utf8");
     assert.match(src, /const overdue = splitByWeeklyRegen\(filterOverdue\(aged, thresholdDays\), now\)\.missed;/);
+  });
+});
+
+describe("stdout do CLI, que o passo 6b-9 cola sob o aviso (#17209)", () => {
+  const entry = (date: string) => ({
+    hubSlug: "anthropic-claude",
+    date,
+    editionSlug: `edicao-${date}`,
+    matchedHeadlines: ["Anthropic"],
+  });
+  const run = (dates: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    reportStaleHubs(dates.map(entry), new Date("2026-12-21T20:00:00Z"), (t) => out.push(t), (t) => err.push(t));
+    return { out: out.join("\n"), err: err.join("\n") };
+  };
+
+  it("só entradas aguardando o regen: stdout vazio", () => {
+    const { out, err } = run(["2026-12-18"]);
+    assert.equal(out, "");
+    assert.match(err, /aguardando o próximo regen semanal: anthropic-claude:edicao-2026-12-18/);
+  });
+
+  it("nada defasado: stdout vazio", () => {
+    assert.equal(run([]).out, "");
+  });
+
+  it("o que o regen já deveria ter incluído vai pro stdout, sem a pendente", () => {
+    const { out } = run(["2026-12-17", "2026-12-18"]);
+    assert.match(out, /edicao-2026-12-17/);
+    assert.doesNotMatch(out, /edicao-2026-12-18/);
+  });
+
+  it("main() não escreve no stdout por fora do relatório", () => {
+    const src = readFileSync(new URL("../scripts/hub-staleness-check.ts", import.meta.url), "utf8");
+    assert.doesNotMatch(src.slice(src.indexOf("async function main(")), /console\.log|process\.stdout\.write/);
   });
 });
