@@ -192,7 +192,8 @@ describe('PR aberta gravada em unidade retida ou em draft (#17302)', () => {
       assert.equal(isExpectedOpenPr([{ number: 1, status, pr: 90 }], { ...open, state: 'CLOSED' }), false, status);
       assert.equal(isExpectedOpenPr([{ number: 1, status, pr: 90 }, { number: 2, status: 'mergeada', pr: 90 }], open), false);
     }
-    assert.equal(isExpectedOpenPr([{ number: 1, status: 'pulada', motivo: 'pr-em-voo', pr: 90 }], open), true);
+    assert.equal(isExpectedOpenPr([{ number: 1, status: 'pulada', motivo: 'pr-em-voo', orphan_action: 'editor', pr: 90 }], open), true);
+    assert.equal(isExpectedOpenPr([{ number: 1, status: 'pulada', motivo: 'pr-em-voo', orphan_action: 'despachar-fixer', pr: 90 }], open), false);
     assert.equal(isExpectedOpenPr([{ number: 1, status: 'pulada', motivo: 'decisao-adiada', pr: 90 }], open), false);
     for (const status of ['mergeada', 'pendente', undefined]) {
       assert.equal(isExpectedOpenPr([{ number: 1, status, pr: 90 }], open), false, String(status));

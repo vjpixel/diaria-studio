@@ -79,13 +79,18 @@ describe("findInvalidPuladaMotivos — filtro puro", () => {
   });
 
   it("#17294: do plano gravado ao gate da Fase 2, e a issue reabre quando a PR mergeia", () => {
-    const issues = [{ number: 1, status: "pulada", motivo: "pr-em-voo", pr: 200 }];
+    const issues = [{ number: 1, status: "pulada", motivo: "pr-em-voo", pr: 200, orphan_action: "editor" }];
     const res = spawnSync(process.execPath, ["--import", "tsx", CLI, "--plan", writePlanFixture({ issues })], { encoding: "utf8" });
     assert.equal(res.status, 0, res.stderr);
     // A PR alheia ainda aberta não reprova o outro gate da mesma fase.
     const open = [{ number: 200, headRefName: "overnight/fix-1" }];
     assert.deepEqual(findRegisteredNotTerminal(open, issues), []);
     assert.equal(findRegisteredNotTerminal(open, [...issues, { number: 2, status: "pendente", pr: 200 }]).length, 1);
+    assert.deepEqual(findRegisteredNotTerminal(open, [{ ...issues[0], orphan_action: "aguardar-ci" }]), []);
+    // PR que a rodada assumiu (#12950), ação não gravada ou outro motivo: segue cobrada.
+    for (const over of [{ orphan_action: "merge-via-gate2" }, { orphan_action: "despachar-fixer" }, { orphan_action: undefined }, { motivo: "decisao-adiada" }]) {
+      assert.equal(findRegisteredNotTerminal(open, [{ ...issues[0], ...over }]).length, 1, JSON.stringify(over));
+    }
     const stale = findStaleBlocks(issues, {
       getPrState: () => "MERGED", getIssueState: () => "OPEN", isIssueClaimedActive: () => false, hasLabel: () => false,
     } as unknown as BlockStalenessConsultor);
