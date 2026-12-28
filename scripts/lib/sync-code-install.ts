@@ -18,6 +18,9 @@
  *
  * #16658: `anyMachine` (flag `--install-deps` do sync) instala também fora do
  * Neo, para a `/diaria-desbloqueia`; as demais guardas continuam valendo.
+ *
+ * #17434: fora do Neo não instala, mas compara e marca `stale`, para o sync
+ * avisar que o pull subiu uma dependência que o `node_modules` não tem.
  */
 import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
@@ -37,7 +40,7 @@ export const INSTALL_MAX_TIMEOUT_MS = 300_000;
 export const INSTALL_MIN_TIMEOUT_MS = 60_000;
 
 export type DependencyInstallStatus =
-  /** Não se aplica: fora do Neo, worktree, `node_modules` por link, outra instalação em curso. */
+  /** Não instalou: fora do Neo, worktree, `node_modules` por link, outra instalação em curso. */
   | "skipped"
   | "up_to_date"
   | "installed"
@@ -48,6 +51,8 @@ export interface DependencyInstallResult {
   detail: string;
   /** #16418: o `skipped` veio do lock, com o `node_modules` defasado. */
   blockedByLock?: boolean;
+  /** #17434: `skipped` de máquina que não instala sozinha, com o `node_modules` defasado. */
+  stale?: boolean;
 }
 
 export interface NpmRun {
@@ -133,13 +138,16 @@ export function runNpmInstall(root: string, timeoutMs: number): NpmRun {
 
 export function installDependenciesIfStale(root: string, deps: DependencyInstallDeps = {}): DependencyInstallResult {
   try {
-    if (!deps.anyMachine && !(deps.isNeo ?? isNeoMachine)()) return { status: "skipped", detail: "só roda no Neo" };
+    // Worktree e link antes da comparação: o `node_modules` ali não é o do checkout.
     if (isLinkedWorktree(root)) return { status: "skipped", detail: "worktree: nunca instala fora do checkout principal" };
     const link = checkNodeModulesSymlink(root);
     if (link.blocked) return { status: "skipped", detail: link.reason };
 
     const before = compare(root);
     if (before.status !== "fail") return { status: "up_to_date", detail: before.detail };
+    if (!deps.anyMachine && !(deps.isNeo ?? isNeoMachine)()) {
+      return { status: "skipped", stale: true, detail: `só instala no Neo; ${before.detail}` };
+    }
 
     const timeoutMs = Math.min(INSTALL_MAX_TIMEOUT_MS, SYNC_TOTAL_BUDGET_MS - (deps.elapsedMs ?? 0));
     if (timeoutMs < INSTALL_MIN_TIMEOUT_MS) {

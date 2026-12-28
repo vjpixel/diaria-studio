@@ -126,13 +126,13 @@
  * `find-current-edition.ts`, decisão automática com log explícito em vez de
  * exigir o operador digitar a lista toda vez (#5321, "perguntar é exceção").
  */
-import { tmpdir } from "node:os";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve, join, dirname } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { extractFrontmatter } from "./validate-agent-frontmatter.ts";
 import { classifyAgentEvalEligibility, evaluateAgentEvalTrigger, AGENT_FILE_RE, type AgentEvalTriggerVerdict, type PromptEvalAgent } from "./lib/agent-eval-trigger-allowlist.ts";
+import { withTemporaryEvalFixtures } from "./lib/replay-stage-input.ts";
 import { runPromptRegressionEval, summarizeEvalReport, summaryLines, collectSideFailures, collectSideWarnings, DEFAULT_REPETITIONS, DEFAULT_BASELINE_REF, type PromptRegressionEvalReport } from "./eval-prompt-regression.ts";
 import { readCostArtifactFromDisk } from "./lib/edition-cost.ts";
 import { registerReport } from "./lib/reports-registry.ts";
@@ -980,15 +980,7 @@ export function renderAgentEvalPrReport(input: AgentEvalPrReportInput): string {
 // Execução do eval por agent — injetável pra teste (#9043 item 3)
 // ---------------------------------------------------------------------------
 
-/** Fixtures de replay nunca entram no data/ sincronizado, inclusive em falhas. */
-export function withTemporaryEvalFixtures<T>(run: (dir: string) => T): T {
-  const dir = mkdtempSync(join(tmpdir(), "agent-eval-pr-"));
-  try {
-    return run(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
+export { withTemporaryEvalFixtures };
 
 export interface RunEvalsForTriggeringParams {
   triggering: Array<{ agent: PromptEvalAgent }>;
