@@ -176,3 +176,22 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* #17359: bloco "Dedup" acima do botão de aprovar. */
+.rv-gate-dedup {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+.rv-gate-dedup.warn {
+  border: 2px solid var(--status-warn, var(--ink));
+  background: color-mix(in srgb, var(--status-warn, var(--ink)) 10%, transparent);
+}
+.rv-gate-dedup h3 { margin: 0 0 0.3rem; font-size: 0.95rem; }
+.rv-gate-dedup-text {
+  margin: 0;
+  font: inherit;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
