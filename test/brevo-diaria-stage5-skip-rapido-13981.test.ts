@@ -461,7 +461,9 @@ describe("marcador, lock e exec reais (#13981)", () => {
   const dir = mkdtempSync(join(tmpdir(), "daily-apply-13981-"));
   // Script de teste dentro do repo: o `--import tsx` do realExec resolve o
   // tsx a partir do cwd, então o diretório precisa estar sob o node_modules.
-  const execDir = mkdtempSync(join(ROOT, ".tmp-13981-exec-"));
+  // Em `.tmp/` (ignorado), para não sujar o `git status` de outro teste (#17504).
+  mkdirSync(join(ROOT, ".tmp"), { recursive: true });
+  const execDir = mkdtempSync(join(ROOT, ".tmp", "13981-exec-"));
   after(() => {
     rmSync(dir, { recursive: true, force: true });
     rmSync(execDir, { recursive: true, force: true });
