@@ -93,7 +93,14 @@
  *     --arms claude-sonnet-5-6:low,claude-opus-5-6:low
  *
  * Com `--live`, a label que já estiver na PR é removida antes da primeira
- * chamada ao modelo e só volta se a rodada passar (#17360).
+ * chamada ao modelo e só volta se a rodada passar (#17360). Limites aceitos
+ * disso (#17388):
+ * - uma 2ª rodada no mesmo head que perca execução por cota deixa a PR SEM a
+ *   label que a 1ª deu: é intencional, a label vale pela última rodada;
+ * - não rodar duas `--live` na mesma PR ao mesmo tempo (sem lock): a 2ª tira a
+ *   label que a 1ª acabou de aplicar;
+ * - lote de merge montado durante uma reavaliação não herda a label e reprova
+ *   (erro para o lado seguro; montar de novo depois).
  *
  * Com `--live`, depois da label o script confere o check `Check agent-eval
  * gate` no head da PR e só sai `0` com ele verde (#12830): o workflow não
@@ -122,7 +129,7 @@
 import { tmpdir } from "node:os";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { resolve, join } from "node:path";
+import { resolve, join, dirname } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { extractFrontmatter } from "./validate-agent-frontmatter.ts";
 import { classifyAgentEvalEligibility, evaluateAgentEvalTrigger, AGENT_FILE_RE, type AgentEvalTriggerVerdict, type PromptEvalAgent } from "./lib/agent-eval-trigger-allowlist.ts";
@@ -131,7 +138,7 @@ import { readCostArtifactFromDisk } from "./lib/edition-cost.ts";
 import { registerReport } from "./lib/reports-registry.ts";
 import { AGENT_EVAL_LABEL } from "./check-agent-eval-required.ts";
 import { ClaudeCliError, preview } from "./lib/claude-cli-subprocess.ts";
-import { parseArms, readAgentModelSpecAtGitRef, readAgentModelSpecFromDisk, type EvalArm } from "./lib/prompt-regression-eval.ts";
+import { parseArms, readAgentModelSpecAtGitRef, readAgentModelSpecFromDisk, type AgentModelSpec, type EvalArm } from "./lib/prompt-regression-eval.ts";
 import { resolveRepoRoot } from "./lib/session-registry.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 
@@ -775,27 +782,29 @@ export interface AgentEvalPrReportInput {
  * não há nenhum delta (dry-run ou sem report) — nunca um "0/0/0" fabricado.
  */
 function summarizeAgentEvalVerdicts(input: AgentEvalPrReportInput): string[] {
-  const rows = new Map<string, { regressed: number; improved: number; rest: number }>();
+  const rows = new Map<string, { regressed: number; improved: number; rest: number; notApplicable: number }>();
   for (const t of input.triggering) {
     const report = input.reports[t.agent];
     if (!report || report.dry_run) continue;
     for (const c of summarizeEvalReport(report).comparisons) {
-      const row = rows.get(c.label) ?? { regressed: 0, improved: 0, rest: 0 };
+      const row = rows.get(c.label) ?? { regressed: 0, improved: 0, rest: 0, notApplicable: 0 };
       row.regressed += c.deltas.regressed;
       row.improved += c.deltas.improved;
       row.rest += c.deltas.unchanged + c.deltas.inconclusive;
+      row.notApplicable += c.deltas["not-applicable"];
       rows.set(c.label, row);
     }
   }
   return [...rows]
     .filter(([, r]) => r.regressed + r.improved + r.rest > 0)
-    .map(([label, r]) => `${label}: ${r.regressed} regressão(ões) / ${r.improved} melhoria(s) / ${r.rest} inconclusive/unchanged encontrada(s).`);
+    .map(([label, r]) => `${label}: ${r.regressed} regressão(ões) / ${r.improved} melhoria(s) / ${r.rest} inconclusive/unchanged encontrada(s).${r.notApplicable ? ` ${r.notApplicable} grader(es) não se aplica(m).` : ""}`);
 }
 
 /**
  * Motivos para NÃO aplicar `agent-eval:passed`: algum agent sem nenhuma edição
- * comparável em que o baseline executou e o candidato deu saída válida, ou
- * execução não feita num dos dois. Braço extra não bloqueia.
+ * comparável em que o baseline executou e o candidato deu saída válida,
+ * execução não feita num dos dois, resposta do candidato cortada ou recusada,
+ * ou edição cujo material não pôde ser montado. Braço extra não bloqueia.
  */
 export function agentEvalGateProblems(
   triggering: TriggeringAgent[],
@@ -815,6 +824,10 @@ export function agentEvalGateProblems(
       .flatMap((e) => [...e.baseline.outcomes, ...e.candidate.outcomes])
       .filter((o) => o.notExecuted).length;
     if (notExecuted > 0) problems.push(`${t.agent}: ${notExecuted} execução(ões) não executada(s)`);
+    const cut = (report?.editions ?? []).flatMap((e) => e.candidate.outcomes).filter((o) => o.failure?.kind === "stop-reason").length;
+    if (cut > 0) problems.push(`${t.agent}: ${cut} resposta(s) do candidato cortada(s) ou recusada(s)`);
+    const errored = (report?.editions ?? []).filter((e) => e.missing?.some((m) => m.kind === "error")).map((e) => e.edition);
+    if (errored.length > 0) problems.push(`${t.agent}: material não montado na(s) edição(ões) ${errored.join(", ")}`);
   }
   return problems;
 }
@@ -989,6 +1002,8 @@ export interface RunEvalsForTriggeringParams {
   /** Braços extras (`--arms`, #9003) — repassados tal e qual a cada `runPromptRegressionEval`. */
   arms?: EvalArm[];
   runEvalFn?: typeof runPromptRegressionEval;
+  /** Chamado após cada edição com tudo o que já foi medido. */
+  onPartial?: (reports: Partial<Record<PromptEvalAgent, PromptRegressionEvalReport>>) => void;
 }
 
 /**
@@ -1011,9 +1026,33 @@ export function runEvalsForTriggering(params: RunEvalsForTriggeringParams): Part
       dryRun: !params.live,
       rootDir: params.rootDir,
       ...(params.arms && params.arms.length > 0 ? { arms: params.arms } : {}),
+      ...(params.onPartial ? { onEdition: (partial: PromptRegressionEvalReport) => params.onPartial!({ ...reports, [t.agent]: partial }) } : {}),
     });
   }
   return reports;
+}
+
+/**
+ * Grava o que já foi medido, para uma exceção no meio não perder a rodada.
+ * Arquivo à parte, para não sobrescrever o `pr-N.json` de uma rodada completa;
+ * falha de escrita só avisa.
+ */
+export function writePartialReports(path: string, reports: Partial<Record<PromptEvalAgent, PromptRegressionEvalReport>>): void {
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(reports, null, 2) + "\n", "utf8");
+  } catch (err) {
+    console.error(`[#17388] não gravei o relatório parcial em ${path}: ${(err as Error).message}`);
+  }
+}
+
+/** Abortam antes de mexer na label: ref inexistente, ou lado sem `model:`/`tools:`. */
+export function assertSpecsRunnable(agent: PromptEvalAgent, specs: ReadonlyArray<AgentModelSpec>, baselineRef: string): void {
+  for (const key of ["model", "tools"] as const) {
+    if (specs.some((s) => !s[key]?.length)) {
+      throw new Error(`[#17360] ${agent}: sem \`${key}:\` no frontmatter (disco ou ${baselineRef}).`);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1197,10 +1236,9 @@ async function main(): Promise<void> {
   // meio, a PR não fica com um selo que ela não mediu (#17360).
   if (live) {
     try {
-      // Ref inexistente ou agent sem `model:` abortam antes de mexer na label.
       for (const t of triggering) {
         const specs = [readAgentModelSpecFromDisk(ROOT, t.agent), readAgentModelSpecAtGitRef(ROOT, t.agent, baselineRef)];
-        if (specs.some((s) => !s.model)) throw new Error(`[#17360] ${t.agent}: sem \`model:\` no frontmatter (disco ou ${baselineRef}).`);
+        assertSpecsRunnable(t.agent, specs, baselineRef);
       }
       if (removeLabelIfPresent(prNumber, AGENT_EVAL_LABEL, runner)) {
         console.log(`[#17360] label "${AGENT_EVAL_LABEL}" de rodada anterior removida da PR #${prNumber}; só volta se esta rodada passar.`);
@@ -1211,6 +1249,13 @@ async function main(): Promise<void> {
       return;
     }
   }
+
+  // Raiz do relatório resolvida antes de gastar cota: o parcial vai sendo gravado nela.
+  const reportsRoot = resolveReportsRoot({ override: values["reports-root"], worktreeRoot: ROOT });
+  if (live && reportsRoot.warning) console.warn(reportsRoot.warning);
+  const outDir = resolve(reportsRoot.root, "data", "reports", "agent-eval");
+  const partialPath = live ? join(outDir, `pr-${prMeta.number}.partial.json`) : null;
+  if (partialPath) console.log(`[#17388] resultado parcial, edição a edição, em ${partialPath}`);
 
   const costDeltas: CostDelta[] = [];
   const reports = withTemporaryEvalFixtures((fixtureRootDir) => {
@@ -1224,6 +1269,7 @@ async function main(): Promise<void> {
       live,
       rootDir: ROOT,
       arms,
+      ...(partialPath ? { onPartial: (r: Partial<Record<PromptEvalAgent, PromptRegressionEvalReport>>) => writePartialReports(partialPath, r) } : {}),
     });
 
     if (live) {
@@ -1255,22 +1301,20 @@ async function main(): Promise<void> {
   console.log("");
   console.log(markdown);
 
-  if (!live) {
+  if (!partialPath) {
     console.log("");
     console.log("[#8144] DRY-RUN — nenhum comentário postado, nenhuma label aplicada, nada registrado. Rode com --live pra executar de verdade e liberar o gate.");
     process.exit(0);
     return;
   }
 
-  const reportsRoot = resolveReportsRoot({ override: values["reports-root"], worktreeRoot: ROOT });
-  if (reportsRoot.warning) console.warn(reportsRoot.warning);
-  const outDir = resolve(reportsRoot.root, "data", "reports", "agent-eval");
   mkdirSync(outDir, { recursive: true });
   const outPath = join(outDir, `pr-${prMeta.number}.md`);
   writeFileSync(outPath, markdown, "utf8");
   // Textos completos de cada execução: os fixtures são apagados ao fim da rodada (#17360).
   const jsonPath = join(outDir, `pr-${prMeta.number}.json`);
   writeFileSync(jsonPath, JSON.stringify(reports, null, 2) + "\n", "utf8");
+  rmSync(partialPath, { force: true });
   console.log(`[#17360] textos de cada execução em ${jsonPath}`);
   const relOutPath = `data/reports/agent-eval/pr-${prMeta.number}.md`;
 
@@ -1314,7 +1358,7 @@ async function main(): Promise<void> {
     timeoutMs: checkTimeoutSec * 1000,
   });
   if (!check.ok) {
-    console.error(`${check.error} Label e comentário já estão na PR.`);
+    console.error(`${check.error} Label e comentário foram postados nesta rodada; conferir se a label segue na PR (outra rodada --live a retira).`);
     process.exit(1);
     return;
   }
