@@ -79,7 +79,14 @@ describe("validate-agents está wired em pr-checks.yml (#7299)", () => {
         break;
       }
     }
-    const block = lines.slice(jobLineIdx, blockEnd).join("\n");
+    // #17543: só a 2ª tentativa do checkout pode ter `if:`; ela não pula a verificação.
+    const block = lines
+      .slice(jobLineIdx, blockEnd)
+      .filter(
+        (l, i, all) =>
+          l.trim() !== "if: steps.checkout.outcome == 'failure'" || all[i - 1]?.trim() !== "- name: Checkout (2ª tentativa)",
+      )
+      .join("\n");
     assert.doesNotMatch(block, /\bif:\s*/, "job validate-agents tem 'if:' condicional — não devia, precisa rodar sempre");
   });
 });

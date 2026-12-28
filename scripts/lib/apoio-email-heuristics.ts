@@ -21,9 +21,11 @@
  * mutação baseada num candidato — casamento automático continua exigindo
  * e-mail exato.
  *
- * 4 heurísticas, testadas em ordem (a 1ª que casar decide o motivo reportado
- * — evita listar o mesmo candidato 2x com motivos redundantes):
+ * Heurísticas testadas em ordem (a 1ª que casar decide o motivo reportado —
+ * evita listar o mesmo candidato 2x com motivos redundantes):
  *
+ *   (0) mesma caixa com `+` (#16067): parte antes do `+` e domínio iguais a um
+ *       e-mail conhecido. É a mais forte, por isso abre a lista de candidatos.
  *   (a) local-part normalizado (sem pontuação/case) idêntico — cobre Gmail
  *       dot-insensitivity e variação de maiúsculas (ex: CARLOS).
  *   (b) nome do contato aparece no local-part do e-mail assinante, ou
@@ -39,12 +41,12 @@
 
 import { registrableDomainFromHostname } from "./registrable-domain.ts";
 
-/** #4506 item 5: as 4 heurísticas (a-d, ver cabeçalho do módulo) só geram uma
- * dessas 4 categorias fixas — narrow de `string` livre pra union dá
+/** #4506 item 5: cada heurística (ver cabeçalho do módulo) gera uma destas
+ * categorias fixas — narrow de `string` livre pra union dá
  * exhaustiveness check de graça pra um futuro consumidor (ex: painel do
  * Studio listando candidatos por categoria). O texto legível pro editor
  * (que antes vivia dentro de `reason`) foi pro campo `detail`, separado. */
-export type EmailMatchReason = "local-part" | "name-in-local-part" | "own-domain" | "typo-variant";
+export type EmailMatchReason = "plus-alias" | "local-part" | "name-in-local-part" | "own-domain" | "typo-variant";
 
 export interface EmailMatchCandidate {
   subscriptionId: string;
@@ -74,6 +76,20 @@ function localPartOf(email: string): string {
 function domainOf(email: string): string {
   const at = email.indexOf("@");
   return at === -1 ? "" : email.slice(at + 1).toLowerCase();
+}
+
+/** Caixa sem o sufixo `+...` + domínio; `null` quando não há o que comparar. */
+function plusMailbox(email: string): string | null {
+  const base = localPartOf(email).split("+")[0].toLowerCase();
+  const domain = domainOf(email);
+  return base && domain ? `${base}@${domain}` : null;
+}
+
+/** `true` quando os dois só diferem no sufixo `+...` da mesma caixa. */
+function isSamePlusMailbox(a: string, b: string): boolean {
+  if (a.toLowerCase() === b.toLowerCase() || !(a.includes("+") || b.includes("+"))) return false;
+  const mailbox = plusMailbox(a);
+  return mailbox !== null && mailbox === plusMailbox(b);
 }
 
 /** Remove tudo que não for letra/número (inclusive pontos, +tags, acentos já
@@ -168,6 +184,17 @@ export function findEmailMatchCandidates(
   const candidates: EmailMatchCandidate[] = [];
 
   for (const sub of current) {
+    // (0) mesma caixa com `+`.
+    if (knownEmails.some((known) => isSamePlusMailbox(known, sub.email))) {
+      candidates.push({
+        subscriptionId: sub.subscriptionId,
+        email: sub.email,
+        reason: "plus-alias",
+        detail: 'sugestão: mesma caixa com "+" de um e-mail já conhecido do contato',
+      });
+      continue;
+    }
+
     const subLocal = normalizeLocalPart(sub.email);
     if (!subLocal) continue;
 
@@ -231,5 +258,5 @@ export function findEmailMatchCandidates(
     }
   }
 
-  return candidates;
+  return candidates.sort((a, b) => Number(b.reason === "plus-alias") - Number(a.reason === "plus-alias"));
 }

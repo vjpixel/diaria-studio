@@ -894,7 +894,7 @@ describe("#7922 — contadores da rodada --send do executor Kit (alimentam o ala
 describe("#16499 — executor Kit não envia para quem pediu exclusão", () => {
   it("pedido registrado: nenhum lote, nenhuma tag nem broadcast; registro ilegível: rodada falha", async () => {
     const t = setup();
-    const ledger = join(t.dir, "forget-ledger.jsonl");
+    const ledger = join(t.dir, "lgpd", "forget-ledger.jsonl");
     appendForgetRequest(ledger, "n501@example.com", "segredo-de-teste", "2026-11-01", "teste");
     const env = { LGPD_FORGET_LEDGER_PATH: ledger, LGPD_FORGET_KEY: "segredo-de-teste" };
     await withMock({}, async (url, hits) => {
