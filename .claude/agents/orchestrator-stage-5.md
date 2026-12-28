@@ -345,7 +345,11 @@ Rodar com `timeout: 600000` no Bash. **Varias chamadas Bash na mesma mensagem NA
 
 Aguardar todos retornarem antes de prosseguir: o wrapper volta quando os 4 canais terminam; o Brevo segue em background ate o join do §5g-ter.
 
-**Lembrete (#5514): qualquer link `diar.ia.br` montado à mão (fora dos scripts automatizados acima, ex: copy de campanha ad-hoc) precisa de `utm_source`+`utm_campaign` — ver o cabeçalho de `scripts/lib/shared/utm-registry.ts` e rodar `npx tsx scripts/check-utm-coverage.ts --text "..."` antes de publicar. Os posts automatizados desta etapa (destaque → artigo original) não são afetados — o link que carrega UTM de marca é o de inscrição/campanha, não o do artigo fonte.**
+**Link `diar.ia.br` montado à mão (#5514)** precisa de UTM: `npx tsx scripts/check-utm-coverage.ts --text "..."`.
+
+**Passo 5c-3a: vídeo aprovado no YouTube e no LinkedIn (#16582; `docs/carrossel-narrativo.md`).** Sem vídeo, nada a fazer. Falha: aviso no resumo.
+1. `npx tsx scripts/publish-destaque-short.ts --edition-dir {EDITION_DIR}/` — pular com `consent.youtube` `manual`/`skipped`.
+2. Só com Chrome logado: `linkedin-video-guiado.ts` (passo guiado do doc). Sem Chrome, fica o carrossel.
 
 **Passo 5c-3b: Twitter/X via Buffer MCP (#3994, revisado 260726, revertido em #4103 260727).** A Buffer so e alcancavel pelo MCP da sessao (`claude_ai_Buffer`): fora do dispatch paralelo, conduzido pelo orchestrator:
 
