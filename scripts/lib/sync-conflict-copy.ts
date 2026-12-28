@@ -35,10 +35,13 @@
  * DEPOIS do unclaim, então o write-path do #6567 (que limpa as cópias que
  * existem no momento do unclaim) não a alcança. O que acontece com ela é o
  * mesmo que com a `-safeBackup-` do OneDrive, sem regra nova:
- *   - read-path (`readEffectiveSessionRecord`, `listActiveSessions`): a união
- *     fail-safe do #6130 a mostra reivindicada enquanto a cópia existir — o
- *     erro tolerado é o falso-positivo (issue parece presa), nunca o
- *     falso-negativo (duas sessões na mesma issue);
+ *   - read-path (`readEffectiveSessionRecord`, `listActiveSessions`): a claim
+ *     solta com marcador em `.claim-releases/` (#17445, `claim-releases.ts`)
+ *     não reaparece. Sem marcador (liberação anterior a ele, gravação que
+ *     falhou, marcador ainda não replicado), a união fail-safe do #6130 a
+ *     mostra reivindicada enquanto a cópia existir — o erro tolerado é o
+ *     falso-positivo (issue parece presa), nunca o falso-negativo (duas
+ *     sessões na mesma issue);
  *   - `reconcileClaims`: NÃO a devolve ao real — o `claimed_issues_at` da
  *     cópia é anterior ao heartbeat do real, a evidência de soltura
  *     deliberada do #6698;
