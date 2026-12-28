@@ -92,6 +92,9 @@
  *   npx tsx scripts/run-agent-eval-for-pr.ts --pr 8200 --live \
  *     --arms claude-sonnet-5-6:low,claude-opus-5-6:low
  *
+ * Com `--live`, a label que já estiver na PR é removida no início da rodada e
+ * só volta se ela passar (#17360).
+ *
  * Com `--live`, depois da label o script confere o check `Check agent-eval
  * gate` no head da PR e só sai `0` com ele verde (#12830): o workflow não
  * rodava de novo sozinho com a label. Pede o rerun do run vermelho pela API
@@ -320,7 +323,9 @@ export function removeLabelIfPresent(prNumber: string, label: string, runner: Co
   };
   if (!present()) return;
   const d = runner("gh", ["api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${prNumber}/labels/${encodeURIComponent(label)}`]);
-  if (d.status !== 0 || present()) {
+  // 404 = outro processo já tirou; a releitura confirma.
+  const gone = /HTTP 404|Label does not exist/i.test(d.stderr);
+  if ((d.status !== 0 && !gone) || present()) {
     throw new Error(`[#17360] a label ${label} continua na PR #${prNumber}; remover à mão: ${d.stderr || `exit ${d.status}`}`);
   }
 }
@@ -827,8 +832,17 @@ export function publishAgentEvalResult(params: {
   runner: CommandRunner;
 }): { labeled: boolean } {
   const { prNumber, reportPath, problems, runner } = params;
+  let removeError: Error | undefined;
   if (problems.length === 0) addLabel(prNumber, AGENT_EVAL_LABEL, runner);
-  else removeLabelIfPresent(prNumber, AGENT_EVAL_LABEL, runner);
+  else {
+    try {
+      removeLabelIfPresent(prNumber, AGENT_EVAL_LABEL, runner);
+    } catch (err) {
+      // O relatório ainda é publicado; o erro sai depois do comentário.
+      removeError = err as Error;
+      console.error(removeError.message);
+    }
+  }
   let bodyPath = reportPath;
   const body = readFileSync(reportPath, "utf8");
   if (body.length > PR_COMMENT_MAX_CHARS) {
@@ -836,6 +850,7 @@ export function publishAgentEvalResult(params: {
     writeFileSync(bodyPath, `${body.slice(0, PR_COMMENT_MAX_CHARS - 200)}\n\n_Relatório cortado: texto inteiro em ${reportPath}._\n`, "utf8");
   }
   postComment(prNumber, bodyPath, runner);
+  if (removeError) throw removeError;
   return { labeled: problems.length === 0 };
 }
 
@@ -1129,6 +1144,18 @@ async function main(): Promise<void> {
 
   console.log(`[#8144] PR #${prNumber}: eval disparado pra ${triggering.map((t) => t.agent).join(", ")}.`);
   for (const t of triggering) console.log(`  - ${t.agent}: ${t.verdict.reason}`);
+
+  // A label de uma rodada anterior sai antes de gastar cota: se esta abortar no
+  // meio, a PR não fica com um selo que ela não mediu (#17360).
+  if (live) {
+    try {
+      removeLabelIfPresent(prNumber, AGENT_EVAL_LABEL, runner);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+      return;
+    }
+  }
 
   const mcpApplicable = triggering.some((t) => {
     const content = fetchFileContentAtRef(`.claude/agents/${t.agent}.md`, prMeta.headRefOid, runner);

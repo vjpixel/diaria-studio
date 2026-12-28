@@ -15,7 +15,7 @@ import { findSourceText, materializeContext } from "../scripts/lib/prompt-eval-c
 import { extractAgentWarnings, readAgentModelSpecFromDisk, runAgentRepetitions } from "../scripts/lib/prompt-regression-eval.ts";
 import { ClaudeCliError, type ClaudeCliCallOptions } from "../scripts/lib/claude-cli-subprocess.ts";
 import { collectSideFailures, exitCodeFor, runPromptRegressionEval, summaryLines } from "../scripts/eval-prompt-regression.ts";
-import { agentEvalGateProblems, publishAgentEvalResult, renderAgentEvalPrReport } from "../scripts/run-agent-eval-for-pr.ts";
+import { agentEvalGateProblems, publishAgentEvalResult, removeLabelIfPresent, renderAgentEvalPrReport } from "../scripts/run-agent-eval-for-pr.ts";
 
 const URLS = ["https://x.com/um", "https://x.com/dois", "https://x.com/tres"];
 const text = (tag: string): string => `${tag} `.repeat(1200);
@@ -581,14 +581,27 @@ describe("título publicado no material (#17360)", () => {
 });
 
 describe("selo agent-eval:passed (#17360)", () => {
+  // Endpoints e status das labels: https://docs.github.com/en/rest/issues/labels
+  // (DELETE responde 200; 404 se a label não está na issue).
   /** `deleteStatus` != 0 simula a remoção recusada: a label continua lá. */
-  function fakeRunner(calls: string[], deleteStatus = 0) {
-    let labeled = true;
+  function fakeRunner(
+    calls: string[],
+    deleteStatus = 0,
+    opts: { absent?: boolean; readFails?: boolean; deleteKeeps?: boolean; deletedElsewhere?: boolean } = {},
+  ) {
+    let labeled = !opts.absent;
     return (_cmd: string, args: string[]) => {
       calls.push(args.join(" "));
       if (args.includes("DELETE")) {
-        if (deleteStatus === 0) labeled = false;
+        if (opts.deletedElsewhere) {
+          labeled = false;
+          return { status: 1, stdout: "", stderr: "gh: Label does not exist (HTTP 404)" };
+        }
+        if (deleteStatus === 0 && !opts.deleteKeeps) labeled = false;
         return { status: deleteStatus, stdout: "", stderr: deleteStatus ? "HTTP 500" : "" };
+      }
+      if (opts.readFails && args[0] === "api" && !args.includes("POST")) {
+        return { status: 1, stdout: "", stderr: "HTTP 502" };
       }
       if (args.includes("POST")) labeled = true;
       return { status: 0, stdout: labeled ? "agent-eval:passed\n" : "", stderr: "" };
@@ -613,6 +626,30 @@ describe("selo agent-eval:passed (#17360)", () => {
         () => publishAgentEvalResult({ prNumber: "1", reportPath, problems, runner: fakeRunner([], 1) }),
         /continua na PR #1.*HTTP 500/,
       );
+    });
+  });
+
+  it("remoção: label ausente, leitura falhando, DELETE sem efeito e 404 concorrente", () => {
+    const gh: string[] = [];
+    removeLabelIfPresent("1", "agent-eval:passed", fakeRunner(gh, 0, { absent: true }));
+    assert.ok(!gh.some((c) => c.includes("DELETE")));
+    assert.throws(() => removeLabelIfPresent("1", "agent-eval:passed", fakeRunner([], 0, { readFails: true })), /não li as labels.*HTTP 502/);
+    assert.throws(() => removeLabelIfPresent("1", "agent-eval:passed", fakeRunner([], 0, { deleteKeeps: true })), /continua na PR #1/);
+    const race: string[] = [];
+    removeLabelIfPresent("1", "agent-eval:passed", fakeRunner(race, 0, { deletedElsewhere: true }));
+    assert.equal(race.length, 3); // leitura, DELETE, releitura
+  });
+
+  it("falha ao remover a label: o comentário é postado antes do erro", () => {
+    withRoot((root) => {
+      const reportPath = join(root, "pr-1.md");
+      write(reportPath, "relatório");
+      const gh: string[] = [];
+      assert.throws(
+        () => publishAgentEvalResult({ prNumber: "1", reportPath, problems: ["x"], runner: fakeRunner(gh, 1) }),
+        /continua na PR #1/,
+      );
+      assert.match(gh.at(-1)!, /^pr comment 1/);
     });
   });
 
@@ -730,6 +767,68 @@ describe("achados do 2º review (#17360)", () => {
       assert.match(collectSideFailures(edition.candidate)[0], /usage limit reached/);
       assert.deepEqual(edition.deltas, []);
     });
+  });
+
+  it("1 de 2 repetições não executada só no candidato: nenhum delta", () => {
+    withEdition((root) => {
+      let calls = 0;
+      const report = evaluate(
+        root,
+        "writer-destaque",
+        (p, c) => {
+          if (++calls === 4) throw new Error("rede");
+          return produce(p, c);
+        },
+        { repetitions: 2 },
+      );
+      assert.equal(report.summary?.not_executed, 1);
+      assert.equal(report.editions[0].baseline.outcomes.filter((o) => o.notExecuted).length, 0);
+      assert.deepEqual(report.editions[0].deltas, []);
+    });
+  });
+
+  it("is_error sem result: o motivo leva errors[] e o stderr", () => {
+    withEdition((root) => {
+      const stdout = JSON.stringify({ is_error: true, subtype: "error_during_execution", errors: ["API 529", "sem retry"] });
+      const report = evaluate(root, "writer-destaque", () => {
+        throw new ClaudeCliError("claude CLI falhou (status 1)", {
+          status: 1,
+          stdout,
+          stderr: "proxy caiu",
+          command: "claude",
+          maxTurnsExhausted: false,
+        });
+      });
+      assert.match(report.editions[0].candidate.outcomes[0].notExecuted!, /API 529; sem retry \| stderr: proxy caiu/);
+    });
+  });
+
+  it("writer-destaque: título publicado de outro destaque no material não descarta a edição", () => {
+    withEdition((root, dir) => {
+      const other = "Outra manchete publicada no segundo destaque";
+      write(join(dir, "02-reviewed.md"), `${reviewed}\n**DESTAQUE 2 | 🚀 LANÇAMENTO**\n\n**[${other}](${URLS[1]})**\n\nCorpo.\n`);
+      write(join(root, "context", "editorial-rules.md"), `ex: ${other}\n`);
+      assert.equal(evaluate(root, "writer-destaque", (p, c) => produce(p, c)).editions[0].comparable, true);
+      assert.equal(evaluate(root, "social-writer", () => OK).editions[0].comparable, false);
+    });
+  });
+
+  it("URL fora do gate 1, ou gate 1 ilegível: segue com nota", () => {
+    const editionWith = (gate1: string): string => {
+      let out = "";
+      withEdition((root, dir) => {
+        write(join(dir, "02-reviewed.md"), reviewed);
+        setD1(dir, "01-approved.json", { title });
+        write(join(dir, "_internal", "01-approved.gate1.json"), gate1);
+        const [edition] = evaluate(root, "writer-destaque", (p, c) => produce(p, c)).editions;
+        assert.equal(edition.comparable, true);
+        out = JSON.stringify(edition);
+      });
+      return out;
+    };
+    const elsewhere = JSON.stringify({ highlights: [{ article: { url: "https://y.com/fora", title: "Outra" } }] });
+    assert.match(editionWith(elsewhere), /URL do destaque fora do 01-approved\.gate1\.json/);
+    assert.match(editionWith("{quebrado"), /01-approved\.gate1\.json ilegível/);
   });
 
   it("baseline só precisa ter executado, e braço não bloqueia o selo", () => {

@@ -744,18 +744,21 @@ export interface AgentRunOutcome {
  * https://code.claude.com/docs/en/headless#get-structured-output
  */
 function cliErrorEnvelope(stdout: string): string | null {
-  let e: { is_error?: unknown; subtype?: unknown; result?: unknown } | null;
+  let e: { is_error?: unknown; subtype?: unknown; result?: unknown; errors?: unknown } | null;
   try {
     e = JSON.parse(stdout);
   } catch {
     return null;
   }
   if (e?.is_error !== true || e.subtype === "error_max_turns") return null;
-  return `is_error (subtype=${String(e.subtype ?? "?")}): ${typeof e.result === "string" ? e.result : "sem result"}`;
+  const why = (typeof e.result === "string" && e.result) || (Array.isArray(e.errors) ? e.errors.join("; ") : "");
+  return `is_error (subtype=${String(e.subtype ?? "?")}): ${why || "sem result nem errors"}`;
 }
 
 function cliErrorCause(err: ClaudeCliError): string {
-  return cliErrorEnvelope(err.stdout) ?? (err.stderr || err.stdout);
+  const envelope = cliErrorEnvelope(err.stdout);
+  if (!envelope) return err.stderr || err.stdout;
+  return err.stderr ? `${envelope} | stderr: ${err.stderr}` : envelope;
 }
 
 /**

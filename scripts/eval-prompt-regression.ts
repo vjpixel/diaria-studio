@@ -295,6 +295,7 @@ function prepareEditionMaterial(params: {
   let outPathRel: string;
   let extraOutputRel: string[] = [];
   const extraMaterials: string[] = [];
+  let leakTitles = (published ?? []).map((d) => d.title);
 
   if (agent === "writer-destaque") {
     const article = readApprovedHighlight(cappedPath, WRITER_DESTAQUE_SLOT);
@@ -306,7 +307,13 @@ function prepareEditionMaterial(params: {
         `[eval-prompt-regression] fixture com peer title incompleto (highlights totais no fixture: ${peerTitles.length + 1}, esperado 3). Esperado em edições legítimas de 2 destaques.`,
       );
     }
-    let categoryLabel = published?.find((d) => urlsMatch(d.url, article.url))?.label;
+    const written = published?.filter((d) => urlsMatch(d.url, article.url)) ?? [];
+    // Só o slot escrito: o título publicado dos outros destaques não vaza este.
+    leakTitles = written.map((d) => d.title);
+    if (published?.length && !written.length) {
+      notes.push("02-reviewed.md sem título publicado para a URL do destaque: vazamento de título não verificado");
+    }
+    let categoryLabel = written[0]?.label;
     if (!categoryLabel) {
       categoryLabel = article.category ?? "NOTÍCIAS";
       notes.push(`category_label: rótulo publicado não encontrado para a URL do destaque; usado "${categoryLabel}" em todos os lados`);
@@ -354,7 +361,7 @@ function prepareEditionMaterial(params: {
     const read = (rel: string) => (existsSync(join(testDir, rel)) ? [{ what: rel, text: readFileSync(join(testDir, rel), "utf8") }] : []);
     missing.push(
       ...findTitleLeaks(
-        published.map((d) => d.title),
+        leakTitles,
         [
           ...[...REQUIRED_READS[agent], ...extraMaterials].flatMap(read),
           ...params.agentBodies.map((text) => ({ what: `.claude/agents/${agent}.md`, text })),
@@ -364,12 +371,15 @@ function prepareEditionMaterial(params: {
     const gate1Path = [referenceDir, ...editionRoots.map((r) => resolveEditionDir(join(r, "data", "editions"), edition))]
       .map((d) => join(d, "_internal", "01-approved.gate1.json"))
       .find((p) => existsSync(p));
-    const inApproved = findApprovedTitleLeaks(
-      published.map((d) => d.title),
-      "_internal/01-approved-capped.json",
-      capped,
-      gate1Path ? JSON.parse(readFileSync(gate1Path, "utf8")) : null,
-    );
+    let gate1: unknown = null;
+    if (gate1Path) {
+      try {
+        gate1 = JSON.parse(readFileSync(gate1Path, "utf8"));
+      } catch (err) {
+        notes.push(`01-approved.gate1.json ilegível, tratado como ausente: ${(err as Error).message}`);
+      }
+    }
+    const inApproved = findApprovedTitleLeaks(leakTitles, "_internal/01-approved-capped.json", capped, gate1);
     missing.push(...inApproved.missing);
     notes.push(...inApproved.notes);
   }

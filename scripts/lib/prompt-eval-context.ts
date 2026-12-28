@@ -272,7 +272,10 @@ export function findApprovedTitleLeaks(
       }
       const original = before.filter((n) => urlsMatch(n.url, node.url) && n.title !== undefined);
       if (original.length > 0 && !original.some((n) => has(n.title))) leak("title (mudou desde o gate 1)");
-      else if (gate1 === null) notes.push(`sem 01-approved.gate1.json: "${title}" tratado como manchete original`);
+      else if (original.length === 0) {
+        const why = gate1 === null ? "sem 01-approved.gate1.json" : "URL do destaque fora do 01-approved.gate1.json";
+        notes.push(`${why}: "${title}" tratado como manchete original`);
+      }
     }
   }
   return { missing, notes: [...new Set(notes)] };
