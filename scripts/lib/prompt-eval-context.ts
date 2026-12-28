@@ -11,14 +11,18 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { REQUIRED_READS } from "../../.claude/hooks/require-writer-context-reads.mjs";
+import { readExtrasManifest, extraSourceFileName, urlKey } from "./fact-check-extra-sources.ts";
 import { readExistingManifest } from "./fact-check-manifest.ts";
+import { readUnreadableHighlightsLog } from "./diaria/unreadable-highlight-fallback.ts";
+import { SOURCE_TEXT_MIN_WORDS } from "./diaria/source-readability.ts";
 import { buildVoiceExcerpt, VOICE_EDITION_COUNT, VOICE_FILE_NAME } from "./past-editions-voice.ts";
 import { resolveRepoRoot } from "./session-registry.ts";
 import { urlsMatch } from "./url-utils.ts";
 import { classifySourceText, readWriterInputsRecord, type WriterInputsRecording } from "./writer-inputs-record.ts";
 
 export interface MissingItem {
-  kind: "source" | "context" | "leak";
+  /** `error`: o material da edição não pôde ser montado. */
+  kind: "source" | "context" | "leak" | "error";
   /** `d1`..`d3`/`um` para fonte; caminho do arquivo para contexto e vazamento. */
   what: string;
   reason: string;
@@ -49,6 +53,15 @@ export function findSourceText(editionDir: string, url: string): SourceLookup {
     }
     return text;
   };
+
+  const equivalent = equivalentSource(editionDir, url);
+  if (equivalent) {
+    const text = equivalent.path ? read(equivalent.path) : null;
+    if (text) return { ok: true, text, notes: [`fonte equivalente ${equivalent.url} (#15207): a página do destaque não foi lida`] };
+    // O registro e o manifest abaixo guardam a casca da página: entregá-la mediria outra coisa.
+    const why = rejected.length > 0 ? rejected.join("; ") : "fora do manifest das fontes extras";
+    return { ok: false, reason: `a produção usou a fonte equivalente ${equivalent.url} e ela não está utilizável (${why})` };
+  }
 
   const inputs = readWriterInputsRecord(editionDir);
   if (inputs.kind === "ok") {
@@ -86,6 +99,29 @@ export function findSourceText(editionDir: string, url: string): SourceLookup {
 
   const detail = rejected.length > 0 ? `: ${rejected.join("; ")}` : "";
   return { ok: false, reason: `sem texto utilizável para ${url} em 02-writer-inputs.json nem em fact-check-sources/${detail}` };
+}
+
+/**
+ * Fonte que o `stage-2-run.ts` pôs no lugar da página do destaque (log de
+ * `replace-unreadable-highlights.ts`). Evento antigo não vale se o manifest
+ * atual mostra a página lida por inteiro. `path` sai do manifest das extras,
+ * não do log, que guarda o caminho da máquina onde rodou.
+ */
+function equivalentSource(editionDir: string, url: string): { url: string; path: string | null } | null {
+  const internalDir = join(editionDir, "_internal");
+  const event = readUnreadableHighlightsLog(internalDir)
+    .filter((e) => e.action === "equivalent_source" && urlsMatch(e.url, url))
+    .at(-1);
+  if (event?.action !== "equivalent_source") return null;
+  const sourcesDir = join(internalDir, "fact-check-sources");
+  const readFine = (readExistingManifest(sourcesDir) ?? []).some(
+    (m) => m && urlsMatch(m.url, url) && m.status === "ok" && m.completeness !== "preview" && (m.words ?? 0) >= SOURCE_TEXT_MIN_WORDS,
+  );
+  if (readFine) return null;
+  const extra = readExtrasManifest(sourcesDir).find(
+    (x) => urlKey(x.primary_url) === urlKey(event.url) && urlKey(x.url) === urlKey(event.equivalent_url) && x.status === "ok",
+  );
+  return { url: event.equivalent_url, path: extra ? join(sourcesDir, extraSourceFileName(extra.destaque, extra.k)) : null };
 }
 
 /**
@@ -214,9 +250,23 @@ export function readPublishedDestaques(editionDirs: ReadonlyArray<string>): Publ
   return out;
 }
 
-/** Sem acento, aspas nem pontuação: variação tipográfica não esconde o título. */
+/**
+ * Sem acento, aspas nem pontuação: variação tipográfica não esconde o título.
+ * O separador decimal fica preso ao número ("GPT-5" não casa com "GPT-5.5").
+ */
 function normalizeTitle(t: string): string {
-  return t.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return t
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/(\d)[.,](?=\d)/g, "$1\u0001")
+    .replace(/[^\p{L}\p{N}\u0001]+/gu, " ")
+    .trim();
+}
+
+/** Título inteiro, em fronteira de palavra; os dois lados já normalizados. */
+function containsTitle(text: string, needle: string): boolean {
+  return ` ${text} `.includes(` ${needle} `);
 }
 
 interface TitledNode {
@@ -259,14 +309,15 @@ export function findApprovedTitleLeaks(
   for (const title of new Set(titles)) {
     const needle = normalizeTitle(title);
     if (!needle) continue;
-    const has = (t: string | undefined): boolean => t !== undefined && normalizeTitle(t).includes(needle);
+    const has = (t: string | undefined): boolean => t !== undefined && containsTitle(normalizeTitle(t), needle);
     const leak = (field: string): void => {
       missing.push({ kind: "leak", what, reason: `${field} contém o título publicado "${title}"` });
     };
     for (const node of nodes) {
       if (node.options.some(has)) leak("title_options");
       if (!has(node.title)) continue;
-      if (nodes.some((n) => n.url === node.url && n.options.length > 0)) {
+      // Sem URL, só o próprio nó: itens sem URL não são o mesmo artigo.
+      if (node.options.length > 0 || (node.url && nodes.some((n) => n.url === node.url && n.options.length > 0))) {
         leak("title");
         continue;
       }
@@ -291,7 +342,7 @@ export function findTitleLeaks(
     const text = normalizeTitle(m.text);
     for (const title of new Set(titles)) {
       const needle = normalizeTitle(title);
-      if (needle && text.includes(needle)) out.push({ kind: "leak", what: m.what, reason: `contém o título publicado "${title}"` });
+      if (needle && containsTitle(text, needle)) out.push({ kind: "leak", what: m.what, reason: `contém o título publicado "${title}"` });
     }
   }
   return out;

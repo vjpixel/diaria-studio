@@ -43,6 +43,7 @@
  */
 
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { resolve, join, dirname } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { createReplayFixture } from "./lib/replay-stage-input.ts";
@@ -135,6 +136,8 @@ export interface EvalReportSummary {
   not_comparable: string[];
   /** Vereditos de cada lado contra o baseline, só nas edições comparáveis e sem "não executado". */
   comparisons: Array<{ side: string; label: string; editions: number; deltas: Record<GraderDelta["verdict"], number> }>;
+  /** Edições cujo material não pôde ser montado: a rodada não mediu. */
+  errored: string[];
   /** Por lado, em TODAS as edições: sem arquivo gravado, saída inválida e não executado. */
   sides: Array<{ side: string; failed: number; invalid: number; not_executed: number; runs: number }>;
   not_executed: number;
@@ -154,7 +157,7 @@ export function summarizeEvalReport(report: Pick<PromptRegressionEvalReport, "ed
         side,
         label: comparisonLabel(side),
         editions: 0,
-        deltas: { regressed: 0, improved: 0, unchanged: 0, inconclusive: 0 },
+        deltas: { regressed: 0, improved: 0, unchanged: 0, inconclusive: 0, "not-applicable": 0 },
       };
       comparisons.set(side, row);
       if (!e.comparable || skipped(e.baseline) || skipped(outcome)) continue;
@@ -167,7 +170,7 @@ export function summarizeEvalReport(report: Pick<PromptRegressionEvalReport, "ed
         if (o.dryRun) continue;
         row.runs++;
         if (o.notExecuted) row.not_executed++;
-        else if (o.failure?.kind === "invalid-output") row.invalid++;
+        else if (o.failure?.kind === "invalid-output" || o.failure?.kind === "stop-reason") row.invalid++;
         else if (!o.producedOutput) row.failed++;
       }
       sides.set(s.side, row);
@@ -178,6 +181,7 @@ export function summarizeEvalReport(report: Pick<PromptRegressionEvalReport, "ed
     editions_total: report.editions.length,
     editions_comparable: report.editions.length - notComparable.length,
     not_comparable: notComparable,
+    errored: report.editions.filter((e) => e.missing?.some((m) => m.kind === "error")).map((e) => e.edition),
     comparisons: [...comparisons.values()],
     sides: [...sides.values()],
     not_executed: [...sides.values()].reduce((n, s) => n + s.not_executed, 0),
@@ -189,7 +193,7 @@ export function summaryLines(summary: EvalReportSummary): string[] {
   return [
     ...summary.comparisons.map((c) => {
       const t = c.deltas;
-      return `deltas ${c.label} (${c.editions} edição(ões)): ${t.regressed} regressed, ${t.improved} improved, ${t.unchanged} unchanged, ${t.inconclusive} inconclusive`;
+      return `deltas ${c.label} (${c.editions} edição(ões)): ${t.regressed} regressed, ${t.improved} improved, ${t.unchanged} unchanged, ${t.inconclusive} inconclusive${t["not-applicable"] ? `, ${t["not-applicable"]} não se aplica(m)` : ""}`;
     }),
     ...summary.sides.flatMap((s) => [
       `sem arquivo gravado (${s.side}): ${s.failed} de ${s.runs} execuções`,
@@ -203,7 +207,17 @@ export function summaryLines(summary: EvalReportSummary): string[] {
 export function exitCodeFor(report: Pick<PromptRegressionEvalReport, "summary">): number {
   const s = report.summary;
   if (!s) return 0;
-  return s.not_executed > 0 || s.editions_comparable === 0 ? 1 : 0;
+  return s.not_executed > 0 || s.editions_comparable === 0 || s.errored.length > 0 ? 1 : 0;
+}
+
+/** Mensagem do `exit 1`; no dry-run não houve execução a medir. */
+export function incompleteRunMessage(report: Pick<PromptRegressionEvalReport, "summary" | "dry_run">): string {
+  const s = report.summary;
+  const errored = s?.errored.length ? `, ${s.errored.length} edição(ões) com erro no material` : "";
+  const counts = `${s?.editions_comparable} edição(ões) comparável(eis)${errored}`;
+  return report.dry_run
+    ? `[error] dry-run: o plano não está completo, ${counts} (motivos acima e no JSON).`
+    : `[error] rodada sem medição completa: ${s?.not_executed} execução(ões) não executada(s), ${counts} (motivos acima e no JSON).`;
 }
 
 const skipped = (s: EditionSideOutcome): boolean => s.outcomes.some((o) => o.notExecuted);
@@ -252,6 +266,8 @@ function prepareEditionMaterial(params: {
   fixtureRootDir?: string;
   rootDir: string;
   agentBodies: string[];
+  /** `context/` do baseline, também sujeito à checagem de vazamento. */
+  baselineContext: ReadonlyMap<string, string>;
 }): EditionMaterial {
   const { agent, edition, rootDir } = params;
   const manifest = createReplayFixture({
@@ -263,6 +279,16 @@ function prepareEditionMaterial(params: {
     force: true,
   });
   const testDir = join(params.fixtureRootDir ?? params.editionsRootDir, manifest.test_dir_name);
+  try {
+    return fillEditionMaterial(params, testDir);
+  } catch (err) {
+    rmSync(testDir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+function fillEditionMaterial(params: Parameters<typeof prepareEditionMaterial>[0], testDir: string): EditionMaterial {
+  const { agent, edition, rootDir } = params;
   const approvedJsonPath = join(testDir, "_internal", "01-approved.json");
   if (!existsSync(approvedJsonPath)) {
     throw new Error(`eval-prompt-regression: _internal/01-approved.json ausente em ${testDir} — fixture incompleto.`);
@@ -369,6 +395,7 @@ function prepareEditionMaterial(params: {
         leakTitles,
         [
           ...[...REQUIRED_READS[agent], ...extraMaterials].flatMap(read),
+          ...[...params.baselineContext].map(([rel, text]) => ({ what: `${rel} (baseline)`, text })),
           ...params.agentBodies.map((text) => ({ what: `.claude/agents/${agent}.md`, text })),
         ],
       ),
@@ -397,7 +424,11 @@ function runSideForEdition(params: {
   agent: PromptEvalAgent;
   edition: string;
   side: string;
-  /** Letra do diretório de trabalho: o nome não pode dizer ao agent que lado ele é. */
+  /**
+   * Letra do diretório de trabalho: o nome não pode dizer ao agent que lado ele é.
+   * Cada rodada sobrescreve os diretórios, inclusive o `-c` de outro `--arms`; os
+   * textos ficam no JSON de `--out`.
+   */
   slot: string;
   agentBody: string;
   material: EditionMaterial;
@@ -407,6 +438,8 @@ function runSideForEdition(params: {
   repetitions: number;
   dryRun: boolean;
   spec: AgentModelSpec;
+  /** Arquivos gravados por cima do material, só neste lado. */
+  overlay?: ReadonlyMap<string, string>;
   callClaudeCliFn?: CallClaudeCliFn;
 }): EditionSideOutcome {
   const label = `${params.agent}-${params.edition}-${params.slot}`;
@@ -425,6 +458,7 @@ function runSideForEdition(params: {
     force: true,
     filter: (src) => !src.endsWith("replay-manifest.json"),
   });
+  for (const [rel, text] of params.overlay ?? []) writeFileSync(join(testDir, rel), text, "utf8");
 
   const outcomes = runAgentRepetitions({
     agent: params.agent,
@@ -487,6 +521,8 @@ export function runPromptRegressionEval(params: {
   readAgentModelSpecAtGitRefFn?: typeof readAgentModelSpecAtGitRef;
   /** Braços extras (`--arms`, #9003): rodam o corpo do candidato nesses modelos/effort. */
   arms?: EvalArm[];
+  /** Conteúdo de um arquivo em `baselineRef`; `null` = não versionado lá. */
+  readFileAtRefFn?: typeof readFileAtGitRef;
   /** Chamado após cada edição com o relatório até ali (o CLI grava o `--out` parcial). */
   onEdition?: (partial: PromptRegressionEvalReport) => void;
 }): PromptRegressionEvalReport {
@@ -525,6 +561,18 @@ export function runPromptRegressionEval(params: {
       ? []
       : ["ressalva: o replay entrega os arquivos de fonte e contexto, mas não prova que o agent os leu (em produção o hook require-writer-context-reads exige a leitura)."]),
   ];
+  // O baseline lê o `context/` de `baselineRef`: com o do disco nos dois lados, a mudança da PR some.
+  const readContextRef = params.readFileAtRefFn ?? (bodyReadersInjected ? () => null : readFileAtGitRef);
+  const baselineContext = new Map<string, string>();
+  const contextNotes: string[] = [];
+  for (const rel of REQUIRED_READS[params.agent].filter((r: string) => r.startsWith("context/"))) {
+    const atRef = readContextRef(params.rootDir, rel, params.baselineRef);
+    if (atRef === null) continue;
+    const disk = join(params.rootDir, rel);
+    if (existsSync(disk) && readFileSync(disk, "utf8") === atRef) continue;
+    baselineContext.set(rel, atRef);
+    contextNotes.push(`${rel}: difere do disco; o baseline usa a versão de ${params.baselineRef}`);
+  }
   const editions: EditionEvalResult[] = [];
   const buildReport = (): PromptRegressionEvalReport => ({
     agent: params.agent,
@@ -537,16 +585,35 @@ export function runPromptRegressionEval(params: {
   });
 
   for (const edition of params.referenceEditions) {
-    const material = prepareEditionMaterial({
-      agent: params.agent,
-      edition,
-      editionsRootDir: params.editionsRootDir,
-      fixtureRootDir: params.fixtureRootDir,
-      rootDir: params.rootDir,
-      agentBodies: [candidateBody, baselineBody],
-    });
-    const run = (side: string, slot: string, agentBody: string, spec: AgentModelSpec): EditionSideOutcome =>
+    let material: EditionMaterial;
+    try {
+      material = prepareEditionMaterial({
+        agent: params.agent,
+        edition,
+        editionsRootDir: params.editionsRootDir,
+        fixtureRootDir: params.fixtureRootDir,
+        rootDir: params.rootDir,
+        agentBodies: [candidateBody, baselineBody],
+        baselineContext,
+      });
+    } catch (err) {
+      const empty = (side: string): EditionSideOutcome => ({ side, edition, testDirName: "", outcomes: [] });
+      editions.push({
+        edition,
+        baseline: empty("baseline"),
+        candidate: empty("candidate"),
+        deltas: [],
+        arms: [],
+        comparable: false,
+        missing: [{ kind: "error", what: "material", reason: (err as Error).message }],
+        context_notes: [],
+      });
+      params.onEdition?.(buildReport());
+      continue;
+    }
+    const run = (side: string, slot: string, agentBody: string, spec: AgentModelSpec, overlay?: ReadonlyMap<string, string>): EditionSideOutcome =>
       runSideForEdition({
+        overlay,
         slot,
         agent: params.agent,
         edition,
@@ -563,7 +630,7 @@ export function runPromptRegressionEval(params: {
       });
 
     try {
-      const baseline = run("baseline", "a", baselineBody, baselineSpec);
+      const baseline = run("baseline", "a", baselineBody, baselineSpec, baselineContext);
       const candidate = run("candidate", "b", candidateBody, candidateSpec);
       const baselineConsistency = checkRepetitionConsistency(verdictsFromOutcomes(baseline.outcomes));
       // Com execução não feita não há veredito a mostrar.
@@ -585,7 +652,7 @@ export function runPromptRegressionEval(params: {
         arms,
         comparable: material.missing.length === 0,
         missing: material.missing,
-        context_notes: material.notes,
+        context_notes: [...material.notes, ...contextNotes],
       });
     } finally {
       rmSync(material.stagingDir, { recursive: true, force: true });
@@ -594,6 +661,17 @@ export function runPromptRegressionEval(params: {
   }
 
   return buildReport();
+}
+
+/** `git show ref:path`; `null` só quando o arquivo não existe naquele ref. */
+export function readFileAtGitRef(rootDir: string, relPath: string, ref: string): string | null {
+  try {
+    return execFileSync("git", ["show", `${ref}:${relPath}`], { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  } catch (err) {
+    const stderr = String((err as { stderr?: unknown }).stderr ?? "");
+    if (/does not exist in|exists on disk, but not in/.test(stderr)) return null;
+    throw new Error(`git show ${ref}:${relPath} falhou: ${stderr || (err as Error).message}`);
+  }
 }
 
 function formatReport(report: PromptRegressionEvalReport): string {
@@ -702,9 +780,7 @@ function main(): void {
 
   console.log(json ? JSON.stringify(report, null, 2) : formatReport(report));
   if (exitCodeFor(report) !== 0) {
-    console.error(
-      `[error] rodada sem medição completa: ${report.summary?.not_executed} execução(ões) não executada(s), ${report.summary?.editions_comparable} edição(ões) comparável(eis) (motivos acima e no JSON).`,
-    );
+    console.error(incompleteRunMessage(report));
     process.exitCode = exitCodeFor(report);
   }
 }
