@@ -11,6 +11,7 @@
  */
 
 import { KitApiError } from "./kit-client.ts";
+import { KitCorruptedTextError } from "./kit-broadcasts.ts";
 import { isPreSendNetworkError } from "./facebook-publish-retry.ts";
 
 /**
@@ -34,6 +35,7 @@ export async function findKitBroadcastsByDescription<T extends { description?: s
  * `cause`.
  */
 export function isKitCreateCertainlyNotApplied(error: unknown): boolean {
+  if (error instanceof KitCorruptedTextError) return true;
   if (error instanceof KitApiError) return error.status >= 400 && error.status < 500 && error.status !== 408;
   let e: unknown = error;
   for (let depth = 0; e && depth < 5; depth++) {

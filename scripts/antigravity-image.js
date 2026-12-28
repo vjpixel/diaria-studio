@@ -7,22 +7,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { buildResizeOptions } from './gemini-image.js';
-import { ALLOWED_ENV_VARS, createIsolatedHome, sanitizedEnv, trackTempDir } from './lib/antigravity-env.js';
+import { ALLOWED_ENV_VARS, DENY_RULES, createIsolatedHome, sanitizedEnv, trackTempDir } from './lib/antigravity-env.js';
 import { checkAspect, parseCliArgs, runWithTreeKill } from './codex-image.js';
 
 export const DEFAULTS = { model: 'gemini-4-neon-low', timeout_seconds: 180 };
-export { ALLOWED_ENV_VARS, sanitizedEnv };
+export { ALLOWED_ENV_VARS, DENY_RULES, sanitizedEnv };
 
 /** Folga do kill externo sobre o `--print-timeout`, para o agy encerrar sozinho e dizer por quê. */
 const KILL_GRACE_MS = 15_000;
 
-/**
- * #16382: o que barra leitura fora da pasta de trabalho é o `deny`; tirar
- * `--dangerously-skip-permissions` sozinho não basta (o modo `auto` lê igual).
- * `read_file` negado também nega escrita, e subagentes herdam as regras. A
- * geração de imagem não passa por nenhuma delas.
- */
-export const DENY_RULES = ['read_file(*)', 'command(*)', 'read_url(*)', 'execute_url(*)', 'mcp(*)'];
 
 export function buildAntigravityArgs(cfg, prompt) {
   return ['-p', prompt, '--model', cfg.model, '--mode', 'auto',

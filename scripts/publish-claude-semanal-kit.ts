@@ -66,6 +66,7 @@ import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import {
   buildTagFilter,
+  assertNoCorruptedText,
   createBroadcast,
   deleteBroadcast,
   findTagIdByName,
@@ -648,6 +649,13 @@ async function sendLocked(a: SendArgs): Promise<ClaudeSemanalResult> {
   const previousItems = priorRaw === null ? [] : previousItemsFromRaw(priorRaw);
   const { audience, count: audienceCount } = await resolveAudience(a.rawTag, a.niveis, deps, kitConfig);
   if (audienceCount.note) log(`AVISO de audiência: ${audienceCount.note}`);
+
+  // #17409: recusar texto corrompido ANTES de gravar `pending`.
+  try {
+    assertNoCorruptedText(buildClaudeSemanalBroadcastInput(a.email, week, audience, a.sendAt));
+  } catch (e) {
+    throw new ClaudeSemanalGuardError((e as Error).message);
+  }
 
   const writeRecord = (r: ClaudeSemanalRecord) => deps.writeFile(paths.publishedPath, JSON.stringify(r, null, 2) + "\n");
   try {

@@ -137,7 +137,7 @@ import { resolveYouTubeState } from "./lib/publish-state.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { parseDestaques } from "./extract-destaques.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { publishConfirmationError } from "./lib/diaria/publish-confirm.ts";
 import { buildHorizontalManifest, planSha256, readVideoPlanSources, sha256File, sha256Hex, writeVideoPlanManifest, type VideoPlanManifest } from "./lib/diaria/video-publish-plan.ts";
 import { authorizationRefusalMessage, consumeBeforeExternalEffects } from "./lib/diaria/video-publish-authorization.ts";
@@ -1677,6 +1677,7 @@ export function prepareHorizontalPlan(o: {
 }
 
 async function main(): Promise<number> {
+  if (refuseDryRunValue(process.argv.slice(2), "publish-youtube")) return 1;
   const { flags, values, positional } = parseArgs(process.argv.slice(2));
   const aammdd = values["edition"] ?? positional[0];
   if (!aammdd || !/^\d{6}$/.test(aammdd)) {

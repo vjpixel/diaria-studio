@@ -77,6 +77,7 @@ import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import {
   buildTagFilter,
   countKitTagMembers,
+  assertNoCorruptedText,
   createBroadcast,
   deleteBroadcast,
   findTagIdByName,
@@ -599,6 +600,12 @@ async function sendLocked(
   // seleção anterior ANTES de criar o novo (nunca dois agendados no mesmo
   // ciclo). Falha no cancelamento: o registro `sent` fica como está (descreve o
   // broadcast que segue agendado, com a seleção aprovada antes) e nada é criado.
+  // #17409: recusar texto corrompido ANTES de cancelar o anterior ou gravar `pending`.
+  try {
+    assertNoCorruptedText(buildStackEmailBroadcastInput(email, paths.cycle, audience, now().toISOString()));
+  } catch (e) {
+    throw new StackEmailGuardError((e as Error).message);
+  }
   if (replacing && prior.kind === "sent") {
     const old = prior.record;
     // Intenção gravada ANTES do DELETE (#15424): se o processo morrer entre o
