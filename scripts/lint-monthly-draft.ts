@@ -309,7 +309,7 @@ export function checkMonthlySendingCredit(draft: string): MonthlySendingCreditRe
   return { ok: offending.length === 0, offending };
 }
 
-// ─── Desconto da Clarice: um número só por e-mail — #11810 ─────────────────
+// ─── Desconto da Clarice: sem total acumulado — #11810, #17342 ─────────────────
 
 export interface DiscountConsistencyResult {
   ok: boolean;
@@ -323,22 +323,23 @@ export interface DiscountConsistencyResult {
 const UP_TO_DISCOUNT_RE = /\bat[ée]\s+(\d{1,3}(?:[.,]\d+)?)\s*%\s+de\s+desconto/gi;
 
 /**
- * #11810: nos ciclos 2607-08 a 2610-11 o CLARICE — DIVULGAÇÃO dizia
- * "acumulando até 67% de desconto" e o CTA do CLARICE — TUTORIAL (preenchido
- * à mão a partir do Doc "Laboratório Clarice") dizia "até 63% de desconto" —
- * dois números no mesmo e-mail. O editor decidiu 63% em 02/11/2026 e a
- * DIVULGAÇÃO fixa passou a dizer 63%; o check segue sem fixar o número (o CTA
- * do TUTORIAL ainda vem do Doc) e só aponta a divergência. Advisory, não
- * FATAL — copy de parceiro não deve travar a Etapa 2; o aviso chega ao gate
- * da Etapa 4.
+ * #17342 (antes #11810): o CLARICE — DIVULGAÇÃO não cita total acumulado, mas
+ * o CTA do CLARICE — TUTORIAL vem do Doc "Laboratório Clarice", que pode
+ * trazer "até 63% de desconto". Qualquer "até N% de desconto" fora do box de
+ * produto próprio (`**DIVULGAÇÃO**`, oferta de outro produto) é apontado.
+ * Advisory, não FATAL: copy de parceiro não trava a Etapa 2.
  */
 export function checkDiscountConsistency(draft: string): DiscountConsistencyResult {
+  const clariceText = draft
+    .split(/^---\s*$/m)
+    .filter((section) => !/^\**DIVULGA[ÇC][ÃA]O\**\s*$/i.test(section.trim().split("\n")[0] ?? ""))
+    .join("\n");
   const percents: number[] = [];
-  for (const m of draft.matchAll(UP_TO_DISCOUNT_RE)) {
+  for (const m of clariceText.matchAll(UP_TO_DISCOUNT_RE)) {
     const n = Number(m[1].replace(",", "."));
     if (!percents.includes(n)) percents.push(n);
   }
-  return { ok: percents.length <= 1, percents };
+  return { ok: percents.length === 0, percents };
 }
 
 export interface ImageRenderProbeResult {
@@ -667,8 +668,8 @@ function main(): void {
   const discountCheck = checkDiscountConsistency(text);
   if (!discountCheck.ok) {
     console.log(
-      `[lint-monthly] ⚠  desconto divergente no mesmo e-mail: ${discountCheck.percents.map((p) => `até ${p}%`).join(" vs ")} ` +
-      "— unificar com o número do CLARICE — DIVULGAÇÃO antes de publicar. Ver #11810.",
+      `[lint-monthly] ⚠  total acumulado de desconto no e-mail: ${discountCheck.percents.map((p) => `até ${p}%`).join(", ")} ` +
+      "— tirar antes de publicar (o CLARICE — DIVULGAÇÃO não cita acumulado, #17342).",
     );
   }
 

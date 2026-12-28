@@ -222,6 +222,8 @@ export interface AvulsaReportInput {
   title: string;
   generatedAt: string;
   coupon: string;
+  /** Coupon da Stripe contado no relatório (#17342). */
+  couponId: string;
   couponExpiresAt: string;
   comparisonCoupon: string | null;
   campaigns: readonly CampaignDeliveryStats[];
@@ -280,7 +282,7 @@ function deliveryRow(c: CampaignDeliveryStats): string {
 export function renderAvulsaReportMarkdown(input: AvulsaReportInput): string {
   const lines: string[] = [];
   lines.push(`# ${input.title}`, "");
-  lines.push(`Gerado em ${input.generatedAt}. Fonte: Brevo da Clarice (\`globalStats\`) e Stripe (cupom ${input.coupon}).`, "");
+  lines.push(`Gerado em ${input.generatedAt}. Fonte: Brevo da Clarice (\`globalStats\`) e Stripe (cupom ${input.coupon}, só o coupon ${input.couponId}).`, "");
 
   lines.push("## Entrega", "");
   lines.push("Aberturas, cliques, descadastros e spam sobre ENTREGUES; bounces sobre enviados.", "");
