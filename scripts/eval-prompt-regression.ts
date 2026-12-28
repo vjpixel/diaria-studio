@@ -35,6 +35,10 @@
  * `replay-stage-input.ts`, que também recebe a edição de referência
  * explícita).
  *
+ * Pela CLI, os fixtures nascem numa pasta temporária, apagada no fim, nunca em
+ * `data/editions/` (#17420). `--keep-fixtures` preserva a pasta e imprime o
+ * caminho no stderr.
+ *
  * Cada fixture (baseline e candidato, por edição) grava seu PRÓPRIO
  * `_internal/cost.json` via `writeCostArtifact` (`edition-cost.ts`) — gasto
  * MEDIDO a partir do `usage` retornado por `claude --print --output-format
@@ -46,7 +50,7 @@ import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } fr
 import { execFileSync } from "node:child_process";
 import { resolve, join, dirname } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
-import { buildReplayDirName, createReplayFixture } from "./lib/replay-stage-input.ts";
+import { buildReplayDirName, createReplayFixture, withTemporaryEvalFixtures } from "./lib/replay-stage-input.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import {
   findApprovedTitleLeaks,
@@ -719,6 +723,7 @@ function main(): void {
   const live = flags.has("live");
   const outPath = values["out"];
   const json = flags.has("json");
+  const keepFixtures = flags.has("keep-fixtures") || values["keep-fixtures"] !== undefined;
   let arms: EvalArm[] | undefined;
   if (values["arms"]) {
     try {
@@ -730,7 +735,7 @@ function main(): void {
   }
 
   if (!agentRaw || !isPromptEvalAgent(agentRaw)) {
-    console.error("Uso: eval-prompt-regression.ts --agent writer-destaque|social-writer --reference-editions AAMMDD,AAMMDD,... [--repetitions N] [--baseline-ref REF] [--editions-dir path] [--arms modelo[:effort],...] [--live] [--out arquivo.json]");
+    console.error("Uso: eval-prompt-regression.ts --agent writer-destaque|social-writer --reference-editions AAMMDD,AAMMDD,... [--repetitions N] [--baseline-ref REF] [--editions-dir path] [--arms modelo[:effort],...] [--live] [--out arquivo.json] [--keep-fixtures]");
     process.exit(1);
   }
   if (!referenceEditionsCsv) {
@@ -766,17 +771,24 @@ function main(): void {
 
   let report: PromptRegressionEvalReport;
   try {
-    report = runPromptRegressionEval({
-      agent: agentRaw,
-      referenceEditions,
-      editionsRootDir,
-      baselineRef,
-      repetitions,
-      dryRun: !live,
-      rootDir: ROOT,
-      arms,
-      onEdition: outPath ? writeOut : undefined,
-    });
+    report = withTemporaryEvalFixtures(
+      (fixtureRootDir) => {
+        if (keepFixtures) console.error(`[eval-prompt-regression] fixtures mantidos em ${fixtureRootDir}`);
+        return runPromptRegressionEval({
+          agent: agentRaw,
+          referenceEditions,
+          editionsRootDir,
+          fixtureRootDir,
+          baselineRef,
+          repetitions,
+          dryRun: !live,
+          rootDir: ROOT,
+          arms,
+          onEdition: outPath ? writeOut : undefined,
+        });
+      },
+      { keep: keepFixtures },
+    );
   } catch (e) {
     console.error(`[error] ${(e as Error).message}`);
     process.exit(1);

@@ -12,6 +12,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -265,3 +266,56 @@ for (const fail of [false, true]) {
     });
   });
 }
+
+// #17420: pela linha de comando, os fixtures não podem nascer (nem ficar) no editions root.
+describe("CLI eval-prompt-regression — fixtures em pasta temporária (#17420)", () => {
+  const script = join(import.meta.dirname, "..", "scripts", "eval-prompt-regression.ts");
+
+  function runCli(root: string, extra: string[]) {
+    const editionsRootDir = join(root, "data", "editions");
+    const tmp = join(root, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    writeReferenceEdition(editionsRootDir, "990101");
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import", "tsx", script,
+        "--agent", "social-writer", "--reference-editions", "990101",
+        "--repetitions", "1", "--editions-dir", editionsRootDir, ...extra,
+      ],
+      { encoding: "utf8", env: { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp } },
+    );
+    const fixtureDirs = readdirSync(tmp).filter((d) => d.startsWith("agent-eval-"));
+    return { result, editionsRootDir, tmp, fixtureDirs };
+  }
+
+  it("dry-run não cria nada no editions root e apaga a pasta temporária", () => {
+    withTmpDir("eval-cli-", (root) => {
+      const { result, editionsRootDir, fixtureDirs } = runCli(root, ["--baseline-ref", "HEAD"]);
+      assert.match(result.stdout, /edição 990101/, result.stderr);
+      assert.deepEqual(readdirSync(editionsRootDir), ["990101"]);
+      assert.deepEqual(fixtureDirs, []);
+    });
+  });
+
+  it("apaga a pasta temporária quando a rodada falha no meio (--out impossível de gravar)", () => {
+    withTmpDir("eval-cli-", (root) => {
+      const { result, editionsRootDir, fixtureDirs } = runCli(root, ["--baseline-ref", "HEAD", "--out", root]);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /EISDIR/);
+      assert.deepEqual(readdirSync(editionsRootDir), ["990101"]);
+      assert.deepEqual(fixtureDirs, []);
+    });
+  });
+
+  it("--keep-fixtures preserva os fixtures fora do editions root e informa o caminho", () => {
+    withTmpDir("eval-cli-", (root) => {
+      const { result, editionsRootDir, tmp, fixtureDirs } = runCli(root, ["--baseline-ref", "HEAD", "--keep-fixtures"]);
+      assert.equal(fixtureDirs.length, 1, result.stderr);
+      const kept = join(tmp, fixtureDirs[0]);
+      assert.ok(result.stderr.includes(kept), result.stderr);
+      assert.ok(readdirSync(kept).some((d) => d.startsWith("replay-social-writer-990101-")));
+      assert.deepEqual(readdirSync(editionsRootDir), ["990101"]);
+    });
+  });
+});
