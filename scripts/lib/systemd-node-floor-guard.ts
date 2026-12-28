@@ -3,7 +3,7 @@
  *
  * `buildSystemdUnitFiles` (`scripts/lib/systemd-units.ts`) passou a recusar
  * gerar (via `assertSupportedNodeVersion`) qualquer unit novo cujo
- * `ExecStart=` embutiria um node abaixo do piso do projeto (>=22.5,
+ * `ExecStart=` embutiria um node abaixo do piso do projeto (>=22.19,
  * `check-node-version.ts`) — mas isso só protege units GERADOS A PARTIR DE
  * AGORA. Units já ARMADOS em `~/.config/systemd/user/` (copiados +
  * `systemctl --user enable` antes deste fix) continuam no disco exatamente
@@ -165,7 +165,7 @@ export function evaluateUnitNodeFloor(
     nodeVersion,
     verdict: "below-floor",
     detail:
-      `${nodeVersion} < ${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}.0 (piso do projeto — node:sqlite builtin, ver check-node-version.ts) ` +
+      `${nodeVersion} < ${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}.0 (piso do projeto, ver check-node-version.ts) ` +
       `— ExecStart="${nodePath}"`,
   };
 }

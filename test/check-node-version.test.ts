@@ -5,17 +5,18 @@
  * INJETADA via parâmetro — nunca depende de `process.version` real da
  * máquina que roda os testes (mesmo padrão de `detectExecMode`/`test/exec-mode.test.ts`
  * com fs mockado). Isso é o que torna o teste determinístico rodando em
- * QUALQUER Node — inclusive o Node <22.5 que o próprio guard rejeitaria se
+ * QUALQUER Node — inclusive o Node <22.19 que o próprio guard rejeitaria se
  * fosse checado ao vivo.
  *
- * Regressão coberta (#4823): Node <22.5 → mensagem clara nomeando o
+ * Regressão coberta (#4823): Node <22.19 → mensagem clara nomeando o
  * requisito real (`node:sqlite`, `.nvmrc`, versão do CI) em vez do erro
- * nativo opaco `ERR_UNKNOWN_BUILTIN_MODULE`; Node >=22.5 → passa em
+ * nativo opaco `ERR_UNKNOWN_BUILTIN_MODULE`; Node >=22.19 → passa em
  * silêncio (`ok: true`, sem `message`, sem lançar).
  */
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   checkNodeVersion,
   assertSupportedNodeVersion,
@@ -49,6 +50,18 @@ describe("checkNodeVersion", () => {
     assert.equal(result.message, undefined);
   });
 
+  it("piso é o engines.node do wrangler: 22.18 recusa, 22.19 passa (#17378)", () => {
+    assert.equal(checkNodeVersion("v22.18.0").ok, false);
+    assert.equal(checkNodeVersion("v22.19.0").ok, true);
+  });
+
+  it("piso declarado no package.json cobre o do wrangler do lockfile (#17378)", () => {
+    const read = (p: string) => JSON.parse(readFileSync(new URL(`../${p}`, import.meta.url), "utf8"));
+    const floor = `>=${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}.0`;
+    assert.equal(read("package.json").engines.node, floor);
+    assert.equal(read("package-lock.json").packages["node_modules/wrangler"].engines.node, floor);
+  });
+
   it("Node 24 (versão do CI e do .nvmrc) → ok:true", () => {
     const result = checkNodeVersion("v24.0.0");
     assert.equal(result.ok, true);
@@ -77,7 +90,7 @@ describe("checkNodeVersion", () => {
 });
 
 describe("assertSupportedNodeVersion", () => {
-  it("Node <22.5 → lança Error com a mesma mensagem clara", () => {
+  it("Node <22.19 → lança Error com a mesma mensagem clara", () => {
     assert.throws(
       () => assertSupportedNodeVersion("v20.20.2"),
       (err: unknown) => {
@@ -89,7 +102,7 @@ describe("assertSupportedNodeVersion", () => {
     );
   });
 
-  it("Node >=22.5 → passa silenciosamente, não lança", () => {
+  it("Node >=22.19 → passa silenciosamente, não lança", () => {
     assert.doesNotThrow(() => assertSupportedNodeVersion("v24.0.0"));
   });
 });

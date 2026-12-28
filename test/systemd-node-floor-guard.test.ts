@@ -31,7 +31,7 @@ const ANY_TASK = getScheduledTaskByName("Diaria-Corrupted-Names-Weekly-Check")!;
 // --- 1) Gerador recusa gerar unit com node abaixo do piso -----------------
 
 test("buildSystemdUnitFiles — process.execPath aponta pro node ATUAL rodando o teste (>=piso aqui) — gera normalmente", () => {
-  // O ambiente de teste roda sob Node >= 22.5 (guard do CI/CLAUDE.md), então
+  // O ambiente de teste roda sob Node >= 22.19 (guard do CI/CLAUDE.md), então
   // isto documenta o caminho feliz sem precisar mockar process.version.
   assert.doesNotThrow(() => buildSystemdUnitFiles(ANY_TASK, "/repo"));
 });
@@ -46,7 +46,7 @@ test("buildSystemdUnitFiles — node abaixo do piso NUNCA emite unit, lança alt
 
   assert.throws(
     () => buildSystemdUnitFiles(ANY_TASK, "/repo"),
-    /Node v20\.20\.2 detectado.*requer Node >=22\.5\.0/s,
+    /Node v20\.20\.2 detectado.*requer Node >=22\.19\.0/s,
   );
 });
 

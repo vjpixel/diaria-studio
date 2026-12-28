@@ -57,6 +57,13 @@
 # (só o wrapper de data/ liga), o `--resync` é repetido enquanto TODA a falha
 # for de `sessions/`; ver sessions_only_divergence.
 #
+# Janela do `--resync` manual (#17221): com GDRIVE_RESYNC_WINDOW=1 (só o
+# wrapper de data/ liga), o `--resync` pedido na linha só começa sem rodada
+# ativa e depois de GDRIVE_RESYNC_QUIET_SECS sem gravação na pasta local; ver
+# wait_resync_window. Exit 76 = prazo vencido (rodada ativa ou gravação), exit
+# 77 = registro de sessões ilegível. Nos dois o resync não começou e nada é
+# carimbado.
+#
 # Testável sem tocar produção: GDRIVE_* e RCLONE_BIN sobrescrevíveis por env.
 
 set -u
@@ -91,7 +98,10 @@ ALLOW_FOREIGN=0
 # Modo pedido na linha (vazio = nenhum); a nova tentativa do #17221 o respeita.
 RESYNC_MODE=""
 prev_arg=""
-# `--allow-foreign-deletes` é deste script (#12979), nunca do rclone: sai da
+ALLOW_UNREADABLE=0
+IGNORE_SESSIONS=""
+# `--allow-foreign-deletes` (#12979), `--allow-unreadable-registry` e
+# `--ignore-session=ID` (#17221) são deste script, nunca do rclone: saem da
 # lista de argumentos antes de qualquer chamada. O resto segue igual.
 for a in "$@"; do
   shift
@@ -100,6 +110,8 @@ for a in "$@"; do
   case "$a" in
     --resync-mode=*) RESYNC_MODE="${a#*=}"; RESYNC=1 ;;
     --allow-foreign-deletes) ALLOW_FOREIGN=1; continue ;;
+    --allow-unreadable-registry) ALLOW_UNREADABLE=1; continue ;;
+    --ignore-session=*) IGNORE_SESSIONS="$IGNORE_SESSIONS $a"; continue ;;
     --dry-run|-n) DRY_RUN=1 ;;
     --resync|-1|--resync-mode) RESYNC=1 ;;
     --force|--force=true) FORCE=1 ;;
@@ -212,6 +224,82 @@ trap 'restore_prev_filters $?' EXIT
 trap 'on_signal 129 HUP' HUP
 trap 'on_signal 130 INT' INT
 trap 'on_signal 143 TERM' TERM
+
+# Janela do `--resync` manual (#17221): com rodada ativa gravando em data/, o
+# resync sai 7 no meio; melhor esperar e, vencido o prazo, nem começar. Só o
+# `--resync` da LINHA: os automáticos (401 e pendente) seguem sem espera. As
+# rodadas não sabem da espera: uma que abra depois do início ainda grava. A
+# pausa sem gravação cobre o que o registro não mostra (watchdog, task
+# agendada, sessão interativa) e o arquivo gravado há menos de 1s (#17403).
+window_check() {
+  if [ -n "${GDRIVE_RESYNC_WINDOW_CMD:-}" ]; then
+    $GDRIVE_RESYNC_WINDOW_CMD "$@"
+  else
+    (cd "$(dirname "$0")/../.." && npx tsx scripts/resync-window-check.ts "$@")
+  fi
+}
+
+wait_resync_window() {
+  max_wait="${GDRIVE_RESYNC_WINDOW_MAX_WAIT:-300}"
+  poll="${GDRIVE_RESYNC_WINDOW_POLL:-30}"
+  quiet="${GDRIVE_RESYNC_QUIET_SECS:-2}"
+  case "$max_wait" in ''|*[!0-9]*) max_wait=300 ;; esac
+  case "$poll" in ''|*[!0-9]*|0) poll=30 ;; esac
+  case "$quiet" in ''|*[!0-9]*) quiet=2 ;; esac
+  marker="$STATE_DIR/resync-quiet-marker"
+  deadline=$(($(date +%s) + max_wait))
+  last_report=""
+  while :; do
+    # shellcheck disable=SC2086 — um argumento por `--ignore-session=ID`
+    report=$(window_check $IGNORE_SESSIONS)
+    wrc=$?
+    code=0
+    if [ "$wrc" -eq 10 ]; then
+      code=76
+      why="ha rodada ativa"
+    elif [ "$wrc" -ne 0 ]; then
+      if [ "$ALLOW_UNREADABLE" -eq 1 ]; then
+        echo "gdrive-bisync: aviso — --allow-unreadable-registry: seguindo sem saber se ha rodada ativa (exit $wrc): $report (#17221)" >&2
+      else
+        code=77
+        why="nao sei se ha rodada ativa (exit $wrc); --allow-unreadable-registry segue mesmo assim"
+      fi
+    fi
+    if [ "$code" -eq 0 ]; then
+      if touch "$marker" && sleep "$quiet" &&
+        recent=$(find -H "$LOCAL" -type f -newer "$marker" -print -quit); then
+        if [ -z "$recent" ]; then
+          rm -f "$marker"
+          [ -z "$report" ] || printf '%s\n' "$report" >&2
+          return 0
+        fi
+        code=76
+        why="ainda ha gravacao na pasta local (ex.: ${recent#"$LOCAL"/})"
+      else
+        code=76
+        why="nao consegui conferir se ha gravacao recente em $LOCAL"
+      fi
+    fi
+    left=$((deadline - $(date +%s)))
+    if [ "$left" -le 0 ]; then
+      rm -f "$marker"
+      echo "gdrive-bisync: --resync NAO comecou: prazo de ${max_wait}s vencido, $why (#17221)" >&2
+      [ -z "$report" ] || printf '%s\n' "$report" >&2
+      echo "gdrive-bisync: espere a rodada encerrar (ou aumente GDRIVE_DATA_RESYNC_WINDOW_MAX_WAIT, em segundos); para a sua propria sessao, --ignore-session=ID. O watchdog e as sessoes interativas tambem gravam em data/ (#17221)" >&2
+      exit "$code"
+    fi
+    if [ "$why $report" != "$last_report" ]; then
+      echo "gdrive-bisync: --resync esperando janela (ate mais ${left}s): $why (#17221)" >&2
+      [ -z "$report" ] || printf '%s\n' "$report" >&2
+      last_report="$why $report"
+    fi
+    if [ "$poll" -lt "$left" ]; then sleep "$poll"; else sleep "$left"; fi
+  done
+}
+
+if [ "${GDRIVE_RESYNC_WINDOW:-0}" = 1 ] && [ "$RESYNC" -eq 1 ] && [ "$DRY_RUN" -eq 0 ]; then
+  wait_resync_window
+fi
 
 if [ ! -f "$FILTERS" ]; then
   # 1ª rodada nesta máquina: não há filtro instalado a preservar. Sem

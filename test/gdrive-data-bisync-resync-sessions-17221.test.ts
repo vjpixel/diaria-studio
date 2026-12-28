@@ -109,6 +109,8 @@ function run(attempts: Attempt[], opts: { args?: string[]; script?: string; env?
       GDRIVE_DATA_STATE_DIR: join(sb, "state"),
       GDRIVE_DATA_MOUNTPOINT_CMD: "true",
       GDRIVE_DATA_AUTH_RETRY_DELAY: "0",
+      GDRIVE_DATA_RESYNC_WINDOW_CMD: "true",
+      GDRIVE_DATA_RESYNC_QUIET_SECS: "0",
       ...(script === "gdrive-bisync.sh"
         ? { GDRIVE_MOUNT: sb, GDRIVE_LOCAL: local, GDRIVE_STATE_DIR: join(sb, "state"), GDRIVE_MOUNTPOINT_CMD: "true" }
         : {}),

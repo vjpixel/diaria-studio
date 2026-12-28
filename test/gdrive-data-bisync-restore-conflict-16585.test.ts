@@ -56,6 +56,8 @@ function run(sb: string, local: string, body: string[], opts: { args?: string[];
       GDRIVE_DATA_LOCAL: local,
       GDRIVE_DATA_STATE_DIR: join(sb, "state"),
       GDRIVE_DATA_MOUNTPOINT_CMD: "true",
+      GDRIVE_DATA_RESYNC_WINDOW_CMD: "true",
+      GDRIVE_DATA_RESYNC_QUIET_SECS: "0",
       // usados só quando o script é o gdrive-bisync.sh direto (bisync grande)
       GDRIVE_MOUNT: sb,
       GDRIVE_LOCAL: opts.script ? local : "",
