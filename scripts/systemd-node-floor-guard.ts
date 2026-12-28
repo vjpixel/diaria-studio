@@ -4,7 +4,7 @@
  *
  * CLI READ-ONLY: varre `~/.config/systemd/user/*.service` já armados e
  * reporta qualquer unit node-based cujo `ExecStart=` roda um node abaixo do
- * piso do projeto (>=22.5, `check-node-version.ts`) — a condição que deixou
+ * piso do projeto (>=22.19, `check-node-version.ts`) — a condição que deixou
  * `diaria-corrupted-names-weekly-check.service` (e mais 8 units) `failed`
  * em `300` porque `node:sqlite` não existe no Node do sistema.
  *
@@ -29,7 +29,7 @@ import { ASK_BEFORE_RESTART, scanArmedUnitsNodeFloor, type SystemdUnitsNodeFloor
  * registro (agora com o guard de #7522 em `buildSystemdUnitFiles`, então só
  * completa se `npx tsx` já resolver pra um node >= piso) e religa. */
 const REPAIR_COMMAND = [
-  "# 1) Confirme que o shell que vai gerar os units resolve um node >= 22.5",
+  "# 1) Confirme que o shell que vai gerar os units resolve um node >= 22.19",
   "#    (ex: nvm use 24, ou garanta que /usr/bin/node não vem antes no PATH)",
   "node --version",
   "",

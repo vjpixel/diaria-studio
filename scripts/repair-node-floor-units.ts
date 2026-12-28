@@ -4,7 +4,7 @@
  *
  * Aplica a correção A do #7842: reaponta as units `.service` já armadas em
  * `~/.config/systemd/user/` cujo `ExecStart=` roda um node abaixo do piso do
- * projeto (`node:sqlite`, ≥22.5 — `check-node-version.ts`) pro node já mais
+ * projeto (≥22.19 — `check-node-version.ts`) pro node já mais
  * usado entre as demais units OK na mesma máquina — consolidando pro menor
  * número de paths possível, sem inventar um path novo.
  *

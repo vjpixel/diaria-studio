@@ -150,6 +150,8 @@ function run(
     GDRIVE_AUTH_RETRY_DELAY: "0",
     // O wrapper de data/ ignora as duas de cima (isolamento, #12478) e lê estas.
     GDRIVE_DATA_MOUNTPOINT_CMD: "true",
+    GDRIVE_DATA_RESYNC_WINDOW_CMD: "true",
+    GDRIVE_DATA_RESYNC_QUIET_SECS: "0",
     GDRIVE_DATA_AUTH_RETRY_DELAY: "0",
   };
   for (const [k, v] of Object.entries(opts.env ?? {})) env[k] = v.replaceAll("{SB}", sb);
@@ -474,6 +476,8 @@ describe("gdrive-data-bisync.sh — bisync dedicado de data/ (#12478)", posixOnl
           HOME: r.sb,
           RCLONE_BIN: join(r.sb, "rclone"),
           GDRIVE_DATA_MOUNTPOINT_CMD: "true",
+          GDRIVE_DATA_RESYNC_WINDOW_CMD: "true",
+          GDRIVE_DATA_RESYNC_QUIET_SECS: "0",
           GDRIVE_DATA_MOUNT: r.sb,
           GDRIVE_DATA_LOCAL: join(r.sb, "GoogleDrive-diaria", "diaria-studio-data"),
           GDRIVE_DATA_STATE_DIR: join(r.sb, "st"),
@@ -816,6 +820,8 @@ describe("gdrive-data-bisync.sh — configuração estrita (exit 78)", posixOnly
           HOME: r0.sb,
           RCLONE_BIN: join(r0.sb, "rclone"),
           GDRIVE_DATA_MOUNTPOINT_CMD: "true",
+          GDRIVE_DATA_RESYNC_WINDOW_CMD: "true",
+          GDRIVE_DATA_RESYNC_QUIET_SECS: "0",
           GDRIVE_DATA_MOUNT: r0.sb,
           GDRIVE_DATA_LOCAL: join(r0.sb, "GoogleDrive-diaria", "diaria-studio-data"),
         },
@@ -900,6 +906,8 @@ describe("gdrive-data-bisync.sh — configuração estrita (exit 78)", posixOnly
           HOME: r0.sb,
           RCLONE_BIN: join(r0.sb, "rclone"),
           GDRIVE_DATA_MOUNTPOINT_CMD: "true",
+          GDRIVE_DATA_RESYNC_WINDOW_CMD: "true",
+          GDRIVE_DATA_RESYNC_QUIET_SECS: "0",
           GDRIVE_DATA_MOUNT: r0.sb,
           GDRIVE_DATA_LOCAL: join(r0.sb, "GoogleDrive-diaria", "diaria-studio-data"),
         },

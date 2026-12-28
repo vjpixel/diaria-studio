@@ -54,8 +54,9 @@ describe("setup-studio-service-linux.sh (#4808)", () => {
     assert.match(unregisterBlock, /rm -f "\$UNIT_FILE"/);
   });
 
-  it("checa a versão do Node e avisa se < 22.5 (node:sqlite, #4823)", () => {
+  it("checa a versão do Node e avisa se < 22.19 (piso do projeto, #4823/#17378)", () => {
     assert.match(source, /NODE_MAJOR.*-lt 22/);
+    assert.match(source, /NODE_MINOR.*-lt 19/);
     assert.match(source, /node:sqlite/);
   });
 
