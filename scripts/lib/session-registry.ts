@@ -714,7 +714,7 @@ async function announceGithubMarkers(
   } catch (e) {
     process.stderr.write(
       `session-registry: aviso — claim-issue: publicação no GitHub falhou (${(e as Error).message}); ` +
-        `a claim local vale. ${recovery(issues.map(claimTargetLabel).join(",").replaceAll("#", ""))}\n`,
+        `a claim local vale. ${recovery(issues.map((i) => claimTargetLabel(i).replace(/^#/, "")).join(","))}\n`,
     );
   }
 }
