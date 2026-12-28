@@ -16,13 +16,18 @@ export function fallbackTmpDir(): string {
   return join(homedir(), ".cache", "diaria", "tmp");
 }
 
+/** O caminho de `localLockDir`, sem criar a pasta: para constante de módulo (#17504). */
+export function localLockDirPath(home: string = homedir()): string {
+  return join(home, ".cache", "diaria", "locks");
+}
+
 /**
  * Diretório dos locks locais da máquina: fixo e em disco, para que todo processo
  * trave no mesmo lugar, com ou sem troca de `TMPDIR`, e a cota do /tmp não
  * impeça o lock.
  */
 export function localLockDir(home: string = homedir()): string {
-  const dir = join(home, ".cache", "diaria", "locks");
+  const dir = localLockDirPath(home);
   try {
     mkdirSync(dir, { recursive: true });
   } catch {
