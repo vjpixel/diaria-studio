@@ -120,10 +120,13 @@ export function requiredFreeBytes(brutoBytes: number | null): number {
   return brutoBytes && brutoBytes > 0 ? 3 * brutoBytes : 25e9;
 }
 
-/** Comando de setup do venv (o mesmo de `docs/setup.md`, seção do vídeo). */
+/**
+ * Comando de setup do venv (o mesmo de `docs/setup.md`, seção do vídeo). No
+ * Windows é PowerShell e sem `uv` (#17349: o Zen não o tem).
+ */
 export function montageSetupCommand(platform: NodeJS.Platform | string): string {
   return platform === "win32"
-    ? 'uv venv --python 3.12 %USERPROFILE%\\.venv-video-montagem && set "VIRTUAL_ENV=%USERPROFILE%\\.venv-video-montagem" && uv pip install -r scripts/video/montagem-requirements.txt'
+    ? 'python -m venv "$env:USERPROFILE\\.venv-video-montagem"; & "$env:USERPROFILE\\.venv-video-montagem\\Scripts\\python.exe" -m pip install -r scripts/video/montagem-requirements.txt'
     : "uv venv --python 3.12 ~/.venv-video-montagem && VIRTUAL_ENV=~/.venv-video-montagem uv pip install -r scripts/video/montagem-requirements.txt";
 }
 
@@ -132,13 +135,13 @@ const ORDER = ["ffmpeg", "python", "model", "gpu", "opencv", "deepfilter", "driv
 function fixFor(id: MontageEnvItemId, platform: string, python: string): string {
   switch (id) {
     case "ffmpeg":
-      return platform === "win32" ? "instalar o ffmpeg e pôr no PATH" : "sudo apt install ffmpeg";
+      return platform === "win32" ? "winget install --id Gyan.FFmpeg -e (abrir um terminal novo depois)" : "sudo apt install ffmpeg";
     case "python":
       return `${montageSetupCommand(platform)} (docs/setup.md, seção "Vídeo: montagem")`;
     case "model":
       return `baixar o modelo uma vez, com rede: ${python} -c "from faster_whisper import WhisperModel; WhisperModel('${WHISPER_MODEL}', device='cpu', compute_type='int8')"`;
     case "opencv":
-      return `uv pip install --python "${python}" -r scripts/video/montagem-requirements.txt (face/gaze indisponíveis; usar enquadramento manual)`;
+      return `${platform === "win32" ? `& "${python}" -m pip install` : `uv pip install --python "${python}"`} -r scripts/video/montagem-requirements.txt (face/gaze indisponíveis; usar enquadramento manual)`;
     case "drive":
       return "Drive for desktop com a diaria.editor montada (I:/Meu Drive/diaria-studio-video) ou OAuth do projeto válido (~/.config/diaria/.credentials.json; renovar com scripts/oauth-setup.ts)";
     case "disk":
