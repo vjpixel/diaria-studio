@@ -384,14 +384,15 @@ export function runScheduledTask(
     if (tempFileState === "primary") {
       tempFileState = "fallback";
       // Os passos seguintes também precisam de um diretório que grave.
-      if (!opts.tempLogPathOverride) useWritableTmpDir();
+      const switched = opts.tempLogPathOverride ? null : useWritableTmpDir();
+      if (switched) report(`[task-runner] ${def.name}: ${switched}`);
       try {
         const dir = opts.fallbackTmpDirOverride ?? fallbackTmpDir();
         const next = join(dir, basename(tempLogPath));
         mkdirSync(dir, { recursive: true });
         writeFileSync(next, logText, "utf8");
         try {
-          rmSync(tempLogPath, { force: true });
+          if (next !== tempLogPath) rmSync(tempLogPath, { force: true });
         } catch {
           // sobra parcial no diretório cheio: a limpeza de /tmp recolhe.
         }

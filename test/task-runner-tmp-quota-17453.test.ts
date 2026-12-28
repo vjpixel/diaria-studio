@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runScheduledTask } from "../scripts/lib/task-runner.ts";
-import { lockTmpDir, useWritableTmpDir } from "../scripts/lib/writable-tmpdir.ts";
+import { localLockDir, useWritableTmpDir } from "../scripts/lib/writable-tmpdir.ts";
 import type { ScheduledTaskDefinition } from "../scripts/lib/scheduled-tasks.ts";
 import type { GitSyncResult } from "../scripts/lib/git-sync.ts";
 import { tempDir } from "./_helpers/temp-dir.ts";
@@ -73,7 +73,7 @@ describe("#17453 — log temporário que não grava", () => {
 describe("#17453 — runner troca o TMPDIR dos passos", { skip: process.platform === "win32" ? "os.tmpdir() ignora TMPDIR no Windows" : false }, () => {
   it("com o tmpdir sem gravar, o passo já roda com a reserva no env", () => {
     const dir = tempDir("runner-17453-env-");
-    const saved = { TMPDIR: process.env.TMPDIR, HOME: process.env.HOME, DIARIA_LOCK_TMPDIR: process.env.DIARIA_LOCK_TMPDIR };
+    const saved = { TMPDIR: process.env.TMPDIR, HOME: process.env.HOME };
     process.env.TMPDIR = join(dir, "nao-existe");
     process.env.HOME = dir;
     let seen: string | undefined;
@@ -111,8 +111,13 @@ describe("#17453 — useWritableTmpDir", () => {
     const fallback = join(tempDir("wtmp-"), "a", "b");
     assert.match(useWritableTmpDir({ env, current: "/t", fallback, probe: edquot("/t") }) ?? "", /-122/);
     assert.equal(env.TMPDIR, fallback);
-    assert.equal(lockTmpDir(env), "/t"); // locks seguem no diretório comum
     assert.equal(existsSync(fallback), true);
+  });
+
+  it("locks ficam num diretório fixo em disco, fora do tmpdir", () => {
+    const home = tempDir("wtmp-home-");
+    assert.equal(localLockDir(home), join(home, ".cache", "diaria", "locks"));
+    assert.equal(existsSync(localLockDir(home)), true);
   });
 
   it("os dois falhando: avisa, não lança e deixa o env como estava", () => {

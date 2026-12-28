@@ -159,13 +159,27 @@ describe("#17453 — limpeza de clones descartáveis", () => {
     });
   }
 
+  it("--shared entre pastas: quem empresta os objetos também fica", () => {
+    const { root, clone } = setup();
+    const lender = clone("ref");
+    const other = join(root, "s", "100000000002");
+    mkdirSync(other);
+    git(other, "clone", "-q", "--shared", lender, "w");
+    age(join(root, "s"));
+    const plan = planShortDirs(listShortDirs(root), new Set(), []);
+    assert.deepEqual(plan.remove, []);
+    assert.deepEqual(plan.git.map((e) => e.keep).sort(), [[join(root, "s", "100000000001")], [other]]);
+  });
+
   it("reserva de TMPDIR: só sai o que está parado", () => {
     const dir = tempDir("cleanup-17453-reserva-");
     writeFileSync(join(dir, "velho.log"), "x");
     age(dir);
     writeFileSync(join(dir, "novo.log"), "x");
-    assert.deepEqual(collectStaleFallback(dir), [join(dir, "velho.log")]);
-    assert.deepEqual(collectStaleFallback(join(dir, "nao-existe")), []);
+    assert.deepEqual(collectStaleFallback(dir, Date.now(), []), [join(dir, "velho.log")]);
+    assert.deepEqual(collectStaleFallback(dir, Date.now(), [join(dir, "velho.log")]), []);
+    assert.deepEqual(collectStaleFallback(dir, Date.now(), null), []);
+    assert.deepEqual(collectStaleFallback(join(dir, "nao-existe"), Date.now(), []), []);
   });
 
   it("conferir não regrava o índice (a pasta não rejuvenesce)", () => {

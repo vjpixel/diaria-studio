@@ -16,14 +16,19 @@ export function fallbackTmpDir(): string {
   return join(homedir(), ".cache", "diaria", "tmp");
 }
 
-const LOCK_TMPDIR_ENV = "DIARIA_LOCK_TMPDIR";
-
 /**
- * Diretório de lock entre processos: sempre o temporário original, mesmo depois
- * da troca. Se cada processo travasse no seu, o lock não excluiria ninguém.
+ * Diretório dos locks locais da máquina: fixo e em disco, para que todo processo
+ * trave no mesmo lugar, com ou sem troca de `TMPDIR`, e a cota do /tmp não
+ * impeça o lock.
  */
-export function lockTmpDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env[LOCK_TMPDIR_ENV] || tmpdir();
+export function localLockDir(home: string = homedir()): string {
+  const dir = join(home, ".cache", "diaria", "locks");
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch {
+    // quem for travar reporta o erro.
+  }
+  return dir;
 }
 
 export type ProbeFn = (dir: string) => void;
@@ -60,7 +65,6 @@ export function useWritableTmpDir(
     } catch (e2) {
       return `${current} não aceita escrita (${reason}) e a reserva ${fallback} também não (${(e2 as Error).message}); seguindo assim mesmo (#17453)`;
     }
-    env[LOCK_TMPDIR_ENV] ??= current;
     env.TMPDIR = fallback;
     return `${current} não aceita escrita (${reason}); TMPDIR desta execução é ${fallback} (#17453)`;
   }
