@@ -58,21 +58,13 @@ describe("#16653 — frontmatter do piloto", () => {
 });
 
 describe("#16653 — todo script e hook citado existe", () => {
-  /**
-   * Temporária: o agregador dos gates de fim de rodada é entregue por outra PR
-   * da mesma issue. Tirar daqui quando ela entrar.
-   */
-  const PENDING = new Set(["scripts/check-round-closing-gates.ts"]);
-  it("nenhuma pendência vencida: script que já existe sai de PENDING", () => {
-    assert.deepEqual([...PENDING].filter((c) => existsSync(join(ROOT, c))), []);
-  });
   for (const d of DESTS) {
     it(FILES[d], () => {
       const cited = new Set(
         [...text[d].matchAll(/(?:scripts|\.claude\/hooks)\/[\w./-]+?\.(?:ts|sh|mjs)\b/g)].map((m) => m[0]),
       );
       assert.ok(cited.size > 0, "a regex não achou nenhum script");
-      assert.deepEqual([...cited].filter((c) => !PENDING.has(c) && !existsSync(join(ROOT, c))), []);
+      assert.deepEqual([...cited].filter((c) => !existsSync(join(ROOT, c))), []);
     });
   }
 });
@@ -320,7 +312,11 @@ describe("#16653 — regras que não podem se perder", () => {
       ["N", /`uso_inicio` e `uso_fim`/],
       ["N", /entrada nova, escrita de cache, leitura de cache e saída/],
     ]],
-    ["gates de fim numa chamada só", [["N", /check-round-closing-gates\.ts --plan \{plano\} --kind \{K\}/]]],
+    ["gates de fim numa chamada só", [
+      ["N", /check-round-closing-gates\.ts --plan \{plano\} --kind \{K\}/],
+      ["N", /`não verificado` não muda o exit: rodar o script avulso que ele cita e, persistindo, levar ao relatório\./],
+      ["N", /PR que aparece em aviso só se revisa, nunca mergear nem fechar por causa dele\./],
+    ]],
   ];
   /** Um "nunca" colado, ou um "não é verdade que", inverte a frase sem tirar uma letra dela. */
   const negatedBefore = (t: string, at: number) =>

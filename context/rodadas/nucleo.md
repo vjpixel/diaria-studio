@@ -282,7 +282,10 @@ unidades `retida-para-editor` e `draft-ci-vermelho`. É o que faz o passo 1 repr
 PR retida sem a label. Se ainda houver merge ou `wave-end` depois, tirar o `pr`
 delas antes e gravar de novo no fim.
 
-1. `npx tsx scripts/check-round-closing-gates.ts --plan {plano} --kind {K}`. 0: nada falta. Todo `aviso` e todo `não verificado` vai ao relatório. 1: fazer a ação que ele lista para cada item e rodar de novo. 2: plano ilegível, consertar o plano.
+1. Do checkout principal (sem `data/sessions/` a cobertura sai incompleta): `npx tsx scripts/check-round-closing-gates.ts --plan {plano} --kind {K}`. Cada linha traz status, itens e ação; embaixo, a prova (`detail` no `--json`).
+   - 0: nenhum `falta`. 1: fazer a ação de cada `falta` e rodar de novo. 2: plano ausente ou ilegível, ou flag errada: corrigir.
+   - `não verificado` não muda o exit: rodar o script avulso que ele cita e, persistindo, levar ao relatório.
+   - `aviso`: seguir a ação do próprio aviso e levar ao relatório. PR que aparece em aviso só se revisa, nunca mergear nem fechar por causa dele.
 2. Custo, uma vez, com nenhum subagente em voo: `npx tsx scripts/subagent-usage-metrics.ts --edition {rodada} --agent {K}`, `npx tsx scripts/coordinator-usage-estimate.ts --edition {rodada} --agent {K} --phase fase_2` e `npx tsx scripts/check-overnight-token-instrumentation.ts --edition {rodada} --plan {plano}`.
 3. `npx tsx scripts/measure-round-diff-stats.ts --base {base_sha} --session-kind {K} --plan {plano}` (só com merge na rodada) e `npx tsx scripts/round-diff-stats-report.ts --check-alarm`.
 4. `npx tsx scripts/render-overnight-timeline.ts --plan {plano}`. Faltou horário: `npx tsx scripts/backfill-overnight-timeline.ts --plan {plano}` antes.
