@@ -11,5 +11,5 @@ export const TOPIC_METHOD_FILENAME = "01-topic-method.json";
  */
 export function topicDedupWarning(method: unknown): string | null {
   if (method === "agy") return null;
-  return "⚠️  Dedup por tópico no modo mais fraco: sem embeddings, e o agrupamento pelo agy ainda não existe (#16604). Conferir no gate se o mesmo assunto aparece mais de uma vez.";
+  return "⚠️  Dedup por tópico no modo mais fraco: o agrupamento pelo agy não rodou nesta edição (#16604). Conferir no gate se o mesmo assunto aparece mais de uma vez.";
 }

@@ -24,6 +24,14 @@ export function sanitizedEnv(env) {
 }
 
 /**
+ * #16382: o que barra leitura fora da pasta de trabalho é o `deny`; tirar
+ * `--dangerously-skip-permissions` sozinho não basta (o modo `auto` lê igual).
+ * `read_file` negado também nega escrita, e subagentes herdam as regras. A
+ * geração de imagem não passa por nenhuma delas.
+ */
+export const DENY_RULES = ['read_file(*)', 'command(*)', 'read_url(*)', 'execute_url(*)', 'mcp(*)'];
+
+/**
  * Onde o `agy` guarda a credencial quando não usa o cofre do sistema, relativo
  * ao HOME. Nomes relatados por ferramentas de terceiros, não por documentação
  * do Google (#16382); no Windows e em sessão com cofre, nenhum deles existe e a
@@ -34,6 +42,13 @@ export const AGY_CREDENTIAL_FILES = [
   '.gemini/antigravity-cli/antigravity-oauth-token-unified',
   '.gemini/jetski-standalone-oauth-token',
 ];
+
+/**
+ * Marcador vazio que faz o `agy` buscar o login no cofre do sistema. Sem ele no
+ * HOME isolado, a máquina logada responde "Authentication required" (medido no
+ * Windows, agy 1.6.4, #16604). Recriado vazio: nada do perfil é copiado.
+ */
+export const AGY_SESSION_MARKER = '.gemini/antigravity-unified-session';
 
 /** Pausa síncrona: a limpeza também roda em `exit` e em sinal, onde `await` não serve. */
 function sleepSync(ms) {
@@ -152,6 +167,11 @@ export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs 
         fs.copyFileSync(source, target);
         fs.chmodSync(target, 0o600);
       }
+    }
+    if (fs.existsSync(path.join(realHome, AGY_SESSION_MARKER))) {
+      const marker = path.join(home, AGY_SESSION_MARKER);
+      fs.mkdirSync(path.dirname(marker), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(marker, '', { mode: 0o600 });
     }
   } catch (error) {
     cleanup();
