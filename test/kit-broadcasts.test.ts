@@ -23,8 +23,10 @@ import {
   listTagSubscribersPage,
   countKitTagMembers,
   KIT_TEST_SEND_TAG_NAME,
+  KitCorruptedTextError,
 } from "../scripts/lib/kit-broadcasts.ts";
 import { KitApiError } from "../scripts/lib/kit-client.ts";
+import { isKitCreateCertainlyNotApplied } from "../scripts/lib/kit-create-reconcile.ts";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -333,5 +335,49 @@ describe("#6582 listTagSubscribersPage / countKitTagMembers", () => {
     );
     assert.equal(count, 3);
     assert.equal(call, 2, "não pode contar só a 1ª página");
+  });
+});
+
+describe("createBroadcast recusa texto corrompido (#17409)", () => {
+  const base = { subject: "Que tarefa você quer ver", content: "<p>ok</p>", subscriber_filter: buildAllSubscribersFilter() };
+  const latin1 = (text: string) => Buffer.from(text, "utf8").toString("latin1");
+
+  const corrupted: Array<[string, { subject?: string; preview_text?: string; content?: string }]> = [
+    ["subject", { subject: latin1("Que tarefa você quer ver...") }],
+    ["content", { content: `<p>${latin1("edição")}</p>` }],
+    ["content em cp1252", { content: "\u00C3\u2030 hoje" }],
+    ["content com \u00C2 solto", { content: "25\u00C2\u00B0C" }],
+    ["content com \u00C2 antes de espaço", { content: "a\u00C2 b" }],
+    ["preview_text", { preview_text: "voc\uFFFD" }],
+  ];
+
+  for (const [label, override] of corrupted) {
+    it(`${label}: lança antes de qualquer requisição`, async () => {
+      let calls = 0;
+      await withMockFetch(
+        (async () => {
+          calls++;
+          return jsonResponse(201, { broadcast: { id: 1 } });
+        }) as typeof fetch,
+        () =>
+          assert.rejects(
+            createBroadcast({ ...base, ...override }, TEST_CONFIG),
+            (e) => e instanceof KitCorruptedTextError && isKitCreateCertainlyNotApplied(e),
+          ),
+      );
+      assert.equal(calls, 0);
+    });
+  }
+
+  it("português legítimo com Ã e Â em caixa alta passa", async () => {
+    const result = await withMockFetch(
+      (async () => jsonResponse(201, { broadcast: { id: 7 } })) as typeof fetch,
+      () =>
+        createBroadcast(
+          { ...base, subject: "AMANHÃ… IRMÃ’S, MANHÃ” e MAÇÃ — SÃO", content: "<p>CÂMARA, ÂNGULO, MANHÃ</p>" },
+          TEST_CONFIG,
+        ),
+    );
+    assert.equal(result.id, 7);
   });
 });
