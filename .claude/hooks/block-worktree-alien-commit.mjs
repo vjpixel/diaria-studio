@@ -752,8 +752,9 @@ const MAX_AST_UNCLOSED = 256;
 /**
  * Substituições abertas e não fechadas (ver `MAX_AST_UNCLOSED`). `)` entre
  * aspas, em comentário ou escapado não fecha nada (#17424); `$(` entre aspas
- * simples não abre. Uma passada, linear. Aproximação (heredoc não é
- * reconhecido): só decide custo, o tokenizador lê o comando de qualquer jeito.
+ * simples não abre. Uma passada, linear. Aproximação: heredoc não é
+ * reconhecido. Não decide só custo: acima do teto vale a leitura do
+ * tokenizador, menos completa que a da AST.
  */
 function countUnclosedSubstitutions(command) {
   // Pilha: `"` = aspas duplas, `$` = substituição, `(` = parêntese comum.
@@ -884,7 +885,10 @@ function emitAstTopLevel(ast, src, out, state, depth = 0) {
     const last = k === sts.length - 1;
     if (st.end >= errPos || (last && !astStatementEndsCleanly(src, st))) {
       state.degraded = true;
-      emitAstResync(src, st.pos, st.end, bodies, out, state, depth, errPos === Infinity ? 0 : errPos);
+      // Statement todo depois do erro: recomeça do erro, não do fim dele. O
+      // fim fica depois do `<<`, e o corpo do heredoc seria lido como comando.
+      if (st.pos >= errPos) emitAstResync(src, k > 0 ? sts[k - 1].end : 0, errPos, bodies, out, state, depth, errPos);
+      else emitAstResync(src, st.pos, st.end, bodies, out, state, depth, errPos === Infinity ? 0 : errPos);
       return;
     }
     const tmp = [];
@@ -945,9 +949,10 @@ function topLevelHeredocBodies(ast, src) {
     }
     const delim = r.delimiter?.value;
     if (typeof delim !== "string") {
-      // `<<` sem palavra, com erro de sintaxe nele ou depois (#17424): o bash
-      // já rodou o que veio antes; o corpo dele vai até o fim do texto.
-      if (errPos === Infinity || errPos < r.pos) throw new ShellAstUnsupported("heredoc sem delimitador");
+      // `<<` sem palavra (#17424): o bash já rodou o que veio antes; o corpo
+      // dele vai até o fim do texto. Vale também com o erro antes dele: lançar
+      // aqui descartaria a AST inteira, inclusive o trecho já lido.
+      if (errPos === Infinity) throw new ShellAstUnsupported("heredoc sem delimitador");
       out.push({ pos: r.pos, start, end: src.length });
       cursor = src.length;
       continue;
@@ -1185,7 +1190,8 @@ function emitAstStatements(statements, out, ctx, pipeShell = false) {
 
 // Daqui para baixo, campo que a AST deveria trazer e não traz lança
 // `ShellAstUnsupported` (o statement vai para o tokenizador): um formato novo
-// do `unbash` não pode fazer um trecho sumir da leitura em silêncio.
+// do `unbash` não pode fazer um trecho sumir da leitura em silêncio. Não vale
+// para campo opcional (ex.: `index`): ausente é o caso normal dele.
 
 /** Lista obrigatória da AST. */
 function astList(value, what) {

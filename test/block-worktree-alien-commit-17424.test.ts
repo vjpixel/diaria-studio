@@ -44,6 +44,19 @@ describe("#17424: erro de sintaxe não apaga o que veio antes", () => {
   it("`<<` sem palavra no fim", () => assertSeen(`${H}\ncat <<`));
   it("`<<` sem palavra com texto depois", () => assertSeen(`${H}\ncat <<\necho fim`));
   it("heredoc entre dois erros de sintaxe", () => assertSeen(`echo )\n${H}\necho )\n`));
+  it("`<<` sem palavra depois de outro erro", () => {
+    for (const command of [`${H}\necho )\ncat <<`, `${H}\ncat <<\ncat <<`, `${H}\n| x\necho )\ncat <<`]) assertSeen(command);
+  });
+  it("here-string depois de dois erros", () => assertSeen(`echo a ;; echo b\ndone\nbash <<<'${C}'`));
+
+  it("corpo de heredoc com aspas depois do erro é texto, não comando", () => {
+    for (const body of [C, S]) {
+      for (const tail of ["echo )\n", "echo fim\n"]) {
+        const command = `echo )\ncat <<'E'\n${body}\nE\n${tail}`;
+        assert.equal(commandHasGitCommit(command), false, JSON.stringify(command));
+      }
+    }
+  });
 });
 
 describe("#17424: heredoc e here-string em índice, array e $[ ]", () => {
@@ -64,6 +77,7 @@ describe("#17424: teto de substituições abertas", () => {
     ["aspas duplas", `"${closers}"`],
     ["comentário", `# ${closers}\n`],
     ["escape", "\\)".repeat(600)],
+    ["$'…' com aspa escapada", `$'\\'${closers}'`],
   ]) {
     it(`\`)\` em ${name} não compensa abertura`, () => {
       for (const command of [`git commit ${open}${padding}`, `git commit ${padding} ${open}`]) {
@@ -72,6 +86,8 @@ describe("#17424: teto de substituições abertas", () => {
       }
     });
   }
+
+  it("`<(` aberto conta", () => assert.equal(parserEntries("cat <(a ".repeat(300)), null));
 
   it("substituições fechadas e `$(` entre aspas simples não contam", () => {
     for (const command of ["echo $(a) ".repeat(300), `echo '${open}'`, `echo "${"$(a) ".repeat(300)}"`]) {
@@ -88,9 +104,10 @@ describe("#17424: campo obrigatório ausente cai no tokenizador", () => {
       if (!node || typeof node !== "object") return node;
       const out: Record<string, unknown> = {};
       for (const k of Object.keys(node)) out[k] = strip((node as Record<string, unknown>)[k]);
-      // `parts` e `script` são getters do protótipo nas classes do unbash.
-      if ("parts" in node && !("parts" in out)) out.parts = strip((node as { parts?: unknown }).parts);
-      if ("script" in node && !("script" in out)) out.script = strip((node as { script?: unknown }).script);
+      // Getters do protótipo nas classes do unbash: `Object.keys` não os traz.
+      for (const k of ["parts", "script", "expression"]) {
+        if (k in node && !(k in out)) out[k] = strip((node as Record<string, unknown>)[k]);
+      }
       if (out.type === type) delete out[key];
       return out;
     };
