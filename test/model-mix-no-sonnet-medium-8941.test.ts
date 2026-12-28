@@ -90,7 +90,23 @@ const SONNET_MEDIUM_DECIDED = new Set([
   // comparar só o texto.
   ".claude/skills/diaria-overnight-v2/SKILL.md",
   ".claude/skills/diaria-develop-v2/SKILL.md",
+  // #17240 (decisão do editor, 27/12/2026): leitura às cegas de 4 pares, nenhuma
+  // preferência pelo Opus. O `social-writer` ficou sem leitura e segue em Opus.
+  ".claude/agents/writer-destaque.md",
 ]);
+
+describe("#17240 — writer-destaque trocou, social-writer não", () => {
+  for (const [agent, model, effort] of [
+    ["writer-destaque", "claude-sonnet-5-6", "medium"],
+    ["social-writer", "claude-opus-5-6", "low"],
+  ] as const) {
+    it(`${agent}: ${model} + effort ${effort}`, () => {
+      const fm = frontmatter(readFileSync(join(AGENTS_DIR, `${agent}.md`), "utf8"));
+      assert.match(fm!, new RegExp(`^model:\\s*${model}\\s*$`, "m"));
+      assert.match(fm!, new RegExp(`^effort:\\s*${effort}\\s*$`, "m"));
+    });
+  }
+});
 
 describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {
   it("diaria-overnight: model claude-sonnet-5-6 + effort medium (#9530, versão 5.6 em #16181)", () => {
