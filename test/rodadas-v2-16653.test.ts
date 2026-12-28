@@ -183,7 +183,7 @@ describe("#16653 — regras que não podem se perder", () => {
     ["campo pr só depois do merge", [
       ["N", /\*\*Nunca gravar o campo `pr` no plano antes do merge\*\*, nem de PR órfã, nem de PR da rodada em voo, em draft ou retida: o `check` e o `wave-end` do `plan-record-merge\.ts` leem `pr` como merge feito e reprovam\./],
       ["N", /Até lá, o número vai em `nota: "PR #N"`\./],
-      ["N", /Registrar a branch, antes de mergear ou de despachar fixer\.\*\* Só PR com `orphanAction: despachar-fixer` pula os itens 1 a 4; qualquer outra com CI vermelha falha no item 1\. O registro do merge só acha a unidade pelo `branch` do `dispatch`\. .{0,120}plan-record-merge\.ts dispatch --plan \{plano\} --issues N --branch \{branch da PR\} --wave \{id\}`, com uma onda só dela\./],
+      ["N", /Registrar a branch, antes de mergear ou de despachar fixer\.\*\* Só PR com `orphanAction: despachar-fixer` pula os itens 1 a 4, e só para despachar o fixer; com a CI verde, ela volta ao item 1\. Qualquer outra com CI vermelha falha no item 1\. O registro do merge só acha a unidade pelo `branch` do `dispatch`\. .{0,120}plan-record-merge\.ts dispatch --plan \{plano\} --issues N --branch \{branch da PR\} --wave \{id\}`, com uma onda só dela\./],
       ["N", /Até mergear, a issue fica `pulada`, `pr-em-voo`, com `orphan_action` e `nota: "PR #N"`: é o que `npx tsx scripts\/check-block-staleness\.ts --plan \{plano\}` lê para avisar que a CI terminou\./],
       ["DV", /gravar `orphan_action` e `nota`, sem `pr`, e deixar a issue `pendente`, revista ao fim de cada unidade; com `orphan_action: "editor"`, `nao-destravavel-na-sessao`\./],
     ]],
