@@ -31,7 +31,7 @@ loadProjectEnv();
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgsSimple, assertSimpleArgValues, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, assertSimpleArgValues, applyCliAction, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { facebookGraphIdForEntry } from "./lib/facebook-publish-retry.ts";
 import {
@@ -185,6 +185,15 @@ export function parseArgs(argv: string[]): {
 }
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number | void> {
+  // #17456: flag desconhecida (ou `--help`) apagava os agendamentos.
+  const exit = applyCliAction(argv, {
+    script: "scripts/delete-test-schedules.ts",
+    booleans: ["dry-run", "require-is-test", "no-require-is-test"],
+    values: ["edition-dir", "platform"],
+    errorExit: 2,
+    usage: "uso: delete-test-schedules.ts --edition-dir <path> [--platform facebook|linkedin] [--dry-run] [--no-require-is-test] [--help | -h]\nSem --dry-run APAGA agendamentos no Facebook e no LinkedIn.",
+  });
+  if (exit !== null) return exit;
   const args = parseArgs(argv);
   if (!args.editionDir) {
     console.error(

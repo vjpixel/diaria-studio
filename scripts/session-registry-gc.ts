@@ -30,7 +30,7 @@ import { existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getIntArg, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, hasFlag, getIntArg, isMainModule, type CliSpec } from "./lib/cli-args.ts";
 import {
   planSessionGc,
   garbageCollectSessions,
@@ -41,8 +41,18 @@ import {
 } from "./lib/session-registry.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const DATA_DIR = resolve(ROOT, "data");
 const LOG_PREFIX = "[session-registry-gc]";
+
+const CLI_SPEC: CliSpec = {
+  script: "scripts/session-registry-gc.ts",
+  booleans: ["dry-run"],
+  values: ["max-age-days"],
+  numeric: ["max-age-days"],
+  usage: [
+    "uso: npx tsx scripts/session-registry-gc.ts [--dry-run] [--max-age-days <dias>] [--help | -h]",
+    "Sem --dry-run REMOVE registros encerrados de data/sessions/.",
+  ].join("\n"),
+};
 
 /** Linhas do log da etapa de cópias de conflito; a última é o resumo. @pure */
 export function archiveLogLines(conflicts: readonly ArchiveConflictEntry[], isDryRun: boolean): string[] {
@@ -65,22 +75,27 @@ export function archiveLogLines(conflicts: readonly ArchiveConflictEntry[], isDr
   return lines;
 }
 
-async function main(): Promise<void> {
-  loadProjectEnv(ROOT);
-  const argv = process.argv.slice(2);
+/** `root` só é parâmetro para o teste usar um `data/sessions/` temporário. */
+export async function main(argv: string[] = process.argv.slice(2), root: string = ROOT): Promise<void> {
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) {
+    process.exitCode = exit;
+    return;
+  }
+  loadProjectEnv(root);
   const isDryRun = hasFlag(argv, "dry-run");
   const maxAgeDays = getIntArg(argv, "max-age-days", { min: 1 });
   const opts = maxAgeDays !== undefined ? { conservativeMaxAgeMs: maxAgeDays * 24 * 60 * 60 * 1000 } : {};
 
-  if (!existsSync(DATA_DIR)) {
+  if (!existsSync(resolve(root, "data"))) {
     console.log(`${LOG_PREFIX} data/ ausente nesta máquina (sessão cloud/clone fresco) — nada a fazer.`);
     return;
   }
 
-  const conflicts = (isDryRun ? planArchiveSupersededConflictCopies : archiveSupersededConflictCopies)(ROOT);
+  const conflicts = (isDryRun ? planArchiveSupersededConflictCopies : archiveSupersededConflictCopies)(root);
   for (const line of archiveLogLines(conflicts, isDryRun)) console.log(line);
 
-  const plan = isDryRun ? planSessionGc(ROOT, opts) : garbageCollectSessions(ROOT, opts);
+  const plan = isDryRun ? planSessionGc(root, opts) : garbageCollectSessions(root, opts);
   for (const entry of plan) {
     const verb = isDryRun && entry.action === "removed" ? "would-remove" : entry.action;
     console.log(`${LOG_PREFIX} ${verb} ${entry.identity} (${entry.files.length} arquivo(s)) — ${entry.reason}`);
@@ -91,7 +106,7 @@ async function main(): Promise<void> {
   );
   // #13596: coordenadora removida pelo GC não deixa a presença no D1 viva
   // (fail-soft: falha do D1 vira aviso no stderr).
-  if (!isDryRun) await clearPresenceForGcRemovals(ROOT, plan);
+  if (!isDryRun) await clearPresenceForGcRemovals(root, plan);
 }
 
 if (isMainModule(import.meta.url)) {
