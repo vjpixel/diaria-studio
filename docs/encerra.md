@@ -45,6 +45,11 @@ bloqueando. O beacon não vê escrita feita por script via Bash: se algum item d
 `preExisting` e o `foreign` numa linha do resumo ("sujeira de outra sessão"),
 sem limpar nada (sujeira órfã não pode sumir de vista).
 
+Comando da ferramenta Bash vivo há mais de 10 minutos sob o `claude` desta
+sessão entra em `pending` como `processo em segundo plano` e bloqueia (#16795,
+só Linux; fora dele sai aviso em `warnings`). Encerre pelo `TaskStop` e repita.
+Processo reparentado (shell pai já morto) e task mais nova não aparecem.
+
 Confira explicitamente as `manualChecks`: tasks e agents disparados pela sessão
 nas ferramentas do runtime (não pelo PID efêmero do registry), promessas feitas,
 trabalho ainda em curso e follow-ups no transcript. Stashes desde o início são

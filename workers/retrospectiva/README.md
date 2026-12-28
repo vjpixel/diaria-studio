@@ -32,13 +32,31 @@ Os gates de APOIO (`/AAMM` e `/manual-de-bolso/AAMM[.pdf]`) aceitam `?t=TOKEN`, 
 
 O Worker resolve o token pela entrada reversa e passa o e-mail pela **mesma allowlist** de antes: o token prova que o link saiu do nosso e-mail, a allowlist decide o nível. Token malformado, desconhecido ou com KV fora do ar não identifica ninguém (fail-closed). O Worker não calcula HMAC, então **não ganhou secret novo**; o segredo fica no script.
 
-**Transição do `?email=`:** a var `APOIO_GATE_ACCEPT_EMAIL` (`[vars]` no `wrangler.toml`) vale `"true"` e mantém o `?email=` antigo aceito, porque o form "já apoia? entre com seu e-mail" e o link do mural do apoia.se ainda não levam token. Trocar para `"false"` e deployar desliga: o `?email=` passa a ser ignorado e o `?entrar=1` mostra "abra pelo link do e-mail" no lugar do form. Valor ilegível conta como `"false"`. O gate de CADASTRO (`/AAAA`, `/aniversarioAAAA`) não muda.
+**Transição do `?email=`:** a var `APOIO_GATE_ACCEPT_EMAIL` (`[vars]` no `wrangler.toml`) vale `"true"` e mantém o `?email=` antigo aceito, porque o link do mural do apoia.se ainda não leva token. Trocar para `"false"` e deployar desliga: o `?email=` passa a ser ignorado e, sem o envio do link configurado, o `?entrar=1` mostra "abra pelo link do e-mail" no lugar do form. Valor ilegível conta como `"false"`. O gate de CADASTRO (`/AAAA`, `/aniversarioAAAA`) não muda.
 
 **Limite do `?email=` (#16373):** nos gates de apoio, cada IP pode usar 8 e-mails diferentes por hora (chave comum, guardada como hash no KV `RATE_LIMIT`); acima disso, ou com o KV em erro, a resposta é 429. O link com `?t=` não passa pelo limite.
 
 **Pré-requisito para desligar o `?email=` (#14648):** hoje o aviso do guia é o único e-mail que leva o `?t=`, e ele é opcional: quem desmarca "Manual de Bolso" na página de preferências (kind `guia`, `scripts/lib/shared/apoio-preferencias.ts`) sai da tag do aviso (`scripts/sync-apoio-manual-de-bolso-tag-kit.ts`) e não recebe mais o link. Com o `?email=` ligado essa pessoa ainda entra pelo form; com `"false"`, ela continua pagando e vê só "abra pelo link do e-mail". Só trocar para `"false"` depois de existir outra porta com token para quem saiu do aviso (ex.: o token no e-mail da Retrospectiva, ou um reenvio do link sob demanda). A página de preferências já avisa, na descrição do Manual de Bolso, que desmarcar tira o link.
 
 Antes de cada e-mail de entrega com link para o gate: `npx tsx scripts/apoio-gate-tokens.ts --push` (pressupõe o custom field `apoio_token` criado no Kit; sem ele o script recusa o `--push`).
+
+**Pedir o link por e-mail (#16373):** com os secrets `BREVO_API_KEY` e `BREVO_SENDER_EMAIL` (opcional `BREVO_SENDER_NAME`) no Worker, `POST` com `email` num path de apoio manda um link `?t=` (token aleatório, só leitura, 30 dias, `entradatoken:` no `ALLOWLIST`) para quem está na allowlist daquele conteúdo, e responde sempre a mesma página (também sem os secrets: aí nada sai e o log nomeia o que falta). Limites (#16863): 8 e-mails diferentes por IP por hora (KV), 3 envios por e-mail e 50 envios no total a cada 24 h (Durable Object `ENTRADA_LIMITER`, `src/entrada-limiter.ts`); envio que a Brevo recusa não gasta cota. Pedido barrado pelo teto global responde igual e deixa no log `entrada: teto global de envios atingido` (#16912). Com os secrets, o form "já apoia? entre com seu e-mail" dos três gates de apoio faz esse `POST`, com o `?email=` ligado ou não (#16508); sem eles, segue o form `?email=` enquanto a var for `"true"`. Trocar `APOIO_GATE_ACCEPT_EMAIL` para `"false"` só com o envio já conferido (#16071); é a "outra porta" pedida no pré-requisito acima. `POST` com `Origin` de outro site responde a mesma página e não envia (#16508).
+
+**Ordem para entrar no ar (#16508).** O merge publica o Worker pela CI e, com os secrets gravados, o form público passa a pedir o link na mesma hora. Por isso:
+
+1. **Antes do merge**, conferir (`npx wrangler secret list`) e, se faltar, gravar `BREVO_API_KEY` e `BREVO_SENDER_EMAIL`. O `master` anterior já aceita o `POST` com eles, e o form público continua o antigo enquanto a var for `"true"`.
+2. Fazer um `POST` com o e-mail do editor (precisa estar na allowlist do conteúdo) e conferir que o e-mail chegou: `curl -X POST --data-urlencode "email=SEU_EMAIL" https://retrospectiva.diar.ia.br/AAMM` (`AAMM` de uma edição publicada).
+3. Só então mergear.
+
+Sem os secrets, o merge mantém as telas de hoje.
+
+**Qual conta Brevo (#16863):** a da diária (o valor de `BREVO_DIARIA_API_KEY` no `.env`), nunca a da Clarice; `BREVO_SENDER_EMAIL` é um remetente verificado nessa conta. Ela tem um balde único de 300 e-mails por dia, dividido com a edição; o teto global daqui é 50 a cada 24 h (decisão do editor de 27/12/2026, #16508). Com a cota zerada no disparo da edição, a Brevo marcou a campanha inteira como `suspended`, em silêncio (#6146, `scripts/lib/brevo-account-quota.ts`); falta parcial não foi medida.
+
+```bash
+# na raiz do repo; sem --push é ensaio
+npx tsx scripts/sync-retrospectiva-worker-secret.ts --secret BREVO_API_KEY --push
+npx tsx scripts/sync-retrospectiva-worker-secret.ts --secret BREVO_SENDER_EMAIL --push
+```
 
 ## Hosts antigos
 
@@ -76,7 +94,7 @@ Nunca deploye este Worker com rota comentada esperando que isso "adie" alguma co
 |---|---|
 | `ARTICLES` | HTML pré-renderizado, `article:{path}` (completo) e `article:{path}:teaser` (trecho). Namespace **único** — a chave já distingue mensal de anual pelo formato do path. |
 | `ALLOWLIST` | `apoiadorconteudo:{token}` → e-mail (token de CONTEÚDO, só leitura, #16024), `apoiadortoken:{token}` (token único de escrita, aceito só na janela de compatibilidade) e `apoiotoken:{token}` → e-mail (entrada reversa do link mágico, #14576, gravada por `scripts/apoio-gate-tokens.ts --push`); `emails` (JSON array) — apoio Clube/Conselho/Núcleo (#12613) + e-mails de editor/QA de `platform.config.json` → `apoio_gate_editor_emails` (#9491), populada por `scripts/build-apoiador-allowlist.ts --push`. Só `/AAMM` consulta. |
-| `RATE_LIMIT` | contadores do rate-limit por IP do gate de cadastro. |
+| `RATE_LIMIT` | contadores do rate-limit por IP dos gates (e-mails diferentes; no de cadastro, também o teto de 60 consultas ao Kit por hora, #16895) e do pedido de link. |
 
 Os ids vivem no `wrangler.toml` e são lidos pelos publishers via `scripts/lib/shared/retrospectiva-kv-namespaces.ts` — uma fonte só, a mesma que o `wrangler deploy` consome.
 

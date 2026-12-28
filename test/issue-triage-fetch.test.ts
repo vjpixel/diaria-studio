@@ -15,9 +15,10 @@
  */
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, copyFileSync, chmodSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
+import { linkNodeAsGh } from "./_helpers/fake-gh.ts";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
@@ -56,8 +57,7 @@ function setupFakeGh(ghResponse: {
   mkdirSync(ghDir);
   const ghBinName = process.platform === "win32" ? "gh.exe" : "gh";
   const ghBinPath = join(ghDir, ghBinName);
-  copyFileSync(process.execPath, ghBinPath);
-  if (process.platform !== "win32") chmodSync(ghBinPath, 0o755);
+  linkNodeAsGh(ghBinPath);
 
   const argvFile = join(ghDir, "gh-fake-argv.json");
   const preloadPath = join(ghDir, "gh-fake-preload.cjs");

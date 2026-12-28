@@ -119,7 +119,7 @@ describe("#7686 brtDateString — 'hoje' é o dia civil em BRT, nunca em UTC", (
 });
 
 describe("#7686 guard — o workflow que regenera a home existe e roda no horário do envio", () => {
-  it("regen-home.yml tem cron na hora 09 UTC (06 BRT) e faz deploy do worker site", async () => {
+  it("regen-home.yml tem cron na hora 09 UTC (06 BRT)", async () => {
     const { readFileSync } = await import("node:fs");
     const yaml = readFileSync(".github/workflows/regen-home.yml", "utf8");
 
@@ -132,39 +132,17 @@ describe("#7686 guard — o workflow que regenera a home existe e roda no horár
       /cron:\s*'\d{1,2} 9 \* \* \*'/,
       "o horário das 06:xx BRT é a decisão do editor nesta issue — mudar a HORA sem mudar a doc do Stage 6 volta a dessincronizar home e envio",
     );
-    assert.match(
-      yaml,
-      /worker:\s*site/,
-      "sem o job de deploy o merge entra em master e produção segue servindo a home antiga (push com GITHUB_TOKEN não dispara deploy-site.yml)",
-    );
   });
 
-  // #8103: o job de deploy EXISTIA e terminava `success`, mas o checkout do
-  // reutilizável pegava `github.sha` — o master de ANTES do merge da home que
-  // o próprio run acabou de fazer. Republicava a home velha todo dia (14/09:
-  // origem servindo 38.393 bytes contra 38.457 do index regenerado). O guard
-  // acima só checava que o deploy existe; este trava DE ONDE ele deploya.
-  it("o deploy do regen-home.yml faz checkout de master, não do commit que disparou o run (#8103)", async () => {
+  // #16376: o merge é feito com o token do App, então o push em master dispara
+  // `deploy-site.yml`. Com o GITHUB_TOKEN não dispararia e produção seguiria
+  // servindo a home antiga.
+  it("o merge do regen-home.yml usa o token do App e o deploy-site.yml cobre o push", async () => {
     const { readFileSync } = await import("node:fs");
     const regen = readFileSync(".github/workflows/regen-home.yml", "utf8");
-    const deployJob = regen.slice(regen.search(/^ {2}deploy:\s*$/m));
-    assert.match(
-      deployJob,
-      /uses:\s*\.\/\.github\/workflows\/deploy-worker\.yml[\s\S]*?\n\s+ref:\s*master\s*$/m,
-      "sem `ref: master` o deploy republica o master de antes do merge — a home do dia só entra no próximo push humano em workers/site/**",
-    );
-
-    const reusable = readFileSync(".github/workflows/deploy-worker.yml", "utf8");
-    assert.match(
-      reusable,
-      /- uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n\s+with:\s*\n\s+ref:\s*\$\{\{\s*inputs\.ref\s*\}\}/,
-      "deploy-worker.yml precisa repassar `inputs.ref` pro checkout, senão o `ref:` do caller é ignorado em silêncio",
-    );
-    assert.match(
-      reusable,
-      /ref:\s*\n(?:\s+#.*\n)*\s+description:[^\n]*\n\s+required:\s*false\s*\n\s+type:\s*string\s*\n\s+default:\s*""/,
-      "o input `ref` tem que ser opcional com default vazio — os callers disparados por push (deploy-site.yml etc.) dependem do checkout default",
-    );
+    assert.match(regen, /MERGE_TOKEN:\s*\$\{\{\s*steps\.app\.outputs\.token\s*\}\}/);
+    const deploy = readFileSync(".github/workflows/deploy-site.yml", "utf8");
+    assert.match(deploy, /push:\s*\n\s+branches: \[master\]\s*\n\s+paths:\s*\n\s+- 'workers\/site\/\*\*'/);
   });
 });
 

@@ -111,6 +111,8 @@ excludentes):
 
 **Critérios comuns a (a) e (b):** o lote inteiro cabe numa revisão de diff
 única; nenhuma issue do lote conflita com outra (arquivos disjuntos).
+Entre unidades, duas que mexem no mesmo playbook do orchestrator colidem
+(snapshot, #16792): juntar numa unidade ou pôr em ondas diferentes.
 **Teto = cabe sem forçar compaction de contexto do subagente implementador,
 não um número fixo de issues** (#2754 — o objetivo é otimizar tokens, não
 tempo; um subagente maior amortiza custo fixo de bootstrap sobre mais
@@ -252,9 +254,12 @@ e só chega à outra máquina quando o sync replica (histórico: `docs/rodadas-a
 Por isso, logo depois do `claim-issue` e imediatamente antes do dispatch, o
 coordenador roda `npx tsx scripts/check-pre-dispatch-claim.ts --issues A,B,C
 --session-id {id} --kind {kind} --announce` (standalone): reconfere
-`is-claimed`, PR aberta (mesma lógica do item 28) e o marcador de claim
-gravado como comentário na issue (`scripts/lib/github-claim-marker.ts`), e
-grava o marcador desta sessão nas livres. `exit 1` = ocupada (`reasons`
+`is-claimed`, PR aberta (mesma lógica do item 28), o marcador de claim
+gravado como comentário na issue (`scripts/lib/github-claim-marker.ts`) e as
+unidades em voo no `plan.json` de outra sessão (`plan-em-voo`, #16804: vale
+mesmo com o registro dela encerrado; expira com `report.md`, `preempted_by`
+ou 6h sem atividade; `--ignore-plan-session ID` só para assumir unidades de
+rodada confirmada morta), e grava o marcador desta sessão nas livres. `exit 1` = ocupada (`reasons`
 diz por quem), `exit 2` = não verificável (nunca tratar como livre). Como soltar:
 parágrafo "Soltar em todo caminho de saída", abaixo. Veredito `autor-sem-vinculo` (#16365,
 também `exit 1`): issue aberta por conta sem vínculo, sem a label
@@ -619,6 +624,8 @@ falha ao aplicar label.
    vjpixel/diaria-design#N` e `check-issue-open-pr.ts --issue
    vjpixel/diaria-design#N`.
 
+**PR que muda prosa de hub (`scripts/lib/hubs/{slug}.ts`, #17072):** `check-pr-retido-gate.ts`, o trem e o gate do contínuo recusam o merge sem relatório do `fact-checker` `mode:hub` aprovado sobre o mesmo texto. Do checkout da PR, rodar `npx tsx scripts/extract-hub-facts.ts --hub {slug} --out {checkout principal}/data/hub-fact-check/{slug}-facts.json`, despachar o `fact-checker` (`mode=hub`, `out_path` = `{slug}-report.json` na mesma pasta) e repetir o gate. Mudança só na linha `UPDATED_DATE` é isenta (regen semanal, #8906). Veredito sem a fonte lida (`claims[].origin`, #17126) sai como aviso (`avisos`) e não bloqueia: citar os avisos no relatório da rodada.
+
 **Merge (coordenador), fora do trem:** `run-merge-train.ts` é só-studio — PR
 de outro repo nunca entra no trem. Gate 2 com o repo do PR:
 `check-pr-checks-gate.ts`, `check-pr-retido-gate.ts`,
@@ -807,3 +814,17 @@ arquivo, então a regra precisa ir no prompt de dispatch.
      da rodada, na seção do review, para o editor limpar.
    - `exit 2`: erro (git, foto ilegível). Nunca tratar como limpo: registrar
      no relatório que a conferência não rodou.
+
+## 41. Pasta temporária da rodada: criar, citar no dispatch e limpar (parte do coordenador, #16788)
+
+1. Antes da primeira onda: `npx tsx scripts/cleanup-round-tmp.ts --round
+   {nome do diretório do plan.json} --create` (standalone). Imprime o caminho.
+2. Todo prompt de dispatch (implementador, fixer, revisor) cita esse caminho
+   absoluto como a pasta temporária da rodada.
+3. No encerramento, depois do cleanup de worktrees: `npx tsx
+   scripts/cleanup-round-tmp.ts --round {rodada} --report {report.md}`. Solta os
+   links antes de apagar, recusa caminho fora da área e grava no relatório
+   quanto foi liberado.
+
+
+A parte do subagente (onde gravar clone e cache) está no item 41 de `context/overnight-dispatch-rules.md`.

@@ -122,6 +122,11 @@ export interface PrCreatePreflightInput {
    * entram antes do `warnOnlyReason`, que rebaixa a recusa a aviso igual.
    */
   claims?: { deny: string[]; warn: string[] } | null;
+  /**
+   * Teto de PRs abertas (#16838, `decideOpenPrCapGate`). Não é rebaixado pelo
+   * `warnOnlyReason`: o teto vale para qualquer branch.
+   */
+  openPrCap?: { deny: string[]; warn: string[] } | null;
 }
 
 export interface PrCreatePreflightResult {
@@ -185,7 +190,11 @@ export function decidePrCreatePreflight(input: PrCreatePreflightInput): PrCreate
   if (input.warnOnlyReason && deny.length) {
     // O checkout conferido não é o da PR: o achado é informativo, não recusa.
     warn.push(...deny.map((d) => `[#14216] (só aviso: ${input.warnOnlyReason}) ${d}`));
-    return { deny: [], warn, removal };
+    deny.length = 0;
+  }
+  if (input.openPrCap) {
+    deny.push(...input.openPrCap.deny);
+    warn.push(...input.openPrCap.warn);
   }
   return { deny, warn, removal };
 }

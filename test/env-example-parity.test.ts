@@ -48,6 +48,7 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   // Harness do Claude Code e hooks deste repo.
   CLAUDE_CODE_EXECPATH: "harness do Claude Code",
   CLAUDE_CODE_SESSION_ID: "harness do Claude Code",
+  CLAUDECODE: "harness do Claude Code (marca a sessão; lida por check-session-background-processes, #16795)",
   CLAUDE_SESSION_ID: "harness do Claude Code",
   DIARIA_INJECTED_SESSION_ID: "injetada pelo hook inject-session-id",
   CLAUDE_CODE_OAUTH_TOKEN: "var do próprio CLI claude (token do `claude setup-token`); o alarme #14435 só lê a presença",
@@ -66,6 +67,7 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   RUN_TESTS_WORKERS: "ajuste do scripts/run-tests.ts (CI)",
   // Passadas de processo pai para filho, nunca configuradas à mão.
   NM_INTEGRITY_PKG: "check-node-modules-integrity.ts passa ao filho que sonda o import",
+  DIARIA_AGENT_COST_CAPTURE: "edition-stage-runner.ts passa ao hook agent-cost-hook.mjs (#17246)",
   DIARIA_WORKER_PID_FILE: "o dispatch Brevo passa ao preload record-worker-pid.mjs (#14037)",
   CARROSSEL_LIMPA: "carrossel-narrativo.ts passa ao Python onde ficam as pinturas sem texto (#16669)",
   DIARIA_BRUTO_PATHS: "video-bruto-local.ts passa ao filho/PowerShell que lê o bruto (#13740)",

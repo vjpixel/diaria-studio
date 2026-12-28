@@ -213,13 +213,16 @@ function newCmd(pipeline) {
  * Quebra `src` em comandos simples: `{ words, redirects, stdin, pipeline }`.
  * `words` já vem sem aspas; `redirects` são `{ op, target }`; `stdin` são os
  * corpos de heredoc/here-string entregues ao comando; `pipeline` agrupa os
- * comandos ligados por `|`. Substituição de comando (`$(...)`, crase) e
+ * comandos ligados por `|`. `piped`/`fromGroup` (só quando verdadeiros) dizem de
+ * onde vem o stdin (#17170). Substituição de comando (`$(...)`, crase) e
  * subshell viram comandos próprios, também dentro de aspas duplas (#12894).
  */
-export function tokenizeShell(src) {
+export function tokenizeShell(src, { inlineSubst = false } = {}) {
   const cmds = [];
   if (typeof src !== "string") return cmds;
-  scanShell(src, 0, null, cmds, { pipeline: 0 }, 0);
+  // `inlineSubst` (#17191): `$(...)`, crase e `<(...)` sem aspas ficam como
+  // palavra do comando de fora, em vez de parti-lo em pedaços.
+  scanShell(src, 0, null, cmds, { pipeline: 0, inlineSubst }, 0);
   return cmds;
 }
 
@@ -273,17 +276,43 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
   };
   // O próximo comando vem depois de `&&`/`||`.
   let afterAndOr = false;
+  // Depois de `|` o bash aceita quebras de linha e comentários antes do comando (#17155).
+  let openPipe = false;
+  // Um item por `(` aberto: o pipeline do `|` que alimenta o subshell, ou null.
+  // Todo comando de dentro herda o stdin dele, mesmo depois de `;`/`&&` (#17155).
+  const groups = [];
+  // `cur` é alimentado por `|` (direto, ou como 1º comando do subshell que o recebe).
+  let curPiped = false;
+  // Um item por `(` aberto: é substituição (`$(`, `<(`, `>(`)? E crase sem aspas aberta.
+  const substs = [];
+  let inTick = false;
+  const hasOwnStdin = (c) => c.stdin.length > 0 || heredocQueue.some((h) => h.cmd === c);
   const endCmd = (isPipe) => {
     flushWord();
     pendingRedirect = null;
+    openPipe = isPipe;
     const empty = !(cur.words.length || cur.redirects.length || cur.stdin.length);
-    if (!empty) cmds.push(cur);
+    // #17170: `piped` = o stdin vem do `|` imediatamente antes; `fromGroup` = o
+    // que está antes do `|` é um subshell/`$(...)`, não um comando único.
+    if (curPiped) cur.piped = true;
+    const fromGroup = isPipe && empty && Boolean(cur.afterParen || cur.fromGroup);
+    // Palavras depois de uma substituição são resto do comando de fora.
+    if (!empty && cur.afterSubst) cur.fragment = true;
+    if (!empty) {
+      // #17173: irmão em subshell com pipe (`a | (x <<E; cat > f)`) divide o
+      // `pipeline` mas não lê o heredoc do anterior. O comando vazio separa os
+      // dois para quem toma o anterior do pipeline como produtor do stdin.
+      if (!curPiped && cmds.some((c) => c.pipeline === cur.pipeline && hasOwnStdin(c))) cmds.push(newCmd(cur.pipeline));
+      cmds.push(cur);
+    }
     // Separador sem comando (`a &&` e quebra de linha, `(`) não apaga a marca.
     else afterAndOr ||= Boolean(cur.afterAndOr);
     // Comando de heredoc ainda pendente segura a referência: o corpo é
     // anexado depois, no fim da linha. O pipeline do `|` é o do comando
     // corrente (uma substituição lida no meio dele já avançou o contador).
-    cur = newCmd(isPipe ? cur.pipeline : ++ctx.pipeline);
+    cur = newCmd(isPipe ? cur.pipeline : (groups.at(-1) ?? ++ctx.pipeline));
+    curPiped = isPipe;
+    if (fromGroup) cur.fromGroup = true;
     if (afterAndOr) cur.afterAndOr = true;
     afterAndOr = false;
   };
@@ -367,7 +396,12 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
       continue;
     }
     if (ch === "\n") {
-      endCmd(false);
+      flushWord();
+      const awaitsStage =
+        openPipe &&
+        !(cur.words.length || cur.redirects.length || cur.stdin.length || pendingHeredoc) &&
+        !heredocQueue.some((h) => h.cmd === cur);
+      if (!awaitsStage) endCmd(false);
       i++;
       // Corpos de heredoc começam na linha seguinte ao operador.
       while (heredocQueue.length) {
@@ -392,22 +426,59 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
       }
       continue;
     }
+    if (ctx.inlineSubst && depth < MAX_QUOTED_SUBST_DEPTH) {
+      const process = (ch === "<" || ch === ">") && src[i + 1] === "(";
+      const open = process || (ch === "$" && src[i + 1] === "(") ? 2 : ch === "`" ? 1 : 0;
+      if (open) {
+        const end = scanShell(src, i + open, ch === "`" ? "`" : ")", cmds, ctx, depth + 1);
+        appendWord(src.slice(i, end));
+        i = end;
+        continue;
+      }
+    }
     if (ch === "$" && src[i + 1] === "(") {
+      groups.push(groups.at(-1) ?? null);
+      substs.push(true);
       endCmd(false);
       parenDepth++;
       i += 2;
       continue;
     }
     if (ch === "(" || ch === ")") {
+      let closed = null;
+      let entersPiped = false;
+      let closesSubst = false;
+      // `(a) | (b)`: o 1º comando de `(b)` continua alimentado por um grupo.
+      const carryGroup = ch === "(" && word === null && !cur.words.length && Boolean(cur.fromGroup);
       // Dentro de uma substituição, quem a fecha é o `)` de profundidade 0.
-      if (ch === "(") parenDepth++;
-      else if (parenDepth > 0) parenDepth--;
+      if (ch === "(") {
+        parenDepth++;
+        const piped = openPipe && word === null && !cur.words.length;
+        groups.push(piped ? cur.pipeline : (groups.at(-1) ?? null));
+        entersPiped = piped;
+        substs.push(src[i - 1] === "<" || src[i - 1] === ">");
+      } else {
+        closesSubst = substs.pop() === true;
+        if (parenDepth > 0) parenDepth--;
+        closed = groups.pop() ?? null;
+      }
       endCmd(false);
+      // `a | (b) | c`: o `|` depois do `)` continua o mesmo pipeline.
+      if (closed !== null) cur.pipeline = closed;
+      if (entersPiped) curPiped = true;
+      if (ch === ")") cur.afterParen = true;
+      if (closesSubst) cur.afterSubst = true;
+      if (carryGroup) cur.fromGroup = true;
       i++;
       continue;
     }
     if (ch === "`" || ch === ";") {
       endCmd(false);
+      if (ch === "`") {
+        // Só o fechamento marca: `echo `cat x` | y` junta a saída antes do pipe.
+        if (inTick) cur.afterParen = cur.afterSubst = true;
+        inTick = !inTick;
+      }
       i++;
       continue;
     }
@@ -1382,8 +1453,15 @@ const SINGLE_TARGET_SINK_RES = [
 /** Expressão que devolve um diretório temporário (novo ou o do sistema). */
 const TEMP_DIR_CALL = String.raw`(?:await[ \t]+)?(?:(?:fs|os|tempfile)\.)?(?:mkdtemp(?:Sync)?|tmpdir|gettempdir)\b`;
 
-/** Pedaço de caminho literal e relativo (não descarta o que vem antes num `join`). */
-const RELATIVE_LITERAL_RE = /^[rRbBuUfF]{0,2}(['"])(?![\\/~{]|[A-Za-z]:)(?:(?!\1)[^\\\n])+\1(?:[ \t]*\+.*)?$/;
+/** Um literal só, relativo. */
+const RELATIVE_LITERAL_RE = /^[rRbBuUfF]{0,2}(['"])(?![\\/~{]|[A-Za-z]:)(?:(?!\1)[^\\\n])+\1$/;
+
+/**
+ * Pedaço de caminho que não descarta nem sobe o que vem antes num `join`:
+ * literal relativo, sem concatenação nem interpolação de f-string (o que entra
+ * por elas não é comprovado).
+ */
+const isRelativeLiteral = (text) => RELATIVE_LITERAL_RE.test(text) && !(/^[rRbBuU]?[fF]/.test(text) && text.includes("{"));
 
 /**
  * Argumentos depois do 1º de um `join` de Python: todos literais relativos,
@@ -1399,7 +1477,7 @@ function pythonJoinArgsStayInside(rest, temp, relative) {
   if (args.shift().replace(/[\s)]/g, "") !== "") return false;
   return args.every((raw) => {
     const arg = raw.trim().replace(/[\s)]+$/, "");
-    return arg === "" || RELATIVE_LITERAL_RE.test(arg) || temp.has(arg) || relative.has(arg);
+    return arg === "" || isRelativeLiteral(arg) || temp.has(arg) || relative.has(arg);
   });
 }
 
@@ -1409,8 +1487,11 @@ function pythonJoinArgsStayInside(rest, temp, relative) {
  * assim, e o nome não é religado (`reboundNames`). Em Python, os demais
  * argumentos do `join` têm de ficar dentro dele; `relative` são os nomes que só
  * recebem literal relativo e servem de argumento. Limite conhecido: argumento
- * que vem de laço (`for n in [...]`) não é comprovado, então a escrita é negada
- * mesmo sob diretório temporário, se o script citar `.claude/`.
+ * que vem de laço (`for n in [...]`), concatenação ou f-string não é
+ * comprovado, então a escrita é negada mesmo sob diretório temporário, se o
+ * script citar `.claude/`. As formas de religar são reconhecidas por padrão de
+ * texto, não por parser: nome religado por `globals()`, `setattr` ou `exec`
+ * passa.
  */
 function tempRootedNames(code, python) {
   const temp = new Set();
@@ -1421,10 +1502,10 @@ function tempRootedNames(code, python) {
     assignments.get(name).push(value);
   }
   let rebound = null;
-  const stable = (name) => !(rebound ??= reboundNames(code)).has(name);
+  const stable = (name) => !(rebound ??= reboundNames(code, python)).has(name) && !rebound.has("*");
   if (python) {
     for (const [name, values] of assignments) {
-      if (values.every((v) => RELATIVE_LITERAL_RE.test(v.trim()) && !v.includes("..")) && stable(name)) relative.add(name);
+      if (values.every((v) => isRelativeLiteral(v.trim()) && !v.includes("..")) && stable(name)) relative.add(name);
     }
   }
   const tempValue = (value) => {
@@ -1488,10 +1569,75 @@ function boundSpans(code) {
 /**
  * Nomes religados fora de uma atribuição simples: parâmetro (inclusive
  * `lambda` e arrow), desestruturação, atribuição múltipla, encadeada,
- * composta (`+=`, `:=`, anotada), `as` e `for ... in/of`. Tudo em tempo linear.
+ * composta (`+=`, `:=`, anotada), `as`, `for ... in/of`, `import` e, em Python,
+ * `case`. Linha continuada com `\` é lida dos dois jeitos. `*` no resultado
+ * (`import *` de Python) quer dizer todos os nomes. Tudo em tempo linear.
  */
-function reboundNames(code) {
+function reboundNames(code, python) {
   const out = new Set();
+  addReboundNames(code, python, out);
+  const joined = code.replace(/\\\r?\n/g, " ");
+  if (joined !== code) addReboundNames(joined, python, out);
+  return out;
+}
+
+/** O texto fora de `()`/`[]`/`{}`, ou `null` quando não fecham. */
+function outsideBrackets(text) {
+  let depth = 0;
+  let out = "";
+  for (const c of text) {
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") {
+      if (--depth < 0) return null;
+    } else if (depth === 0) out += c;
+  }
+  return depth === 0 ? out : null;
+}
+
+/**
+ * Leitura com profundidade de delimitadores: `;`, `:`, quebra de linha e `=` só
+ * valem fora deles e de string, então fatia e comparação no índice não cortam o
+ * alvo (`d, x[0:1] = ...`) e o padrão de `case` pode ocupar várias linhas. Só
+ * acrescenta nomes: nunca substitui as leituras por padrão de texto.
+ */
+function addDepthAwareNames(text, python, addWords) {
+  const string = /'''[\s\S]*?'''|"""[\s\S]*?"""|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/y;
+  let depth = 0;
+  let segment = 0;
+  let target = 0;
+  let outer = "";
+  const endSegment = (end) => {
+    if (!python) return;
+    const pattern = text.slice(segment, end);
+    if (/^\s*case\b/.test(pattern)) addWords(pattern.replace(/'[^'\n]*'|"[^"\n]*"|#[^\n]*/g, ""));
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === "'" || c === '"') {
+      string.lastIndex = i;
+      if (string.test(text)) i = string.lastIndex - 1;
+      if (depth === 0) outer += c;
+    } else if (python && c === "#") {
+      const newline = text.indexOf("\n", i);
+      i = (newline === -1 ? text.length : newline) - 1;
+    } else if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
+    else if (depth > 0) continue;
+    else if (c === "\n" || c === ";" || c === ":") {
+      endSegment(i);
+      segment = target = i + 1;
+      outer = "";
+    } else if (c === "=" && text[i + 1] !== "=" && !/[=!<>]/.test(text[i - 1] ?? "")) {
+      if (outer.includes(",") && /^[\w.*, \t]*$/.test(outer)) addWords(text.slice(target, i));
+      target = i + 1;
+      outer = "";
+    } else outer += c;
+  }
+  endSegment(text.length);
+}
+
+function addReboundNames(code, python, out) {
   const addWords = (text) => {
     for (const [word] of text.matchAll(/\b[A-Za-z_]\w*/g)) out.add(word);
   };
@@ -1503,17 +1649,35 @@ function reboundNames(code) {
     /(?<![\w.])([A-Za-z_]\w*)[ \t]*(?::|\+|-|\*\*?|\/\/?|%|\|\|?|&&?|\^|<<|>>>?|\?\?)=(?!=)/g,
     /^[ \t]*([A-Za-z_]\w*)[ \t]*:[^=\n]*=/gm,
     /\bas[ \t]+([A-Za-z_]\w*)/g,
+    // `d \` + quebra de linha + `= ...`: a atribuição simples não casa na linha.
+    /(?<![\w.])([A-Za-z_]\w*)[ \t]*(?:\\\r?\n[ \t]*)+=(?![=>])/g,
   ]) {
     for (const m of code.matchAll(re)) out.add(m[1]);
   }
+  // Também depois de `;`/`:`. A 2ª leitura, sem comentários, alcança o bloco
+  // `( ... )` com parênteses num comentário; só acrescenta nomes.
+  for (const text of python ? [code, code.replace(/#[^\n]*/g, "")] : [code]) {
+    for (const m of text.matchAll(/(?:^|[;:])[ \t]*(?:from[ \t]+[\w.]+[ \t]+)?import\b[ \t]*(\([^()]*\)|[^\n;#'"()]*)/gm)) addWords(m[1]);
+  }
+  // `case d:` captura o valor no nome; em JS o `case` só compara.
+  if (python) {
+    for (const m of code.matchAll(/^[ \t]*case\b([^\n]*)/gm)) addWords(m[1].replace(/'[^'\n]*'|"[^"\n]*"/g, ""));
+  }
   for (const segment of code.split(/[\n;:]/)) {
-    // `a, b = ...`
+    // `a, b = ...`, `a, b[0] = ...`, `(a), b = ...`
     const eq = segment.indexOf("=");
     if (eq !== -1 && segment[eq + 1] !== "=") {
       const head = segment.slice(0, eq);
-      if (head.includes(",") && /^[\w.*, \t]*$/.test(head)) addWords(head);
+      const outer = head.includes(",") ? outsideBrackets(head) : null;
+      if (outer?.includes(",") && /^[\w.*, \t]*$/.test(outer)) addWords(head);
     }
   }
+  // Inteiro, linha a linha (delimitador desbalanceado antes não esconde a
+  // linha) e, em Python, a partir de cada `case`.
+  const readings = [code, ...code.split("\n")];
+  if (python) readings.push(...code.split(/^(?=[ \t]*case\b)/m));
+  for (const text of readings) addDepthAwareNames(text, python, addWords);
+  if (python && /\bimport[ \t]*\*/.test(code)) out.add("*");
   // `for <nomes> in|of` sem `:` nem quebra de linha no meio.
   for (const segment of code.split(/[\n:]/)) {
     const start = segment.search(/\bfor\b/);
@@ -1522,7 +1686,6 @@ function reboundNames(code) {
     for (const m of segment.matchAll(/\b(?:in|of)\b/g)) end = m.index;
     if (end > start) addWords(segment.slice(start + 3, end));
   }
-  return out;
 }
 
 /**
@@ -2403,7 +2566,25 @@ export const INTERPRETER_TEXT_WORKAROUND =
   "fora do projeto, então o caminho não pode estar no código do script. Para um JSON pequeno, o próprio " +
   "Write/Edit no arquivo-alvo dispensa o script.";
 
+/**
+ * #16799: achados de exclusão, em que o Edit/Write não serve (nenhum dos dois
+ * apaga). A mensagem não monta comando: o alvo que o detector lê pode vir
+ * cortado por substituição de comando ou ser relativo, e apagaria outra coisa.
+ */
+const DELETE_KINDS = new Set(["rm", "unlink", "rmdir", "git rm"]);
+
+function protectedPathDeleteReason(finding) {
+  return (
+    `Exclusão via Bash em caminho protegido bloqueada (#12009): \`${finding.path}\` como alvo de ${finding.kind}. ` +
+    "A exclusão é do editor: o Edit/Write não apaga, e a liberação no chat não muda este bloqueio. " +
+    "Peça a ele informando o alvo completo, conferido por você (o trecho acima pode estar cortado ou ser " +
+    "relativo), e nunca apague por outro caminho: o subagente entrega o resto com `REFS #N, NÃO CLOSES` e " +
+    "reporta o pedido ao coordenador (item 34 de context/overnight-dispatch-rules.md)."
+  );
+}
+
 export function protectedPathWriteReason(finding) {
+  if (DELETE_KINDS.has(finding.kind)) return protectedPathDeleteReason(finding);
   return (
     `Escrita via Bash em caminho protegido bloqueada (#12009): \`${finding.path}\` como alvo de ${finding.kind}. ` +
     "`.claude/{skills,agents,hooks,commands,rules,output-styles}`, `.claude/settings*.json`, `.mcp.json`, `.git/hooks` e `.git/config` " +

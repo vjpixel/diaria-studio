@@ -1,5 +1,7 @@
 # Confirmação (DOI) como ação SECUNDÁRIA nas plataformas de anúncio (#8387)
 
+**Histórico desde 24/12/2026 (#16571):** o evento de confirmação foi aposentado; a tabela de estado e as regras abaixo não pedem ação nova.
+
 Runbook do que resta da Etapa 1 do #8387. Nenhuma meta primária muda antes de
 **27/09/2026** (fim da janela do teste 2608); ações novas nascem **secundárias**.
 
@@ -20,10 +22,8 @@ Runbook do que resta da Etapa 1 do #8387. Nenhuma meta primária muda antes de
 ## Passos do editor (painéis, nada disso é executável pelo repo)
 
 1. **Kit**: form `9897918`, "After confirming redirect to" = `https://diar.ia.br/confirmada`.
-2. **Criar as ações secundárias** (sem entrar em lance): Google Ads (website, "Incluir em Conversões" desmarcado, contagem "Uma"), Meta (nada a criar, é evento custom), Microsoft (goal de evento `newsletter_confirmed`), LinkedIn (conversão nova, id numérico).
-3. **GTM** (`GTM-TC8C65ZN`): importar `docs/gtm-confirmation-secondary-import-proposal.json` em modo **Merge** e **excluir do Merge as tags Google e Meta** (marcadas NAO IMPORTAR, #10693) e a UET (NAO IMPORTAR, #10755: canal Microsoft encerrado); só o LinkedIn entra, substituir os `REPLACE_*`, validar no **Preview** em `https://diar.ia.br/confirmada` e em `https://diar.ia.br/confirmada?via=brevo` (mesmo disparo, uma vez por sessão; limpe o sessionStorage ou use janela anônima entre as duas URLs, senão o guard suprime o 2º disparo), confirmar que o Pixel base da Meta carrega na página (#5543), só então publicar. O container real usa o template oficial do Pixel, não Custom HTML (#8578): conferir o resultado do Merge.
-4. **Checklist antes de publicar:** o arquivo/workspace final não pode conter nenhum `REPLACE_` (o placeholder do LinkedIn é JS válido e só falha em runtime com ReferenceError; o do Google vira rótulo inválido). Só grava o guard de sessão depois que `fbq`/`lintrk` rodam, então pixel tardio não queima o guard.
-5. Registrar a mudança em `edicoes.jsonl` (`scripts/ads-registrar-edicao.ts`) antes de publicar, pelo regime do teste 2608.
+
+Os antigos passos de criar ações de confirmação nas plataformas de anúncio e importar as tags no GTM **não se executam** (#16571, ver "Evento de confirmação aposentado" abaixo).
 
 ## Leitura (fase 2, a partir de 27/09)
 
@@ -39,5 +39,6 @@ Desde 23/12/2026 o cadastro do Brasil nasce `active`. Para essas pessoas a "conf
 
 **Medidas (mudaram).** `doi-confirmacao-dia` e `ads-confirmation-phase2-report.ts` passam a medir quem abriu alguma edição enviada em até 7 e 30 dias do cadastro, por canal (`scripts/lib/primeira-abertura.ts`). Safras anteriores a 23/12 seguem pela confirmação. A safra só entra quando o store de assinantes alcança o fim da janela; cadastro sem abertura lida sai como "sem dado", fora do denominador. Cada envio é lido uma vez, na ingestão seguinte, então a taxa é um piso; a abertura do Kit inclui a automática do Apple Mail. A queda do `check-metrics-health` só compara safras da definição nova.
 
-**Eventos enviados às plataformas (não mudaram).** `SubscriptionConfirmed` (Meta) e a conversão de confirmação do Google Ads continuam saindo, inclusive para quem nasceu `active`. A otimização das duas plataformas aponta para eles, mas em 23/12/2026 as campanhas que dependem disso estavam pausadas. Decidir entre aposentar ou trocar ANTES de reativar qualquer uma; a decisão é do editor (#16571).
+**Evento de confirmação aposentado (#16571, decisão do editor de 24/12/2026).** As tasks `Diaria-Google-Ads-Confirmations-Upload` e `Diaria-Meta-Capi-Confirmations-Send` saíram do registro: o lote não envia mais `SubscriptionConfirmed` à Meta nem a confirmação ao Google Ads. A otimização passa a ser pelo cadastro. As seções "Leitura (fase 2)" e "Promoção a primária" acima ficam como histórico e não se executam.
 
+**Antes de reativar campanha** (painéis, não saem pelo repo): no Google, tornar primária a ação de cadastro, rebaixar a `7762768203` e recalibrar o CPA-alvo para custo por cadastro; na Meta, conjunto novo otimizando `CompleteRegistration` (o `promoted_object` é imutável).

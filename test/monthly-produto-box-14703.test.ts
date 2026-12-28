@@ -129,7 +129,7 @@ describe("#14703 — snippet do box de produto", () => {
   });
 
   it("config aponta o snippet do ciclo", () => {
-    assert.equal(resolveProdutoBoxSnippetName(CONFIG), "conteudo-autentico-news65.md");
+    assert.equal(resolveProdutoBoxSnippetName(CONFIG), "conteudo-autentico-mensal.md");
     assert.equal(resolveProdutoBoxSnippetName({}), null);
     assert.equal(resolveProdutoBoxSnippetName({ monthly_produto_box: { snippet: " " } }), null);
   });

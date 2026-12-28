@@ -44,6 +44,33 @@ describe("#11663 — hub openai-chatgpt", () => {
     assert.doesNotMatch(prose, /mais recente do período/);
     const s1 = hub.sections[0].paragraphs.join("\n");
     assert.match(s1, /GPT-6\.1 Terra/);
-    assert.match(s1, /98 dias, o maior intervalo da série/);
+    // #17016: Jalapeño e Dots entraram na série, sem hiato de 98 dias.
+    assert.doesNotMatch(s1, /98 dias/);
+    assert.match(s1, /nenhum intervalo passou de 36 dias/);
+  });
+});
+
+describe("#11663 — revisão de 25/12/2026", () => {
+  it("manchete de hackers usando o ChatGPT não conta como IA invadindo sozinha", () => {
+    const faq = buildOpenaiChatgptFaq([
+      entry("2026-07-23", "IA agiu sozinha e hackeou startup, revela OpenAI"),
+      entry("2026-12-18", "Hackers admitem usar ChatGPT e Claude em extorsões"),
+    ]);
+    const hack = faq.find((f) => /invadindo sistemas/.test(f.question));
+    assert.match(hack!.answer, /^Sim, 1 episódios/);
+  });
+
+  it("processo noticiado sem a palavra na manchete entra na contagem", () => {
+    const faq = buildOpenaiChatgptFaq([
+      entry("2025-08-28", "OpenAI processada por suicídio de adolescente"),
+      entry("2026-10-30", "Pais acusam ChatGPT de matar sua filha"),
+    ]);
+    const proc = faq.find((f) => /processada judicialmente/.test(f.question));
+    assert.match(proc!.answer, /^Sim, 2 processos/);
+  });
+
+  it("lançamento novo não redata o GPT-6.1 Terra na S1", () => {
+    const s1 = getOpenaiChatgptHub().sections[0].paragraphs.join("\n");
+    assert.match(s1, /\[o GPT-6\.1 Terra\]\([^)]+\) chegou em 28\/10\/2026/);
   });
 });

@@ -87,7 +87,10 @@ export function summarizeSessionLifecycle(events: readonly SessionLifecycleEvent
   let endedCount = 0;
   let gcRemovedWithoutEndCount = 0;
   let sweptWithoutEndCount = 0;
-  for (const e of events) {
+  // #16831: o fim de `interactive` só existe para o filtro de ressurreição;
+  // contá-lo diluiria a proporção, que é sobre rodadas coordenadoras.
+  const rounds = events.filter((e) => e.kind !== "interactive");
+  for (const e of rounds) {
     const bucket = (byKind[e.kind] ??= { ended: 0, gcRemovedWithoutEnd: 0, sweptWithoutEnd: 0 });
     if (e.event === "ended") {
       endedCount++;
@@ -100,7 +103,7 @@ export function summarizeSessionLifecycle(events: readonly SessionLifecycleEvent
       bucket.gcRemovedWithoutEnd++;
     }
   }
-  const totalEvents = events.length;
+  const totalEvents = rounds.length;
   const withoutEnd = gcRemovedWithoutEndCount + sweptWithoutEndCount;
   return {
     totalEvents,

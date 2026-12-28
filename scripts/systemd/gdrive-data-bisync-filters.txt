@@ -11,6 +11,8 @@
 - ~*
 - .~*
 - *.tmp
+# Temporario de escrita atomica `x.json.tmp-<pid>` (#16955): `*.tmp` nao casa.
+- *.json.tmp-*
 - *.swp
 - *.partial
 - *.db-shm

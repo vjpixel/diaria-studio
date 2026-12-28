@@ -236,3 +236,27 @@ describe("contagem de caracteres", () => {
     );
   });
 });
+
+describe("#17106: título de previsão em negrito, como o template pede", () => {
+  const titles = ["A IA vira linha de orçamento", "Radares de IA chegam ao varejo"];
+  const comPrevisoes = draft().replace(
+    "Estas previsões saem da leitura do próprio período.",
+    ["Estas previsões saem da leitura do próprio período.", ...titles.flatMap((t) => ["", `**${t}**`, "", "Evidência do período."])].join("\n"),
+  );
+
+  it("não é label: passa no lint e fica dentro de PREVISÕES", () => {
+    const r = lintAnnualDraft(comPrevisoes, "aniversario");
+    assert.deepEqual(r.errors, []);
+    const parsed = parseAnnualDraft(comPrevisoes);
+    for (const t of titles) assert.ok(parsed.predictions.includes(`**${t}**`), t);
+    assert.equal(parsed.closing, "Até a próxima retrospectiva.");
+  });
+
+  it("seção proibida ou label em caixa mista depois de PREVISÕES segue reconhecida", () => {
+    const md = comPrevisoes.replace("**PARA ENCERRAR**", "**Radar**\n\nx\n\n**Para encerrar**");
+    const parsed = parseAnnualDraft(md);
+    assert.ok(parsed.labels.includes("Radar"));
+    assert.equal(parsed.closing, "Até a próxima retrospectiva.");
+    assert.equal(lintAnnualDraft(md, "aniversario").ok, false);
+  });
+});

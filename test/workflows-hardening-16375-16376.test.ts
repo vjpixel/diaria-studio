@@ -59,10 +59,15 @@ describe("workflows: actions externas e segredos (#16375, #16376)", () => {
     for (const { w, name, job } of jobs) assert.notEqual(job.secrets, "inherit", `${w.file}:${name}`);
   });
 
-  it("job que usa segredo além de GITHUB_TOKEN declara `environment: production`", () => {
+  it("job que usa segredo além de GITHUB_TOKEN declara o environment dono dele", () => {
     for (const { w, name, job } of jobs) {
       if (job.uses) continue; // o GitHub não aceita environment aqui; coberto abaixo
-      if (secretsUsed(job).length > 0) assert.equal(job.environment, "production", `${w.file}:${name}`);
+      const used = secretsUsed(job);
+      if (used.length === 0) continue;
+      // A chave do App mora só no `bot-pr`, sem outro segredo junto.
+      const expected = used.includes("BOT_APP_PRIVATE_KEY") ? "bot-pr" : "production";
+      if (expected === "bot-pr") assert.deepEqual(used, ["BOT_APP_PRIVATE_KEY"], `${w.file}:${name}`);
+      assert.equal(job.environment, expected, `${w.file}:${name}`);
     }
     // `env:` no topo do workflow escaparia do environment.
     for (const { file, yaml } of workflows) {

@@ -412,7 +412,22 @@ CREATE TABLE IF NOT EXISTS kit_webhook_event (
 );
 CREATE INDEX IF NOT EXISTS idx_kit_webhook_event_subscriber ON kit_webhook_event(subscriber_id, received_at);
 CREATE INDEX IF NOT EXISTS idx_kit_webhook_event_received ON kit_webhook_event(received_at);
+
+-- Última rodada bem-sucedida de uma ingestão, mesmo sem evento novo: o volume
+-- de webhooks é baixo demais para MAX(received_at) provar que a leitura rodou.
+CREATE TABLE IF NOT EXISTS ingest_run (
+  source       TEXT PRIMARY KEY,
+  succeeded_at TEXT NOT NULL
+);
 `;
+
+export const KIT_WEBHOOK_INGEST_SOURCE = "kit-webhooks";
+
+export function recordIngestRun(db: DatabaseSync, source: string, at: string = new Date().toISOString()): void {
+  db.prepare(
+    "INSERT INTO ingest_run (source, succeeded_at) VALUES (?, ?) ON CONFLICT(source) DO UPDATE SET succeeded_at = excluded.succeeded_at",
+  ).run(source, at);
+}
 
 /**
  * Colunas de `subscription` adicionadas DEPOIS de `CREATE TABLE IF NOT

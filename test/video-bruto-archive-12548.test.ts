@@ -9,7 +9,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -41,6 +41,7 @@ import {
   runArchive,
   setAsideConflict,
 } from "../scripts/archive-video-brutos.ts";
+import { tempDir } from "./_helpers/temp-dir.ts";
 
 const TODAY = new Date("2026-11-09T00:00:00Z");
 
@@ -165,7 +166,7 @@ function sandbox(
     dupDirs?: string[];
   } = {},
 ) {
-  const sb = mkdtempSync(join(tmpdir(), "bruto-archive-"));
+  const sb = tempDir("bruto-archive-");
   const mount = join(sb, "hd");
   const drive = join(sb, "drive");
   const local = join(mount, "GoogleDrive", "YouTube");
@@ -920,7 +921,7 @@ describe("trava contra duas execuções (#12573)", posixOnly, () => {
   });
 
   it("acquireRunLock: segunda tentativa no mesmo processo é recusada até soltar", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "bruto-lock-"));
+    const dir = tempDir("bruto-lock-");
     const p = join(dir, "sub", "run.lock");
     const first = acquireRunLock(p);
     assert.ok("release" in first);
@@ -1088,7 +1089,7 @@ describe("regressões do review da PR #12796 (#12789)", () => {
   });
 
   it("setAsideConflict move a cópia existente (e o registro de MD5 dela) e não inventa nada quando não há cópia", () => {
-    const dir = mkdtempSync(join(tmpdir(), "bruto-conflito-"));
+    const dir = tempDir("bruto-conflito-");
     const p = join(dir, "20261104_124252.mp4");
     assert.deepEqual(setAsideConflict(p), { moved: null });
     writeFileSync(p, "velho");

@@ -42,16 +42,12 @@ const countTokenInQuery = (src: string): number =>
   TOKEN_QUERY_PATTERNS.reduce((n, re) => n + [...src.matchAll(re)].length, 0);
 
 /**
- * Pendências da #16393 no master (GET/DELETE ainda com o token na URL, além do
- * `me/accounts` do setup). A contagem é exata: ocorrência nova reprova, e
+ * Pendências da #16393 no master (só o `me/accounts` do setup; o
+ * `input_token` do `debug_token` fica na URL porque é o objeto consultado). A contagem é exata: ocorrência nova reprova, e
  * correção exige baixar o número aqui.
  */
 const PENDING_16393: Record<string, number> = {
   "scripts/facebook-page-token-setup.ts": 1,
-  "scripts/publish-shorts/confirm.ts": 1,
-  "scripts/publish-shorts/facebook.ts": 8,
-  "scripts/publish-shorts/instagram-confirm.ts": 1,
-  "scripts/publish-shorts/instagram.ts": 4,
 };
 
 function walk(dir: string, out: string[]): void {

@@ -50,6 +50,9 @@ import {
 import { gitEnv } from "../scripts/lib/git-env.ts";
 import { summarizeTrainCiRuns, type TrainBatch, type TrainPrInfo } from "../scripts/lib/merge-train.ts";
 import { extractRevertedSha } from "../scripts/track-quality-report.ts";
+import { hubProseSha256 } from "../scripts/lib/hub-prose-gate.ts";
+
+import { printOutcome } from "../scripts/run-merge-train.ts";
 
 const MAIN_CWD = "C:/repo";
 
@@ -118,6 +121,7 @@ class FakeTrainRunner implements TrainRunner {
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("state,mergedAt"), () => ok(JSON.stringify({ state: "OPEN", mergedAt: null })))
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("statusCheckRollup"), () => ok(ciPassJson()))
       .on("gh", (a) => a[0] === "api" && a[1] === "graphql", () => ok(noThreadsJson()))
+      .on("gh", (a) => a[0] === "api" && /\/pulls\/\d+\/files$/.test(a[1] ?? ""), () => ok("README.md\n"))
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("labels,body,isCrossRepository,author"), () => ok(notRetidoJson()))
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("title,body,commits"), () => ok(JSON.stringify({ title: "fix: exemplo", body: "Closes #10" })))
       .withBaseFresh()
@@ -236,6 +240,77 @@ describe("revalidateGate2", () => {
       assert.equal(runner.calls.some(c => c.args.includes("merge-lock-acquire") || c.args[1] === "merge"), false);
     }
   });
+
+  it("#17072: PR que muda prosa de hub sem fact-check sai como retida", () => {
+    // hub inexistente: não há relatório em nenhuma máquina.
+    const runner = new FakeTrainRunner().withGate2Green()
+      .on("gh", (a) => a[0] === "api" && /\/pulls\/\d+\/files$/.test(a[1] ?? ""), () => ok("scripts/lib/hubs/zz-teste.ts\n"))
+      .on("gh", (a) => a[0] === "api" && /\/pulls\/100$/.test(a[1] ?? ""), () => ok(JSON.stringify({ head: "abc", base: "master" })))
+      .on("gh", (a) => a[0] === "api" && /\/contents\//.test(a[1] ?? ""), (a) => ok(a[1].endsWith("ref=abc") ? "novo" : "velho"));
+    const result = revalidateGate2(runner, 100);
+    assert.equal(result.ok, false);
+    assert.equal(result.retido, true);
+    assert.match(result.reason!, /#17072.*zz-teste: sem relatório/);
+  });
+
+  it("#17126: hub aprovado sem fonte lida passa e avisa no stderr", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "train-hub-aviso-"));
+    const data = join(dir, "data", "hub-fact-check");
+    mkdirSync(data, { recursive: true });
+    writeFileSync(
+      join(data, "zz-teste-report.json"),
+      JSON.stringify({ claims: [{ claim_id: "c0", verdict: "SUSTAINED" }], contradictions: [], prose_sha256: hubProseSha256("novo") }),
+    );
+    // fora de um repo git, `hubFactCheckDir()` resolve contra o cwd.
+    const cwd = process.cwd();
+    process.chdir(dir);
+    t.after(() => {
+      process.chdir(cwd);
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const logged = t.mock.method(console, "error", () => {});
+    const runner = new FakeTrainRunner().withGate2Green()
+      .on("gh", (a) => a[0] === "api" && /\/pulls\/\d+\/files$/.test(a[1] ?? ""), () => ok("scripts/lib/hubs/zz-teste.ts\n"))
+      .on("gh", (a) => a[0] === "api" && /\/pulls\/100$/.test(a[1] ?? ""), () => ok(JSON.stringify({ head: "abc", base: "master" })))
+      .on("gh", (a) => a[0] === "api" && /\/contents\//.test(a[1] ?? ""), (a) => ok(a[1].endsWith("ref=abc") ? "novo" : "velho"));
+    const result = revalidateGate2(runner, 100);
+    assert.equal(result.ok, true, result.reason);
+    assert.match(logged.mock.calls.map((c) => String(c.arguments[0])).join("\n"), /AVISO.*#17126.*zz-teste: 1 veredito/);
+    assert.deepEqual(result.warnings, ["PR #100: zz-teste: 1 veredito(s) sem fonte lida (unrecorded: c0)"]);
+  });
+
+  for (const lote of [[100], [100, 101]]) {
+    it(`#17134: aviso de fonte não lida chega ao resultado do trem (lote de ${lote.length})`, async (t) => {
+      const dir = mkdtempSync(join(tmpdir(), "train-hub-aviso-"));
+      const data = join(dir, "data", "hub-fact-check");
+      mkdirSync(data, { recursive: true });
+      writeFileSync(
+        join(data, "zz-teste-report.json"),
+        JSON.stringify({ claims: [{ claim_id: "c0", verdict: "SUSTAINED" }], contradictions: [], prose_sha256: hubProseSha256("novo") }),
+      );
+      const cwd = process.cwd();
+      process.chdir(dir);
+      t.after(() => {
+        process.chdir(cwd);
+        rmSync(dir, { recursive: true, force: true });
+      });
+      t.mock.method(console, "error", () => {});
+      const runner = new FakeTrainRunner().withGate2Green().withLockOk().withLocalOnMaster()
+        .on("gh", (a) => a[0] === "api" && /\/pulls\/100\/files$/.test(a[1] ?? ""), () => ok("scripts/lib/hubs/zz-teste.ts\n"))
+        .on("gh", (a) => a[0] === "api" && /\/pulls\/100$/.test(a[1] ?? ""), () => ok(JSON.stringify({ head: "abc", base: "master" })))
+        .on("gh", (a) => a[0] === "api" && /\/contents\//.test(a[1] ?? ""), (a) => ok(a[1].endsWith("ref=abc") ? "novo" : "velho"))
+        .on("git", (a) => ["fetch", "worktree", "merge", "push", "branch"].includes(a[0]), () => ok())
+        .on("git", (a) => a[0] === "pull", () => ok())
+        .on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/9001\n"))
+        .on("gh", (a) => a[0] === "pr" && ["merge", "comment", "close"].includes(a[1]), () => ok())
+        .on("npx", (a) => a.includes("scripts/lib/gh-pr-safe-edit.ts"), () => ok());
+      const prInfos = lote.map((pr) => makePrInfo({ pr, headRefName: `develop/fix-${pr}` }));
+      const outcomes = await runMergeTrain(runner, { prs: lote }, prInfos, { sessionId: "s", kind: "develop", mainCwd: MAIN_CWD });
+      const expected = "PR #100: zz-teste: 1 veredito(s) sem fonte lida (unrecorded: c0)";
+      assert.deepEqual(outcomes.map((o) => o.warnings), [[expected]], outcomes.map((o) => o.detail).join(" | "));
+      assert.ok(printOutcome(outcomes[0]).includes(`AVISO (não bloqueia, #17126): ${expected}`));
+    });
+  }
 
   it("ok quando CI passou e zero threads não resolvidas", () => {
     const runner = new FakeTrainRunner().withGate2Green();
@@ -920,6 +995,32 @@ describe("runMergeTrain — máquina de estados de ponta a ponta", () => {
     assert.equal(runner.calls.filter(c => c.args[0] === "worktree" && c.args[1] === "add").length, 3);
     assert.deepEqual(outcomes.map(o => o.status), ["indeterminate"]);
     assert.ok(!runner.calls.some(c => c.cmd === "gh" && c.args[1] === "merge"));
+  });
+
+  it("#16778: branch apagada de uma PR — só ela falha, sem repetir; as outras seguem em lote", async () => {
+    const runner = fullRunner();
+    runner.on("git", (a, cwd) => a[0] === "fetch" && a[2] === "develop/fix-101" && cwd !== MAIN_CWD,
+      () => fail("fatal: couldn't find remote ref develop/fix-101"));
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/999"));
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok());
+    const outcomes = await runMergeTrain(runner, { prs: [100, 101, 102] }, prInfos3, { sessionId: "s", kind: "develop", mainCwd: MAIN_CWD });
+    assert.deepEqual(outcomes.map((o) => [o.status, o.batch.prs]), [["solo-failed", [101]], ["merged", [100, 102]]]);
+    assert.equal(runner.calls.filter((c) => c.cmd === "git" && c.args[0] === "fetch" && c.args[2] === "develop/fix-101").length, 1);
+    assert.equal(trainHasRealFailure(outcomes), true);
+  });
+
+  it("#16778: outro erro persistente de uma PR — 3 tentativas e o lote é dividido, as outras seguem", async () => {
+    const runner = fullRunner();
+    runner.on("git", (a, cwd) => a[0] === "fetch" && a[2] === "develop/fix-101" && cwd !== MAIN_CWD,
+      () => fail("fatal: unable to access: HTTP 500"));
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/999"));
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok());
+    const outcomes = await runMergeTrain(runner, { prs: [100, 101, 102] }, prInfos3, { sessionId: "s", kind: "develop", mainCwd: MAIN_CWD });
+    assert.deepEqual(outcomes.map((o) => [o.status, o.batch.prs]), [
+      ["abandoned", [100, 101, 102]],
+      ["merged", [100, 102]],
+      ["solo-merged", [101]], // o merge solo não depende do fetch local
+    ]);
   });
 
   it("caminho feliz: lote de 3, CI verde de primeira, 1 único merge, worktree limpo no checkout principal", async () => {

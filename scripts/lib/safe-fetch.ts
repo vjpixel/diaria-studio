@@ -6,7 +6,7 @@
  * com a mesma validação a cada salto, e leitura de corpo com teto.
  *
  * Todo fetcher de URL externa passa por aqui; a varredura em
- * `test/safe-fetch-16379.test.ts` cobra isso.
+ * `test/safe-fetch-scan-16379.test.ts` cobra isso de qualquer arquivo novo.
  *
  * `DIARIA_SAFE_FETCH_ALLOW_HOSTS` (lista separada por vírgula) é override dos
  * testes com servidor local: só vale sob o runner do `node --test` e só para
@@ -156,7 +156,8 @@ export interface SafeFetchOptions {
 /**
  * `fetch` para URL de terceiro. Segue redirect como `redirect: "follow"` (GET e
  * HEAD mantêm o método; `Location` relativo vale; 3xx sem `Location` é devolvido)
- * e valida cada salto. `res.url` é a URL do último salto.
+ * e valida cada salto. `res.url` é a URL do último salto. Com
+ * `redirect: "manual"` no `init`, valida a URL e devolve o 3xx sem seguir.
  *
  * Lança `ForbiddenUrlError` ou `RedirectLimitError`; o resto sai como no `fetch`.
  */
@@ -186,7 +187,7 @@ export async function safeFetch(url: string, init: RequestInit = {}, opts: SafeF
       if (cause instanceof ForbiddenUrlError) throw cause;
       throw e;
     }
-    if (![301, 302, 303, 307, 308].includes(res.status)) return res;
+    if (init.redirect === "manual" || ![301, 302, 303, 307, 308].includes(res.status)) return res;
     let location = res.headers?.get("location");
     if (!location) return res;
     await res.body?.cancel().catch(() => {});

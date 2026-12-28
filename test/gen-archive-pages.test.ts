@@ -179,6 +179,19 @@ describe("derivePageTitle / deriveMetaDescription (#5101 item 2, #6281)", () => 
 });
 
 describe("buildArchivePageHtml", () => {
+  it("reaplica a correção do contrato Anatel/Serpro ao regerar, e a página commitada já a traz (#17254)", () => {
+    const slug = "cfm-normatiza-o-uso-da-ia-na-medicina";
+    const web = "<!DOCTYPE html><html><head></head><body><h2>Anatel e Serpro: R$ 42,8 milhões para IA</h2></body></html>";
+    const committed = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "..", "workers/site/public/p", slug, "index.html"),
+      "utf8",
+    );
+    for (const html of [buildArchivePageHtml(makePost({ slug, content: { free: { web } } })), committed]) {
+      assert.match(html, /Anatel e Serpro: R\$ 4,28 milhões por ano para IA/);
+      assert.doesNotMatch(html, /42,8 milhões/);
+    }
+  });
+
   // Regressão #7412: a correção só editou os arquivos gerados e a regeneração
   // em massa do #7588 trouxe as 135 capas duplicadas de volta do cache.
   it("remove o hero duplicado do HTML de origem (#7412)", () => {
@@ -1038,7 +1051,7 @@ function makeUnifiedKitPost(overrides: Partial<UnifiedCachedPost> = {}): Unified
     origin: "kit",
     slug: "edicao-kit",
     title: "Assunto Kit",
-    subtitle: "Prévia curta",
+    preview_text: "D2 do envio | D3 do envio",
     subject: "Assunto Kit",
     web_url: "https://diar.ia.br/kit/edicao-kit",
     publish_date: 1_700_000_000,
@@ -1055,8 +1068,8 @@ describe("kitUnifiedPostToArchivePost (#6184 — adaptador Kit → ArchivePost)"
     assert.deepEqual(got, {
       slug: "edicao-kit",
       title: "Assunto Kit",
-      subtitle: "Prévia curta",
-      preview_text: null,
+      subtitle: null,
+      preview_text: "D2 do envio | D3 do envio",
       meta_default_title: null,
       meta_default_description: null,
       status: "confirmed",
@@ -1066,6 +1079,13 @@ describe("kitUnifiedPostToArchivePost (#6184 — adaptador Kit → ArchivePost)"
       thumbnail_url: null,
       content: { free: { web: "<!DOCTYPE html><html><head></head><body><h1>Kit</h1></body></html>" } },
     });
+  });
+
+  it("#17071: D2|D3 (preview_text) chega à linha fina e à description; description interna não vaza", () => {
+    const got = kitUnifiedPostToArchivePost(makeUnifiedKitPost({ subtitle: "marcador-interno:ciclo" }))!;
+    assert.equal(deriveDek(got), "D2 do envio | D3 do envio");
+    assert.equal(deriveMetaDescription(got), "Assunto Kit. D2 do envio | D3 do envio");
+    assert.ok(!buildArchivePageHtml(got).includes("marcador-interno"));
   });
 
   it("devolve null quando não há slug resolvível — mesmo critério de um post Beehiiv sem slug", () => {

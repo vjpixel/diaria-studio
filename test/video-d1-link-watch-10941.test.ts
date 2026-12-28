@@ -425,3 +425,30 @@ describe("#16614 — post de foto única: o registro tem o id cru da foto", () =
     assert.match(fb?.detail ?? "", /sem page id/);
   });
 });
+
+describe("#16582 — post de vídeo: o texto é o `description` do nó", () => {
+  it("lê, edita e relê `description`, pelo id do próprio vídeo", async () => {
+    const dir = makeEdition({
+      social: [{ ...fbScheduled("2026-10-23T15:15:00.000Z"), fb_post_id: "999", media_format: "video" }],
+    });
+    const base = makeFetch(["public"]);
+    const graph: string[] = [];
+    let description = "Texto do D1";
+    const fetch = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (!url.includes("graph.facebook.com")) return base.fetch(url, init);
+      const u = new URL(url);
+      const method = init?.method ?? "GET";
+      const sent = new URLSearchParams(String(init?.body ?? ""));
+      graph.push(`${method} ${u.pathname.split("/")[2]} ${u.searchParams.get("fields") ?? [...sent.keys()].join(",")}`);
+      if (method === "GET") return new Response(JSON.stringify({ id: "999", description }));
+      description = sent.get("description") ?? description;
+      return new Response(JSON.stringify({ success: true }));
+    };
+    const out = await runVideoD1LinkWatch(makeDeps(fetch).deps, input(dir));
+    assert.equal(out.status, "aplicado");
+    const fb = out.status === "aplicado" ? out.results.find((r) => r.destination === "facebook") : undefined;
+    assert.equal(fb?.status, "applied");
+    assert.deepEqual(graph, ["GET 999 description", "POST 999 description", "GET 999 description"]);
+    assert.ok(description.includes(VIDEO_URL));
+  });
+});

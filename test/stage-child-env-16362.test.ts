@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync,readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { askProjectAgent } from "../scripts/lib/claude-agent-call.ts";
+import { callClaudeCli } from "../scripts/lib/claude-cli-subprocess.ts";
 import { loadDotenvForScript } from "../scripts/lib/stage-child-dotenv.mjs";
 import { restrictedChildEnv, stageChildEnv } from "../scripts/lib/stage-child-env.ts";
 import { UNATTENDED_STAGE_DENY, runEditionStages } from "../scripts/lib/edition-stage-runner.ts";
@@ -99,6 +100,35 @@ describe("ambiente do spawn (#16362)", () => {
       delete process.env.KIT_API_KEY_16362;
       delete process.env.T16362_TOKEN;
     }
+  });
+
+  it("o revisor roda na pasta do item, sem flag que abra Read para fora dela", () => {
+    let args: string[] = [];
+    let cwd: unknown;
+    const itemDir = join(tmpdir(), "item-16362");
+    askProjectAgent("carrossel-revisor", "oi", {
+      rootDir: ROOT,
+      cwd: itemDir,
+      tools: ["Read"],
+      timeoutMs: 1000,
+      call: (prompt, o) =>
+        callClaudeCli(prompt, {
+          ...o,
+          resolveClaudeBinFn: () => "claude",
+          execFn: ((_bin: string, a: string[], e: { cwd: string }) => {
+            args = a;
+            cwd = e.cwd;
+            return "{}";
+          }) as never,
+        }),
+    });
+    assert.equal(cwd, itemDir);
+    assert.equal(args[args.indexOf("--tools") + 1], "Read");
+    assert.equal(args[args.indexOf("--permission-mode") + 1], "acceptEdits");
+    const widening = ["--add-dir", "--allowedTools", "--allowed-tools", "--settings", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"];
+    assert.deepEqual(args.filter((a) => widening.includes(a)), []);
+    // O chamador real passa a pasta do item como cwd, e só Read.
+    assert.match(readFileSync(join(ROOT, "scripts", "carrossel-rodizio.ts"), "utf8"), /"carrossel-revisor",[^;]*?\bdir,\s*\["Read"\],/);
   });
 
   it("o preload carrega o .env só para script de scripts/, sem sobrescrever", () => {

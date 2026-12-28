@@ -23,16 +23,36 @@ export function magicLinkAlarmDays(now: Date): string[] {
   return [new Date(now.getTime() - 86_400_000), now].map((d) => d.toISOString().slice(0, 10));
 }
 
+/** Algum dia não pôde ser avaliado; `findings` traz os dos dias que puderam. */
+export class MagicLinkAlarmError extends Error {
+  readonly findings: AlarmFinding[];
+  constructor(message: string, findings: AlarmFinding[]) {
+    super(message);
+    this.name = "MagicLinkAlarmError";
+    this.findings = findings;
+  }
+}
+
 /** `get` devolve `null` para chave ausente e LANÇA em falha de leitura.
- * Valor não numérico também LANÇA (#16503): o alarme não pode calar. */
+ * Falha de leitura ou valor não numérico também LANÇA (#16503): o alarme não
+ * pode calar. Só depois de avaliar os dois dias, para um dia ruim não impedir o
+ * registro do outro. */
 export function buildMagicLinkLimitFindings(get: (key: string) => string | null, now: Date): AlarmFinding[] {
-  return magicLinkAlarmDays(now).flatMap((day): AlarmFinding[] => {
+  const errors: string[] = [];
+  const findings = magicLinkAlarmDays(now).flatMap((day): AlarmFinding[] => {
     const key = magicLinkGlobalKey(day);
-    const raw = get(key);
+    let raw: string | null;
+    try {
+      raw = get(key);
+    } catch (e) {
+      errors.push((e as Error).message);
+      return [];
+    }
     if (raw === null) return [];
     const count = Number(raw);
     if (raw.trim() === "" || !Number.isFinite(count)) {
-      throw new Error(`contador ${key} não numérico: ${JSON.stringify(raw.slice(0, 40))}`);
+      errors.push(`contador ${key} não numérico: ${JSON.stringify(raw.slice(0, 40))}`);
+      return [];
     }
     if (count < MAGIC_LINK_DAILY_LIMIT) return [];
     return [{
@@ -51,4 +71,6 @@ export function buildMagicLinkLimitFindings(get: (key: string) => string | null,
       priority: "P2",
     }];
   });
+  if (errors.length > 0) throw new MagicLinkAlarmError(errors.join("; "), findings);
+  return findings;
 }

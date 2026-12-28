@@ -1,0 +1,31 @@
+
+        @font-face {
+          font-family: 'Karla';
+          font-style: normal;
+          font-weight: 600;
+          font-display: swap;
+          src: url('https://fonts.gstatic.com/s/karla/v31/qkBIXvYC6trAT55ZBi1ueQVIjQTDJp2aE0lK.woff2') format('woff2');
+        }
+
+        @font-face {
+          font-family: 'Karla';
+          font-style: italic;
+          font-weight: 600;
+          font-display: swap;
+          src: url('https://fonts.gstatic.com/s/karla/v31/qkBKXvYC6trAT7RQNNK2EG7SIwPWMNmcUHlIb7P1HgGQ4tc.woff2') format('woff2');
+        }
+        @font-face {
+          font-family: 'Karla';
+          font-style: normal;
+          font-weight: 400;
+          font-display: swap;
+          src: url('https://fonts.gstatic.com/s/karla/v31/qkBIXvYC6trAT55ZBi1ueQVIjQTD-JqaE0lK.woff2') format('woff2');
+        }
+
+        @font-face {
+          font-family: 'Karla';
+          font-style: italic;
+          font-weight: 400;
+          font-display: swap;
+          src: url('https://fonts.gstatic.com/s/karla/v31/qkBKXvYC6trAT7RQNNK2EG7SIwPWMNlCV3lIb7P1HgGQ4tc.woff2') format('woff2');
+        }

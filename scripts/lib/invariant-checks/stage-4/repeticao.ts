@@ -33,6 +33,7 @@ import {
 } from "../../stale-highlight.ts"; // #13313, #13364
 import { contentJaccard, REPEAT_THEME_WARN_THRESHOLD } from "../../repeat-theme-check.ts"; // #11517
 import { readPossibleRepeatWarnings, formatPossibleRepeat } from "../../secondary-theme-repeat.ts"; // #13143
+import { topicDedupWarning, TOPIC_METHOD_FILENAME } from "../../topic-method.ts"; // #16604
 import { enumerateEditionDirs } from "../../find-current-edition.ts"; // #11496
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, basename } from "node:path";
@@ -402,6 +403,24 @@ export function checkStudySourceRecurrence(
     rule: "study-source-recurrence", source_issue: "#11763", severity: "warning" as const, file,
     message: formatStudySourceWarning(w),
   }));
+}
+
+/**
+ * #16604: o dedup por tópico rodou sem o agy. Repete no gate 4 o aviso do
+ * gate 1, que `/diaria-edicao` pula (`--no-gates`). Arquivo do método ausente
+ * ou ilegível também avisa.
+ */
+export function checkTopicDedupWeak(editionDir: string): InvariantViolation[] {
+  const file = resolve(editionDir, "02-reviewed.md");
+  if (!existsSync(file)) return [];
+  let method: unknown;
+  try {
+    method = JSON.parse(readFileSync(resolve(editionDir, "_internal", TOPIC_METHOD_FILENAME), "utf8")).topic_method;
+  } catch (err) {
+    console.error(`⚠️  #16604: ${TOPIC_METHOD_FILENAME} não lido (${(err as Error).message}); assumindo modo fraco.`);
+  }
+  const message = topicDedupWarning(method);
+  return message ? [{ rule: "topic-dedup-weak", source_issue: "#16604", severity: "warning", file, message }] : [];
 }
 
 /**

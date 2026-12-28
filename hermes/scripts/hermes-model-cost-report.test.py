@@ -676,6 +676,49 @@ def main() -> int:
             and t["paid_fallback_calls"] == 4,
         )
 
+    # --- #17031: auxiliar (billing_provider="main") no backend do Codex ---
+    codex_url = "https://chatgpt.com/backend-api/codex/"
+    with tempfile.TemporaryDirectory() as td:
+        db_path = Path(td) / "state.db"
+        con = sqlite3.connect(db_path)
+        con.execute(schema.replace("billing_mode TEXT,", "billing_mode TEXT, billing_base_url TEXT,"))
+        now = time.time()
+        tick = f"cron_{mod.CONTINUO_JOB_ID}_20261224_135421"
+        con.executemany(
+            "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                (tick, "gpt-6.1-terra", "main", "", codex_url, 1, 479, 7, 0.0, 0.0, now),
+                ("g1", "gemini-3.6-flash", "main", "",
+                 "https://generativelanguage.googleapis.com/v1beta", 1, 247, 0, 0.0, 0.00037, now),
+                ("c1", "gpt-com-custo", "main", "", codex_url, 1, 10, 10, 0.0, 0.5, now),
+                ("x1", "gpt-misto-url", "main", "", codex_url, 1, 10, 10, 0.0, 0.0, now),
+                ("x2", "gpt-misto-url", "main", "", "https://outro.example/v1", 1, 10, 10, 0.0, 0.0, now),
+                ("o1", "gpt-outro-provider", "openrouter", "", codex_url, 1, 10, 10, 0.0, 0.0, now),
+            ],
+        )
+        con.commit()
+        con.close()
+        old_db = mod.STATE_DB
+        mod.STATE_DB = db_path
+        try:
+            verdicts = {r["modelo"]: r["vazamento_pago"] for r in mod.collect(days=1)}
+            ticks = mod.collect_tick_composition(days=1)
+        finally:
+            mod.STATE_DB = old_db
+        assert_true(
+            "#17031: auxiliar 'main' no backend do Codex com custo 0 nao e vazamento",
+            verdicts["gpt-6.1-terra"] is False,
+        )
+        assert_true(
+            "#17031: gemini, custo > 0, base_url misto ou provider diferente seguem vazamento",
+            all(verdicts[m] is True for m in (
+                "gemini-3.6-flash", "gpt-com-custo", "gpt-misto-url", "gpt-outro-provider")),
+        )
+        assert_true(
+            "#17031: tick — a linha auxiliar do terra nao conta como paga",
+            len(ticks) == 1 and ticks[0]["paid_fallback_calls"] == 0 and ticks[0]["primary_calls"] == 1,
+        )
+
     if FAILED:
         print(f"\n{FAILED} asserção(ões) falharam")
         return 1

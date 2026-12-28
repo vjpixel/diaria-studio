@@ -30,7 +30,7 @@ import { buildAcquisitionDepsFromStore, brtDayKey } from "./lib/metrics/acquisit
 import type { CapturaLogEntry } from "./lib/metrics/captura-log.ts";
 import { getMetric, type Janela } from "./lib/metrics/registry.ts";
 
-/** Mesmo path que `diaria-subscribers-ingest-kit.ts` usa (`DEFAULT_CAPTURA_LOG_PATH`)
+/** Mesmo `capturaLog` de `siblingPathsForDb` (`diaria-subscribers-ingest-kit.ts`)
  *  — recomputado aqui em vez de importado para não puxar o CLI de ingestão
  *  inteiro (com seu próprio parsing de argv) só por uma constante de path. */
 function defaultCapturaLogPath(dbPath: string): string {

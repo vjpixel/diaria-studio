@@ -261,6 +261,19 @@ describe("runAvulso", () => {
     assert.match(r.steps.join("\n"), /nada foi escrito/);
   });
 
+  it("#16499: quem pediu exclusão sai da lista Brevo do público", async () => {
+    const forgotten = new Set(BREVO.map((e) => e.toLowerCase()));
+    const logs: string[] = [];
+    const { deps } = makeDeps({
+      forgetGuard: () => ({ size: 1, isForgotten: (e) => forgotten.has(e.toLowerCase()), tokenFor: () => "lgpd:x" }),
+      log: (m) => void logs.push(m),
+    });
+    const r = await runAvulso(INPUT, RUN, deps);
+    assert.equal(r.preview.brevoLista, 0);
+    assert.equal(r.preview.todos.brevo, 0);
+    assert.ok(logs.some((l) => /pulado\(s\) por LGPD/.test(l)), logs.join());
+  });
+
   it("--horario e --teste sem --push são recusados antes de ler", async () => {
     const { deps } = makeDeps();
     await assert.rejects(runAvulso(INPUT, { ...RUN, sendAtIso: "2026-12-16T15:00:00.000Z" }, deps), AvulsoRefusal);

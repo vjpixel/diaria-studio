@@ -72,7 +72,7 @@ import { resolve, dirname, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { lockHostId, withFileLock } from "./lib/file-lock.ts";
-import { getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { tryResolveEditionDirArg } from "./lib/resolve-edition-dir-arg.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -571,6 +571,7 @@ function isPidAlive(pid: number): boolean {
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-social-concurrent.ts")) process.exit(2); // #17292
   const argv = process.argv.slice(2);
   const usage = "uso: npx tsx scripts/publish-social-concurrent.ts --edition-dir <dir> [--channels facebook,linkedin,instagram,threads]\n";
   let editionDirArg: string | undefined;

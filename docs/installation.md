@@ -53,7 +53,7 @@ cp .env.example .env
 | Variável | Pra que serve | Como obter |
 |---|---|---|
 | `CLARICE_API_KEY` | MCP Clarice (revisão PT-BR) | conta Clarice.ai |
-| `GEMINI_API_KEY` | Só texto: tradução do É IA? e embeddings do topic-cluster. Não gera imagem (#16277, seção 7) | https://aistudio.google.com/apikey |
+| `GEMINI_API_KEY` | Só texto: tradução do É IA? e monitor GEO. Não gera imagem (#16277, seção 7) | https://aistudio.google.com/apikey |
 | `GOOGLE_CLIENT_ID` | Gmail inbox-drain + upload de imagens sociais | Console Cloud → Credentials → OAuth Client ID (Desktop app) |
 | `GOOGLE_CLIENT_SECRET` | idem | mesma tela |
 

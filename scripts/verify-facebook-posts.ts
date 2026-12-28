@@ -52,7 +52,8 @@ import { loadResolvedFacebookPages, resolveFacebookPageForEntry } from "./lib/fa
 import { editionDir as editionDirPath } from "./lib/edition-paths.ts";
 import { discoverExtraSocialStores, lookbackEditions } from "./lib/social-reconcile-targets.ts"; // #13009
 export type { PostEntry, SocialPublished };
-import { resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
+import { facebookGraphIdForEntry, resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
+import { facebookScheduledMs } from "./publish-shorts/facebook.ts"; // #16582
 export { resolveGraphPostId };
 
 /**
@@ -91,12 +92,18 @@ export interface GraphPostResponse {
   permalink_url?: string;
   scheduled_publish_time?: number;
   error?: { message: string; code?: number };
+  /** #17101: vídeo sem `published` nem `status.publishing_phase.publish_status`. */
+  unverifiable?: boolean;
+  /** #17165: `publishing_phase.publish_status === "error"`, com o motivo da API. */
+  publish_error?: string;
 }
 
 export type FetchPostFn = (
   postId: string,
   pageToken: string,
   apiVersion: string,
+  /** #16582: entrada de vídeo — o nó `video` tem outros campos. */
+  isVideo?: boolean,
 ) => Promise<GraphPostResponse>;
 
 /**
@@ -138,7 +145,9 @@ export async function defaultFetchPost(
   postId: string,
   pageToken: string,
   apiVersion: string,
+  isVideo = false,
 ): Promise<GraphPostResponse> {
+  if (isVideo) return fetchVideoState(postId, pageToken, apiVersion);
   // #600: is_published foi deprecated em Graph API v18+ (retorna #100 error).
   // Inferimos publicação por presença de created_time + scheduled_publish_time vencido.
   //
@@ -176,6 +185,96 @@ export async function defaultFetchPost(
   }
 
   return inferIsPublished(data, nowUnix);
+}
+
+/**
+ * #16582: estado de um vídeo da Página, na forma que `reconcilePost` lê. O nó
+ * `video` informa `published` (o mesmo campo que `publish-shorts/facebook.ts`
+ * relê antes de mexer num vídeo agendado) e `permalink_url` relativo.
+ *
+ * `created_time` e `permalink_url` vão um a um, só com o vídeo no ar: a Graph
+ * recusa o request inteiro por um campo que o nó não tem (mesma classe do #920).
+ *
+ * #17101: a referência do nó Video não garante `published`. Sem ele, o estado
+ * sai de `status.publishing_phase.publish_status` (`draft`, `error`,
+ * `published`, `scheduled`) e `publish_time` (unix), do guia de Reels:
+ * https://developers.facebook.com/docs/video-api/guides/reels-publishing/
+ * Sem nenhum dos dois, `unverifiable`. `error` sai em `publish_error`, com a
+ * mensagem da primeira fase que a traga (#17165). Erro em fase de upload ou de
+ * processamento também vale sem `publish_status: "error"`: o exemplo de erro
+ * do guia vem em `processing_phase`, com a publicação `not_started` (#17174).
+ */
+export async function fetchVideoState(videoId: string, pageToken: string, apiVersion: string): Promise<GraphPostResponse> {
+  const base = `https://graph.facebook.com/${apiVersion}/${videoId}`;
+  const headers = { Authorization: `OAuth ${pageToken}` };
+  const res = await fetch(`${base}?fields=published,scheduled_publish_time`, { headers });
+  const data = (await res.json()) as GraphPostResponse & { published?: unknown; scheduled_publish_time?: unknown };
+  if (data.error) return data;
+  let published = typeof data.published === "boolean" ? data.published : undefined;
+  let scheduled: unknown = data.scheduled_publish_time;
+  let publishError: string | undefined;
+  if (published === undefined) {
+    const phase = await fetchPublishingPhase(base, headers);
+    if (phase?.publish_status !== undefined) published = phase.publish_status === "published";
+    if (phase?.publish_status === "scheduled") scheduled ??= phase.publish_time;
+    if (phase?.publish_status === "error") publishError = phase.error_message ?? "a Graph não informou o motivo";
+    else if (phase?.error_message && phase.publish_status !== "published") {
+      publishError = phase.error_message;
+      published = false;
+    }
+  }
+  if (published === true) {
+    for (const field of ["created_time", "permalink_url"] as const) {
+      try {
+        const extra = await fetch(`${base}?fields=${field}`, { headers });
+        const value = extra.ok ? ((await extra.json()) as Record<string, unknown>)[field] : undefined;
+        if (typeof value === "string") data[field] = value;
+      } catch {
+        // metadado opcional: o status já veio de `published`.
+      }
+    }
+  }
+  const ms = facebookScheduledMs(scheduled);
+  const link = data.permalink_url;
+  return {
+    ...data,
+    scheduled_publish_time: ms === null ? undefined : Math.floor(ms / 1000),
+    permalink_url: link?.startsWith("/") ? `https://www.facebook.com${link}` : link,
+    is_published: published,
+    unverifiable: published === undefined ? true : undefined,
+    publish_error: publishError,
+  };
+}
+
+const PUBLISH_STATUSES = new Set(["draft", "error", "published", "scheduled"]);
+
+/** Best-effort: falha ou formato inesperado devolve `null` (não verificável). */
+async function fetchPublishingPhase(
+  base: string,
+  headers: Record<string, string>,
+): Promise<{ publish_status?: string; publish_time?: unknown; error_message?: string } | null> {
+  try {
+    const res = await fetch(`${base}?fields=status`, { headers });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+    type Phase = { publish_status?: unknown; publish_time?: unknown; error?: unknown; errors?: unknown };
+    const json = (await res.json()) as {
+      status?: { publishing_phase?: Phase; processing_phase?: Phase; uploading_phase?: Phase };
+    };
+    const phase = json.status?.publishing_phase;
+    const raw = phase?.publish_status;
+    const status = typeof raw === "string" && PUBLISH_STATUSES.has(raw) ? raw : undefined;
+    const message = [phase, json.status?.processing_phase, json.status?.uploading_phase]
+      .flatMap((p) => [p?.error, p?.errors].flat())
+      .map((e) => (e as { message?: unknown } | null | undefined)?.message)
+      .find((m): m is string => typeof m === "string" && m !== "");
+    if (status === undefined && message === undefined) return null;
+    return { publish_status: status, publish_time: phase?.publish_time, error_message: message };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -231,6 +330,17 @@ export function reconcilePost(
     };
   }
 
+  // #17165: falha que a API informou, antes ou depois do horário. `send_unknown`
+  // e não `failed` pelo mesmo motivo do #13042 (a retomada repostaria).
+  if (graph.publish_error !== undefined) {
+    return {
+      ...entry,
+      status: entry.status === "failed" ? "failed" : "send_unknown",
+      failure_reason: `${FB_PUBLISH_ERROR_PREFIX} ${graph.publish_error}`,
+      verification_note: undefined,
+    };
+  }
+
   const scheduledUnix = graph.scheduled_publish_time;
   const nowUnix = Math.floor(now.getTime() / 1000);
 
@@ -256,6 +366,7 @@ export function reconcilePost(
       // Limpa failure_reason de uma rodada "failed" anterior (#3816 fix c) —
       // não deve sobreviver a uma promoção pra published.
       failure_reason: undefined,
+      video_processing: undefined, // #17064: publicado = processamento concluído
       // #2676 F2 self-review: sem `created_time`, este `published` foi inferido
       // só do `scheduled_publish_time` vencido (sem confirmação direta da API
       // de que o post existe). Marca a proveniência pra um audit #573 não ficar
@@ -266,6 +377,14 @@ export function reconcilePost(
       verification_note: graph.created_time
         ? undefined
         : "inferred_from_expired_schedule_no_created_time",
+    };
+  }
+
+  // #17101: sem campo que diga se saiu, o status fica como está.
+  if (graph.unverifiable) {
+    return {
+      ...entry,
+      verification_note: "read_error_inconclusive_published_absent: vídeo sem published nem publish_status",
     };
   }
 
@@ -285,6 +404,8 @@ export function reconcilePost(
 
 /** #13042 — prefixo do `failure_reason` de post vencido que a Graph não confirmou. */
 export const FB_NOT_CONFIRMED_PREFIX = "not_confirmed_by_graph:";
+/** #17165 — prefixo do `failure_reason` de vídeo que a Graph diz ter falhado na publicação. */
+export const FB_PUBLISH_ERROR_PREFIX = "publish_error_by_graph:";
 
 // #3816 fix (c): entries "failed" com fb_post_id são reconciliáveis — só
 // entries criadas com sucesso têm fb_post_id (falhas reais de
@@ -330,10 +451,14 @@ export async function verifyPublished(
       continue;
     }
     try {
-      const resolvedId = resolveGraphPostId(fbPostId, creds.pageId);
-      const graph = await fetchPost(resolvedId, creds.token, apiVersion);
+      const resolvedId = facebookGraphIdForEntry(entry, fbPostId, creds.pageId);
+      const graph = await fetchPost(resolvedId, creds.token, apiVersion, entry.media_format === "video");
       const next = reconcilePost(entry, graph, now);
-      if (next.status !== entry.status || next.verification_note !== entry.verification_note) {
+      if (
+        next.status !== entry.status ||
+        next.verification_note !== entry.verification_note ||
+        next.failure_reason !== entry.failure_reason
+      ) {
         changes++;
       }
       updatedPosts.push(next);
@@ -363,8 +488,13 @@ export function facebookVerifyWarnings(posts: PostEntry[]): string[] {
     if (p.platform !== "facebook") continue;
     const id = `${p.destaque ?? "?"} (fb_post_id ${String(p.fb_post_id ?? "?")})`;
     const note = typeof p.verification_note === "string" ? p.verification_note : "";
+    const publishError = typeof p.failure_reason === "string" && p.failure_reason.startsWith(FB_PUBLISH_ERROR_PREFIX) ? p.failure_reason : "";
     if (note.startsWith("read_error_inconclusive_") || note.startsWith("graph_api_error:")) {
-      out.push(`${id}: leitura da Graph inconclusiva, status "${p.status}" preservado — ${note}`);
+      // #17174: o erro de uma leitura anterior segue no aviso.
+      const known = publishError ? `; erro de publicação já informado, conferir a página antes de refazer — ${publishError}` : "";
+      out.push(`${id}: leitura da Graph inconclusiva, status "${p.status}" preservado — ${note}${known}`);
+    } else if (publishError) {
+      out.push(`${id}: a Graph informou erro de publicação (status "${p.status}"), conferir a página antes de refazer — ${publishError}`);
     } else if (p.status === "send_unknown" && typeof p.failure_reason === "string" && p.failure_reason.startsWith(FB_NOT_CONFIRMED_PREFIX)) {
       out.push(`${id}: publicação não confirmada pela Graph (send_unknown) — conferir a página antes de refazer.`);
     }

@@ -144,6 +144,8 @@ describe("parada por COTA lida de last_error (#10001)", () => {
   for (const [nome, lastError, code] of [
     ["OpenRouter 403 Key limit exceeded", OPENROUTER, 403],
     ["Codex 429 usage_limit_reached", CODEX, 429],
+    // #17030: last_error literal do job em 25/12, sem o tipo do erro.
+    ["Codex 429 só com a frase", "RuntimeError: HTTP 429: The usage limit has been reached", 429],
   ] as const) {
     it(`${nome} + streak alto + auth_code=null → stalled quota (o caso da issue)`, () => {
       const r = checkContinuoAuthStall(

@@ -214,8 +214,6 @@ do Neo for renovado com o `300` no ar (o Neo seguiu armado), as tasks
 
 - Conferir os logs das tasks `catchup` do `300` na primeira rodada após a
   volta (Clarice-Sync, Kit-Roster-Ingest, GA4, ingests de ads, snapshots).
-  `Meta-Capi-Confirmations-Send` recupera 7 dias; uma queda maior perde
-  confirmação.
 
 ## Como o lease evita a duplicação
 
@@ -235,7 +233,10 @@ comum (`scripts/run-task.ts`), não em cada script:
   com o caminho e o erro. O Neo não age (fail-closed, exit 1); `.env`
   ilegível no Neo também é exit 1, com a causa real (#12993). Falha só na renovação de um
   lease próprio ativo é aviso: a task roda.
-- Task `critical` no Windows sem `--failover-standby` é recusada.
+- Task `critical` sem `--failover-standby` só roda no `300` (Linux, hostname
+  `300`, #16987): no Neo, no Mac ou em outro Linux é recusada com exit 1.
+  Renomear o `300` exige atualizar `SERVER_300_MACHINE_ID`
+  (`scripts/lib/machine-id.ts`).
 - Kill switch, só no `300`: `DIARIA_FAILOVER_LEASE=off`.
 
 O KV não tem escrita condicional; depois de gravar, a task relê e só age se o

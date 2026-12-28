@@ -53,6 +53,7 @@ import { readFileSync } from "node:fs";
 import { writeFileAtomicIfChanged } from "./lib/atomic-write.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { HUB_LOADERS, loadHubContent } from "./build-hub-page.ts";
+import { hubProseSha256 } from "./lib/hub-prose-gate.ts";
 import { findParagraphLinks } from "./lib/shared/markdown-links.ts";
 import type { HubSourceEntry } from "./generate-hub-sources.ts";
 
@@ -103,6 +104,8 @@ export interface ExtractedFaqItem {
 export interface HubFactsManifest {
   hub: string;
   updatedDate: string;
+  /** Hash do `.ts` do hub; o agente o copia para `prose_sha256` do relatório (#17072). */
+  proseSha256: string;
   sections: ExtractedSection[];
   faq: ExtractedFaqItem[];
   /** Dataset bruto completo — pra qualquer cruzamento que o agente precise
@@ -171,6 +174,7 @@ export function extractHubFacts(slug: string): HubFactsManifest {
   return {
     hub: slug,
     updatedDate: hub.updatedDate,
+    proseSha256: hubProseSha256(readFileSync(resolve(ROOT, `scripts/lib/hubs/${slug}.ts`), "utf8")),
     sections: hub.sections.map((s, i) => ({
       index: i,
       heading: s.heading,

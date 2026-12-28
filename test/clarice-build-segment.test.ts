@@ -1317,8 +1317,8 @@ test("REGRESSÃO (#5214): main() com contato de nome corrompido loga warning (n�
     ),
   );
   assert.ok(
-    errors.some((e) => /nome corrompido/i.test(e) && /eng@x\.com/.test(e)),
-    `esperava warning de nome corrompido mencionando eng@x.com, recebeu: ${JSON.stringify(errors)}`,
+    errors.some((e) => /nome corrompido/i.test(e) && /e\*\*\*@x\.com/.test(e) && !e.includes("eng@x.com")),
+    `esperava warning de nome corrompido mencionando o endereço mascarado, recebeu: ${JSON.stringify(errors)}`,
   );
   const summary = JSON.parse((logs ?? []).join("\n"));
   assert.equal(summary.selected, 1, "warning é não-bloqueante — o contato ainda é selecionado normalmente");

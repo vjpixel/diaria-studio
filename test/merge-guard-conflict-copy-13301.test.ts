@@ -138,10 +138,10 @@ describe("readActiveCoordinatorScan aceita .json.conflictN como liveness (#13301
     assert.deepEqual(readActiveCoordinatorScan(root, NOW).ids, new Set());
   });
 
-  it("heartbeat posterior ao endedAt volta a contar como vida (#13114)", () => {
+  it("registro nascido depois do endedAt (novo register) conta como vida (#13114/#16786)", () => {
     const root = freshRoot();
     write(root, `${REAL}.conflict1`, coordinator({ endedAt: new Date(NOW - 10 * MIN).toISOString() }));
-    write(root, `${REAL}.conflict2`, coordinator({ lastHeartbeat: new Date(NOW - 1 * MIN).toISOString() }));
+    write(root, `${REAL}.conflict2`, coordinator({ startedAt: new Date(NOW - 5 * MIN).toISOString(), lastHeartbeat: new Date(NOW - 1 * MIN).toISOString() }));
     assert.deepEqual(readActiveCoordinatorScan(root, NOW).ids, new Set([SID]));
   });
 

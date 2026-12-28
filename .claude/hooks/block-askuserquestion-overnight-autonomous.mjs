@@ -86,6 +86,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { logHookBlock } from "./lib/hook-block-log.mjs";
 
 // Mesmos valores de `pr-create-review.mjs` (`isOvernightRoundActive`). 24h
 // vale para marker de outra sessão ou anônimo, para uma rodada abandonada não
@@ -342,15 +343,17 @@ if (
       const now = Date.now();
       const marker = readActiveMarkers().find((m) => shouldBlockAskUserQuestion(m, now, payload.session_id));
       if (marker) {
+        const reason = buildBlockReason(marker, payload.session_id);
         process.stdout.write(
           JSON.stringify({
             hookSpecificOutput: {
               hookEventName: "PreToolUse",
               permissionDecision: "deny",
-              permissionDecisionReason: buildBlockReason(marker, payload.session_id),
+              permissionDecisionReason: reason,
             },
           }),
         );
+        logHookBlock("block-askuserquestion-overnight-autonomous", reason, { BLOCK_REASON });
       }
       // Sem bloqueio: não emitir nada — cai no fluxo normal de permissão
       // (equivalente a `permissionDecision: "defer"`).

@@ -78,10 +78,8 @@ interface Fetcher {
 /**
  * `ExecutionContext` adicionado em #8982: `workers/site/src/index.ts` ganhou
  * um 3º parâmetro `ctx` (`fetch(request, env, ctx?)`, mesmo padrão opcional
- * já usado por `workers/poll`/`workers/cursos`) pro beacon de
- * `CliqueIngresso_{A|B}` poder `ctx.waitUntil(...)` o envio CAPI sem atrasar
- * a resposta — mesma classe de exposição transitiva do `Fetcher`/
- * `KVNamespace` acima (superfície mínima, só o método de fato chamado).
+ * já usado por `workers/poll`/`workers/cursos`) — mesma classe de exposição
+ * transitiva do `Fetcher`/`KVNamespace` acima (superfície mínima).
  */
 interface ExecutionContext {
   waitUntil(promise: Promise<unknown>): void;

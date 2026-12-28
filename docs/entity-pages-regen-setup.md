@@ -17,7 +17,7 @@ Escrever uma `EntityMention` nova exige ler `content.free.web` da edição intei
 Mecanismo, espelhando `hub-staleness-check.ts` (#5123, já em produção) função por função:
 
 1. **Detecção** (`findStaleEntityMentions`, `scripts/lib/entity-staleness-check.ts`) — roda `collectHubSources` (mesmo mecanismo de match de `HUB_KEYWORD_PATTERNS`/`generate-hub-sources.ts`) contra `ENTITY_KEYWORD_PATTERNS[slug]` (`scripts/lib/entities/patterns.ts`) e devolve edições confirmadas que casam o padrão mas cujo `editionSlug` não está nem em `mentions` nem em `ENTITY_EXCLUDED_EDITIONS[slug]` (exclusões editoriais já registradas — ex: 3 dos 10 matches de Apple foram lidos e descartados de propósito, redundantes com outra menção já incluída).
-2. **Aging** (`computeFirstSeenMap`/`computeAgedStale`) — a data de 1ª detecção é persistida entre execuções (`data/entities/staleness-state.json`); uma edição detectada hoje não alarma imediatamente.
+2. **Aging** (`computeFirstSeenMap`/`computeAgedStale`) — a idade conta do que vier antes, a publicação da edição ou a 1ª detecção (persistida em `data/entities/staleness-state.json`). Contar só da detecção adiava em 1 semana o alarme de toda edição publicada entre duas corridas (#17180).
 3. **Limiar** (`filterOverdue`, default 3 dias, mesmo default de `hub-staleness-check.ts`) — só entradas com `ageDays >= threshold` justificam e-mail.
 4. **Alarme idempotente** (`shouldAlarmEntityStaleness`/fingerprint) — mesmo conjunto ainda não resolvido não reenvia todo dia; conjunto mudando (nova entrada cruzou o limiar, ou uma foi corrigida) alarma de novo.
 

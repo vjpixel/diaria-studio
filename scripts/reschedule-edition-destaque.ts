@@ -29,16 +29,18 @@ import {
 import { loadResolvedFacebookPages, resolveFacebookPageForEntry } from "./lib/facebook-pages.ts";
 import { deleteFacebookScheduledPost } from "./lib/weekly-social-reschedule.ts";
 import { selectSocialCardImageFile } from "./lib/select-social-card-image.ts";
-import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts";
 import {
   executeDestaqueReschedule,
   planDestaqueReschedule,
   toBrtIso,
+  type FbRepostMedia,
   type QueueListItem,
   type RescheduleDeps,
 } from "./lib/edition-destaque-reschedule.ts";
 import { lookupFacebookPostPresence, resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
-import { dispatchFacebookPost, loadPublicImagesFile } from "./publish-facebook.ts";
+import { assertFacebookStillScheduled, defaultGraphDeps, rescheduleFacebookScheduledVideo } from "./publish-shorts/facebook.ts"; // #16582
+import { CORTE_LIFECYCLE_MIN_LEAD_MS } from "./lib/diaria/short-corte-lifecycle.ts";
+import { dispatchFacebookPost, loadPublicImagesFile, planFacebookRepost } from "./publish-facebook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -55,6 +57,23 @@ export function otherGraphPostIds(
     .filter((id): id is string => typeof id === "string")
     .map(compose)
     .filter((id) => id !== self);
+}
+
+/**
+ * #16582: mídia do post do Facebook a recriar, no formato do ORIGINAL (mesma
+ * decisão do `publish-facebook.ts --reschedule`). Lança antes de qualquer
+ * escrita quando não dá para repetir (carrossel ilustrado sem manifesto,
+ * slides ou card ausentes).
+ */
+export function fbRepostMedia(dir: string, entry: PostEntry): FbRepostMedia {
+  const images = loadPublicImagesFile(resolve(dir, "06-public-images.json")).images;
+  const plan = planFacebookRepost(entry, dir, images);
+  if ("error" in plan) throw new Error(plan.error);
+  if (plan.format === "video") return { format: "video" };
+  if (plan.format === "carousel") return { format: "carousel", urls: plan.urls };
+  const image = resolve(dir, selectSocialCardImageFile(dir, entry.destaque as "d1"));
+  if (!existsSync(image)) throw new Error(`card ausente: ${image}`);
+  return { format: "photo" };
 }
 
 export function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
@@ -100,11 +119,13 @@ export function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
       if (!res.ok || !body.message) throw new Error(`Facebook GET ${postId} sem message (HTTP ${res.status}).`);
       return body.message;
     },
-    fbPublish: async (slug, destaque, message, at) => {
+    fbMedia: (entry) => fbRepostMedia(dir, entry),
+    fbCheckVideo: (slug, videoId) =>
+      assertFacebookStillScheduled(defaultGraphDeps, fbPage(slug), apiVersion, videoId, CORTE_LIFECYCLE_MIN_LEAD_MS),
+    fbRescheduleVideo: (slug, videoId, at) =>
+      rescheduleFacebookScheduledVideo(defaultGraphDeps, fbPage(slug), apiVersion, videoId, at),
+    fbPublish: async (slug, destaque, message, at, media) => {
       const image = resolve(dir, selectSocialCardImageFile(dir, destaque as "d1"));
-      // Mesmo formato da Etapa 5: carrossel quando os slides existem, senão o card.
-      const slides = resolveCarouselImageUrls(loadPublicImagesFile(resolve(dir, "06-public-images.json")).images, destaque, { ctaNetwork: "facebook" }); // #16031
-      if (!slides && !existsSync(image)) return { kind: "failed", reason: `card ausente: ${image}` };
       const page = fbPage(slug);
       const outcome = await dispatchFacebookPost({
         pageId: page.pageId,
@@ -113,7 +134,7 @@ export function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
         caption: message,
         scheduledAt: at,
         imagePath: image,
-        carouselImageUrls: slides,
+        carouselImageUrls: media.format === "carousel" ? media.urls : null,
         label: `facebook:${slug}/${destaque}`,
       });
       if (outcome.kind !== "created") return { kind: outcome.kind, reason: outcome.reason };

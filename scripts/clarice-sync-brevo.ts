@@ -78,6 +78,7 @@ import {
 import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { retryOnSqliteBusy } from "./lib/sqlite-busy-retry.ts";
 import { ISO_LIKE_DATE_RE } from "./lib/iso-like-date.ts";
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import {
   makeRealCampaignExportClient,
   isWithinRefetchWindow,
@@ -1073,7 +1074,7 @@ export async function runOpensCatchup(deps: OpensCatchupDeps): Promise<OpensCatc
       // catch pega falha REAL de BUSCA (rede, parse) — logar sempre. Falha de
       // escrita/upsert nunca chega aqui — `flush()` acima trata a si mesmo,
       // fora deste catch por-contato (achado de self-review, #4722).
-      console.error(`⚠️  catch-up: re-busca de ${email} falhou: ${(e as Error).message}`);
+      console.error(maskForLog(`⚠️  catch-up: re-busca de ${email} falhou: ${(e as Error).message}`));
     }
     // Fora do try/catch por-contato de propósito — o flush intermediário
     // (buffer cheio) não é parte do resultado desta busca específica, e

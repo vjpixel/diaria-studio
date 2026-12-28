@@ -42,8 +42,9 @@ function parseArgs(argv: string[]): { editionDir?: string } {
   return { editionDir: flat["edition-dir"] };
 }
 
-function main(): void {
-  const args = parseArgs(process.argv.slice(2));
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runResolveClariceInputCli(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgs(argv);
   if (!args.editionDir) {
     console.error("Erro: --edition-dir obrigatório.");
     process.exit(1);
@@ -84,5 +85,5 @@ function main(): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  runResolveClariceInputCli();
 }

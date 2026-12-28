@@ -86,6 +86,8 @@
  *   npx tsx scripts/diaria-subscribers-ingest-brevo.ts [--db <p>]
  *     [--account brevo_diaria] [--limit N] [--concurrency N]
  *
+ * `--help` sai 0 e flag desconhecida sai 2, antes de rede ou escrita (#16789).
+ *
  * `--account` só aceita `brevo_diaria` (único valor de `BREVO_ACCOUNTS`) —
  * omitido, roda essa única conta; qualquer outro valor recusa cedo.
  */
@@ -94,7 +96,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DatabaseSync } from "node:sqlite";
-import { getArg, getIntArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { brevoGet, brevoGetWithNetworkRetry } from "./lib/brevo-client.ts";
@@ -581,10 +583,22 @@ export interface BrevoIngestMainDeps {
   loadEnv?: () => void;
 }
 
+/** #16789: flags aceitas; o resto sai 2 antes de qualquer rede ou escrita. */
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/diaria-subscribers-ingest-brevo.ts",
+  values: ["db", "manifest", "account", "limit", "concurrency"],
+  errorExit: 2,
+};
+
 export async function main(
   argv: string[] = process.argv.slice(2),
   deps: BrevoIngestMainDeps = {},
 ): Promise<void> {
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) {
+    process.exitCode = cliExit;
+    return;
+  }
   (deps.loadEnv ?? loadProjectEnv)();
 
   const dbPath = getArg(argv, "db") || DEFAULT_DB_PATH;

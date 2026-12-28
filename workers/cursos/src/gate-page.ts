@@ -105,7 +105,7 @@ ${renderAnalyticsHead()}
           btn.disabled = false;
           if (r.data && r.data.ok) {
             setMsg('Verificado! Redirecionando…', 'ok');
-            window.location.href = '/';
+            window.location.href = '/?c=' + Math.floor(Date.now() / 60000);
             return;
           }
           if (r.status === 429) { setMsg('Muitas tentativas. Tente novamente em alguns minutos.', 'error'); return; }
@@ -139,7 +139,7 @@ ${renderAnalyticsHead()}
           // CADASTRO (/gate/subscribe), nunca no ramo 'verify' acima
           // (assinante já ativo confirmando e-mail não é conversão nova).
           ${pushSignupConversionEventJs("email", "r.data.event_id")}
-          setMsg('Assinatura confirmada! Redirecionando…', 'ok'); window.location.href = '/'; return;
+          setMsg('Assinatura confirmada! Redirecionando…', 'ok'); window.location.href = '/?c=' + Math.floor(Date.now() / 60000); return;
         }
         if (r.status === 429) { setMsg('Muitas tentativas. Tente novamente em alguns minutos.', 'error'); return; }
         if (r.data && r.data.error === 'subscribe_unavailable') { setMsg('Cadastro indisponível no momento — assine em diar.ia.br.', 'error'); return; }

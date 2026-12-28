@@ -1,34 +1,22 @@
 #!/usr/bin/env bash
 # test/weekly-heatmap-automerge-8489.test.sh (#8489)
 #
-# Exercita o SCRIPT REAL do passo "Merge quando os checks passarem" de
-# `.github/workflows/weekly-bug-heatmap.yml` — extraído do YAML e rodado
-# com `gh` e `sleep` fakes no PATH. Nenhuma chamada de rede, nenhum sleep
-# real.
+# Exercita o SCRIPT REAL `.github/scripts/merge-bot-pr.sh` (usado pelo
+# heatmap e pelo regen-home) com `gh` e `sleep` fakes no PATH. Nenhuma chamada
+# de rede, nenhum sleep real.
 #
-# O guard irmão (`weekly-heatmap-automerge-8489.test.ts`) afirma coisas
-# sobre o TEXTO do workflow (o passo existe, o id casa, a ordem é essa).
-# Este aqui prova o COMPORTAMENTO que o review do PR #8491 apontou como
-# não coberto por regex (finding 1, P1): os ~14 checks vêm de 5 workflows
-# distintos e não se registram no mesmo instante, então esperar só "≥1
-# check apareceu" podia devolver "tudo verde" tendo observado 1 check de
-# 14 — e mergear sem verificação, em silêncio, que é justamente o que o
-# passo existe pra impedir.
+# Prova o comportamento que o guard de texto (`.test.ts`) não cobre: os checks
+# vêm de vários workflows e não se registram no mesmo instante (finding P1 do
+# PR #8491), então o merge só sai com a contagem estável.
 #
-# #8883 (28/09/2026): o cenário 4 abaixo mudou de comportamento — antes,
-# "nenhum check em 3min" abortava e deixava a PR presa pra sempre, porque
-# a PR é aberta com `secrets.GITHUB_TOKEN` e eventos desse token NUNCA
-# disparam `pull_request` (regra anti-recursão do GitHub) — checks nunca
-# nasciam, e o teto de 3min sempre estourava. Como a ruleset de master não
-# exige status check nenhum pra merge, o script agora trata "0 checks após
-# o teto" como sinal de que nenhum vai vir, e mergeia direto — só continua
-# esperando/observando quando pelo menos 1 check de fato aparece.
+# #16376: a PR é aberta com o token do App e dispara a CI; "nenhum check"
+# deixou de ser caso normal (#8883) e passa a barrar o merge.
 #
 # Uso: bash test/weekly-heatmap-automerge-8489.test.sh
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORKFLOW="$ROOT/.github/workflows/weekly-bug-heatmap.yml"
+SCRIPT_FILE="$ROOT/.github/scripts/merge-bot-pr.sh"
 FAILED=0
 
 assert_eq() {
@@ -41,55 +29,56 @@ assert_eq() {
   fi
 }
 
-# ── extrai o `run:` do ÚLTIMO passo (o de merge) e de-indenta ──────────────
-extract_merge_script() {
-  awk '
-    /^        run: \|$/ { start = NR; buf = ""; next }
-    start && /^          / { buf = buf substr($0, 11) "\n"; next }
-    start && /^[[:space:]]*$/ { buf = buf "\n"; next }
-    start { start = 0 }
-    END { printf "%s", buf }
-  ' "$WORKFLOW"
-}
-
-SCRIPT="$(extract_merge_script)"
-if ! grep -q "gh pr merge" <<<"$SCRIPT"; then
-  echo "FAIL: não consegui extrair o script do passo de merge do workflow"
-  exit 1
-fi
+SCRIPT="$(cat "$SCRIPT_FILE")"
+OUT_FILE="$(mktemp)"
+trap 'rm -f "$OUT_FILE"' EXIT
 
 # ── roda o script com `gh`/`sleep` fakes ──────────────────────────────────
 # $1: roteiro de contagens de check (uma por chamada de `gh pr view`; a
 #     última linha se repete). $2: exit code do `gh pr checks --watch`.
+# $3: quantas primeiras chamadas de watch falham (API oscilando). $4: quantas
+#     primeiras chamadas de merge falham. $5: estado que `gh pr view` devolve.
+# $6: checks fora de pass/skipping que `gh pr checks --json` lista. $7: exit
+#     code dessa listagem.
 # Ecoa "<rc>|<checks no momento do merge, ou vazio>|<nº de watches>".
 run_scenario() {
-  local counts="$1" watch_rc="$2"
+  local counts="$1" watch_rc="$2" watch_fails="${3:-0}" merge_fails="${4:-0}" state="${5:-OPEN}" bad="${6:-}" list_rc="${7:-0}" refs="${8:-}" refs_rc="${9:-0}"
   local tmp; tmp="$(mktemp -d)"
   printf '%s\n' "$counts" > "$tmp/counts"
-  : > "$tmp/merged"; : > "$tmp/watches"; echo 0 > "$tmp/idx"
+  : > "$tmp/merged"; : > "$tmp/watches"; : > "$tmp/merges"; echo 0 > "$tmp/idx"
 
   cat > "$tmp/gh" <<GH
 #!/usr/bin/env bash
 sub="\$1 \$2"
 case "\$sub" in
   "pr view")
+    case "\$*" in *"--json state"*) echo "$state"; exit 0 ;; esac
+    case "\$*" in *"--json headRefName"*) echo "regen-home/x"; exit 0 ;; esac
     i=\$(cat "$tmp/idx"); i=\$((i + 1)); echo "\$i" > "$tmp/idx"
     n=\$(sed -n "\${i}p" "$tmp/counts")
     [ -z "\$n" ] && n=\$(tail -n 1 "$tmp/counts")
     echo "\$n" > "$tmp/last-count"
     echo "\$n" ;;
   "pr checks")
+    case "\$*" in *"--json bucket"*) echo "$bad"; exit $list_rc ;; esac
     echo x >> "$tmp/watches"
+    [ \$(wc -l < "$tmp/watches") -le $watch_fails ] && exit 1
     exit $watch_rc ;;
   "pr merge")
+    echo "gh \$*" >> "$OUT_FILE"
+    echo x >> "$tmp/merges"
+    [ \$(wc -l < "$tmp/merges") -le $merge_fails ] && exit 1
     cat "$tmp/last-count" > "$tmp/merged" ;;
+  "api repos/o/r/git/matching-refs/heads/regen-home/x")
+    printf '%s\n' "$refs"
+    exit $refs_rc ;;
   *) echo "gh fake: subcomando inesperado: \$*" >&2; exit 99 ;;
 esac
 GH
   printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/sleep"
   chmod +x "$tmp/gh" "$tmp/sleep"
 
-  PATH="$tmp:$PATH" PR=123 bash -eo pipefail -c "$SCRIPT" >/dev/null 2>&1
+  PATH="$tmp:$PATH" PR=123 HEAD_SHA=abc MERGE_TOKEN=fake GITHUB_REPOSITORY=o/r bash -c "$SCRIPT" >>"$OUT_FILE" 2>&1
   local rc=$?
   echo "$rc|$(cat "$tmp/merged")|$(wc -l < "$tmp/watches" | tr -d ' ')"
   rm -rf "$tmp"
@@ -108,15 +97,67 @@ assert_eq "14 checks estáveis desde o início -> mergeia" "0|14|2" "$R"
 # 3. Check vermelho: `gh pr checks --watch --fail-fast` sai != 0 e o `-e`
 #    default do Actions aborta ANTES do merge.
 R="$(run_scenario "$(printf '14\n14\n')" 1)"
-assert_eq "check vermelho -> falha e NÃO mergeia" "1||1" "$R"
+assert_eq "check vermelho -> falha nas 3 tentativas e NÃO mergeia" "1||3" "$R"
 
-# 4. Nenhum check jamais se registra (#8883: é o caso REAL da PR aberta com
-#    GITHUB_TOKEN — pull_request nunca dispara, então isto acontece toda
-#    semana, não é um edge case raro). O teto de 3min estoura com 0 checks
-#    e o script agora mergeia direto (sem chamar `gh pr checks`, watches=0)
-#    em vez de abortar — antes desta mudança a PR ficava presa pra sempre.
-R="$(run_scenario "$(printf '0\n')" 1)"
-assert_eq "nenhum check dentro do teto -> mergeia mesmo assim (#8883)" "0|0|0" "$R"
+# 3b. #16865: erro passageiro da API no watch -> retenta e mergeia.
+R="$(run_scenario "$(printf '14\n')" 0 1)"
+assert_eq "watch falha 1x -> retenta e mergeia" "0|14|3" "$R"
+
+# 3c. #16865: erro passageiro no merge -> retenta.
+R="$(run_scenario "$(printf '14\n')" 0 0 1)"
+assert_eq "merge falha 1x -> retenta e mergeia" "0|14|2" "$R"
+
+# 3d. #16865: merge sempre falhando com a PR aberta -> erro.
+R="$(run_scenario "$(printf '14\n')" 0 0 9)"
+assert_eq "merge sempre falha -> erro" "1||2" "$R"
+
+# 3e. #16865: resposta perdida com o merge já feito -> sucesso.
+R="$(run_scenario "$(printf '14\n')" 0 0 9 MERGED)"
+assert_eq "merge 'falha' mas PR está MERGED -> ok" "0||2" "$R"
+
+# 3f. #16865: check CANCELADO sai 0 no --watch -> não mergeia.
+R="$(run_scenario "$(printf '14\n')" 0 0 0 OPEN "test: cancel")"
+assert_eq "check cancelado -> NÃO mergeia" "1||2" "$R"
+
+# 3g. #16865: listagem dos checks falhando -> não mergeia.
+R="$(run_scenario "$(printf '14\n')" 0 0 0 OPEN "" 1)"
+assert_eq "listagem de checks falha -> NÃO mergeia" "1||2" "$R"
+
+# 4. Nenhum check se registra -> erro, sem merge e sem watch.
+R="$(run_scenario "$(printf '0\n')" 0)"
+assert_eq "nenhum check dentro do teto -> falha e NÃO mergeia" "1||0" "$R"
+
+# 5. Contagem que nunca estabiliza -> erro, sem merge.
+R="$(run_scenario "$(printf '%s\n' $(seq 1 40))" 0)"
+assert_eq "contagem sempre crescendo -> falha e NÃO mergeia" "1||20" "$R"
+
+# 6. #17285: `--repo` no merge (sem ele o gh tenta trocar para `master` e sai
+#    antes de apagar a branch remota).
+: > "$OUT_FILE"
+R="$(run_scenario "$(printf '14\n')" 0)"
+assert_eq "merge leva --repo e --delete-branch" "1" \
+  "$(grep -c 'gh pr merge 123 --repo o/r --squash --delete-branch' "$OUT_FILE")"
+assert_eq "branch apagada -> sem aviso" "0" "$(grep -c '::warning::' "$OUT_FILE")"
+
+# 6b. Branch remota ficou -> avisa, exit 0 (nos dois caminhos de sucesso).
+for caso in "0|OPEN|0|14|2" "9|MERGED|0||2"; do
+  IFS='|' read -r fails state rc merged watches <<<"$caso"
+  : > "$OUT_FILE"
+  R="$(run_scenario "$(printf '14\n')" 0 0 "$fails" "$state" "" 0 refs/heads/regen-home/x)"
+  assert_eq "branch ficou ($state) -> exit inalterado" "$rc|$merged|$watches" "$R"
+  assert_eq "branch ficou ($state) -> avisa" "1" "$(grep -c 'a branch remota regen-home/x ficou' "$OUT_FILE")"
+done
+
+# 6c. matching-refs casa por prefixo: outra branch não é sobra.
+: > "$OUT_FILE"
+R="$(run_scenario "$(printf '14\n')" 0 0 0 OPEN "" 0 refs/heads/regen-home/x-2)"
+assert_eq "só prefixo -> sem aviso" "0" "$(grep -c '::warning::' "$OUT_FILE")"
+
+# 6d. Consulta falhando -> avisa que não conferiu, exit 0.
+: > "$OUT_FILE"
+R="$(run_scenario "$(printf '14\n')" 0 0 0 OPEN "" 0 "" 1)"
+assert_eq "consulta falha -> exit 0" "0|14|2" "$R"
+assert_eq "consulta falha -> avisa" "1" "$(grep -c 'não consegui conferir' "$OUT_FILE")"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "— FALHOU"

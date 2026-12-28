@@ -171,8 +171,9 @@ export function diffStructure(before: StructureToken[], after: StructureToken[])
 // CLI
 // ---------------------------------------------------------------------------
 
-function main(): void {
-  const { values: args } = parseArgs(process.argv.slice(2));
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runValidateSectionStructureCli(argv: string[] = process.argv.slice(2)): void {
+  const { values: args } = parseArgs(argv);
   if (!args.before || !args.after) {
     console.error("Uso: validate-section-structure.ts --before <path.md> --after <path.md>");
     process.exit(2);
@@ -207,5 +208,5 @@ function main(): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  runValidateSectionStructureCli();
 }

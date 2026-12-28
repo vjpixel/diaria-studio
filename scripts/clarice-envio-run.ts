@@ -78,6 +78,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { detectExecMode } from "./lib/exec-mode.ts";
 import {
@@ -1712,7 +1713,7 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
           const camps = c.campaigns
             .map((camp) => `#${camp.id ?? "?"} "${camp.name ?? "?"}" (${camp.status ?? "?"}, ${camp.date ?? "sem data"})`)
             .join(", ");
-          report.note(`  ${c.email} — lista(s) ${c.listIds.join(", ")}: ${camps}`);
+          report.note(maskForLog(`  ${c.email} — lista(s) ${c.listIds.join(", ")}: ${camps}`)); // #17274
         }
         if (collisions.length > 20) {
           report.note(`  ... e mais ${collisions.length - 20} colisão(ões) (ver --json completo do passo acima).`);
@@ -1725,7 +1726,7 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
     } else {
       const detail = auditResult.stderr.trim().split("\n").slice(-4).join(" | ") || "(sem stderr)";
       report.note(
-        `⚠️  auditoria pós-montagem (#7880) NÃO EXECUTADA (exit ${auditResult.code}): ${detail} — seguindo sem essa checagem extra (as 2 camadas do store continuam ativas).`,
+        `⚠️  auditoria pós-montagem (#7880) NÃO EXECUTADA (exit ${auditResult.code}): ${maskForLog(detail)} — seguindo sem essa checagem extra (as 2 camadas do store continuam ativas).`,
       );
     }
 

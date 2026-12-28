@@ -123,6 +123,7 @@ import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir, hostname } from "node:os";
 import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
+import { isEndedSessionRecord } from "./lib/session-ended.mjs";
 
 /** Duplicado de `MAX_SESSION_AGE_MS` em `block-gh-pr-merge-subagent.mjs`/
  * `session-registry.ts` — uma rodada abandonada/crashada não deve manter
@@ -1061,6 +1062,8 @@ export function readActiveCoordinatorSessionIds(repoRoot, now = Date.now()) {
       // coordenadora de OUTRA máquina não pode ter causado um `git checkout`
       // neste checkout local (#6509 escopo FORA — cross-máquina).
       if (typeof record.machineTag !== "string" || record.machineTag !== myTag) continue;
+      // #16786: arquivo de sessão encerrada devolvido pelo sync não conta.
+      if (isEndedSessionRecord(dir, record, entries)) continue;
       const heartbeatIso = record.lastHeartbeat ?? record.startedAt;
       const heartbeatMs = Date.parse(heartbeatIso ?? "");
       if (!Number.isFinite(heartbeatMs)) continue;

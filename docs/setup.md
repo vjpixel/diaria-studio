@@ -37,8 +37,9 @@ uv python install 3.11.9
 .venv-rembg/bin/python scripts/setup-rembg.py --input retrato-original.png --output retrato.png
 ```
 
-O lock (`scripts/rembg-requirements.txt`) é o mesmo das duas máquinas; no
-Linux ele ainda não foi instalado de ponta a ponta. Se o `pip install
+O lock (`scripts/rembg-requirements.txt`) é o mesmo das duas máquinas. Quando
+ele muda, rode o setup de novo em cada uma (atualiza o `.venv-rembg/` no lugar);
+até lá o `--check` e o recorte recusam a versão antiga. Se o `pip install
 --only-binary=:all:` recusar alguma versão por falta de wheel Linux, o erro
 aborta o setup (nada é trocado em silêncio): ajustar o pin com o editor.
 
@@ -50,7 +51,7 @@ ChatGPT.
 
 O setup exige essa versão exata, cria `.venv-rembg/` na raiz deste checkout
 (ignorado pelo git, fora de `data/`/Google Drive), fixa pip 25.0.1 e instala
-`scripts/rembg-requirements.txt` (rembg 2.0.67, ONNX Runtime CPU 1.20.1 e
+`scripts/rembg-requirements.txt` (rembg 2.0.86, ONNX Runtime CPU 1.23.2 e
 dependências transitivas pinadas). É repetível; não ativa venv nem depende
 de `rembg` no PATH. Para recriar, apagar apenas `.venv-rembg/` e repetir.
 O recorte usa `birefnet-portrait`, CPU, e cache `.venv-rembg/models/`;
@@ -64,6 +65,20 @@ em mãos) e recusa retrato sem transparência. O Short usa um frame via ffmpeg, 
 seu fluxo permanece independente. Composição/testes unitários não requerem
 instalar Python ou baixar modelos. A validação real de DLLs/modelo e um recorte
 de ponta a ponta devem ser feitos na máquina (Neo ou 300) após o setup.
+
+**Teto de memória no 300 (#16803).** O modelo passa de 7 GB; no Linux,
+`setup-rembg.py --input` se reexecuta pelo `scripts/run-heavy.ts`, que roda um
+trabalho pesado por vez, só com 12 GB livres (teto de 10G + 2 GB, espera até 15
+min) e num scope do systemd fora da sessão. Saída `137` = bateu no teto; `75` =
+não iniciou por lock ou memória; `69` = falta `systemd-run`, `flock`, `choom`
+ou `XDG_RUNTIME_DIR` (nunca roda sem teto). Requer `node_modules` no checkout
+(`npm ci`). No Neo nada muda. Numa sessão do Claude, rodar em segundo plano: a
+espera passa do limite do Bash do agente. O pico impresso inclui page cache.
+Outro modelo local, ou venv de teste:
+
+```bash
+npx tsx scripts/run-heavy.ts [--max 10G] -- <comando>
+```
 
 ## Vídeo: montagem (#11642)
 
@@ -273,6 +288,7 @@ mesmo conteúdo operacional, com achados ao vivo (#7106, #4823 etc.) que o
      - Deixar **`diaria-studio-video` (102 GB) fora**: a montagem lê só o bruto do dia, sob demanda.
      - Aguardar o download e comparar o tamanho de `%LOCALAPPDATA%\Google\DriveFS\<conta>\content_cache` com o tamanho das três pastas marcadas para conferir se o conteúdo foi baixado. `attrib` e os atributos de cloud file do Windows não servem para essa verificação: o Drive for desktop monta um volume próprio e todos os arquivos aparecem sem flag.
    - macOS: o Mac não tem `data/` (#12366, decisão do editor de 08/11/2026).
+   - **Depois de criar o link, liberar a pasta real (#17306), num terminal seu, fora da sessão do Claude:** `npx tsx scripts/setup-data-permission.ts`, e reabrir a sessão. Sem isso, em modo `auto`, o Claude Code pede aprovação para gravar em `data/`. O script inclui só a pasta `diaria-studio-data` em `permissions.additionalDirectories` do `.claude/settings.local.json`, que fica fora do git: rodar uma vez por máquina. `--check` só confere; o Stage 0 o roda e avisa. **Antes de aplicar**, ver na #17306 a pendência das regras `deny` de credenciais, que não valem pelo caminho real da pasta. No Windows, sessão aberta num worktree lê o settings local do próprio worktree, então continua pedindo aprovação.
 
    Toda `data/` está em `.gitignore` blanket: nada lá dentro vai pro repo. As duas máquinas precisam estar no **mesmo backend**: máquinas em backends diferentes quebram o merge lock e o `session-registry` em silêncio. Os arquivos locais por máquina (`run-log.jsonl`, `.mp4`, WAL/SHM) saem de uma lista única (`scripts/lib/data-sync-exclusions.ts`) que vira o filtro do bisync do `300`: eles não chegam ao HD do `300`. O Drive for desktop do Neo não tem esse filtro, então os do Neo sobem para a nuvem da diaria.editor (ocupam cota, mas não chegam ao `300`).
 3. `npm run sync-sources` para gerar `context/sources.md`.

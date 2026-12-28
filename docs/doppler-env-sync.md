@@ -62,7 +62,9 @@ apagada pelo 1º `sync-env` bem-sucedido:**
    cada máquina e nunca vão pro vault (`GOOGLE_APPLICATION_CREDENTIALS`,
    caminho de arquivo gravado por `materialize-google-ads-credentials.ts`;
    `DOPPLER_MCP_TOKEN`, token do MCP do Doppler; `DIARIA_VIDEO_CACHE_DIR`,
-   diretório do cache do `video-montagem` no HD da máquina, #12430). Elas
+   diretório do cache do `video-montagem` no HD da máquina, #12430;
+   `STUDIO_ACCESS_TEAM_DOMAIN` e `STUDIO_ACCESS_AUD`, validação do JWT do
+   Cloudflare Access na máquina que expõe o Studio pelo tunnel, #17094). Elas
    não disparam o guard e a linha local delas é mantida no `.env` novo, inclusive com `--force`.
    Se o vault passar a trazer a chave, vale o valor do vault. Antes disso,
    o `sync-env` abortava sempre no `neo`, e a máquina do editor só recebia

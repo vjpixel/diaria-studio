@@ -4,9 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  artigoEspecialStatePath,
   readArtigoEspecialState,
-  writeArtigoEspecialState,
   decideChannelAction,
   buildDoneChannelState,
   buildFailedChannelState,
@@ -15,6 +13,7 @@ import {
 } from "../scripts/lib/artigo-especial-state.ts";
 
 let dataDir: string;
+const statePath = (dir: string) => join(dir, "artigo-especial", "2026-x", "published.json");
 beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), "artigo-especial-state-"));
 });
@@ -22,34 +21,31 @@ afterEach(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-describe("artigoEspecialStatePath (#5979)", () => {
-  it("compoe o path com {ano}-{slug}", () => {
-    const p = artigoEspecialStatePath(dataDir, "2026", "engenharia-de-ilusao");
-    assert.ok(p.endsWith(join("artigo-especial", "2026-engenharia-de-ilusao", "published.json")));
-  });
-});
-
 describe("readArtigoEspecialState (#5979)", () => {
   it("arquivo ausente -> estado vazio, sem lancar", () => {
-    const p = artigoEspecialStatePath(dataDir, "2026", "x");
+    const p = statePath(dataDir);
     const state = readArtigoEspecialState(p, "2026", "x");
     assert.deepEqual(state, { ano: "2026", slug: "x", channels: {} });
   });
 
-  it("roundtrip write/read preserva os canais", () => {
-    const p = artigoEspecialStatePath(dataDir, "2026", "x");
-    const state: ArtigoEspecialState = {
+  it("published.json ja gravado continua legivel: canais e producao (#16797)", () => {
+    const p = statePath(dataDir);
+    mkdirSync(join(dataDir, "artigo-especial", "2026-x"), { recursive: true });
+    const gravado: ArtigoEspecialState = {
       ano: "2026",
       slug: "x",
-      channels: { box: buildDoneChannelState("2026-08-23T10:00:00Z", null) },
+      channels: {
+        box: buildDoneChannelState("2026-08-23T10:00:00Z", null),
+        email: buildDoneChannelState("2026-08-23T11:00:00Z", null),
+      },
+      producao: { tema: "t", etapas: { tema: buildDoneChannelState("2026-08-20T10:00:00Z", null) } },
     };
-    writeArtigoEspecialState(p, state);
-    const read = readArtigoEspecialState(p, "2026", "x");
-    assert.deepEqual(read, state);
+    writeFileSync(p, JSON.stringify(gravado, null, 2) + "\n", "utf8");
+    assert.deepEqual(readArtigoEspecialState(p, "2026", "x"), gravado);
   });
 
   it("arquivo corrompido (JSON invalido) -> estado vazio, sem lancar", () => {
-    const p = artigoEspecialStatePath(dataDir, "2026", "x");
+    const p = statePath(dataDir);
     mkdirSync(join(dataDir, "artigo-especial", "2026-x"), { recursive: true });
     writeFileSync(p, "{ nao eh json valido", "utf8");
     const state = readArtigoEspecialState(p, "2026", "x");
@@ -57,7 +53,7 @@ describe("readArtigoEspecialState (#5979)", () => {
   });
 
   it("shape inesperado (channels ausente) -> estado vazio", () => {
-    const p = artigoEspecialStatePath(dataDir, "2026", "x");
+    const p = statePath(dataDir);
     mkdirSync(join(dataDir, "artigo-especial", "2026-x"), { recursive: true });
     writeFileSync(p, JSON.stringify({ ano: "2026", slug: "x" }), "utf8");
     const state = readArtigoEspecialState(p, "2026", "x");
@@ -65,7 +61,7 @@ describe("readArtigoEspecialState (#5979)", () => {
   });
 
   it("status invalido de um canal eh descartado (canal some do resultado)", () => {
-    const p = artigoEspecialStatePath(dataDir, "2026", "x");
+    const p = statePath(dataDir);
     mkdirSync(join(dataDir, "artigo-especial", "2026-x"), { recursive: true });
     writeFileSync(
       p,

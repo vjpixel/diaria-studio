@@ -52,6 +52,7 @@
  *                  embedded). Guard: aborta ANTES de qualquer POST se o HTML
  *                  não contiver a merge tag de descadastro `{{ unsubscribe }}`
  *                  (legal). `--send-test` manda test email de cada campanha.
+ *                  `--update-html` regrava o HTML atual em todos os rascunhos (#16856).
  *   5. --schedule: agenda as 3 campanhas (`PUT scheduledAt` + GET-verify, reusa
  *                  `isScheduledStatus`/`applyVerifyResults` de
  *                  `clarice-schedule-sends.ts`). Valida ANTES de qualquer PUT
@@ -124,7 +125,7 @@ import { segmentRampWarm, excludeCommittedToQueuedCampaigns, type StoreRow } fro
 import { loadSentOrQueuedEmails, excludeSentOrQueued } from "./clarice-build-segment.ts";
 import { readNovosCutoff } from "./lib/clarice-novos-cutoff.ts";
 import { monthlyDir as resolveMonthlyDir } from "./lib/mensal/monthly-paths.ts";
-import { checkEiaGuard, applyVerifyResults } from "./clarice-schedule-sends.ts";
+import { checkEiaGuard, applyVerifyResults, markScheduleAccepted } from "./clarice-schedule-sends.ts";
 import { findExistingConflicts, normalizeImportCsv, countRows, type WaveDef } from "./clarice-import-waves.ts";
 import { ensureEditorCopyRow } from "./lib/editor-copy.ts"; // #3455 / #3643 bug 3
 import { dashboardRequestInit } from "./lib/clarice-dashboard-auth.ts"; // #16360
@@ -133,6 +134,13 @@ import { runCli } from "./lib/cli-exit.ts";
 import { SEND_HOUR_UTC } from "./lib/clarice-wave-plan.ts"; // #7047
 import { assertScheduleLeadTime } from "./lib/schedule-guard.ts"; // #7047
 import { rewriteAmazonAffiliateTagsInText, assertNoAmazonAffiliateTagIssues } from "./lib/amazon-affiliate.ts"; // #8059
+import {
+  relinkPreviewBeforeManualSend,
+  pushRelinkedHtmlToDrafts,
+  campaignHtmlHash,
+  campaignHtmlCompareHash,
+  markTestSent,
+} from "./monthly-relink-to-diaria.ts"; // #16289
 import { extractPlanCredits } from "./lib/shared/brevo-plan-credits.ts"; // #13994
 import {
   selectMatureDayCampaigns,
@@ -984,6 +992,12 @@ export interface RampWaveEntry {
    * releem só este arquivo, nunca a saída de `--build-audience`.
    */
   stale?: DashboardStaleInfo;
+  /** #10211 / #16289: ver `DraftHtmlCampaign`. */
+  scheduleAcceptedAt?: string;
+  htmlHash?: string;
+  htmlCompareHash?: string;
+  testSentAt?: string;
+  testHtmlHash?: string;
 }
 
 /**
@@ -1137,6 +1151,7 @@ export type CampaignEntryLike = {
   subject: string;
   scheduledAt: string;
   status: "draft" | "scheduled";
+  scheduleAcceptedAt?: string;
 };
 
 export interface ScheduleLoopDeps {
@@ -1208,6 +1223,7 @@ export async function runScheduleLoop(
     );
 
     await deps.putFn(view); // brevoPut REAL — agendamento aceito na Brevo a partir daqui (cancelável via API/painel + recriação, #4935, mas não é gratuito)
+    markScheduleAccepted(view, campaignsView, rampSummaryPath, writeFn, now); // #10211
 
     // #3652 bug 2: persiste ESTA wave IMEDIATAMENTE — se a PRÓXIMA falhar, o
     // registro local desta já está gravado, não some junto com a exceção.
@@ -1252,6 +1268,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const doBuildAudience = hasFlag(argv, "build-audience");
   const doImport = hasFlag(argv, "import");
   const doCreate = hasFlag(argv, "create");
+  const doUpdateHtml = hasFlag(argv, "update-html"); // #16856
   const doTest = hasFlag(argv, "send-test");
   const doSchedule = hasFlag(argv, "schedule");
   const skipEiaGuard = hasFlag(argv, "skip-eia-guard");
@@ -1320,7 +1337,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return 1;
   }
 
-  if (!doBuildAudience && !doImport && !doCreate && !doTest && !doSchedule) {
+  if (!doBuildAudience && !doImport && !doCreate && !doUpdateHtml && !doTest && !doSchedule) {
     console.error(`\ndry-run — use --build-audience, depois --import, depois --create, --send-test, --schedule.`);
     console.log(JSON.stringify(
       { mode: "dry-run", cycle, volumes, total: totalRequested, ...(autoVolumesStale ? { stale: autoVolumesStale } : {}) },
@@ -1533,8 +1550,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     }
   }
 
-  // --- 4/5. --create / --send-test / --schedule ---
-  if (doCreate || doTest || doSchedule) {
+  // --- 4/5. --create / --update-html / --send-test / --schedule ---
+  if (doCreate || doUpdateHtml || doTest || doSchedule) {
     const entries = loadRampSummary(rampDir);
     if (entries.length === 0) throw new Error(`ramp-summary.json vazio — rode --build-audience + --import antes.`);
 
@@ -1544,6 +1561,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
     const htmlPath = resolve(resolveMonthlyDir(cycle), "_internal", "cloudflare-preview.html");
     if (!existsSync(htmlPath)) throw new Error(`HTML render não existe: ${htmlPath}`);
+    // #16289: relink antes de ler o HTML que vai pra Brevo.
+    relinkPreviewBeforeManualSend(resolveMonthlyDir(cycle), ROOT, (m) => console.error(m));
     // #8059: reescreve tag de afiliado Amazon `diaria-20` → `claricenews-20`
     // antes de qualquer POST — mesma técnica de `clarice-schedule-group.ts`.
     // Guard logo em seguida (achado do review do PR #8076): aborta se sobrar
@@ -1592,15 +1611,31 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         entry.subject = subject;
         entry.scheduledAt = scheduledAts[i];
         entry.status = "draft";
+        entry.htmlHash = campaignHtmlHash(html);
+        entry.htmlCompareHash = campaignHtmlCompareHash(html);
         writeRampSummary(rampDir, entries);
         console.error(`✓ ${entry.key} → campanha #${resp.id} (rascunho, agendamento planejado ${scheduledAts[i]})`);
       }
+    }
+
+    // #16289: rascunho desatualizado é regravado antes de teste/agendamento;
+    // --update-html regrava todos, inclusive ajuste feito no painel (#16856).
+    if (doUpdateHtml || doTest || doSchedule) {
+      assertHtmlHasUnsubscribeLink(html);
+      await pushRelinkedHtmlToDrafts(entries, html, {
+        getCampaign: (id) => brevoGetCampaign(apiKey, id),
+        putHtml: (id) => brevoPut(apiKey, `/emailCampaigns/${id}`, { htmlContent: html }),
+        persist: () => writeRampSummary(rampDir, entries),
+        log: (m) => console.error(m),
+      }, { force: doUpdateHtml, willSendTest: doTest });
     }
 
     if (doTest) {
       for (const entry of entries) {
         if (entry.campaignId === undefined) throw new Error(`${entry.key}: campanha não criada — rode --create antes.`);
         await brevoPost(apiKey, `/emailCampaigns/${entry.campaignId}/sendTest`, { emailTo: [brevo.test_email] });
+        markTestSent(entry);
+        writeRampSummary(rampDir, entries);
         console.error(`✓ test email ${entry.key} (campanha #${entry.campaignId}) → ${brevo.test_email}`);
       }
     }

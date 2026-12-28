@@ -14,7 +14,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getArg, isMainModule } from "./cli-args.ts";
 import { computeContentHash, factCheckStaleness, parseContentHash } from "./fact-check-staleness.ts";
-import { computeUnitHashes, parseUnitHashes, readUnitSourceInputs, sortUnits } from "./fact-check-units.ts";
+import { computeUnitHashes, parseUnitHashes, POOL_UNIT, readUnitSourceInputs, sortUnits } from "./fact-check-units.ts";
 import { editionUrlCandidates, normalizeForApprovedHash } from "./stage5-freshness.ts";
 
 const FACT_CHECK_REL = "_internal/fact-check.json";
@@ -36,10 +36,11 @@ function readIfExists(path: string): string | null {
 }
 
 /**
- * Destaques (`D1`…) cujo texto ou fonte mudou desde a checagem; null = sem como
- * saber por unidade (carimbo ausente ou partição ambígua).
+ * Unidades (`d1`…, `pool`) cujo texto ou fonte mudou desde a checagem; null = sem
+ * como saber por unidade (carimbo ausente ou partição ambígua). `pool` é tudo
+ * fora dos destaques: LANÇAMENTOS, RADAR, USE MELHOR, boxes.
  */
-function changedHighlights(
+function changedUnits(
   editionDir: string,
   rawStamp: unknown,
   newsletter: string,
@@ -56,12 +57,12 @@ function changedHighlights(
       const current = computeUnitHashes(n, s, sources);
       if (current.ambiguous) return null;
       const diff: string[] = sortUnits([...Object.keys(stamp.units), ...Object.keys(current.units)]).filter(
-        (u) => /^d\d+$/.test(u) && stamp.units[u] !== current.units[u],
+        (u) => stamp.units[u] !== current.units[u],
       );
       changed = changed === null ? diff : changed.filter((u) => diff.includes(u));
     }
   }
-  return (changed ?? []).map((u) => u.toUpperCase());
+  return changed ?? [];
 }
 
 /** null = em dia, ou edição sem `02-reviewed.md` (não há texto a checar). */
@@ -99,14 +100,17 @@ export function checkFactCheckPresence(editionDir: string): FactCheckProblem | n
     report = factCheckStaleness(stamp, computeContentHash(newsletter, reverted));
   }
   if (!report.stale) return null;
-  const highlights = changedHighlights(editionDir, raw.unit_hashes, newsletter, socials);
-  if (highlights?.length === 0) return null;
+  const units = changedUnits(editionDir, raw.unit_hashes, newsletter, socials);
+  if (units?.length === 0) return null;
   let what = `${report.changed.join(" e ")} ${report.changed.length > 1 ? "mudaram" : "mudou"}`;
-  if (highlights) {
-    what =
-      highlights.length > 1
-        ? `os destaques ${highlights.join(" e ")} mudaram`
-        : `o destaque ${highlights[0]} mudou`;
+  if (units) {
+    const highlights = units.filter((u) => u !== POOL_UNIT).map((u) => u.toUpperCase());
+    const parts: string[] = [];
+    if (highlights.length > 0) {
+      parts.push(`${highlights.length > 1 ? "os destaques" : "o destaque"} ${highlights.join(" e ")}`);
+    }
+    if (units.includes(POOL_UNIT)) parts.push("o texto fora dos destaques (Lançamentos, Radar, Use Melhor, boxes)");
+    what = `${parts.join(" e ")} ${parts.length > 1 || highlights.length > 1 ? "mudaram" : "mudou"}`;
   }
   return {
     ...problem("stale", `defasada, ${what} depois do fact-checker`),

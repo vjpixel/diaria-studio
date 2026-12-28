@@ -17,7 +17,7 @@ import { spawnSync } from "node:child_process";
 import { conflictCopyBelongsToStem, isSyncConflictCopyName } from "../sync-conflict-copy.ts";
 import { ALL_SESSION_KINDS, isCoordinatorKind, type SessionRecord, softStaleMsForKind } from "./types.ts";
 import {
-  endedAfterLastHeartbeat,
+  endedSessionGroupAt,
   listSessionJsonFiles,
   machineTag,
   readJsonSafe,
@@ -30,6 +30,7 @@ import {
   snapshotClaimedIssuesEver,
   snapshotForeignClaims,
 } from "./registry.ts";
+import { readEndedEvents } from "../../../.claude/hooks/lib/session-ended.mjs";
 
 // ─── GC de registros encerrados (#6130) ────────────────────────────────────
 
@@ -489,6 +490,7 @@ export function planSessionGc(repoRoot: string, opts: SessionGcOptions = {}): Se
 
   const backupsByRealStem = new Map<string, string[]>();
   const orphanBackups: string[] = [];
+  const events = readEndedEvents(repoRoot);
   for (const backup of backupNames) {
     const matchStem = realStems.find((stem) => conflictCopyBelongsToStem(backup, stem, ".json"));
     if (matchStem) {
@@ -544,15 +546,15 @@ export function planSessionGc(repoRoot: string, opts: SessionGcOptions = {}): Se
     // #13114: sessão que já chamou `end` e teve o real ressuscitado pelo sync.
     // O read-path já a ignora; o GC recolhe os arquivos sem esperar a janela
     // conservadora, porque o próprio carimbo é o sinal positivo de fim.
-    const endedAt = endedAfterLastHeartbeat(records);
+    const endedAt = endedSessionGroupAt(records, events);
     if (endedAt !== null) {
       results.push({
         identity,
         files: groupPaths,
         action: "removed",
         reason:
-          `#13114: a sessão chamou \`end\` (endedAt=${endedAt} numa cópia de conflito) e nenhum registro do grupo tem ` +
-          "heartbeat posterior — o arquivo real é ressurreição do sync, não sessão viva",
+          `#13114: a sessão chamou \`end\` (endedAt=${endedAt}) e nenhum registro do grupo nasceu ` +
+          "depois disso — o arquivo real é ressurreição do sync, não sessão viva",
         endedAt,
         ...who,
       });

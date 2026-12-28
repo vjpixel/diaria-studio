@@ -373,23 +373,36 @@ export function getLastCommitAt(
   extraPaths: readonly string[] = [],
   runGit: GitRunner = defaultGitRunner,
 ): string | null {
+  return readLastCommit(workerDir, root, ref, extraPaths, runGit).lastCommitAt;
+}
+
+/** #16791: como `getLastCommitAt`, mas `git log` que falha vem em `gitError`, não como "sem commit". */
+export function readLastCommit(
+  workerDir: string,
+  root: string = ROOT,
+  ref?: string,
+  extraPaths: readonly string[] = [],
+  runGit: GitRunner = defaultGitRunner,
+): { lastCommitAt: string | null; gitError: string | null } {
   const resolvedRef = ref ?? resolveProductionRef(root);
   // #13993: `extraPaths` = arquivos de `scripts/lib/**` (e afins) que entram no
   // bundle do worker — ver `getWorkerTrackedPaths`. Um `git log -1` só com
   // todos os paths devolve o commit mais recente que toca QUALQUER um deles.
   const paths = [join("workers", workerDir), ...extraPaths];
   const res = runGit(["log", "-1", "--format=%aI", resolvedRef, "--", ...paths], root);
-  if (res.status !== 0) return null;
-  const out = res.stdout.trim();
-  return out || null;
+  if (res.status !== 0) {
+    const detail = res.stderr?.trim().split("\n")[0] || `status ${res.status}`;
+    return { lastCommitAt: null, gitError: `git log ${resolvedRef} falhou: ${detail}` };
+  }
+  return { lastCommitAt: res.stdout.trim() || null, gitError: null };
 }
 
 /** Executor de `git` injetável (#13993) — o default é `spawnSync`; testes passam um fake. */
-export type GitRunner = (args: string[], cwd: string) => { status: number | null; stdout: string };
+export type GitRunner = (args: string[], cwd: string) => { status: number | null; stdout: string; stderr?: string };
 
 const defaultGitRunner: GitRunner = (args, cwd) => {
   const res = spawnSync("git", args, { encoding: "utf8", cwd, timeout: 30_000 });
-  return { status: res.status, stdout: res.stdout ?? "" };
+  return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr || res.error?.message };
 };
 
 /**
@@ -590,7 +603,7 @@ async function main(): Promise<void> {
       workerName: w.workerName,
       workerDir: w.workerDir,
       lastDeployedAt: metadata ? resolveLastDeployedAt(w.workerName, metadata) : null,
-      lastCommitAt: getLastCommitAt(w.workerDir, ROOT, productionRef, closure.paths),
+      ...readLastCommit(w.workerDir, ROOT, productionRef, closure.paths),
       deployError: metadataError,
       deployBlockedBy: w.deployBlockedBy,
       closureIncomplete: closure.incomplete,
@@ -699,13 +712,16 @@ async function main(): Promise<void> {
   const alarmFindings = [...driftFindings, ...results.filter(hasIncompleteClosure).map(toClosureIncompleteAlarmFinding)];
   const driftFingerprints = new Set(driftFindings.map((f) => f.fingerprint));
   const alarmState = loadAlarmIssuesState(ALARM_ISSUES_STATE_PATH);
+  // #16791: Worker não verificado não conta como resolvido: a issue dele fica como está.
+  const unverifiedNames = results.filter((r) => r.status === "error").map((r) => r.workerName);
+  const isAbsenceUnmeasured = (key: string) => unverifiedNames.some((n) => key.startsWith(`${n}:`));
   let issueRefs: Map<string, { issueNumber: number | null; url: string | null; action: string; error?: string }> | undefined;
   // #7960 (fatia 6) — alimenta `notifyEditorForOutcomes` no bloco de alarme
   // abaixo; `[]` no dry-run (nenhuma reconciliacao roda).
   let findingOutcomes: AlarmFindingOutcome[] = [];
 
   if (isDryRun) {
-    const actions = planAlarmReconciliation(alarmFindings, alarmState, CLOSE_ALARM_ISSUE_AFTER_RUNS);
+    const actions = planAlarmReconciliation(alarmFindings, alarmState, CLOSE_ALARM_ISSUE_AFTER_RUNS, [], isAbsenceUnmeasured);
     console.log(
       `${LOG_PREFIX} --dry-run: ${actions.length} ação(ões) de issue seriam tomadas ` +
         `(${actions.map((a) => a.kind).join(", ") || "nenhuma"}) — gh NÃO foi chamado.`,
@@ -714,6 +730,7 @@ async function main(): Promise<void> {
     const { nextState, findingOutcomes: outcomes } = applyAlarmReconciliation(alarmFindings, alarmState, {
       cwd: ROOT,
       closeAfterRuns: CLOSE_ALARM_ISSUE_AFTER_RUNS,
+      isAbsenceUnmeasured,
     });
     // Só os outcomes de DRIFT alimentam o e-mail e o cursor (#14097): uma
     // issue de fecho incompleto criada com sucesso não pode contar como
@@ -828,9 +845,11 @@ async function main(): Promise<void> {
   // #7960 (fatia 6) — quando o alarme desta execucao se perdeu, preserva o
   // `lastAlarmedFingerprint` ANTERIOR (o drift volta a alarmar na proxima
   // execucao); `lastCheckedAt`/estado da serie de API avancam normalmente.
+  // #16791: sem drift visto mas com `git log` falho, o cursor anterior fica.
+  const gitErrors = inputs.filter((i) => i.gitError).length;
   const nextFingerprint = resolveNextAlarmedFingerprint({
     previousFingerprint: state.lastAlarmedFingerprint,
-    alarmReachedEditor: driftAlarmReachedEditor,
+    alarmReachedEditor: driftAlarmReachedEditor && (pending || gitErrors === 0),
     // União discriminada: `computedFingerprint` só EXISTE quando há drift
     // pendente (achado do review type-design da PR #8406) — o par
     // `{pending: true, computedFingerprint: null}` deixou de ser
@@ -838,6 +857,7 @@ async function main(): Promise<void> {
     ...(pending ? ({ pending: true, computedFingerprint: computeDriftFingerprint(results) } as const) : ({ pending: false } as const)),
   });
   saveState(advanceState(nextFingerprint, now, nextApiErrorState), STATE_PATH);
+  if (gitErrors > 0) process.exitCode = 1;
 }
 
 if (isMainModule(import.meta.url)) {

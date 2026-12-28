@@ -22,6 +22,7 @@
  */
 
 import { describe, it } from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { signupFormScript, SIGNUP_FORM_FETCH_TIMEOUT_MS } from "../scripts/lib/site-home-page.ts";
 
@@ -165,7 +166,7 @@ describe("signupFormScript — transições de status/disabled por status HTTP (
     assert.deepEqual(win.dataLayer, [
       // #8572: o event_id devolvido pelo handler viaja junto — é ele que a tag
       // do Meta usa pra deduplicar contra a CAPI.
-      { event: "signedUp", eventProps: { email: "leitor@example.com", event_id: "evt-8572" } },
+      { event: "signedUp", eventProps: { email: createHash("sha256").update("leitor@example.com").digest("hex"), event_id: "evt-8572" } },
     ]);
   });
 

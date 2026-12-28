@@ -615,3 +615,126 @@ describe("modelos usados pelo subagente (#15047)", () => {
     assert.equal("models" in events[0].details, false);
   });
 });
+
+// #17024: entrega por SubagentHandback termina em tool_use, nunca em end_turn.
+describe("subagent-usage-metrics: SubagentHandback encerra o subagente (#17024)", () => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const call = {
+    type: "assistant",
+    timestamp: at,
+    message: {
+      id: "m1",
+      stop_reason: "tool_use",
+      usage: { input_tokens: 10, output_tokens: 5 },
+      content: [{ type: "tool_use", id: "h1", name: "SubagentHandback", input: {} }],
+    },
+  };
+  const result = (isError?: boolean) => ({
+    type: "user",
+    timestamp: at,
+    message: { content: [{ type: "tool_result", tool_use_id: "h1", ...(isError ? { is_error: true } : {}) }] },
+  });
+  const jsonl = (...rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join("\n");
+  const record = (content: string) => ({
+    agentId: "a1",
+    meta: { agentType: "dev-implementador", description: "Implementar #17024" },
+    summary: summarizeTranscript(content),
+  });
+
+  it("handback aceito é emitido logo, com o custo", () => {
+    const plan = planEvents([record(jsonl(call, result()))], [], "261224", undefined, Date.parse(at) + 60_000);
+    assert.equal(plan.inFlight, 0);
+    assert.equal(plan.events.length, 1);
+    assert.equal(plan.events[0].details.subagent_tokens, 15);
+    assert.equal(plan.events[0].details.finished, undefined);
+  });
+
+  it("handback recusado, sem resposta, ou seguido de retomada segue em voo, com o motivo", () => {
+    const resumed = { type: "user", timestamp: at, message: { content: "continue" } };
+    const newTurn = { type: "assistant", timestamp: at, message: { id: "m2", stop_reason: "tool_use", content: [] } };
+    for (const content of [jsonl(call), jsonl(call, result(true)), jsonl(call, result(), resumed), jsonl(call, result(), newTurn)]) {
+      const plan = planEvents([record(content)], [], "261224", undefined, Date.parse(at) + 5 * 60_000);
+      assert.equal(plan.events.length, 0);
+      assert.equal(plan.inFlight, 1);
+      assert.deepEqual(plan.pending, [
+        {
+          agent_id: "a1",
+          unidade: "#17024",
+          agent_type: "dev-implementador",
+          reason: "sem end_turn nem SubagentHandback; última atividade há 5 min",
+        },
+      ]);
+    }
+  });
+});
+
+describe("review de várias PRs (#17272)", () => {
+  const plural = "Review das PRs #17216 #17218 #17220";
+
+  it("plural gera fleet_review_metrics com todas as PRs", () => {
+    assert.equal(classifySubagent({ agentType: "dev-revisor", description: plural }).message, FLEET_REVIEW_METRICS_MESSAGE);
+    assert.deepEqual(extractRefs(plural), { issues: [], prs: [17216, 17218, 17220] });
+    for (const d of ["Review PRs #1, #2 e #3", "Review PR #1 + #2 + #3", "Review PRs 1, 0002"]) {
+      assert.equal(classifySubagent({ agentType: "dev-revisor", description: d }).message, FLEET_REVIEW_METRICS_MESSAGE);
+    }
+    assert.deepEqual(extractRefs("Review PRs #1, #2 e #3"), { issues: [], prs: [1, 2, 3] });
+    assert.deepEqual(extractRefs("Review PR #1 + #2 (#9)"), { issues: [9], prs: [1, 2] });
+    assert.deepEqual(extractRefs("Review PRs 17216, 17218"), { issues: [], prs: [17216, 17218] });
+  });
+
+  it("consolidado sai com depth 0 depois de um review de várias PRs", () => {
+    const { events } = planEvents(
+      [
+        record("f1", "dev-revisor", plural, 10, "2026-10-18T18:00:00.000Z"),
+        record("c1", "dev-revisor", "Review consolidado pós-rodada", 20, "2026-10-18T19:00:00.000Z"),
+      ],
+      [],
+      "261018",
+      undefined,
+      NOW,
+    );
+    assert.deepEqual(
+      events.map((e) => [e.message, e.details.depth ?? null]),
+      [[FLEET_REVIEW_METRICS_MESSAGE, null], [REVIEW_METRICS_MESSAGE, 0]],
+    );
+    assert.deepEqual(events[0].details.prs, [17216, 17218, 17220]);
+  });
+});
+
+describe("review por PR sem a palavra PR (#17279)", () => {
+  const classe = (description: string) => classifySubagent({ agentType: "dev-revisor", description }).message;
+
+  it("#N ou PRs sem número, sem marca de consolidado, é review por PR", () => {
+    for (const d of [
+      "Re-review #17152 após fixer",
+      "Review final #17154",
+      "Review da #16595 (Studio e alarmes)",
+      "Re-review fixer delta #17185",
+      "Review das 3 PRs do contínuo no HEAD atual",
+    ]) {
+      assert.equal(classe(d), FLEET_REVIEW_METRICS_MESSAGE, d);
+    }
+  });
+
+  it("marca de consolidado vence #N e PRs sem número", () => {
+    for (const d of [
+      "Review consolidado da #17291",
+      "Review consolidado das PRs da rodada",
+      "Review pós-rodada #1 #2",
+      "Review 1.5b do fix #9",
+      "Review 1.5x #9",
+      "Consolidated review of #9",
+      "Review consolidado overnight 261209",
+      "Review das claims",
+    ]) {
+      assert.equal(classe(d), REVIEW_METRICS_MESSAGE, d);
+    }
+  });
+
+  it("lista com ', e' e ';' captura todos os números; tamanho de diff não é PR", () => {
+    assert.deepEqual(extractRefs("Review PRs #1, #2, e #3"), { issues: [], prs: [1, 2, 3] });
+    assert.deepEqual(extractRefs("Review PRs #1; #2"), { issues: [], prs: [1, 2] });
+    assert.deepEqual(extractRefs("Review PR #17277 1500 linhas"), { issues: [], prs: [17277] });
+    assert.deepEqual(extractRefs("Review PR #17277, 2000 adições"), { issues: [], prs: [17277] });
+  });
+});

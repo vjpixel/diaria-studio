@@ -19,6 +19,7 @@
  * paginada por repo (nunca uma por issue).
  */
 import { TRUSTED_AUTHOR_ASSOCIATIONS } from "./trusted-comment-author.ts";
+import { readGhRetryingTimeout } from "./shared/gh-run.ts";
 
 /** Label com que um colaborador aceita uma issue de autor sem vínculo. */
 export const AUTHOR_ACCEPTED_LABEL = "autor-aceito";
@@ -51,13 +52,32 @@ export function itemAuthorFromRest(node: unknown): ItemAuthor {
 export const TRUSTED_ITEM_AUTHOR_JQ_SELECT =
   'select((.author_association // "") as $a | $a == "OWNER" or $a == "MEMBER" or $a == "COLLABORATOR" or (.user.login == "github-actions[bot]" and .user.type == "Bot"))';
 
-/** Executor de `gh` injetável. */
-export type GhApiRun = (args: string[]) => { status: number | null; stdout: string; stderr?: string; error?: Error };
+/** Executor de `gh` injetável. `timeoutMs` é o teto que o executor deve usar:
+ * é o valor citado na mensagem de timeout. */
+export type GhApiRun = (
+  args: string[],
+  timeoutMs: number,
+) => { status: number | null; stdout: string; stderr?: string; error?: Error; errorCode?: string };
+
+/** #17019 — teto e tentativas da leitura paginada. Default: 60 s, 2 tentativas. */
+export interface ItemListOptions {
+  timeoutMs?: number;
+  attempts?: number;
+}
 
 const ITEMS_JQ = ".[] | {number, author_association, user: {login: .user.login, type: .user.type}, head_repo: .head.repo.full_name, base_repo: .base.repo.full_name} | @json";
 
-function runItemList(path: string, run: GhApiRun): { items: Array<Record<string, unknown>> } | { error: string } {
-  const r = run(["api", "--paginate", path, "--jq", ITEMS_JQ]);
+function runItemList(
+  path: string,
+  run: GhApiRun,
+  opts: ItemListOptions = {},
+): { items: Array<Record<string, unknown>> } | { error: string } {
+  const { result: r, failure } = readGhRetryingTimeout(
+    (timeoutMs) => run(["api", "--paginate", path, "--jq", ITEMS_JQ], timeoutMs),
+    opts.timeoutMs,
+    opts.attempts,
+  );
+  if (failure) return { error: `gh api ${path}: ${failure}` };
   if (r.error) return { error: `gh não pôde ser executado: ${r.error.message}` };
   if (r.status !== 0) return { error: `gh api ${path} saiu com status ${r.status}: ${(r.stderr ?? "").trim()}` };
   try {
@@ -88,8 +108,9 @@ function repoPath(repo: string | undefined): string {
 export function fetchOpenItemAuthors(
   repo: string | undefined,
   run: GhApiRun,
+  opts?: ItemListOptions,
 ): { authors: Map<number, ItemAuthor> } | { error: string } {
-  const res = runItemList(`${repoPath(repo)}/issues?state=open&sort=created&direction=asc&per_page=100`, run);
+  const res = runItemList(`${repoPath(repo)}/issues?state=open&sort=created&direction=asc&per_page=100`, run, opts);
   if ("error" in res) return res;
   return { authors: new Map(res.items.map((i) => [i.number as number, itemAuthorFromRest(i)])) };
 }

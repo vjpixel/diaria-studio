@@ -7,7 +7,7 @@ Pipeline Claude Code fim-a-fim para produção da newsletter **[diar.ia.br](http
 - **Runtime**: [Claude Code](https://claude.com/claude-code) CLI como orquestrador.
 - **Linguagem**: TypeScript + Node 22.18 ou superior (recomendado: a versão do `.nvmrc`, a mesma da CI).
 - **MCPs**: Clarice (revisão de PT-BR), Gmail (inbox editorial e e-mail de teste), Claude in Chrome (publicação web), Google Ads e Doppler (opcionais). A Beehiiv é só arquivo histórico desde o #11225: a conta segue com posts, site, estatísticas e assinantes arquivados, mas não envia e o pipeline não depende dela.
-- **APIs**: Kit v4 (newsletter; o conector MCP do Kit não é usado, #15273), Brevo (edição diária para reativação e digest mensal), Google Gemini (tradução e embeddings; imagens saem por assinatura, via Codex CLI e `agy`), Facebook Graph, Buffer (X e TikTok), YouTube (vídeos) e Google Drive (digest mensal e vídeo bruto).
+- **APIs**: Kit v4 (newsletter; o conector MCP do Kit não é usado, #15273), Brevo (edição diária para reativação e digest mensal), Google Gemini (tradução do É IA? e monitor GEO; imagens saem por assinatura, via Codex CLI e `agy`), Facebook Graph, Buffer (X e TikTok), YouTube (vídeos) e Google Drive (digest mensal e vídeo bruto).
 - **Cloudflare Workers**: site, páginas públicas, votação do "É IA?", fila de agendamento social e dashboards (ver [Workers](#workers)).
 - **CI**: GitHub Actions com typecheck, testes (em 4 shards) e smoke; cada Worker tem seu workflow de deploy.
 

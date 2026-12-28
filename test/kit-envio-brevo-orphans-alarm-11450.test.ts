@@ -46,6 +46,8 @@ function makeDeps(actives: EnvioBrevoOrphanCandidate[], over: Partial<EnvioBrevo
     findEnvioBrevoTagId: async () => 42,
     untagKit: async () => {},
     appendLog: () => {},
+    optOutStands: async () => false,
+    unsubscribeKit: async () => {},
     raiseAlarm: (title, body) => alarms.push({ title, body }),
     ...over,
   };

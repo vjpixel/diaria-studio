@@ -18,6 +18,7 @@
  */
 
 import { describe, it } from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { renderGatePage } from "../workers/cursos/src/gate-page.ts";
 
@@ -106,7 +107,7 @@ describe("gate-page.ts — evento de conversão só no CADASTRO, nunca na VERIFI
     email.value = "assinante@example.com";
     submit();
     await flush();
-    assert.equal(win.location.href, "/", "verify bem-sucedido redireciona normalmente");
+    assert.match(win.location.href, /^\/\?c=\d+$/, "verify bem-sucedido redireciona normalmente");
     assert.equal(win.dataLayer, undefined, "verificar um assinante já ativo não é conversão nova");
   });
 
@@ -137,7 +138,7 @@ describe("gate-page.ts — evento de conversão só no CADASTRO, nunca na VERIFI
     assert.equal(call, 2);
     assert.ok(Array.isArray(win.dataLayer));
     assert.deepEqual(win.dataLayer, [
-      { event: "signedUp", eventProps: { email: "novo@example.com", event_id: "evt-abc" } },
+      { event: "signedUp", eventProps: { email: createHash("sha256").update("novo@example.com").digest("hex"), event_id: "evt-abc" } },
     ]);
   });
 

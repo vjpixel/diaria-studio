@@ -70,6 +70,7 @@ import {
   type LateRefreshReport,
   type LateThreadInput,
 } from "./lib/late-refresh.ts";
+import { readFeedText, readTextCapped, safeFetch } from "./lib/safe-fetch.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const FEED_TIMEOUT_MS = 20_000;
@@ -96,13 +97,13 @@ async function fetchSitemapAfter(feed: SitemapFeed, cutoffIso: string): Promise<
   const timer = setTimeout(() => ctrl.abort(), FEED_TIMEOUT_MS);
   let xml: string;
   try {
-    const res = await fetch(feed.url, { headers: { "User-Agent": "DiariaBot/1.0 (+https://diar.ia.br)" }, signal: ctrl.signal, redirect: "follow" });
+    const res = await safeFetch(feed.url, { headers: { "User-Agent": "DiariaBot/1.0 (+https://diar.ia.br)" }, signal: ctrl.signal });
     if (!res.ok) {
       // #9991: corpo não lido segura o socket e a saída via exitCode.
       await res.body?.cancel().catch(() => {});
       throw new Error(`HTTP ${res.status}`);
     }
-    xml = await res.text();
+    xml = await readFeedText(res);
   } finally {
     clearTimeout(timer);
   }
@@ -124,12 +125,12 @@ async function fetchHtml(url: string, fetchImpl: typeof fetch): Promise<string> 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FEED_TIMEOUT_MS);
   try {
-    const res = await fetchImpl(url, { headers: BOT_HEADERS, signal: ctrl.signal, redirect: "follow" });
+    const res = await safeFetch(url, { headers: BOT_HEADERS, signal: ctrl.signal }, { fetchImpl });
     if (!res.ok) {
       await res.body?.cancel().catch(() => {});
       throw new Error(`HTTP ${res.status}`);
     }
-    return await res.text();
+    return await readTextCapped(res);
   } finally {
     clearTimeout(timer);
   }
@@ -192,8 +193,8 @@ async function githubGet(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FEED_TIMEOUT_MS);
   try {
-    const res = await fetchImpl(feed.url, { headers: { ...GITHUB_HEADERS, Accept: accept }, signal: ctrl.signal, redirect: "follow" });
-    if (!res.ok) throw new Error(githubHttpError(res.status, res.headers, await res.text().catch(() => ""), feed.method));
+    const res = await safeFetch(feed.url, { headers: { ...GITHUB_HEADERS, Accept: accept }, signal: ctrl.signal }, { fetchImpl });
+    if (!res.ok) throw new Error(githubHttpError(res.status, res.headers, await readTextCapped(res).catch(() => ""), feed.method));
     return res;
   } finally {
     clearTimeout(timer);
@@ -244,7 +245,7 @@ export async function fetchFeed(
     if (feed.method === "github-releases") {
       // Atom de releases do GitHub — corta nightly/rc/patch pela tag (o corte por data é do filterLateArticles).
       const res = await githubGet(feed, "application/atom+xml, application/xml, */*", fetchImpl);
-      const processed = postProcessFeedArticles(feed, parseFeed(await res.text()).articles.map(toLate));
+      const processed = postProcessFeedArticles(feed, parseFeed(await readFeedText(res)).articles.map(toLate));
       return { articles: processed.articles, processed };
     }
     const days = Math.max(1, Math.ceil((now.getTime() - new Date(cutoffIso).getTime() + IMPRECISE_DATE_LOOKBACK_MS) / 86_400_000));

@@ -135,6 +135,8 @@ npx tsx scripts/log-event.ts --edition {AAMMDD} --stage 0 --agent orchestrator -
 
 ## Passo 2 — Stages 1-3 em sessões próprias, Stage 4+ no top-level (#5744)
 
+**Geradores de imagem (#17260), antes de disparar o Passo 2:** rodar em foreground, com `timeout: 180000` no Bash (pior caso ~135 s), `npx tsx scripts/run-edition-stages.ts --edition $1 --check-image-generators`. O resultado sai no stdout, com exit 0 mesmo quando há aviso. Se começar com `AVISO`, repassar o texto ao editor antes de disparar e seguir sem esperar resposta (as Etapas 1 e 2 rodam). Se a checagem falhar (exit ≠ 0 ou timeout), dizer ao editor que os geradores não foram verificados e seguir. Repassar também o `AVISO (#17260)` que vier no resumo final do Passo 2.
+
 **Rodar PRIMEIRO, antes de ler `orchestrator.md`:**
 
 **Rodar em BACKGROUND com timeout explícito** (`run_in_background: true` **e** `timeout: 7200000` no tool Bash — os dois parâmetros na MESMA chamada, #9677):

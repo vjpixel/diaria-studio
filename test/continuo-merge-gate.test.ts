@@ -16,6 +16,7 @@ const GREEN: ContinuoMergeGateInput = {
   bloqueioExecucao: false,
   retidoParaEditor: false,
   verdict: "approve",
+  highConfidencePending: false,
   currentHeadSha: "abc123",
   reviewedHeadSha: "abc123",
   sensitive: false,

@@ -23,6 +23,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  FORM_OPTION_SINCE,
   FORM_QUESTIONS,
   FORM_TALLY_MIN_VERSION,
   FORM_V4_ADDED_IDS,
@@ -74,6 +75,7 @@ const FINGERPRINT_BY_VERSION: Record<number, string> = {
   2: "9e5db495e2032072",
   3: "9ec3f169aa47babe", // v3 (#10605, aprovada pelo editor em 09/11/2026)
   4: "5203bace206a03d4", // v4 (#14330: as duas perguntas de apoio, aprovadas em 27/11/2026)
+  5: "9a91b86daab4ca31", // v5 (#16308: opção de criar posts e conteúdo em produto_tema)
 };
 
 describe("#12490 versão das perguntas", () => {
@@ -85,7 +87,10 @@ describe("#12490 versão das perguntas", () => {
   it("#14330: a v4 só acrescentou perguntas à v3, então as respostas v3 seguem nas contagens (FORM_TALLY_MIN_VERSION)", () => {
     // Se uma pergunta da v3 mudar, esta impressão deixa de bater com a da v3: suba FORM_TALLY_MIN_VERSION.
     assert.equal(FORM_TALLY_MIN_VERSION, 3);
-    const semNovas = FORM_QUESTIONS.filter((q) => !FORM_V4_ADDED_IDS.includes(q.id));
+    // #16308: a v5 só acrescentou opções (`FORM_OPTION_SINCE`); sem elas e sem as perguntas da v4, sobra a v3.
+    const semNovas = FORM_QUESTIONS.filter((q) => !FORM_V4_ADDED_IDS.includes(q.id)).map((q) =>
+      FORM_OPTION_SINCE[q.id] && q.kind === "checkbox" ? { ...q, options: q.options.filter((o) => !(o in FORM_OPTION_SINCE[q.id]!)) } : q,
+    );
     assert.equal(semNovas.length, FORM_QUESTIONS.length - FORM_V4_ADDED_IDS.length, "toda id acrescentada existe");
     const fp = createHash("sha256").update(formQuestionsFingerprint(semNovas)).digest("hex").slice(0, 16);
     assert.equal(fp, FINGERPRINT_BY_VERSION[3]);

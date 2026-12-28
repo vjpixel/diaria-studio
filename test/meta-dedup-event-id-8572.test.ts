@@ -107,7 +107,7 @@ describe("#8572 — resolveCompleteRegistrationDedup", () => {
 describe("#8572 — o snippet do dataLayer carrega o event_id", () => {
   it("pushSignupConversionEventJs emite email E event_id dentro de eventProps", () => {
     const js = pushSignupConversionEventJs("email", "r.body.event_id");
-    assert.match(js, /eventProps:\s*\{\s*email:\s*email,\s*event_id:\s*r\.body\.event_id\s*\}/);
+    assert.match(js, /eventProps:\s*\{\s*email:\s*emHash,\s*event_id:\s*r\.body\.event_id\s*\}/);
     assert.match(js, /event:\s*"signedUp"/);
     // a chave é o contrato com a variável de camada de dados do GTM
     assert.equal(SIGNUP_CONVERSION_EVENT_ID_KEY, "event_id");
@@ -115,7 +115,7 @@ describe("#8572 — o snippet do dataLayer carrega o event_id", () => {
 
   it("a página real de /assinar sai com o push completo — não só a função isolada", () => {
     const html = buildAssinarHtml();
-    assert.match(html, /eventProps:\s*\{\s*email:\s*email,\s*event_id:\s*r\.body\.event_id\s*\}/);
+    assert.match(html, /eventProps:\s*\{\s*email:\s*emHash,\s*event_id:\s*r\.body\.event_id\s*\}/);
     // e continua saindo SÓ no ramo de sucesso do cadastro, nunca no de erro
     const push = html.indexOf("eventProps");
     const guard = html.lastIndexOf("r.status === 200 && r.body && r.body.ok", push);

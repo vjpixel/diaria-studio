@@ -129,6 +129,10 @@ const DEPTH_EXCEEDED = "\u0002";
 /** Caractere que, logo depois de `$`, abre uma expansão de parâmetro. */
 const PARAM_START_RE = /[A-Za-z_{0-9@*#?$!-]/;
 const MARKER_RE = /[\u0000-\u0004]/;
+/** `{a,b}`/`{1..3}` na máscara de uma palavra (só o que veio FORA de aspas). */
+const BRACE_EXPANSION_RE = /\{.*(?:,|\.\.).*\}/s;
+/** Chaves da máscara que não são brace expansion: `${…}` e os placeholders do `gh api`. */
+const NOT_BRACE_RE = /\$\{[^}]*\}|\{(?:owner|repo|branch)\}(?!,)/g;
 
 /** A palavra tem algo que o SHELL expande em execução (`$VAR` fora de aspas simples, `$(…)`, crase). */
 function isExpanded(v) {
@@ -161,6 +165,8 @@ function isOpaque(v) {
 //                                      (#11513), "git-config", "gh-config"
 //                                      (#11522). `args` = o que
 //                                      deu pra ler, no formato de `pr-merge`.
+//                                      `brace: true` quando a causa é brace
+//                                      expansion (#17059).
 // ANTES do #10751 era `string[][]` com `targetUnknown` não-enumerável, e `[]`
 // tinha seis sentidos indistinguíveis. Só `pr-merge` pode sair do modo
 // ESTRITO do guard (`requiresStrict`).
@@ -168,6 +174,8 @@ function isOpaque(v) {
 const prMergeInvocation = (args) => ({ via: "pr-merge", args });
 const opaqueInvocation = (reason, args = []) => ({ via: "opaque", reason, args });
 const GRAPHQL_INVOCATION = Object.freeze({ via: "api-graphql" });
+/** Opaca por brace expansion (#17059): `brace` só alimenta a mensagem do deny. */
+const braceInvocation = (reason, args = []) => ({ ...opaqueInvocation(reason, args), brace: true });
 
 /**
  * `true` quando a invocação NÃO é um `gh pr merge` literal — toda outra forma
@@ -298,6 +306,10 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
   let word = "";
   let inWord = false;
   let wordQuoted = false;
+  // #16964: a palavra com o que veio de aspas/escape/substituição trocado por
+  // `_` — é nela que se vê se o shell vai fazer brace expansion.
+  let mask = "";
+  let braced = new Set();
   let skipNext = false; // próxima palavra é alvo de redirecionamento
   let heredocOp = null; // `<<`/`<<-` visto: a próxima palavra é o delimitador
   const heredocs = []; // { delim, quoted, strip } pendentes até o fim da linha
@@ -320,8 +332,12 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
       hereString = false;
     }
     if (skipNext) skipNext = false;
-    else words.push(word);
+    else {
+      words.push(word);
+      if (BRACE_EXPANSION_RE.test(mask.replace(NOT_BRACE_RE, "_"))) braced.add(word);
+    }
     word = "";
+    mask = "";
     inWord = false;
     wordQuoted = false;
   };
@@ -332,8 +348,10 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
       // decide se ele executa é `mergeArgsOf` (shell/source/eval sem -c).
       Object.defineProperty(words, "hereStrings", { value: hereStrings, enumerable: false });
     }
+    if (braced.size > 0) Object.defineProperty(words, "braced", { value: braced, enumerable: false });
     if (words.length > 0) commands.push(words);
     words = [];
+    braced = new Set();
     hereStrings = [];
     hereString = false;
     skipNext = false;
@@ -418,6 +436,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
       }
       if (i + 1 < n) {
         word += src[i + 1];
+        mask += "_";
         inWord = true;
         wordQuoted = true;
       }
@@ -427,6 +446,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
     if (ch === "$" && src[i + 1] === "'") {
       const { text, end } = decodeAnsiC(src, i + 2);
       word += text;
+      mask += "_";
       inWord = true;
       wordQuoted = true;
       i = end;
@@ -436,6 +456,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
       let j = i + 1;
       while (j < n && src[j] !== "'") j++;
       word += src.slice(i + 1, j);
+      mask += "_";
       inWord = true;
       wordQuoted = true;
       i = j + 1;
@@ -465,6 +486,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
         word += src[j];
         j++;
       }
+      mask += "_";
       inWord = true;
       wordQuoted = true;
       i = j + 1;
@@ -473,6 +495,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
     if (ch === "$" && src[i + 1] === "(") {
       i = nested(i + 2, ")");
       word += SUBST;
+      mask += "_";
       inWord = true;
       continue;
     }
@@ -480,12 +503,14 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
       // `$[1<<2]`: aritmética antiga, um span só — o `<<` dali não é heredoc.
       i = arithEnd(src, i + 1);
       word += SUBST;
+      mask += "_";
       inWord = true;
       continue;
     }
     if (ch === "`") {
       i = nested(i + 1, "`");
       word += SUBST;
+      mask += "_";
       inWord = true;
       continue;
     }
@@ -536,6 +561,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
       // Descritor colado (`2>`) não é palavra do comando.
       if (inWord && !wordQuoted && /^\d+$/.test(word)) {
         word = "";
+        mask = "";
         inWord = false;
       } else {
         endWord();
@@ -554,6 +580,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
     }
     if (ch === "$" && PARAM_START_RE.test(src[i + 1] ?? "")) word += EXP_U; // #10689 H
     word += ch;
+    mask += ch;
     inWord = true;
     i++;
   }
@@ -699,6 +726,45 @@ const MERGE_VALUE_FLAGS = new Set([
   "--match-head-commit", "-R", "--repo",
 ]);
 
+/** Teto de palavras geradas por uma brace expansion; acima disso, ilegível. */
+const MAX_BRACE_WORDS = 256;
+
+/** Palavras que `word` vira após brace expansion, ou `null` quando não dá pra saber (sequência, teto). */
+function braceExpansions(word) {
+  if (/\{(?:-?\d+|[A-Za-z])\.\.(?:-?\d+|[A-Za-z])(?:\.\.-?\d+)?\}/.test(word)) return null;
+  const out = [];
+  const pending = [word];
+  while (pending.length > 0) {
+    const w = pending.pop();
+    const m = /\{([^{}]*,[^{}]*)\}/.exec(w);
+    if (!m) out.push(w);
+    else for (const alt of m[1].split(",")) pending.push(w.slice(0, m.index) + alt + w.slice(m.index + m[0].length));
+    if (out.length + pending.length > MAX_BRACE_WORDS) return null;
+  }
+  return out;
+}
+
+/** Palavra que, na posição de comando, leva a ler o resto da linha (`gh`, shell, wrapper…). */
+function isRunnerWord(w) {
+  const name = basename(w);
+  return isGhWord(w) || isGitWord(w) || BODY_RUNNERS.has(name) || name === "find" || Object.hasOwn(WRAPPERS, name);
+}
+
+/**
+ * #17059: brace expansion fora do `gh`, numa posição que muda o que é lido (a
+ * palavra de comando, um wrapper e suas flags, as flags de um shell). Só conta
+ * quando alguma expansão é executor, flag ou (depois de wrapper) atribuição:
+ * JSON compacto numa linha de heredoc também tem chaves com vírgula.
+ */
+function braceHidesCommand(braced, w, afterWrapper = false) {
+  if (!braced?.has(w)) return false;
+  const all = braceExpansions(w);
+  return (
+    all === null ||
+    all.some((x) => isExpanded(x) || isRunnerWord(x) || x.startsWith("-") || (afterWrapper && ASSIGNMENT_RE.test(x)))
+  );
+}
+
 /**
  * Dado um comando simples (palavras), devolve os argumentos depois de
  * `merge` se ele for um `gh pr merge`, ou `null`. Desce por wrappers,
@@ -743,6 +809,10 @@ function mergeArgsOf(words, depth, out, env) {
       else break;
     }
     if (i >= words.length) return;
+    if (braceHidesCommand(words.braced, words[i])) {
+      out.push(braceInvocation("subcommand"));
+      return;
+    }
     const name = basename(words[i]);
     if (DECL_BUILTINS.has(name)) {
       // #11513: `export GIT_EDITOR='gh pr merge 5;:'` — só declara.
@@ -758,6 +828,11 @@ function mergeArgsOf(words, depth, out, env) {
       return;
     }
     if (SHELLS.has(name)) {
+      // flags do shell, até o primeiro operando
+      for (const w of words.slice(i + 1)) {
+        if (braceHidesCommand(words.braced, w)) out.push(braceInvocation("subcommand"));
+        if (!w.startsWith("-")) break;
+      }
       const script = shellDashCScript(words, i + 1);
       if (script !== null) collect(script, depth + 1, out, DEFAULT_CTX, env);
       return;
@@ -774,6 +849,11 @@ function mergeArgsOf(words, depth, out, env) {
         break;
       }
       if (name === "command" && (w === "-v" || w === "-V")) return; // só consulta, não executa
+      const next = wrapper.valueFlags.has(w) ? words[i + 1] : undefined;
+      if (braceHidesCommand(words.braced, w, true) || braceHidesCommand(words.braced, next, true)) {
+        out.push(braceInvocation("subcommand"));
+        return;
+      }
       if (name === "xargs") {
         if (w === "-I") xargsReplace = words[i + 1] ?? "{}";
         else if (w.startsWith("-I")) xargsReplace = w.slice(2);
@@ -825,7 +905,7 @@ function mergeArgsOf(words, depth, out, env) {
   // `xargs -I{} gh api -X PUT {}`: o `{}` vira o que vier do stdin — opaco.
   if (viaXargs && xargsReplace) ghArgs = ghArgs.map((a) => (a.includes(xargsReplace) ? a.split(xargsReplace).join(SUBST) : a));
   // Sem `-I`, o xargs ANEXA o stdin ao fim do comando (inclusive flags).
-  ghInvocation(ghArgs, depth, out, { appends: viaXargs && !xargsReplace, env, chain: [] });
+  ghInvocation(ghArgs, depth, out, { appends: viaXargs && !xargsReplace, env, chain: [], braced: words.braced });
 }
 
 // ─── Config do git que vira comando de shell (#11522) ───────────────────
@@ -938,6 +1018,7 @@ function findExecCommands(words, from, depth, out, env) {
   for (let k = from; k < words.length; k++) {
     if (!FIND_EXEC.has(words[k])) continue;
     const sub = [];
+    if (words.braced) Object.defineProperty(sub, "braced", { value: words.braced, enumerable: false });
     let m = k + 1;
     while (m < words.length && words[m] !== ";" && words[m] !== "+") {
       sub.push(words[m].split("{}").join(SUBST));
@@ -957,7 +1038,7 @@ function findExecCommands(words, from, depth, out, env) {
  *     próprio comando por `gh alias set`) — expandido e lido de novo.
  */
 function ghInvocation(args, depth, out, ctx) {
-  const { appends, env, chain } = ctx;
+  const { appends, env, chain, braced } = ctx;
   if (depth > MAX_DEPTH) {
     out.push(opaqueInvocation("depth"));
     return;
@@ -991,7 +1072,14 @@ function ghInvocation(args, depth, out, ctx) {
   }
   const sub = args[i];
   i++;
-  // `gh $S merge 5`: o subcomando só existe em execução (#10689 O).
+  // `gh $S merge 5`: o subcomando só existe em execução (#10689 O). Brace
+  // expansion nele, idem (#16964).
+  // Brace expansion numa flag global ou no valor dela também muda o que o gh
+  // recebe (#17059).
+  if (braced && args.slice(0, i).some((a) => braced.has(a))) {
+    out.push(braceInvocation("subcommand", [...repoArgs]));
+    return;
+  }
   if (isExpanded(sub)) {
     out.push(opaqueInvocation("subcommand", [...repoArgs]));
     return;
@@ -1002,17 +1090,33 @@ function ghInvocation(args, depth, out, ctx) {
       if (appends) out.push(opaqueInvocation("xargs", [...repoArgs]));
       return;
     }
+    if (braced && args.slice(0, i + 1).some((a) => braced.has(a))) {
+      out.push(braceInvocation("subcommand", [...repoArgs, ...args.slice(i + 1)]));
+      return;
+    }
     if (isExpanded(args[i])) {
       out.push(opaqueInvocation("subcommand", [...repoArgs, ...args.slice(i + 1)])); // `gh pr $M 5` (#10689 O)
       return;
     }
     if (args[i] !== "merge") return;
-    out.push(prMergeInvocation([...repoArgs, ...args.slice(i + 1)]));
+    const mergeArgs = [...repoArgs, ...args.slice(i + 1)];
+    // Chaves depois do `merge`: PR e repo lidos aqui não são os que o gh recebe.
+    const bracedArg = braced && args.slice(i + 1).some((a) => braced.has(a));
+    out.push(bracedArg ? braceInvocation("subcommand", mergeArgs) : prMergeInvocation(mergeArgs));
     return;
   }
   if (sub === "api") {
-    const merge = apiMergeArgs(args.slice(i), appends);
+    const apiArgs = args.slice(i);
+    const merge = apiMergeArgs(apiArgs, appends);
     if (merge !== null) out.push(merge);
+    // #16964: com brace expansion as palavras que o gh recebe não são as lidas
+    // aqui — fail-closed. Só ACRESCENTA bloqueio ao que a leitura acima decidiu.
+    else if (braced && apiArgs.some((a) => braced.has(a))) out.push(braceInvocation("endpoint", [...repoArgs]));
+    return;
+  }
+  // `alias`/`config` gravam o que um comando seguinte executa (#17059).
+  if ((sub === "alias" || sub === "config") && braced && args.slice(i).some((a) => braced.has(a))) {
+    out.push(braceInvocation("subcommand", [...repoArgs]));
     return;
   }
   if (sub === "alias") {
@@ -1046,7 +1150,7 @@ function ghInvocation(args, depth, out, ctx) {
     return;
   }
   const expanded = parseShellCommands(expansion, depth + 1)[0] ?? [];
-  ghInvocation([...repoArgs, ...expanded, ...rest], depth + 1, out, { appends, env, chain: [...chain, sub] });
+  ghInvocation([...repoArgs, ...expanded, ...rest], depth + 1, out, { appends, env, chain: [...chain, sub], braced });
 }
 
 // ─── `gh api` (#10689) ───────────────────────────────────────────────────
@@ -1096,6 +1200,8 @@ function apiMergeArgs(args, appends) {
   let bodyFromFile = false;
   /** Alguma palavra pode virar flag/método/campo em execução (#10689 C). */
   let uncertain = appends;
+  /** Flags que o shell ainda vai expandir (só para a mensagem, #16659). */
+  const expandedFlags = [];
   const positional = [];
   const fields = [];
   const take = (flag, value) => {
@@ -1117,7 +1223,10 @@ function apiMergeArgs(args, appends) {
     if (w.startsWith("--") && w.length > 2) {
       const eq = w.indexOf("=");
       const flag = eq > 0 ? w.slice(0, eq) : w;
-      if (isExpanded(flag)) uncertain = true; // `--$F=…`
+      if (isExpanded(flag)) {
+        uncertain = true; // `--$F=…`
+        expandedFlags.push(flag);
+      }
       if (eq > 0) take(flag, w.slice(eq + 1));
       else if (API_VALUE_FLAGS.has(w)) {
         take(w, args[k + 1]);
@@ -1131,6 +1240,7 @@ function apiMergeArgs(args, appends) {
       for (let c = 1; c < w.length; c++) {
         if (MARKER_RE.test(w[c]) || w[c] === "$") {
           uncertain = true; // `-$F`: a letra da flag só existe em execução
+          expandedFlags.push(w);
           break;
         }
         if (!API_SHORT_VALUE.has(w[c])) continue;
@@ -1157,8 +1267,11 @@ function apiMergeArgs(args, appends) {
     else if (idx !== endIdx && startsWithExpansion(w)) uncertain = true;
     else if (idx === endIdx && splitsIntoWords(w)) uncertain = true;
   });
+  // #16659: o que a mensagem de bloqueio cita. Não entra na decisão.
+  const expansion = expansionNames([...expandedFlags, method ?? "", ...positional]);
+  const cite = (inv) => (inv && expansion ? Object.defineProperty(inv, "expansion", { value: expansion }) : inv);
   // `xargs gh api …` sem endpoint: ele vem do stdin — fail-closed.
-  if (endIdx === -1) return uncertain ? opaqueInvocation("endpoint") : null;
+  if (endIdx === -1) return uncertain ? cite(opaqueInvocation("endpoint")) : null;
   const segs = normalizeApiPath(positional[endIdx]);
   const lower = segs.map((s) => s.toLowerCase());
   if ((segs.length === 1 && lower[0] === "graphql") || (segs.length === 2 && lower[0] === "api" && lower[1] === "graphql")) {
@@ -1167,7 +1280,23 @@ function apiMergeArgs(args, appends) {
   // Sem `-X`, o gh usa POST quando há campos/corpo e GET quando não há.
   const effective = method === null ? (hasBody ? "POST" : "GET") : method;
   if (!uncertain && !isOpaque(effective) && READ_METHODS.has(effective.toUpperCase())) return null;
-  return restMergeArgs(segs, isOpaque(effective) ? SUBST : effective.toUpperCase());
+  return cite(restMergeArgs(segs, isOpaque(effective) ? SUBST : effective.toUpperCase()));
+}
+
+/**
+ * Só os NOMES do que o shell ainda vai expandir (`$R`, `$(…)`), numa linha
+ * curta. Nunca o resto da palavra, o default de `${V:-…}` nem o corpo de
+ * `$(…)`: a mensagem de bloqueio não pode ecoar valor de header ou token.
+ */
+function expansionNames(words) {
+  const names = new Set();
+  const re = /[\u0001\u0003]\$(?:\{[#!]?([A-Za-z_]\w*|[0-9@*])|([A-Za-z_]\w*|[0-9@*#?$!-]))|[\u0000\u0004]/g;
+  for (const m of words.join(" ").matchAll(re)) {
+    const name = m[1] ?? m[2];
+    names.add(name === undefined ? "$(…)" : `$${name}`);
+  }
+  const text = [...names].join(", ");
+  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
 /**
@@ -1590,7 +1719,9 @@ const TEXT_FILE = String.raw`(?:[A-Za-z0-9_./:@=+,%-]+\.(?:md|txt)|"[^"$\x60\\\n
 // do arquivo e nos argumentos do consumidor. Expansão de variável não executa
 // nada: no redirect vira só o nome do arquivo (`.md`/`.txt` continua exigido)
 // e no consumidor (que só LÊ texto) vira argumento.
-const VAR_REF = String.raw`\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})`;
+// #17159: o lookahead impede partir `$Bcccc` em `$B` + `cccc` (backtracking
+// exponencial que estourava o `timeout` do hook).
+const VAR_REF = String.raw`\$(?:[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])|\{[A-Za-z_][A-Za-z0-9_]*\})`;
 // Review da #11510: uma atribuição é uma variável de shell ANTES do consumidor —
 // `GIT_EDITOR='sh x.md'; cat > x.md <<'EOF' … EOF` + `git commit` faria o git
 // executar o corpo do heredoc. Por isso (1) nomes que mudam o que um
@@ -1848,12 +1979,16 @@ export function findGhPrMergeInvocations(command, opts = {}) {
 // do `<<'D'`: nem pipe, nem `&&`), (2) o delimitador é aspado (sem aspas o
 // bash expande `$(...)` do corpo antes de entregá-lo) e (3) o corpo não cita
 // `gh` como palavra nem `merge` — um script que chama o merge (`subprocess`,
-// `execSync`, `curl …/merge`) continua lido, fail-closed. O resto do comando
+// `execSync`, `curl …/merge`) continua lido, fail-closed. `merge` seguido de
+// letra minúscula que não seja `s` é outra palavra (`merged` em
+// `cleanup-merged-worktrees.ts`, `mergeada`) e não conta (#16556);
+// `mergePullRequest`/`mergeBranch`/`merges` contam. O resto do comando
 // (linha do cabeçalho e o que vem depois do fecho) segue lido inteiro, como
 // sempre. O interpretador poder rodar um merge OFUSCADO é o mesmo limite de
 // `python3 -c '…'` e de script em arquivo (topo do módulo).
 const INTERP_HEAD_RE = new RegExp(`^((?:${CAT_PREFIX_ITEM})*)(?:python3?|node)(?: -)? <<${DELIM}$`);
-const MERGE_TEXT_RE = /(?:^|[^A-Za-z0-9_-])gh(?:\.exe)?(?:[^A-Za-z0-9_-]|$)|merge/i;
+// Sem a flag `i`: o lookahead precisa distinguir `merged` de `mergeBranch`.
+const MERGE_TEXT_RE = /(?:^|[^A-Za-z0-9_-])[Gg][Hh](?:\.[Ee][Xx][Ee])?(?:[^A-Za-z0-9_-]|$)|[Mm][Ee][Rr][Gg][Ee](?![a-rt-zà-ÿ])/;
 
 /**
  * `command` com o corpo do heredoc do interpretador removido (cabeçalho, fecho

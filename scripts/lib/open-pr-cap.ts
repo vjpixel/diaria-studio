@@ -13,14 +13,24 @@
  * `scripts/list-continuo-escalation-queue.ts`) em vez de abrir PR nova.
  *
  * Conta drafts e resgates (`continuo/rescue-*`) de propósito: são justamente
- * os que ficavam parados. Só PR de bot fica de fora — ela tem ciclo próprio e
- * não sai de nenhuma rodada. A detecção é a mesma da fila de escaladas
- * (`isBotPr`, `scripts/lib/bot-pr.ts`, #13185).
+ * os que ficavam parados. Ficam de fora PR de bot (ciclo próprio, não sai de
+ * nenhuma rodada) e PR `retido-para-editor` (#16838: espera o editor, e o
+ * critério da fila não a conta). Bot é o `isBotPr` da fila de escaladas
+ * (`scripts/lib/bot-pr.ts`, #13185).
+ *
+ * A medição no início da onda não reserva vaga: várias sessões liam a mesma
+ * folga. Por isso o preflight do `gh pr create` mede de novo e recusa sem vaga
+ * (`decideOpenPrCapGate`, #16838).
+ *
+ * Não passam por esse hook (PreToolUse do Claude Code), logo abrem PR sem
+ * vaga: a raia Codex (`hermes/scripts/lib/codex-lane.sh`), o trem de merge
+ * (`openTrainPr`) e o resgate (`rescue-continuo-orphaned-work.ts`).
  *
  * Puro (sem I/O). CLI: `scripts/check-open-pr-cap.ts`.
  */
 
 import { isBotPr } from "./bot-pr.ts";
+import { evaluatePrRetido } from "./pr-retido-para-editor.ts";
 
 /**
  * Teto de PRs abertos (não-bot) no repo. Valor escolhido no #12765; hoje igual
@@ -33,6 +43,8 @@ export interface OpenPrLike {
   headRefName: string;
   author?: { login?: string; is_bot?: boolean } | null;
   isCrossRepository?: boolean;
+  labels?: unknown;
+  body?: string | null;
 }
 
 export interface OpenPrSlots {
@@ -48,10 +60,12 @@ export type OpenPrCapResult =
   | (OpenPrSlots & { verified: true; truncated: boolean })
   | { verified: false; open: null; cap: number; slots: number; counted: null; reason: string };
 
-/** Pure: quantas PRs novas ainda cabem. PR de bot (`isBotPr`) e de fork (#16481) não contam. Nunca lança. */
+/** Pure: quantas PRs novas ainda cabem. PR de bot (`isBotPr`), de fork (#16481) e retida para o editor (#16838) não contam; retenção ilegível conta. */
 export function computeOpenPrSlots(prs: OpenPrLike[], cap: number = OPEN_PR_CAP): OpenPrSlots {
   if (!Number.isInteger(cap) || cap < 0) throw new Error(`teto inválido: ${cap}`);
-  const counted = prs.filter((pr) => !isBotPr(pr) && pr.isCrossRepository !== true);
+  const counted = prs.filter(
+    (pr) => !isBotPr(pr) && pr.isCrossRepository !== true && evaluatePrRetido({ labels: pr.labels, body: pr.body }).retido !== true,
+  );
   return {
     open: counted.length,
     cap,
@@ -117,4 +131,33 @@ export function combineContinuoCaps(continuoMayClaim: boolean, globalSlots: numb
   if (!continuoMayClaim) return { mayClaim: false, heldBy: "continuo" };
   if (globalSlots === 0) return { mayClaim: false, heldBy: "global" };
   return { mayClaim: true, heldBy: null };
+}
+
+/**
+ * Pure (#16838): o `gh pr create` passa pelo teto? Sem vaga, recusa; a exceção
+ * é PR que fecha ou corrige issue `P0`. Medição que falhou vira aviso (mesmo
+ * fail-soft do #7746).
+ */
+export function decideOpenPrCapGate(
+  measured: OpenPrCapResult,
+  p0Issues: readonly number[],
+  /** Motivo de a exceção de P0 não ter sido conferida; vai no texto da recusa. */
+  p0Unchecked: string | null = null,
+): { deny: string[]; warn: string[] } {
+  if (!measured.verified) {
+    return { deny: [], warn: [`[#16838] teto de PRs abertas não medido (${measured.reason}): confira com npx tsx scripts/check-open-pr-cap.ts`] };
+  }
+  if (measured.slots > 0) return { deny: [], warn: [] };
+  const state = `${measured.open} PR(s) aberta(s), teto ${measured.cap}`;
+  if (p0Issues.length > 0) {
+    return { deny: [], warn: [`[#16838] teto de PRs abertas atingido (${state}); passa por ser P0 (#${p0Issues.join(", #")})`] };
+  }
+  return {
+    deny: [
+      `[#16838] teto de PRs abertas atingido (${state}). A branch já enviada fica: ` +
+        "antes de abrir PR nova, mergeie, conserte ou feche uma aberta e repita o comando (só issue P0 passa)." +
+        (p0Unchecked ? ` ATENÇÃO: a exceção de P0 NÃO foi conferida (${p0Unchecked}); se a issue for P0, repita com o corpo legível e o gh respondendo.` : ""),
+    ],
+    warn: [],
+  };
 }

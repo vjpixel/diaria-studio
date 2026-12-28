@@ -254,9 +254,9 @@ describe("#9612 — scanner de páginas com pixel inline + GTM", () => {
     }
   });
 
-  it("repo real: as 4 variantes de evento/agente-ia entram no eixo (o índice, que só redireciona, não)", () => {
+  it("repo real: o aviso de turma encerrada entra no eixo (as versões, que só redirecionam, não, #16555)", () => {
     const urls = findInlinePixelPageUrls();
-    for (const u of EVENTO_URLS) assert.ok(urls.includes(u), `faltou ${u} em ${urls.join(", ")}`);
-    assert.equal(urls.includes("https://diar.ia.br/evento/agente-ia/"), false);
+    assert.ok(urls.includes("https://diar.ia.br/evento/agente-ia/"), urls.join(", "));
+    for (const u of EVENTO_URLS) assert.equal(urls.includes(u), false, u);
   });
 });

@@ -55,8 +55,14 @@
  * pré-gate rodou). `--through 4` SEM esta flag continua sendo o Stage 4
  * inteiro com `--no-gates` (só o caminho agendado desassistido).
  *
+ * **Gerador de imagem (#17260).** Antes do 1º spawn, e de novo no resumo,
+ * avisa quando esta máquina não consegue gerar as imagens da Etapa 3 (ou não
+ * deu para verificar). Só aviso: não muda o exit code. Pulado com a Etapa 3 já
+ * concluída. `--check-image-generators` faz só essa checagem e sai 0.
+ *
  * Uso:
  *   npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised]
+ *   npx tsx scripts/run-edition-stages.ts --edition AAMMDD --check-image-generators
  *
  * Exit codes: 0 = todos os stages do plano ok/pulados; != 0 = exit code do
  * stage que falhou (o laço para no primeiro erro).
@@ -71,6 +77,12 @@ import { resolveClaudeBin } from "./lib/resolve-claude-bin.ts";
 import { claudeCliEnv } from "./edicao-agendada/run-scheduled-edicao.ts";
 import { intentionalErrorHeadlessWarning } from "./lib/intentional-errors.ts";
 import { classifyClaudeAuthStatus, presentAuthEnvNames } from "./lib/claude-auth-method.ts";
+import { assertSentinel } from "./lib/pipeline-state.ts";
+import {
+  checkImageGenerators,
+  formatImageGeneratorNotice,
+  type ImageGeneratorCheck,
+} from "./lib/image-generator-availability.ts";
 import {
   STAGE_PLAN,
   runEditionStages,
@@ -224,6 +236,11 @@ export interface MainDeps {
    * que contam spawns de stage possam desligá-lo sem filtrar chamadas. */
   authPreflightFn?: (claudeBin: string, env: NodeJS.ProcessEnv) => AuthPreflightResult;
   assertSentinelFn?: typeof import("./lib/pipeline-state.ts").assertSentinel;
+  /** #17260: injetável em teste — default roda o preflight de geradores. */
+  imageCheckFn?: () => ImageGeneratorCheck;
+  /** #17260: injetável em teste. Separado de `assertSentinelFn` para não
+   * somar chamadas ao fake do laço de stages. */
+  imagesStageDoneFn?: (editionDir: string) => boolean;
   env: NodeJS.ProcessEnv;
   stdout: (line: string) => void;
   stderr: (line: string) => void;
@@ -238,6 +255,8 @@ export function main(
     execFn = execFileSync,
     resolveClaudeBinFn = resolveClaudeBin,
     assertSentinelFn,
+    imageCheckFn = checkImageGenerators,
+    imagesStageDoneFn = (dir: string) => assertSentinel(dir, 3).ok,
     env = claudeCliEnv(process.env),
     stdout = (l: string) => console.log(l),
     stderr = (l: string) => console.error(l),
@@ -253,6 +272,35 @@ export function main(
       "Uso: npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised]",
     );
     return 2;
+  }
+
+  // #17260: Etapa 3 já concluída = nada a avisar (nem vale gastar a sonda).
+  // Erro ao ler a sentinela conta como não concluída.
+  const imagesStageDone = (dir: string): boolean => {
+    try {
+      return imagesStageDoneFn(dir);
+    } catch {
+      return false;
+    }
+  };
+  const imageNotice = (dir: string): string | null => {
+    if (imagesStageDone(dir)) return null;
+    let check: ImageGeneratorCheck;
+    try {
+      check = imageCheckFn();
+    } catch (e) {
+      check = { status: "unverified", reason: (e as Error).message };
+    }
+    return formatImageGeneratorNotice(check, aammdd);
+  };
+
+  if (flags.has("check-image-generators")) {
+    const dir = resolveEditionDir(join(repoRootAbs, "data", "editions"), aammdd);
+    stdout(
+      imageNotice(dir) ??
+        (imagesStageDone(dir) ? "Etapa 3 já concluída — geradores de imagem não verificados." : "Geradores de imagem: ok."),
+    );
+    return 0;
   }
 
   const stage4PreGate = flags.has("stage4-pre-gate");
@@ -303,6 +351,11 @@ export function main(
   }
   if (auth.warning) stderr(`AVISO: ${auth.warning}`);
 
+  // #17260: antes do 1º spawn, verificado UMA vez (a sonda do Codex pode custar
+  // uma chamada); o resumo final repete o mesmo texto.
+  const imageWarning = imageNotice(editionDir);
+  if (imageWarning) stderr(imageWarning);
+
   const result = runEditionStages({
     aammdd,
     editionDir,
@@ -338,10 +391,12 @@ export function main(
   const authHint = authFailureHint(result.outcomes, claudeBin);
   if (authHint) stderr(`ERRO: ${authHint}`);
 
+  const pendingImageWarning = imageWarning && !imagesStageDone(editionDir) ? imageWarning : null;
   if (flags.has("json")) {
-    stdout(JSON.stringify(result, null, 2));
+    stdout(JSON.stringify({ ...result, imageGeneratorWarning: pendingImageWarning }, null, 2));
   } else {
-    stdout(formatStagesSummary(result, aammdd));
+    const summary = formatStagesSummary(result, aammdd);
+    stdout(pendingImageWarning ? `${summary}\n${pendingImageWarning}` : summary);
   }
   return result.exitCode;
 }

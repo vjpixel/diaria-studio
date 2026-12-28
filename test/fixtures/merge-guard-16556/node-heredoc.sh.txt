@@ -1,0 +1,11 @@
+node - <<'E'
+w("9",`Origem: revisão de tamanho do repo, 23/12/2026.
+- [ ] \`reserve-destaque.ts\`: \`inject-inbox-urls.ts\` e \`dedup.ts\` leem a reserva que só ele grava (#13331).
+- [ ] \`propagate-post-schedule-edit.ts\` (#15976): tem runbook em \`docs/post-schedule-edit.md\`, mas a Etapa 6 não o cita.
+- [ ] \`renumber-edition.ts\` (#12616) e \`redate-edition.ts\` (#15129) fazem a mesma coisa. O gate 4 cita só o segundo; pelo cabeçalho, só o primeiro desagenda e cobre vídeo e semanal. Fundir num só.
+- [ ] \`replace-linkedin-post.ts\` (#15610): troca post já publicado; citar no playbook de correção.
+- [ ] \`ensure-html-document.ts\` (#13055): a docstring cita o Passo 7b do \`/diaria-pacote-semanal\`, a skill não.
+- [ ] \`orphaned-test-process-sweep.ts\` (#8661): \`cleanup-merged-worktrees.ts\` conta com ele.
+- [ ] \`session-registry-cleanup-safebackups.ts\` e \`session-registry-reconcile-claims.ts\`: hoje há 64 cópias de conflito em \`data/sessions/\` (ver #14678).
+`);
+E

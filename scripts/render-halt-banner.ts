@@ -290,7 +290,7 @@ export function runHaltBannerSync(argv: string[], run: HaltBannerRunEnv): HaltBa
 async function main(): Promise<void> {
   // Arquivo ruim nunca impede o banner: o aviso do halt vale mais que o texto.
   const argv = readFileArgs(process.argv.slice(2), ["reason", "action"], (key, path) =>
-    `${key === "reason" ? "motivo não gravado" : "ação não gravada"} (arquivo ${path})`,
+    `${key === "reason" ? "motivo vencido ou ilegível" : "ação vencida ou ilegível"} (arquivo ${path})`,
   );
   const opts = parseHaltBannerArgs(argv);
   if (opts === null) {

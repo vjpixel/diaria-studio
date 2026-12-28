@@ -31,7 +31,8 @@
  *   - `agendada-motivo-cita-issue-fechada` — a razão do `route-issue`
  *     `--track agendada` mais recente cita `#N` e `#N` já está `CLOSED`
  *     (#7288: 3 dos 11 casos medidos — #6771/#7043/#6624 — esperavam um
- *     evento que já tinha acontecido). Precedente de extrair `#N` de texto
+ *     evento que já tinha acontecido). PR citada não conta (#17222):
+ *     "parcial mergeada (#N); falta a fase 3" é texto normal. Precedente de extrair `#N` de texto
  *     livre por regex: `block-staleness.ts` já faz isso pra `PR #N` em
  *     `nota`.
  *   - `agendada-renovada-multiplas-vezes` — ≥3 comentários `route-issue`
@@ -81,6 +82,9 @@ export type IssueLookupState = "OPEN" | "CLOSED" | "UNKNOWN";
  * mesma postura de `block-staleness.ts`). */
 export interface RouteMarkerStalenessConsultor {
   getIssueState(issueNumber: number): IssueLookupState;
+  /** #17222 — `true` só quando a consulta mostrou que o número é de uma PR;
+   * falha ou dado ausente é `false`. */
+  isPullRequest?(issueNumber: number): boolean;
 }
 
 export type RouteMarkerFindingCategory =
@@ -302,7 +306,7 @@ export function findRouteMarkerStaleness(
       const reasonText = extractAgendadaReason(latestAgendadaComment);
       if (reasonText) {
         for (const cited of extractIssueRefs(reasonText)) {
-          if (consultor.getIssueState(cited) === "CLOSED") {
+          if (consultor.getIssueState(cited) === "CLOSED" && !consultor.isPullRequest?.(cited)) {
             findings.push({
               number: issue.number,
               category: "agendada-motivo-cita-issue-fechada",

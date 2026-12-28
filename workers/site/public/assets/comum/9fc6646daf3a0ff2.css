@@ -1,0 +1,85 @@
+
+:root {
+  --wt-primary-color: #030712;
+  --wt-text-on-primary-color: #F9FAFB;
+
+  --wt-secondary-color: #F9FAFB;
+  --wt-text-on-secondary-color: #030712;
+
+  --wt-tertiary-color: #FFFFFF;
+  --wt-text-on-tertiary-color: #222222;
+
+  --wt-background-color: #FFFFFF;
+  --wt-text-on-background-color: #030712;
+
+  --wt-subscribe-background-color: #FFFFFF;
+  --wt-text-on-subscribe-background-color: #222222;
+
+  --wt-header-font: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,"Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --wt-body-font: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --wt-button-font: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+
+  --wt-border-radius: 8px
+}
+
+.bg-wt-primary { background-color: var(--wt-primary-color); }
+.text-wt-primary { color: var(--wt-primary-color); }
+.border-wt-primary { border-color: var(--wt-primary-color); }
+
+.bg-wt-text-on-primary { background-color: var(--wt-text-on-primary-color); }
+.text-wt-text-on-primary { color: var(--wt-text-on-primary-color); }
+.border-wt-text-on-primary { border-color: var(--wt-text-on-primary-color); }
+
+.bg-wt-secondary { background-color: var(--wt-secondary-color); }
+.text-wt-secondary { color: var(--wt-secondary-color); }
+.border-wt-secondary { border-color: var(--wt-secondary-color); }
+
+.bg-wt-text-on-secondary { background-color: var(--wt-text-on-secondary-color); }
+.text-wt-text-on-secondary { color: var(--wt-text-on-secondary-color); }
+.border-wt-text-on-secondary { border-color: var(--wt-text-on-secondary-color); }
+
+.bg-wt-tertiary { background-color: var(--wt-tertiary-color); }
+.text-wt-tertiary { color: var(--wt-tertiary-color); }
+.border-wt-tertiary { border-color: var(--wt-tertiary-color); }
+
+.bg-wt-text-on-tertiary { background-color: var(--wt-text-on-tertiary-color); }
+.text-wt-text-on-tertiary { color: var(--wt-text-on-tertiary-color); }
+.border-wt-text-on-tertiary { border-color: var(--wt-text-on-tertiary-color); }
+
+.bg-wt-background { background-color: var(--wt-background-color); }
+.text-wt-background { color: var(--wt-background-color); }
+.border-wt-background { border-color: var(--wt-background-color); }
+
+.bg-wt-text-on-background { background-color: var(--wt-text-on-background-color); }
+.text-wt-text-on-background { color: var(--wt-text-on-background-color); }
+.border-wt-text-on-background { border-color: var(--wt-text-on-background-color); }
+
+.bg-wt-subscribe-background { background-color: var(--wt-subscribe-background-color); }
+.text-wt-subscribe-background { color: var(--wt-subscribe-background-color); }
+.border-wt-subscribe-background { border-color: var(--wt-subscribe-background-color); }
+
+.bg-wt-text-on-subscribe-background { background-color: var(--wt-text-on-subscribe-background-color); }
+.text-wt-text-on-subscribe-background { color: var(--wt-text-on-subscribe-background-color); }
+.border-wt-text-on-subscribe-background { border-color: var(--wt-text-on-subscribe-background-color); }
+
+.rounded-wt { border-radius: var(--wt-border-radius); }
+
+.wt-header-font { font-family: var(--wt-header-font); }
+.wt-body-font { font-family: var(--wt-body-font); }
+.wt-button-font { font-family: var(--wt-button-font); }
+
+input:focus { --tw-ring-color: transparent !important; }
+
+li a { word-break: break-word; }
+
+@media only screen and (max-width:667px) {
+  .mob-stack {
+    display: block !important;
+    width: 100% !important;
+  }
+
+  .mob-w-full {
+    width: 100% !important;
+  }
+}
+

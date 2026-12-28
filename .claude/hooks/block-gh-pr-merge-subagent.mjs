@@ -115,6 +115,14 @@
 // `{ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision:
 // "deny", permissionDecisionReason: "..." } }` em stdout com exit 0 pra
 // bloquear; nenhuma saída pra permitir (equivalente a "defer").
+//
+// Falso positivo conhecido (#16915; aceito pelo editor em 27/12/2026, sem
+// conserto): `cat` com heredoc de delimitador entre aspas e vários `$(` sem
+// fechar no corpo (ex.: citados entre crases na prosa; 6 já bastam), seguido de
+// qualquer outro comando na mesma chamada, estoura a profundidade do detector e
+// conta como merge, mesmo sem o comando de merge. Contorno: gravar o arquivo
+// pela ferramenta Write e rodar o resto em outra chamada. Liberar a cauda com
+// variáveis já abriu bypass (PR #17151, fechada sem merge).
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { ledgerConsumedAt, readMergeGrantConsumptions } from "./lib/merge-grant-ledger.mjs";
@@ -133,6 +141,7 @@ import {
   resolveMergeTargets,
 } from "./lib/gh-target-repo.mjs";
 import { appendHookRunLog } from "./lib/hook-run-log.mjs";
+import { isEndedSessionRecord } from "./lib/session-ended.mjs";
 import {
   combineWithD1LockHolders,
   d1HookFailureNotice,
@@ -389,6 +398,8 @@ export function readLiveMergeGrantFor(repoRoot, sessionId, now = Date.now(), rep
     try {
       const record = JSON.parse(readFileSync(join(dir, name), "utf8"));
       if (!record || !COORDINATOR_KINDS.has(record.kind)) continue;
+      // #16786: concessão de coordenadora encerrada devolvida pelo sync não vale.
+      if (isEndedSessionRecord(dir, record, entries)) continue;
       const grantorHeartbeatMs = Date.parse(record.lastHeartbeat ?? record.startedAt ?? "");
       if (Number.isFinite(grantorHeartbeatMs) && now - grantorHeartbeatMs > SOFT_STALE_MS) continue;
       const grant = record.merge_grant;
@@ -838,10 +849,10 @@ function readOrphanConflictCopyGroups(dir, entries, acceptOriginal) {
  *     (`{kind}-{machineTag}-{sessionId}.json`, o nome que `sessionFilePath`
  *     grava). Uma cópia não introduz sessão, kind nem máquina que o próprio
  *     arquivo não nomeie; cópia que não bate é descartada;
- *   - `endedAt` em qualquer cópia do grupo encerra a sessão, salvo cópia sem
- *     `endedAt` com heartbeat POSTERIOR a ele (mesma regra de
- *     `endedAfterLastHeartbeat`, #13114: `endSession` carimba as cópias antes
- *     de apagar o real, então o encerramento limpo fica visível aqui);
+ *   - aqui é só o pré-filtro: `endedAt` em qualquer cópia do grupo descarta as
+ *     que não têm heartbeat posterior a ele. Heartbeat posterior NÃO prova
+ *     sessão viva (#16786): o veredito é de `isEndedSessionRecord`, que quem
+ *     chama aplica e que só aceita `startedAt` posterior ao fim;
  *   - entre as cópias vivas, vale o heartbeat mais recente.
  * Os filtros de kind, máquina e janela de heartbeat continuam com quem chama,
  * os mesmos do arquivo real.
@@ -1000,13 +1011,16 @@ export function readActiveCoordinatorScan(repoRoot, now = Date.now(), opts = {})
     // GLOBAL (leniência de merge) passa `crossMachine: true` e este filtro
     // não se aplica.
     if (!crossMachine && (typeof record.machineTag !== "string" || record.machineTag !== myTag)) return false;
+    // #16786: sessão que já chamou `end` não é coordenadora, mesmo que o sync
+    // tenha devolvido o arquivo.
+    if (isEndedSessionRecord(dir, record, entries)) return false;
     const heartbeatIso = record.lastHeartbeat ?? record.startedAt;
     const heartbeatMs = Date.parse(heartbeatIso ?? "");
     if (!Number.isFinite(heartbeatMs)) return false;
     const ageMs = now - heartbeatMs;
     // #13596: mesma janela de `listActiveSessions` (24h, skew tolerado),
     // antes do corte de liveness — o registro parado também conta aqui.
-    if (ageMs >= -CLOCK_SKEW_TOLERANCE_MS && ageMs <= MAX_SESSION_AGE_MS && !recordIsEnded(record)) {
+    if (ageMs >= -CLOCK_SKEW_TOLERANCE_MS && ageMs <= MAX_SESSION_AGE_MS) {
       knownIds.add(record.sessionId);
       if (!MERGE_AUTHORITY_KINDS.has(record.kind)) nonAuthorityIds.add(record.sessionId);
     }
@@ -1056,19 +1070,6 @@ export function readActiveCoordinatorScan(repoRoot, now = Date.now(), opts = {})
     if (admit(record)) viaConflictCopy.add(record.sessionId);
   }
   return { ids, kinds, attended, degraded, viaConflictCopy, knownIds, nonAuthorityIds };
-}
-
-/**
- * #13596: registro encerrado pelo próprio conteúdo — `endedAt` legível, a
- * mesma regra de `endedAfterLastHeartbeat` do TS aplicada a um registro só
- * (ali o carimbo só perde para um heartbeat de OUTRO registro do grupo, sem
- * `endedAt`). É o carimbo que a promoção de kind grava no registro antigo
- * (#7028): um continuo promovido a overnight não pode seguir contando como
- * continuo. Puro.
- */
-export function recordIsEnded(record) {
-  if (!record?.endedAt) return false;
-  return Number.isFinite(Date.parse(record.endedAt));
 }
 
 /**
@@ -1217,6 +1218,7 @@ export function readLiveInteractiveRegistrationFor(repoRoot, sessionId, now = Da
       if (!record || typeof record !== "object") continue;
       if (record.kind !== "interactive") continue;
       if (record.sessionId !== sessionId) continue;
+      if (isEndedSessionRecord(dir, record, entries)) continue; // #16786
       const heartbeatMs = Date.parse(record.lastHeartbeat ?? record.startedAt ?? "");
       if (!Number.isFinite(heartbeatMs)) continue;
       const ageMs = now - heartbeatMs;
@@ -1233,6 +1235,7 @@ export function readLiveInteractiveRegistrationFor(repoRoot, sessionId, now = Da
   for (const [original, records] of copies.groups) {
     const record = liveRecordFromConflictCopies(original, records);
     if (record === null || record.kind !== "interactive" || record.sessionId !== sessionId) continue;
+    if (isEndedSessionRecord(dir, record, entries)) continue; // #16786
     const heartbeatMs = Date.parse(record.lastHeartbeat ?? record.startedAt ?? "");
     if (!Number.isFinite(heartbeatMs)) continue;
     const ageMs = now - heartbeatMs;
@@ -1274,6 +1277,7 @@ export function readLiveSelfAuthorizationFor(repoRoot, sessionId, now = Date.now
       const record = JSON.parse(readFileSync(join(dir, name), "utf8"));
       const auth = record?.self_authorized_merge;
       if (!auth || typeof auth.authorizedAt !== "string") continue;
+      if (isEndedSessionRecord(dir, record, entries)) continue; // #16831
       if (repo !== undefined && !grantMatchesRepo(auth, repo)) continue; // #10618
       const authorizedMs = Date.parse(auth.authorizedAt);
       if (!Number.isFinite(authorizedMs)) continue;
@@ -1905,10 +1909,67 @@ export function buildRepoHint(targetRepos, complex = false, unlisted = null, str
  *     recebido concessão nenhuma.
  */
 export function buildBlockReason(ctx = {}) {
+  return buildApiExpansionHint(ctx.command) + coreBlockReason(ctx);
+}
+
+/**
+ * #16659: quando tudo que o detector achou é `gh api` com expansão que ele não
+ * lê, diz o que disparou e como contornar. #17059: idem para brace expansion
+ * (sem citar o trecho, que pode ser segredo). Só texto: não decide nada.
+ */
+export function buildApiExpansionHint(command) {
+  // Nunca lança: exceção aqui cairia no catch fail-open do hook e o deny sumiria.
+  try {
+    if (typeof command !== "string") return "";
+    const invocations = findGhPrMergeInvocations(command);
+    if (invocations.length === 0) return "";
+    if (invocations.every((inv) => inv.brace === true)) {
+      return (
+        "[causa do texto abaixo: chaves com vírgula ou `..` sem aspas (brace expansion do shell). O guard não " +
+        "sabe quais palavras o comando recebe e trata a chamada como possível merge. Contorno: ponha aspas em " +
+        "volta do trecho com chaves ou escreva cada palavra literal; numa leitura, isso basta.] "
+      );
+    }
+    if (!invocations.every((inv) => typeof inv.expansion === "string")) return "";
+    const cited = [...new Set(invocations.map((inv) => inv.expansion))]
+      .join(", ")
+      .slice(0, 80)
+      .replace(/\$([A-Za-z_]\w*)/g, (_, name) => (isDelimitedVar(command, name) ? `$${name}` : "$VAR"));
+    return (
+      `[gh api com expansão não resolvida: ${cited}. O guard não lê o valor e trata a chamada como possível merge. ` +
+      "Contorno: escreva o endpoint (e o método) literal no comando; numa leitura sem -X nem -f, aspas duplas em " +
+      "volta da variável do endpoint também bastam.] "
+    );
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * O nome aparece delimitado no comando? `$R"x"` chega do lexer como `$Rx`, com o
+ * literal colado (que pode ser segredo) dentro do nome: sem delimitador visível,
+ * a mensagem cita só `$VAR`.
+ */
+function isDelimitedVar(command, name) {
+  return new RegExp(
+    `\\$\\{[#!]?${name}(?!\\w)|\\$${name}(?=$|[\\s/;|&()<>.:,?=#@%+{}\\[\\]-]|"(?=$|[\\s/;|&)]))`,
+  ).test(command);
+}
+
+/** Detecção para montar mensagem: falha vira lista vazia, nunca exceção. */
+function invocationsForMessage(command) {
+  try {
+    return findGhPrMergeInvocations(command);
+  } catch {
+    return [];
+  }
+}
+
+function coreBlockReason(ctx) {
   // #10926: GraphQL opaco não é prova de `gh pr merge`; não orientar
   // registro/concessão para quem só está consultando ou resolvendo threads.
   if (typeof ctx.command === "string") {
-    const invocations = findGhPrMergeInvocations(ctx.command);
+    const invocations = invocationsForMessage(ctx.command);
     if (invocations.length > 0 && invocations.every((inv) => inv.via === "api-graphql")) {
       return "gh api graphql bloqueado pelo guard mecânico (#5716): a query contém uma operação " +
         "de merge/alteração de refs ou não pode ser inspecionada estaticamente (expansão do shell, " +
@@ -2054,6 +2115,10 @@ if (
   process.stdin.on("end", () => runHook(data));
 }
 
+export const OTHER_SHELL_GRANT_REASON =
+  "gh pr merge bloqueado (#17052): há concessão de merge de uso único viva para esta sessão, e ela só é " +
+  "consumida quando o merge roda na ferramenta Bash. Rode o mesmo gh pr merge pela ferramenta Bash.";
+
 /**
  * Corpo do hook (#14045): recebe o stdin cru do PreToolUse e escreve a saída
  * JSON por `write`. O despachante único dos guards de Bash
@@ -2124,7 +2189,7 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
               hookEventName: "PreToolUse",
               permissionDecision: "deny",
               permissionDecisionReason:
-                `${BLOCK_REASON} (#10618) Não foi possível localizar o checkout do diaria-studio (data/sessions/) ` +
+                `${buildApiExpansionHint(command)}${BLOCK_REASON} (#10618) Não foi possível localizar o checkout do diaria-studio (data/sessions/) ` +
                 "a partir do cwd nem do diretório do hook — varredura de sessões indeterminada, bloqueado na dúvida." +
                 buildRepoHint(targetRepos, complex, unlisted, strictReason),
             },
@@ -2376,6 +2441,49 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
         // #11449: destino do `cd` sugerido quando o veto é por worktree.
         mainCheckoutRoot: repoRoot,
       };
+      // #10618: os comandos citados no motivo miram o lock do diaria-studio por
+      // padrão — PR de outro repo precisa do --repo.
+      const blockReasonFor = (cause) => {
+        const found = invocationsForMessage(command);
+        const graphqlOnly = found.length > 0 && found.every((inv) => inv.via === "api-graphql");
+        // #13287: o critério que bloqueou vem primeiro.
+        const head = graphqlOnly ? "" : describeBlockCause(cause, { ...ctx, complex });
+        return (
+          (head ? `${head} ` : "") +
+          buildBlockReason({ ...ctx, blockCause: cause, command }) +
+          (graphqlOnly ? "" : buildRepoHint(targetRepos, complex, unlisted, strictReason))
+        );
+      };
+      // #17052: o consumo da concessão (PostToolUse) só roda no `Bash`; liberar
+      // por outra ferramenta de shell deixaria a concessão de uso único viva.
+      if (payload.other_shell_tool && liveGrant !== null) {
+        // #17150: a causa que o Bash daria vai junto, na mesma recusa. O `try`
+        // é próprio: exceção aqui cairia no catch fail-open e liberaria o merge.
+        let reason = OTHER_SHELL_GRANT_REASON;
+        let blockCause = null;
+        try {
+          blockCause = classifyMergeBlockCause(scan.ids, payload.session_id, ctx);
+          if (blockCause !== null) reason = `${blockReasonFor(blockCause)}\n${OTHER_SHELL_GRANT_REASON}`;
+        } catch {
+          // fica só o motivo da ferramenta
+        }
+        appendHookRunLog(repoRoot, "merge-guard", "warn", "merge_guard_grant_other_shell", {
+          tool: payload.other_shell_tool,
+          sessionId: payload.session_id,
+          blockCause,
+        });
+        write(
+          JSON.stringify({
+            ...(d1Notices.length > 0 ? { systemMessage: d1Notices.join("\n") } : {}),
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: reason,
+            },
+          }),
+        );
+        return;
+      }
       // #6497: classifica a causa UMA vez e reusa — `shouldBlockGhPrMerge`
       // decide SE bloqueia (mesmo cálculo), `buildBlockReason` usa o motivo
       // pra emitir o hint de merge lock só quando ele é de fato a causa real.
@@ -2402,18 +2510,7 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
             hookSpecificOutput: {
               hookEventName: "PreToolUse",
               permissionDecision: "deny",
-              // #10618: os comandos citados acima miram o lock do
-              // diaria-studio por padrão — PR de outro repo precisa do --repo.
-              permissionDecisionReason: (() => {
-                const graphqlOnly = findGhPrMergeInvocations(command).every((inv) => inv.via === "api-graphql");
-                // #13287: o critério que bloqueou vem primeiro.
-                const cause = graphqlOnly ? "" : describeBlockCause(blockCause, { ...ctx, complex });
-                return (
-                  (cause ? `${cause} ` : "") +
-                  buildBlockReason({ ...ctx, blockCause, command }) +
-                  (graphqlOnly ? "" : buildRepoHint(targetRepos, complex, unlisted, strictReason))
-                );
-              })(),
+              permissionDecisionReason: blockReasonFor(blockCause),
             },
           }),
         );

@@ -60,6 +60,7 @@ import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
+import { hookBlockLogDisabled, logHookBlock } from "./lib/hook-block-log.mjs";
 
 const HOOK_DIR = dirname(fileURLToPath(import.meta.url));
 const WORKER_SCRIPT = join(HOOK_DIR, "pretooluse-bash-dispatch-worker.mjs");
@@ -120,6 +121,8 @@ export const GUARDS = Object.freeze([
   // Depois do #14045 (fora da lista antiga): preflight de invariantes e removal-declaration (#14216).
   // #16701: teto maior que o do CLI dele (75 s), e roda mesmo com o filtro estourado sob carga.
   { file: "block-pr-create-preflight.mjs", mode: "spawn-if-applies", timeoutMs: 90_000, onFilterError: "run", onTimeout: "deny" },
+  // #16803: rembg/birefnet fora do run-heavy.
+  { file: "block-heavy-model-outside-run-heavy.mjs", mode: "worker", timeoutMs: 10_000 },
 ]);
 
 /** Folga sobre o maior teto: partida do node, das Workers e dos processos. */
@@ -236,23 +239,32 @@ function notice(file, what, outcome = "guard sem decisão nesta chamada") {
  */
 function runInWorker(guard, raw, hooksDir) {
   let worker;
-  const stop = () => {
+  // #17150: depois da resposta (ou do encerramento pedido aqui), `exit`/`error`
+  // não viram aviso: `notice()` escreve no stderr antes de `finish` descartar.
+  let settled = false;
+  let stopped = false;
+  let timer;
+  const terminate = () => {
     try {
       worker?.terminate();
     } catch {
       // já saiu
     }
   };
+  const stop = () => {
+    stopped = true;
+    clearTimeout(timer);
+    terminate();
+  };
   const done = new Promise((resolve) => {
-    let settled = false;
     const finish = (value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       resolve(value);
     };
-    const timer = setTimeout(() => {
-      stop();
+    timer = setTimeout(() => {
+      terminate();
       finish({ out: "", notice: notice(guard.file, `passou de ${guard.timeoutMs} ms`) });
     }, guard.timeoutMs);
     try {
@@ -271,8 +283,11 @@ function runInWorker(guard, raw, hooksDir) {
     worker.on("message", (m) =>
       finish(m?.error !== undefined ? { out: "", notice: notice(guard.file, String(m.error)) } : { out: String(m?.out ?? "") }),
     );
-    worker.on("error", (err) => finish({ out: "", notice: notice(guard.file, `falhou (${err?.message ?? err})`) }));
-    worker.on("exit", () => finish({ out: "", notice: notice(guard.file, "saiu sem resposta") }));
+    const fail = (what) => {
+      if (!settled && !stopped) finish({ out: "", notice: notice(guard.file, what) });
+    };
+    worker.on("error", (err) => fail(`falhou (${err?.message ?? err})`));
+    worker.on("exit", () => fail("saiu sem resposta"));
   });
   return { done, stop };
 }
@@ -643,9 +658,26 @@ export function runGuards(
   });
 }
 
+/** Um `hook_block` por guard que negou (#16655). Pendente encerrado numa saída antecipada não conta. */
+async function logDenies(outputs, { guards = GUARDS, hooksDir = HOOK_DIR } = {}) {
+  // Só carrega o código dos guards; quem toca `data/` é o filho do logHookBlock.
+  if (hookBlockLogDisabled()) return;
+  for (const [i, out] of outputs.entries()) {
+    if (!isDeny(out)) continue;
+    let constants = {};
+    try {
+      constants = await import(pathToFileURL(join(hooksDir, guards[i].file)).href);
+    } catch {
+      // sem as constantes o código sai "dinamico"
+    }
+    logHookBlock(guards[i].file, parseHookOutput(out).hookSpecificOutput.permissionDecisionReason, constants);
+  }
+}
+
 /** Saída final do despachante (texto JSON) ou `""` quando ninguém tem o que dizer. */
 export async function dispatch(raw, opts) {
   const { outputs, notices, contextNotices } = await runGuards(raw, opts);
+  await logDenies(outputs, opts);
   const combined = combineHookOutputs(outputs, notices, contextNotices);
   return combined === null ? "" : JSON.stringify(combined);
 }

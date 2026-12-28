@@ -119,6 +119,7 @@ import { brevoPost, brevoGet, brevoDelete, resolveOrCreateBrevoFolder, BrevoRate
 import { assertBrevoCampaignPayloadTemplateValid } from "./lib/brevo-template-lint.ts";
 import { isPreSendNetworkError } from "./lib/facebook-publish-retry.ts"; // #16427
 import { isMainModule } from "./lib/cli-args.ts";
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { loadForgetGuard, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts"; // #16499
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 import { readTopVideoRecord, TOP_VIDEO_RECORD_RELPATH } from "./lib/onboarding-top-video.ts";
@@ -534,7 +535,7 @@ export async function fetchSubscriptionByIdKit(
     // integridade de dado, não blip de rede, e some se cair no mesmo
     // "refresh falhou" genérico (achado 2 do mesmo review). Distingue no log.
     process.stderr.write(
-      `[onboarding] resolução por e-mail falhou para ${emailFallback}: ${err instanceof Error ? err.message : String(err)}\n`,
+      maskForLog(`[onboarding] resolução por e-mail falhou para ${emailFallback}: ${err instanceof Error ? err.message : String(err)}\n`),
     );
     if (diag) {
       diag.transportError = isKitTransportError(err);
@@ -646,6 +647,15 @@ export interface CancelPendingResult {
   id: string;
   ok: boolean;
   error?: string;
+}
+
+/** stdout do `--cancel-pending`: endereço mascarado, salvo `--show-emails` (#17274). */
+export function formatCancelPendingOutput(results: CancelPendingResult[], argv?: readonly string[]): string {
+  return JSON.stringify(
+    { mode: "cancel-pending", attempted: results.length, cancelled: results.filter((r) => r.ok).length, results },
+    (_k, v) => (typeof v === "string" ? maskForLog(v, argv) : v),
+    2,
+  );
 }
 
 export async function runCancelPending(opts: {
@@ -868,20 +878,24 @@ export async function executeBrevoSends(opts: {
   let email3Ok = false;
   let email3Failed: string | null = null;
   let unconfirmed = 0;
+  let forgetRegistry: ForgetGuard | undefined;
   for (const action of opts.actions) {
     let targets = action.kind === "email3_campaign" ? action.entries : [action.entry];
     const step = action.kind === "email3_campaign" ? "email3" : action.kind;
     const snip = snippets[step === "email1" ? 1 : step === "email2" ? 2 : 3];
     if (!snip) continue;
-    if (action.kind === "email3_campaign") {
-      // #16499: consultado antes do POST /contacts. Registro ilegível lança e a rodada para.
-      const guard = (opts.forgetGuard ?? loadForgetGuard)();
-      const forgotten = targets.filter((e) => guard.isForgotten(e.email));
-      for (const e of forgotten) {
-        e.email3_state = "skipped_inactive";
-        e.email3_decided_at = isoNow;
+    // #16499: consultado antes de qualquer envio. Registro ilegível lança e a rodada para.
+    const guard = (forgetRegistry ??= (opts.forgetGuard ?? loadForgetGuard)());
+    const forgotten = targets.filter((e) => guard.isForgotten(e.email));
+    if (forgotten.length > 0) {
+      // E-mails 1 e 2 não têm estado terminal próprio: ficam pendentes e são pulados a cada rodada.
+      if (action.kind === "email3_campaign") {
+        for (const e of forgotten) {
+          e.email3_state = "skipped_inactive";
+          e.email3_decided_at = isoNow;
+        }
       }
-      if (forgotten.length > 0) notes.push(`${forgotten.length} pulado(s) por LGPD no e-mail 3`);
+      notes.push(`${forgotten.length} pulado(s) por LGPD no ${step.replace("email", "e-mail ")}`);
       targets = targets.filter((e) => !forgotten.includes(e));
       if (targets.length === 0) continue;
     }
@@ -916,7 +930,7 @@ export async function executeBrevoSends(opts: {
         });
         clearMark();
         applySendResult(action.entry, action.kind, brevoId, isoNow);
-        process.stderr.write(`[onboarding] ${action.kind} → ${action.entry.email}${brevoId ? ` (${brevoId})` : ""}\n`);
+        process.stderr.write(maskForLog(`[onboarding] ${action.kind} → ${action.entry.email}${brevoId ? ` (${brevoId})` : ""}\n`));
       } else {
         // #10603 (review) + #10629: UMA lista por CAMPANHA (data+hora da
         // rodada). Lista reusada acumula membros e a campanha nova alcançaria
@@ -996,6 +1010,11 @@ interface RunSummary {
   notes: string[];
 }
 
+/** stdout vai para o log da task: endereço mascarado (#16392). */
+function printSummary(summary: RunSummary): void {
+  console.log(JSON.stringify(summary, (_k, v) => (typeof v === "string" ? maskForLog(v) : v), 2));
+}
+
 function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = { send: false, skip: new Set(), cancelPending: false };
   for (let i = 0; i < argv.length; i++) {
@@ -1028,6 +1047,7 @@ function parseArgs(argv: string[]): CliArgs {
     else if (a === "--skip-email1") args.skip.add("email1");
     else if (a === "--skip-email2") args.skip.add("email2");
     else if (a === "--skip-email3") args.skip.add("email3");
+    else if (a === "--show-emails") continue; // lida por maskForLog (#16392)
     else {
       process.stderr.write(`[onboarding] flag desconhecida: ${a}\n`);
       throw new CliExit(2);
@@ -1073,13 +1093,7 @@ async function main(): Promise<number | void> {
     }
     const storePath = args.storePath ?? resolve(ROOT, cfg.store_path ?? DEFAULT_STORE_PATH);
     const results = await runCancelPending({ apiKey: brevoKey, storePath });
-    console.log(
-      JSON.stringify(
-        { mode: "cancel-pending", attempted: results.length, cancelled: results.filter((r) => r.ok).length, results },
-        null,
-        2,
-      ),
-    );
+    console.log(formatCancelPendingOutput(results));
     return;
   }
 
@@ -1228,7 +1242,7 @@ async function main(): Promise<number | void> {
     } else {
       summary.notes.push(`#7674 modo dirigido (dry-run): ${plan.entries.length} entrada(s) seriam semeada(s) — nada escrito`);
     }
-    console.log(JSON.stringify(summary, null, 2));
+    printSummary(summary);
     return;
   }
 
@@ -1239,11 +1253,11 @@ async function main(): Promise<number | void> {
     if (args.send) {
       persistBrevoStore(storePath, baseline, store);
       summary.notes.push("bootstrap: cursor marcado em now; nenhuma entrada adicionada (base existente não recebe onboarding retroativo)");
-      console.log(JSON.stringify(summary, null, 2));
+      printSummary(summary);
       return;
     }
     summary.notes.push("bootstrap pendente: 1ª execução com --send marcará o cursor em now (base existente fora do escopo)");
-    console.log(JSON.stringify(summary, null, 2));
+    printSummary(summary);
     return;
   }
 
@@ -1295,11 +1309,11 @@ async function main(): Promise<number | void> {
     if (args.send) {
       persistBrevoStore(storePath, baseline, store);
       summary.notes.push(nota);
-      console.log(JSON.stringify(summary, null, 2));
+      printSummary(summary);
       return;
     }
     summary.notes.push(`${nota} — pendente, só grava com --send`);
-    console.log(JSON.stringify(summary, null, 2));
+    printSummary(summary);
     return;
   }
   store.last_detection_backend = backend;
@@ -1361,7 +1375,7 @@ async function main(): Promise<number | void> {
 
   // #7922 residual: filtro extraído para `selectCandidatesNeedingRefresh`
   // (onboarding-state.ts) — mesmo critério, agora reusável pelo executor de
-  // transporte Kit sem duplicar a lógica. Comportamento preservado 1:1 (ver
+  // transporte Kit sem duplicar a lógica. Comportamento preservado, exceto o #17275 (ver
   // docstring da função extraída para o racional original do #7741).
   // #10677: espelho do filtro do executor Kit (fix P2 da PR #10607) — só
   // refresca entrada cujo próximo passo é da BREVO. As do transporte Kit são
@@ -1429,7 +1443,7 @@ async function main(): Promise<number | void> {
       `#7670: ${refreshFalhouEmail3.length} entrada(s) VENCIDA(S) no e-mail 3 ficaram sem stats frescos ` +
       `(refresh falhou) — a decisão do e-mail 3 não roda pra elas: ${refreshFalhouEmail3.join(", ")}`;
     summary.notes.push(aviso);
-    process.stderr.write(`[onboarding] ${aviso}\n`);
+    process.stderr.write(maskForLog(`[onboarding] ${aviso}\n`));
   }
 
   // --- 3. Plano ---
@@ -1471,7 +1485,7 @@ async function main(): Promise<number | void> {
   summary.skips = plan.skips.map((s) => ({ etapa: s.etapa, motivo: s.motivo, detalhe: s.detalhe }));
 
   if (!args.send) {
-    console.log(JSON.stringify(summary, null, 2));
+    printSummary(summary);
     return;
   }
 
@@ -1548,7 +1562,7 @@ async function main(): Promise<number | void> {
   // #7922: a rodada Brevo nunca sobrescreve o estado do e-mail 3 de entrada
   // do Kit — nem num conflito com um `campaign_created` que o Kit gravou.
   persist();
-  console.log(JSON.stringify(summary, null, 2));
+  printSummary(summary);
   // #16427: exit != 0 na rodada em que um envio ficou sem confirmação.
   return unconfirmed > 0 ? 1 : undefined;
 }

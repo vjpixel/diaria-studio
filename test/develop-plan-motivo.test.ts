@@ -25,6 +25,9 @@ import {
   type DevelopPlanIssueLike,
 } from "../scripts/lib/develop-plan-motivo.ts";
 
+import { findRegisteredNotTerminal } from "../scripts/lib/pr-terminal-state.ts";
+import { findStaleBlocks, type BlockStalenessConsultor } from "../scripts/lib/block-staleness.ts";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = resolve(ROOT, "scripts/validate-develop-plan-motivo.ts");
 
@@ -59,10 +62,39 @@ describe("findInvalidPuladaMotivos — filtro puro", () => {
         number: 100 + i,
         status: "pulada",
         motivo,
-        ...(field ? { [field]: "evidência verificada ao vivo, 260819" } : {}),
+        ...(field ? { [field]: field === "pr" ? 200 : "evidência verificada ao vivo, 260819" } : {}),
       };
     });
     assert.deepEqual(findInvalidPuladaMotivos(issues), []);
+  });
+
+  it("#17294: pr-em-voo exige `pr` legível pelo check-block-staleness", () => {
+    const entry = (pr?: unknown): DevelopPlanIssueLike => ({ number: 1, status: "pulada", motivo: "pr-em-voo", pr });
+    for (const pr of [200, "#200", "vjpixel/diaria-design#7", "https://github.com/vjpixel/diaria-studio/pull/200"]) {
+      assert.deepEqual(findInvalidPuladaMotivos([entry(pr)]), [], String(pr));
+    }
+    for (const pr of [undefined, null, "", "a PR do overnight", 0, Number.NaN]) {
+      assert.equal(findInvalidPuladaMotivos([entry(pr)])[0]?.reason, "missing-evidencia", String(pr));
+    }
+  });
+
+  it("#17294: do plano gravado ao gate da Fase 2, e a issue reabre quando a PR mergeia", () => {
+    const issues = [{ number: 1, status: "pulada", motivo: "pr-em-voo", pr: 200, orphan_action: "editor" }];
+    const res = spawnSync(process.execPath, ["--import", "tsx", CLI, "--plan", writePlanFixture({ issues })], { encoding: "utf8" });
+    assert.equal(res.status, 0, res.stderr);
+    // A PR alheia ainda aberta não reprova o outro gate da mesma fase.
+    const open = [{ number: 200, headRefName: "overnight/fix-1" }];
+    assert.deepEqual(findRegisteredNotTerminal(open, issues), []);
+    assert.equal(findRegisteredNotTerminal(open, [...issues, { number: 2, status: "pendente", pr: 200 }]).length, 1);
+    assert.deepEqual(findRegisteredNotTerminal(open, [{ ...issues[0], orphan_action: "aguardar-ci" }]), []);
+    // PR que a rodada assumiu (#12950), ação não gravada ou outro motivo: segue cobrada.
+    for (const over of [{ orphan_action: "merge-via-gate2" }, { orphan_action: "despachar-fixer" }, { orphan_action: undefined }, { motivo: "decisao-adiada" }]) {
+      assert.equal(findRegisteredNotTerminal(open, [{ ...issues[0], ...over }]).length, 1, JSON.stringify(over));
+    }
+    const stale = findStaleBlocks(issues, {
+      getPrState: () => "MERGED", getIssueState: () => "OPEN", isIssueClaimedActive: () => false, hasLabel: () => false,
+    } as unknown as BlockStalenessConsultor);
+    assert.equal(stale.length, 1);
   });
 
   it("#12105: fechada-durante-a-sessao está no vocabulário e exige fechada_evidencia", () => {

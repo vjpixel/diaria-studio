@@ -23,7 +23,7 @@ ele produz, e quando o editor deve escolher cada um.
 entra em qual slot 1/2/3 numa edição específica.** Até o #4626 essa escolha
 era 100% manual (config em `platform.config.json` ou paste direto no draft
 pelo editor); desde o #4626, os slots 1/2/3 são preenchidos por padrão por
-`scripts/select-boxes-by-clicks.ts` — seleção automática por cliques +
+`scripts/select-boxes-by-clicks.ts` — seleção automática por nota (#16310) +
 tendência de queda + anti-repetição vs. a edição anterior, controlada por
 `platform.config.json` → `boxes_divulgacao_auto` (`enabled`, e
 `pinned_slots` pra fixar manualmente 1 ou mais slots, que aí voltam a ler
@@ -41,7 +41,7 @@ não recebem a caixa (o `pinned_slots` comum entra no ar no merge e fica
 preso até alguém despinar, #10303). O `expires:` do header continua valendo
 por cima. Registro: `mode: "scheduled-pin"` em `_internal/box-selection.json`.
 
-**Rodízio de livros no slot 2 (#16243):
+**Rodízio de livros (#16243, #16310):
 `boxes_divulgacao_auto.rodizio_livros.min_boxes`.** Cada livro da curadoria
 (`seed/books/livros-ia.json`) tem um box próprio em `data/snippets/`. O box se
 liga ao livro pelo campo `livro_id:` do header (o `id` da curadoria; não use
@@ -67,21 +67,40 @@ corpo, e valem os checks de caixa de sempre (HTML cru, marcador de template,
 audiência, `expires:`). Livro em inglês avisa o idioma no texto. Capa é
 opcional. Box fora do formato não entra e aparece no aviso.
 
-Com pelo menos `min_boxes` livros válidos, o slot 2 recebe o que está há mais
-tempo sem sair (quem nunca saiu vem antes; empate segue a ordem da
-curadoria), lido do `_internal/box-selection.json` das edições anteriores;
-troca manual por `apply-box-slot.ts` conta. Nesse regime `scheduled_pins` do
-slot 2 vence o rodízio, a Retrospectiva pinada no slot 2 passa para o slot 1
-nos dias 1 a 15 (cede a pin fixo do slot 1), outro pin manual do slot 2 é
-ignorado e box de livro não disputa o slot 1. Abaixo do mínimo nada muda. O
-Stage 2 (stderr do stitch) e o gate 4 (`box-livro-sem-box`) avisam livro sem
-box e box quebrado.
+Com pelo menos `min_boxes` livros válidos, só o livro há mais tempo sem sair
+concorre (quem nunca saiu vem antes; empate segue a ordem da curadoria),
+lido do `_internal/box-selection.json` das edições anteriores; troca manual por
+`apply-box-slot.ts` conta. Os livros entram na mesma disputa das outras caixas,
+nos dois slots. Abaixo do mínimo cada box de livro concorre sozinho. O Stage 2
+(stderr do stitch) e o gate 4 (`box-livro-sem-box`) avisam livro sem box e box
+quebrado.
+
+**Nota de cada caixa (#16310).** A seleção automática dá a cada candidata a nota
+`cliques por mil x valor por clique x tempo x novidade x prazo`
+(`scripts/lib/diaria/box-score.ts`) e escolhe as duas maiores:
+
+- **cliques por mil** destinatários nas edições anteriores, puxados para a média
+  geral quando há pouco dado; queda recente vale a média recente;
+- **valor por clique (R$)** = conversão estimada x valor líquido, numa tabela só:
+  `seed/boxes/valor-por-clique.json` (com fonte e data de revisão). Venda real
+  serve para revisar a conversão de todas as linhas na mesma data, nunca entra
+  na nota. Caixa sem linha usa a mediana e avisa no gate 4;
+- **tempo**: edições desde a última aparição, ao quadrado (nunca saiu = 10);
+- **novidade**: 2 enquanto a caixa tem menos de 3 aparições;
+- **prazo**: de 1 a 2 nos 7 dias antes do `expires:`.
+
+Candidatas: caixas da diária com histórico ou com
+`categoria:` de Divulgação, Apoio, Recomendação de Leitura, Retrospectiva ou
+Manual de Bolso; ficam de fora as fixas, as do Núcleo e as da mensal. As caixas com
+`evento: apoio-niveis` (os quatro níveis e o box geral de apoio) concorrem
+como uma só (sai a há mais tempo sem aparecer), assim como os livros. Nada tem slot nem data fixa;
+`scheduled_pins` é só para oferta com data certa.
 
 **Produto nosso na diária (#16296, pedido do editor de 22/12/2026):** caixa
 de produto nosso nunca leva cupom aberto e sempre cita o desconto de quem
 apoia (mesmo valor da contribuição; texto do benefício em
-`scripts/lib/shared/apoiador-beneficios.ts`, `desconto-curso`, que hoje cobre
-só o Conteúdo Autêntico com IA). O cupom individual que o apoiador pede por
+`scripts/lib/shared/apoiador-beneficios.ts`, `desconto-curso`, que cobre
+cursos e aulas, inclusive o Delegue ao Claude). O cupom individual que o apoiador pede por
 e-mail continua. Cupom de produto de terceiro (ex.: Clarice.ai) não muda.
 
 **Box de produto da mensal (#14703): `monthly_produto_box.snippet`.** O
@@ -220,8 +239,8 @@ pelo slot nem pelo emoji:
 | `recomendacao-leitura.md` | Slot 1 (default) ou qualquer outro | bold-line/mid-callout genérico (só 1 link no bloco, nenhum parágrafo CTA-only → não vira carrinho) | **Sim** (#3306) — `loadDivulgacaoSnippet` tem um 3º fallback genérico: quando o conteúdo não bate bold-line nem carrinho, devolve o texto cru em vez de `null`. É o default de `slot1` desde #3212. | Default automático — não precisa fazer nada. Recomendação de leitura pessoal (livro/artigo) com link afiliado; título+autor em negrito-com-link, 1 comentário pessoal em 1ª pessoa, sem CTA pill. Editor substitui o conteúdo a cada reuso (troca manual do arquivo/edição pontual). |
 | `indicacao-ferramenta.md` | Slot 1, 2 ou 3 | bold-line/mid-callout genérico (mesmo fallback do #3306) | **Sim** — era o default de `slot3` (#3476), substituído por `apoio-divulgacao.md` em #3824 (260722). Segue disponível pra reuso pontual — trocar o config quando quiser rodar essa campanha em vez da de apoio. | Indicação pessoal de ferramenta que o editor usa/recomenda, SEM comissão — disclaimer em itálico no próprio corpo. Editor substitui nome/link/comentário a cada reuso. |
 | `apoio-divulgacao.md` | Era slot 3 (default, #3824) — hoje **fora da rotação** (#6748, 29/08/2026: slot 3 eliminado; não migrado pro slot2, que já tem outro box ativo) — colável manualmente em slot 1/2 | multi-parágrafo com lista + CTA pill | Reintroduzir num slot exige decisão editorial nova. Colar manualmente no draft (`02-d1-draft.md`/`02-d2-draft.md`/`02-d3-draft.md`) continua funcionando pra rodar pontualmente — o parse do lado do render é marcador-agnóstico e não depende de `loadDivulgacaoSnippet`. | Programa de apoio (apoia.se/diaria) com lista de recompensas em bullets. |
-| `artigo-especial-apoiadores.md` | **Fora de uso desde #14533 (01/12/2026)**: o Artigo Especial saiu dos níveis de apoio e o arquivo vai para `_arquivo/`. O script que o gravava e pinava no slot 2 foi apagado no #16524. | multi-parágrafo, sem CTA pill (mesmo fallback do #3306) | Não | Não reativar. O nome segue como `ARTIGO_ESPECIAL_BOX_FILENAME` (`scripts/lib/box-slot-pin.ts`). |
-| `retrospectiva-apoiadores.md` | Slot 2 quando pinado por `/diaria-mensal-apoiadores` (#9474) — mesmo slot que o extinto `artigo-especial-apoiadores.md` | multi-parágrafo, sem CTA pill (mesmo fallback do #3306) | Não é default estático: o Passo 7 da skill (`scripts/update-retrospectiva-box.ts`) escreve `boxes_divulgacao.slot2` + `2` em `pinned_slots` a cada ciclo. Pin é last-writer-wins (quem publica por último ocupa o slot); `--unpin` de um só solta o slot se ele ainda aponta pro arquivo dele, nunca derruba o pin do outro (`scripts/lib/box-slot-pin.ts`). Trade-off do #6748 igual: em edição de 2 destaques não aparece. | Automático via `/diaria-mensal-apoiadores`. Formato fixo (#9845, texto aprovado pelo editor na edição 261008 — o script troca só 3 linhas e aborta com `RetrospectivaBoxFormatError` se não as achar — header e bloco do tier ficam intocados, #495; arquivo no formato anterior, `A Retrospectiva de {Mês} é: **"{título}"**. {gancho}.` + tier de uma linha, é migrado sozinho): (1) `**Retrospectiva de {Mês}**` — mês de CONTEÚDO do ciclo; (2) `Três temas marcaram o mês: {tema 1}, {tema 2} e {tema 3}. A Retrospectiva liga esses pontos e mostra as tendências por trás deles.` — os 3 temas vêm de `--temas "a|b|c"` (títulos de D1/D2/D3 do draft reescritos como frases curtas minúsculas); o título da Retrospectiva NÃO entra; (3) bloco do tier — parágrafo geral sem valor nem lista de benefícios (desde 261101, #11796; desde o #12613 diz que a Retrospectiva vai a partir do Clube — texto exato em `TIER_BLOCK` no script), NÃO tocado pelo script fora do seed/migração (a frase literal anterior ao #12613, de Conselho e Núcleo, é trocada pela atual); (4) `[Ler a Retrospectiva](https://retrospectiva.diar.ia.br/{AAMM})` — leva à página com trecho + paywall (mesma escolha do CTA do box do Artigo Especial, 30/09/2026). Desde o #13924 o script também grava `expires:` no header: último dia do mês de ENVIO do ciclo (`2610-11` → `2026-11-30`; o mês de conteúdo faria o box nascer vencido, já que a Retrospectiva sai no 1º sábado do mês de envio), `--expires AAAA-MM-DD` sobrepõe; passada a data, a seleção e o stitch pulam o box e o slot 2 volta à seleção por cliques sem ele. |
+| `artigo-especial-apoiadores.md` | **Fora de uso desde #14533 (01/12/2026)**: o Artigo Especial saiu dos níveis de apoio e o arquivo vai para `_arquivo/`. O script que o gravava e pinava no slot 2 foi apagado no #16524. | multi-parágrafo, sem CTA pill (mesmo fallback do #3306) | Não | Não reativar. |
+| `retrospectiva-apoiadores.md` | Slot 2 quando pinado por `/diaria-mensal-apoiadores` (#9474) — mesmo slot que o extinto `artigo-especial-apoiadores.md` | multi-parágrafo, sem CTA pill (mesmo fallback do #3306) | Não é default estático: o Passo 7 da skill (`scripts/update-retrospectiva-box.ts`) escreve `boxes_divulgacao.slot2` + `2` em `pinned_slots` a cada ciclo. Pin é last-writer-wins (quem publica por último ocupa o slot); `--unpin` só solta o slot se ele ainda aponta pro arquivo da Retrospectiva (`scripts/lib/box-slot-pin.ts`). Trade-off do #6748 igual: em edição de 2 destaques não aparece. | Automático via `/diaria-mensal-apoiadores`. Formato fixo (#9845, texto aprovado pelo editor na edição 261008 — o script troca só 3 linhas e aborta com `RetrospectivaBoxFormatError` se não as achar — header e bloco do tier ficam intocados, #495; arquivo no formato anterior, `A Retrospectiva de {Mês} é: **"{título}"**. {gancho}.` + tier de uma linha, é migrado sozinho): (1) `**Retrospectiva de {Mês}**` — mês de CONTEÚDO do ciclo; (2) `Três temas marcaram o mês: {tema 1}, {tema 2} e {tema 3}. A Retrospectiva liga esses pontos e mostra as tendências por trás deles.` — os 3 temas vêm de `--temas "a|b|c"` (títulos de D1/D2/D3 do draft reescritos como frases curtas minúsculas); o título da Retrospectiva NÃO entra; (3) bloco do tier — parágrafo geral sem valor nem lista de benefícios (desde 261101, #11796; desde o #12613 diz que a Retrospectiva vai a partir do Clube — texto exato em `TIER_BLOCK` no script), NÃO tocado pelo script fora do seed/migração (a frase literal anterior ao #12613, de Conselho e Núcleo, é trocada pela atual); (4) `[Ler a Retrospectiva](https://retrospectiva.diar.ia.br/{AAMM})` — leva à página com trecho + paywall (mesma escolha do CTA do box do Artigo Especial, 30/09/2026). Desde o #13924 o script também grava `expires:` no header: último dia do mês de ENVIO do ciclo (`2610-11` → `2026-11-30`; o mês de conteúdo faria o box nascer vencido, já que a Retrospectiva sai no 1º sábado do mês de envio), `--expires AAAA-MM-DD` sobrepõe; passada a data, a seleção e o stitch pulam o box e o slot 2 volta à seleção por cliques sem ele. |
 | `intro-campeoes-sorteio.md` | **Topo** (intro callout, não slot 1/2/3) | bold-line com sub-cabeçalho (`titleStyle="body"`) | Não é usado via `boxes_divulgacao` na prática (o slot dele é o topo, não uma das 3 lacunas/região) | **Não editar/colar manualmente** — é template de REFERÊNCIA para o gerador `scripts/lib/build-champions-callout.ts` + `scripts/inject-champions-callout.ts` (Stage 3), que preenche os placeholders (`{data}`, `{hora_inicio}`/`{hora_fim}`, `{meet_url}`) e injeta automaticamente na 1ª edição de cada mês. **Desde #9236 o callout é SÓ o Sorteio** — os campeões do É IA? (`{mes}`, `{1o}`/`{2o}`/`{3o}`) saíram daqui e são renderizados dentro do box do É IA? (`renderLeaderboardTop1Row`) nas 3 primeiras edições do mês; a cópia local em `data/snippets/` pode ainda trazer o bloco antigo e não tem efeito em runtime. Consultar este arquivo só para revisar o texto/formato esperado. |
 | `encerramento-social-apoio.md` | **PARA ENCERRAR** (seção final, não slot 1/2/3) | multi-parágrafo, sem CTA pill | Não passa por `boxes_divulgacao` — é lido direto por `buildParaEncerrar` (diário) e `writer-monthly` (mensal) via `scripts/lib/shared/encerramento-snippet.ts` | Fonte única do encerramento — convite social (LinkedIn/Facebook) + parágrafo de apoio (Apoia.se). Editar aqui propaga pro diário E pro mensal (mesmo texto, placeholder `{{OPENING}}` diferencia a abertura). |
 | `hub-divulgacao-rotativo.md` | Nenhum | bold-line/mid-callout | **NÃO SAI COMO BOX** (#10832, decisão do editor na 261022) — o stitch não regenera mais o arquivo e `NON_BOX_SNIPPET_FILES` (`scripts/select-boxes-by-clicks.ts`) o recusa em qualquer slot, mesmo presente em disco. O texto ainda pode ser gerado à mão (`scripts/build-hub-divulgacao-box.ts --edition AAMMDD`). | "A cobertura completa de {tema} desde {mês/ano}: {N} edições, cronologia e fontes → arquivo.diar.ia.br/temas/{slug}" — números derivados de `HubContent.sourceEditions`, nunca digitados. Ver docstring de `scripts/lib/shared/hub-divulgacao-box.ts` pro racional completo (inclusive por que a rotação usa dias corridos, não dia-da-semana). |
@@ -377,6 +396,32 @@ box geral `apoio-divulgacao.md`.
   16, em dias úteis alternados, pulando data em que o slot já é de outra caixa
   (agendada, ou fixada e não vencida). Na Clarice News, só por
   `monthly_produto_box.schedule`, se o editor trocar o produto configurado.
+
+## Boxes de nível de apoio (#16281)
+
+Um box permanente por nível: `apoio-nivel-{comunidade,clube,conselho,nucleo}.md`.
+Convidam quem ainda não apoia: nome do nível e valor, para quem é, o que o
+nível acrescenta, "Inclui tudo dos níveis anteriores" (do Clube para cima) e
+CTA para o apoia.se com `utm_campaign=apoio-nivel-{nivel}`.
+
+- **Header:** `evento: apoio-niveis` (mesma chave para os quatro níveis e, depois
+  que o header dele for atualizado, para o `apoio-divulgacao.md`) e `nivel_apoio:` (`amigo`,
+  `apoiador`, `mantenedor`, `patrono`).
+- **Lista:** um item por benefício, começando pelo `titulo` da tabela em
+  `scripts/lib/shared/apoiador-beneficios.ts`. O gate 4
+  (`box-apoio-nivel-defasado`) avisa item faltando, sobrando ou renomeado.
+
+Efeito da chave `apoio-niveis` na seleção automática: no máximo um box dela por
+edição, e a anti-repetição também vale por evento (#9131), então um box dela na
+edição anterior bloqueia todos os outros da chave na edição seguinte (não saem
+em edições consecutivas). Box pinado à mão não passa por essa regra.
+
+## Rascunhos para aprovação
+
+Box novo escrito por rodada autônoma leva `runtime: false`: fica fora de
+qualquer slot, do ranking e do rodízio. Aprovar é apagar essa linha.
+
+Slot ou pin apontando para um rascunho é erro no stitch e no `apply-box-slot`.
 
 ## Relação com #3212/#3476
 

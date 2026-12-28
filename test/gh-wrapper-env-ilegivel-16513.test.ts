@@ -24,6 +24,7 @@ function brokenTree() {
     "hermes/scripts/lib/gh-wrapper-core.mjs",
     ".claude/hooks/lib/secret-patterns.mjs",
     ".claude/hooks/lib/env-secrets.mjs",
+    ".claude/hooks/lib/gh-publishing-subcommands.mjs",
   ]) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true });
     copyFileSync(join(ROOT, rel), join(dir, rel));

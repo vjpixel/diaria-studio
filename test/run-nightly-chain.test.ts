@@ -10,8 +10,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -55,6 +54,7 @@ import {
 import { CLAUDE_CLI_STRIPPED_ENV_VARS } from "../scripts/edicao-agendada/run-scheduled-edicao.ts";
 import { SCHEDULED_TASKS, getScheduledTaskByName } from "../scripts/lib/scheduled-tasks.ts";
 import { generateSystemdUnits } from "../scripts/setup-systemd-timers.ts";
+import { tempDir } from "./_helpers/temp-dir.ts";
 
 interface FakeResult {
   status: number | null;
@@ -65,7 +65,7 @@ interface FakeResult {
 }
 
 function makeRepo(): string {
-  const root = mkdtempSync(join(tmpdir(), "nightly-chain-"));
+  const root = tempDir("nightly-chain-");
   mkdirSync(join(root, "hermes", "scripts"), { recursive: true });
   writeFileSync(join(root, DAILY_REVIEW_SCRIPT), "#!/usr/bin/env bash\nexit 0\n");
   return root;
@@ -127,7 +127,7 @@ describe("run-nightly-chain — o overnight sobe sempre (#10552)", () => {
   });
 
   it("script de review ausente não impede o overnight", () => {
-    const root = mkdtempSync(join(tmpdir(), "nightly-chain-noscript-"));
+    const root = tempDir("nightly-chain-noscript-");
     const { deps, calls } = harness({ status: 0 }, { status: 0 });
     assert.equal(main(root, deps), EXIT_REVIEW_FAILED);
     assert.equal(calls.length, 1);
@@ -200,7 +200,7 @@ describe("run-nightly-chain — invocação headless do overnight", () => {
     assert.equal(overnightOpts.timeout, undefined);
     const task = getScheduledTaskByName(NIGHTLY_CHAIN_TASK_NAME);
     assert.ok(task);
-    const [service] = generateSystemdUnits([task], "/repo", mkdtempSync(join(tmpdir(), "units-")), "/usr/bin/node");
+    const [service] = generateSystemdUnits([task], "/repo", tempDir("units-"), "/usr/bin/node");
     const unit = readFileSync(service, "utf8");
     assert.match(unit, /^Type=oneshot$/m);
     assert.doesNotMatch(unit, /TimeoutStartSec|TimeoutSec|RuntimeMaxSec/);
@@ -313,7 +313,7 @@ describe("run-nightly-chain — --add-dir de data/ fora do repo (#10569)", () =>
 
   it("spawn real do main(): data/ como symlink pra fora do repo chega ao claude como --add-dir", { skip: process.platform === "win32" }, () => {
     const root = makeRepo();
-    const outside = mkdtempSync(join(tmpdir(), "nightly-chain-data-"));
+    const outside = tempDir("nightly-chain-data-");
     symlinkSync(outside, join(root, "data"), "dir");
     const { deps, calls } = harness({ status: 0 }, { status: 0 });
     main(root, deps);
@@ -372,7 +372,7 @@ describe("run-nightly-chain — log incremental sobrevive a processo morto (#106
   it("processo morto por SIGKILL no meio do overnight deixa as linhas já emitidas", { skip: process.platform === "win32" }, () => {
     const root = makeRepo();
     mkdirSync(join(root, "data"));
-    const scriptsDir = mkdtempSync(join(tmpdir(), "nightly-chain-kill-"));
+    const scriptsDir = tempDir("nightly-chain-kill-");
     const mod = pathToFileURL(join(import.meta.dirname, "..", "scripts", "overnight", "run-nightly-chain.ts")).href;
     const child = join(scriptsDir, "child.ts");
     writeFileSync(
@@ -478,7 +478,7 @@ describe("saída dos filhos persiste antes de o runner morrer", () => {
   });
 
   it("readFileTail: arquivo menor que o teto volta inteiro; corte no meio de multibyte não deixa U+FFFD", () => {
-    const dir = mkdtempSync(join(tmpdir(), "nightly-tail-"));
+    const dir = tempDir("nightly-tail-");
     const small = join(dir, "small.txt");
     writeFileSync(small, "ação\n");
     assert.equal(readFileTail(small, 1024), "ação\n");

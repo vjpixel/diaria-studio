@@ -244,9 +244,10 @@ export function formatPendingDataWritesReport(list: readonly PrPendingDataWrites
   return lines;
 }
 
-function printOutcome(o: TrainBatchOutcome): string {
+export function printOutcome(o: TrainBatchOutcome): string {
   const prs = o.batch.prs.map((n) => `#${n}`).join(", ");
-  return `  [${o.status}] lote ${prs} — ${o.detail}`;
+  const warnings = (o.warnings ?? []).map((w) => `\n    AVISO (não bloqueia, #17126): ${w}`).join("");
+  return `  [${o.status}] lote ${prs} — ${o.detail}${warnings}`;
 }
 
 async function main() {
@@ -486,6 +487,10 @@ async function main() {
 
   console.log(`run-merge-train: ${allOutcomes.length} resultado(s):`);
   for (const o of allOutcomes) console.log(printOutcome(o));
+  const sourceWarnings = allOutcomes.flatMap((o) => o.warnings ?? []);
+  if (sourceWarnings.length > 0) {
+    logEvent({ edition: null, stage: null, agent: kind, level: "warn", message: "merge_train_hub_source_warnings", details: { warnings: sourceWarnings } });
+  }
 
   // #12026: fail-soft — o merge já aconteceu (ou não); isto é só o rastro da
   // escrita pendente, nunca muda o exit code.

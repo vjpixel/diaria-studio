@@ -11,7 +11,8 @@
  * Uso (raiz do diaria-studio):
  *   npx tsx scripts/aula-delegue/ads-calc.ts [flags]
  *
- *   --in PATH                 default: data/aula-delegue/ads.json
+ *   --turma T                 aula cujo JSON entra (default: a próxima)
+ *   --in PATH                 default: data/aula-delegue/ads.json (com data: ads-AAAA-MM-DD.json)
  *   --rotulos PATH            `{ "<id do anúncio>": "AD41 · Nome curto" }`; ausente = nome do Meta
  *                             (default: data/aula-delegue/rotulos-anuncios.json, opcional)
  *   --fora-do-principal A,B   default: platform.config.json → aula_delegue.fora_do_principal
@@ -24,6 +25,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { comTurma, turmaAtualDoRepo } from "../lib/aula-inscritos-atualizacao.ts";
 import { isMainModule } from "../lib/cli-args.ts";
 import { DEFAULTS, parseAdsCalcArgs, parseAulaDelegueConfig, renderRanking, type AdLido, type AdsCalcArgs } from "../lib/aula-delegue.ts";
 
@@ -43,7 +45,7 @@ function loadRotulos(args: AdsCalcArgs, root: string): Record<string, string> {
 }
 
 export function runAdsCalc(args: AdsCalcArgs, root = ROOT): string {
-  const { ads, totalPagos, semDono } = JSON.parse(readFileSync(resolve(root, args.entrada ?? DEFAULTS.adsJson), "utf8")) as {
+  const { ads, totalPagos, semDono } = JSON.parse(readFileSync(resolve(root, args.entrada ?? comTurma(DEFAULTS.adsJson, args.turma ?? turmaAtualDoRepo(root))), "utf8")) as {
     ads: AdLido[];
     totalPagos?: number;
     semDono?: unknown[];
@@ -80,7 +82,7 @@ function main(): void {
     return;
   }
   if (args.help) {
-    process.stdout.write("Uso: npx tsx scripts/aula-delegue/ads-calc.ts [--in PATH] [--rotulos PATH] [--fora-do-principal A,B] [--out PATH]\n");
+    process.stdout.write("Uso: npx tsx scripts/aula-delegue/ads-calc.ts [--turma T] [--in PATH] [--rotulos PATH] [--fora-do-principal A,B] [--out PATH]\n");
     return;
   }
   try {

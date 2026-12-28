@@ -49,6 +49,8 @@
  *   grava o store — nunca o exclui em silêncio.
  * - O store é gravado a cada contato, então uma queda no meio não perde quem
  *   já foi movido.
+ * - #16442: blacklisted por pedido da própria pessoa, sem inscrição confirmada
+ *   no Kit depois, é descadastrado no Kit em vez de ficar ou voltar pra lá.
  * - Órfão já `emailBlacklisted` na Brevo (#10557) não é re-ingerido: a tag
  *   `envio-brevo` é removida no Kit (com releitura) e ele volta a receber por
  *   lá. O par no `evaluate-brevo-diaria.ts` (Passo 0) desfaz do mesmo jeito a
@@ -150,6 +152,9 @@ import {
   type KitEngagementCache,
 } from "./lib/kit-engagement-cache.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, retidosMessage, retencaoStore, type RetencaoStore, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
+import { registrarEAvisarAmbiguo } from "./lib/reinscricao-ambigua-alarm.ts"; // #16998
+import { blacklistHasExplanation, fetchBrevoContactState, unsubscribeKitSemAbertura } from "./evaluate-brevo-diaria.ts";
 import { logEvent } from "./lib/run-log.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -205,6 +210,19 @@ export interface KitSemAberturaDeps {
    * é adiado, nunca movido às cegas).
    */
   isBrevoBlacklisted: (email: string) => Promise<boolean>;
+  /**
+   * #16442 — só chamado pra quem está blacklisted: a PESSOA se descadastrou ou
+   * marcou spam na Brevo e não confirmou a inscrição no Kit depois? Lança se
+   * não der pra saber (nada é decidido nesta rodada). texto = sem como
+   * decidir: nada é escrito no contato.
+   */
+  optOutStands: (email: string, subscriberId: number) => Promise<OptOutVerdict>;
+  /** #16442 — descadastra no Kit (irreversível) e relê; lança sem confirmação. */
+  unsubscribeKit: (subscriberId: number) => Promise<void>;
+  /** #16442 — lista local de quem ficou sem decisão. */
+  registrarAmbiguo?: RegistrarAmbiguo;
+  /** #17284 — quem ficou fora de uma liberação por lista. */
+  retencao?: RetencaoStore;
   ingestBrevo: (email: string) => Promise<void>;
   tagKit: (tagId: number, subscriberId: number) => Promise<void>;
   /**
@@ -251,6 +269,10 @@ export interface KitSemAberturaRunResult {
    * confirmou) e voltam a receber a diária por lá. Nunca gravados no store.
    */
   orphansReturnedToKit?: number;
+  /** #16442 — pedido de saída na Brevo sem inscrição posterior: descadastrados no Kit (dry-run: seriam). */
+  optedOutExited?: number;
+  /** #16442 — pulados: o store não diz se houve reinscrição depois da saída. */
+  optOutAmbiguous?: number;
   /**
    * #10701 — o teto de reposições do backlog (`KIT_SEM_ABERTURA_MAX_BACKLOG_REPLACEMENTS`)
    * foi atingido: vagas ficaram vazias com gente ainda na fila. Se aparecer em
@@ -272,7 +294,7 @@ function kitIdFromOrigin(origin: string): number | null {
  */
 export async function runKitSemAberturaSync(
   cfg: KitSemAberturaPlatformConfig,
-  opts: { push: boolean; maxAdd?: number; sendDay?: string },
+  opts: { push: boolean; maxAdd?: number; sendDay?: string; maxUnsubs?: number; onlyIds?: ReadonlySet<number> },
   deps: KitSemAberturaDeps,
 ): Promise<KitSemAberturaRunResult> {
   const { log } = deps;
@@ -380,6 +402,70 @@ export async function runKitSemAberturaSync(
   }
   if (pending.length > 0) log(`${pending.length} contato(s) com a tag ${KIT_ENVIO_BREVO_TAG_NAME} pendente de confirmação.`);
   let orphansReturnedToKit = 0;
+  let optedOutExited = 0;
+  let optOutAmbiguous = 0;
+  const skipAmbiguous = (id: number, motivo: AmbiguidadeMotivo) => {
+    optOutAmbiguous++;
+    if (push) deps.registrarAmbiguo?.(id, motivo);
+  };
+  // #16442 — saídas acumuladas: o teto é conferido sobre o total antes de escrever.
+  const maxUnsubs = opts.maxUnsubs ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
+  const pendingExits: { email: string; subscriberId: number }[] = [];
+  let exitBlocked: string | undefined;
+  let onlyIdsLogged = false;
+  const flushExits = async (): Promise<void> => {
+    const exits = pendingExits.splice(0);
+    const { release, eligible, capExceeded, retidos, erroRetencao } = selectExits(exits, (x) => x.subscriberId, maxUnsubs, opts.onlyIds, { store: deps.retencao, push });
+    // `finish` esvazia de novo a fila já vazia: repetir diria "0 liberado(s)".
+    if (opts.onlyIds && (!onlyIdsLogged || exits.length > 0)) {
+      onlyIdsLogged = true;
+      log(onlyIdsMessage(exits.map((x) => x.subscriberId), opts.onlyIds, "only-ids", push));
+    }
+    if (retidos.length > 0) log(`warn: ${retidosMessage(retidos, "sync-kit-sem-abertura-to-brevo.ts")}`);
+    if (erroRetencao) {
+      exitBlocked = "retenção de descadastros indisponível, nenhum feito";
+      log(`ERRO: ${erroRetencao}`);
+      return;
+    }
+    if (capExceeded) {
+      exitBlocked = `teto de ${maxUnsubs} descadastros excedido, nenhum feito`;
+      log(`ERRO: ${capExceededMessage(eligible.map((x) => x.subscriberId), maxUnsubs, "sync-kit-sem-abertura-to-brevo.ts")}`);
+      return;
+    }
+    for (const { email, subscriberId } of release) {
+      if (push) {
+        try {
+          await deps.unsubscribeKit(subscriberId);
+        } catch (e) {
+          failed++;
+          log(`FALHA: ${email} pediu pra sair na Brevo e o descadastro no Kit não foi confirmado (${(e as Error).message}) — retenta na próxima rodada (#16442).`);
+          continue;
+        }
+        try {
+          deps.appendLog(
+            formatKitSemAberturaLogLine({
+              ts: nowIso,
+              event: "kit_unsubscribed",
+              email: normalizeEmail(email),
+              kit_subscriber_id: subscriberId,
+              brevo_exit: "opt_out_before_move",
+            }),
+          );
+        } catch (e) {
+          log(`aviso: falha ao gravar o log de ${email} (${(e as Error).message}).`);
+        }
+      }
+      optedOutExited++;
+      log(`  ${email}: pediu pra sair na Brevo, sem inscrição posterior no Kit — ${push ? "descadastrado no Kit" : "seria descadastrado no Kit"} (#16442).`);
+    }
+  };
+  // Todo retorno daqui em diante passa por aqui; `build` roda depois do flush.
+  const finish = async (build: () => KitSemAberturaRunResult): Promise<KitSemAberturaRunResult> => {
+    await flushExits();
+    const r = build();
+    if (!exitBlocked) return r;
+    return { ...r, code: 2, summary: `${exitBlocked}. ${r.summary}` };
+  };
   if (push) {
     for (const o of orphans) {
       // #10557 — órfão já `emailBlacklisted` na Brevo: re-ingerir o deixaria
@@ -403,6 +489,23 @@ export async function runKitSemAberturaSync(
         continue;
       }
       if (orphanBlacklisted) {
+        let optOut: OptOutVerdict;
+        try {
+          optOut = await deps.optOutStands(o.email, o.id);
+        } catch (e) {
+          failed++;
+          log(`FALHA ao reconciliar o órfão ${o.email} (pedido de saída não conferido: ${(e as Error).message}) — fica pra próxima rodada.`);
+          continue;
+        }
+        if (typeof optOut === "string") {
+          skipAmbiguous(o.id, optOut);
+          log(`  órfão ${o.email}: sem como decidir (${optOut}) — nada escrito (#16442).`);
+          continue;
+        }
+        if (optOut) {
+          pendingExits.push({ email: o.email, subscriberId: o.id });
+          continue;
+        }
         const id = await resolveTag();
         if (id === null) {
           failed++;
@@ -463,15 +566,17 @@ export async function runKitSemAberturaSync(
   if (push && pending.length > 0) {
     const id = await resolveTag();
     if (id === null) {
-      return {
+      return finish(() => ({
         code: 2,
         dryRun: false,
         ...base,
         failed,
         reconciled,
         orphansReturnedToKit,
+        optedOutExited,
+        optOutAmbiguous,
         summary: `tag "${KIT_ENVIO_BREVO_TAG_NAME}" não existe no Kit — crie-a (Gate B do #10437) antes de ligar a flag.`,
-      };
+      }));
     }
     for (const p of pending) {
       const kitId = kitIdFromOrigin(p.beehiiv_subscription_id);
@@ -495,15 +600,17 @@ export async function runKitSemAberturaSync(
 
   const minSends = numbers.minMatureSends;
   if (matureIds.length < minSends) {
-    return {
+    return finish(() => ({
       code: failed > 0 ? 1 : 0,
       dryRun: !push,
       ...base,
       failed,
       reconciled,
       orphansReturnedToKit,
+      optedOutExited,
+      optOutAmbiguous,
       summary: `menos de ${minSends} broadcast(s) maduro(s) no registro — ninguém pode qualificar ainda.`,
-    };
+    }));
   }
 
   let cacheRaw: unknown = null;
@@ -606,7 +713,7 @@ export async function runKitSemAberturaSync(
   });
   if (!quotaNew.ok) {
     const summary = `${quotaNew.reason} (dia de envio ${sendDay}) — Passo 3c abortado, ninguém movido nesta rodada.`;
-    return {
+    return finish(() => ({
       code: push ? 1 : 0,
       dryRun: !push,
       ...base,
@@ -615,8 +722,10 @@ export async function runKitSemAberturaSync(
       failed,
       reconciled,
       orphansReturnedToKit,
+      optedOutExited,
+      optOutAmbiguous,
       summary,
-    };
+    }));
   }
   let deferred = wave.deferred + (wave.toMove.length - capped.length);
   log(`onda: ${wave.newCount} cadastro(s) novo(s) + ${wave.backlogCount} do backlog; ${capped.length} nesta rodada, ${deferred} adiado(s).`);
@@ -676,6 +785,26 @@ export async function runKitSemAberturaSync(
       continue;
     }
     if (blacklisted) {
+      // #16442 — pedido da pessoa não "fica no Kit"; bloqueio técnico segue o #10536.
+      let optOut: OptOutVerdict;
+      try {
+        optOut = await deps.optOutStands(c.email, c.id);
+      } catch (e) {
+        deferred++;
+        log(`  ${c.email}: pedido de saída na Brevo não conferido (${(e as Error).message}) — adiado.`);
+        continue;
+      }
+      if (typeof optOut === "string") {
+        skipAmbiguous(c.id, optOut);
+        log(`  ${c.email}: sem como decidir (${optOut}) — não movido, nada escrito (#16442).`);
+        replace(c);
+        continue;
+      }
+      if (optOut) {
+        pendingExits.push({ email: c.email, subscriberId: c.id });
+        replace(c);
+        continue;
+      }
       skippedBlacklisted++;
       log(`  ${c.email}: já emailBlacklisted na Brevo diária — fica no Kit, não é movido (#10536).`);
       replace(c);
@@ -716,11 +845,17 @@ export async function runKitSemAberturaSync(
       }
     }
   }
+  await flushExits();
+  if (exitBlocked) {
+    return finish(() => ({ code: 2, dryRun: !push, ...base, failed, reconciled, orphansReturnedToKit, optedOutExited, optOutAmbiguous, summary: "ninguém movido." }));
+  }
   const counts = {
     selected: selection.selected.length,
     deferred,
     skippedBlacklisted,
     orphansReturnedToKit,
+    optedOutExited,
+    optOutAmbiguous,
     ...(skippedForgotten > 0 ? { skippedForgotten } : {}),
     ...(replacementCapHit ? { backlogReplacementCapHit: true } : {}),
   };
@@ -728,15 +863,15 @@ export async function runKitSemAberturaSync(
   const lgpdNote = skippedForgotten > 0 ? ` ${skippedForgotten} pulado(s) por LGPD.` : "";
   if (!push) {
     for (const c of toMove) log(`  + ${c.email} (kit ${c.id}, ${c.matureSends} envio(s) maduro(s), ${c.wave})`);
-    return { code: 0, dryRun: true, moved: 0, failed: 0, reconciled, ...counts, summary: `dry-run — nenhuma mutação.${lgpdNote}` };
+    return finish(() => ({ code: 0, dryRun: true, moved: 0, failed: 0, reconciled, ...counts, summary: `dry-run — nenhuma mutação.${lgpdNote}` }));
   }
   if (toMove.length === 0) {
-    return { code: failed > 0 ? 1 : 0, dryRun: false, moved: 0, failed, reconciled, ...counts, summary: `nada a mover nesta rodada.${lgpdNote}` };
+    return finish(() => ({ code: failed > 0 ? 1 : 0, dryRun: false, moved: 0, failed, reconciled, ...counts, summary: `nada a mover nesta rodada.${lgpdNote}` }));
   }
 
   const id = await resolveTag();
   if (id === null) {
-    return {
+    return finish(() => ({
       code: 2,
       dryRun: false,
       moved: 0,
@@ -744,7 +879,7 @@ export async function runKitSemAberturaSync(
       reconciled,
       ...counts,
       summary: `tag "${KIT_ENVIO_BREVO_TAG_NAME}" não existe no Kit — crie-a (Gate B do #10437) antes de ligar a flag.`,
-    };
+    }));
   }
 
   let moved = 0;
@@ -793,7 +928,7 @@ export async function runKitSemAberturaSync(
     // Última tentativa: o `current` acumulado tem todo mundo desta rodada.
     persist(current, "(rodada)");
   }
-  return {
+  return finish(() => ({
     code: failed > 0 ? 1 : 0,
     dryRun: false,
     moved,
@@ -803,7 +938,7 @@ export async function runKitSemAberturaSync(
     summary:
       `${moved} movido(s) pra Brevo, ${reconciled} reconciliado(s), ${skippedBlacklisted} já blacklisted na Brevo (mantido(s) no Kit), ` +
       `${orphansReturnedToKit} órfão(s) blacklisted devolvido(s) ao Kit, ${failed} falha(s).${lgpdNote}`,
-  };
+  }));
 }
 
 // ── I/O de produção ──────────────────────────────────────────────────────
@@ -938,6 +1073,45 @@ export async function fetchDeliveredEngagement(
   return { broadcastId: id, delivered: delivered.emails, opens: opens.emails, clicks: clicks.emails };
 }
 
+/** `true` = o pedido vale; `false` = não há pedido ou houve reinscrição; texto = sem como decidir. */
+export type OptOutVerdict = boolean | AmbiguidadeMotivo;
+
+/**
+ * #16442 — ligação de produção de `optOutStands`/`unsubscribeKit`, comum ao 3c
+ * e à varredura de órfãos (#11431). `dbPath` só muda em teste.
+ */
+export function productionOptOutDeps(
+  brevoApiKey: string,
+  kitApiKey: string,
+  pace: () => Promise<void>,
+  dbPath?: string,
+): Pick<KitSemAberturaDeps, "optOutStands" | "unsubscribeKit"> {
+  const readActivations = kitActivationsFromStore(dbPath);
+  const readCancellations = kitCancellationsFromStore(dbPath);
+  return {
+    optOutStands: async (email, id) => {
+      const state = await fetchBrevoContactState(brevoApiKey, email);
+      if (!state.userUnsubscribed && state.spamComplained !== true) {
+        return state.emailBlacklisted && !blacklistHasExplanation(state) ? "blacklist_sem_evento" : false;
+      }
+      if (!state.opt_out_latest_at) return "pedido_sem_data";
+      await pace();
+      const conferencia = await conferirInscricaoAposSaida(
+        Date.parse(state.opt_out_latest_at),
+        await getSubscriberById(id, { apiKey: kitApiKey }),
+        readActivations,
+        readCancellations,
+      );
+      return conferencia === "ambigua" ? "automacao_pos_saida" : conferencia === "nao_confirmada";
+    },
+    unsubscribeKit: async (id) => {
+      await pace();
+      const r = await unsubscribeKitSemAbertura({ subscriberId: id, kitApiKey });
+      if (!r.ok) throw new Error(r.reason);
+    },
+  };
+}
+
 async function main(): Promise<void> {
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
@@ -994,7 +1168,17 @@ async function main(): Promise<void> {
   const listId = brevo.list_id as number;
 
   const kitPacer = createRequestPacer(KIT_MIN_INTERVAL_MS);
-  const result = await runKitSemAberturaSync(cfg, { push, maxAdd, sendDay }, {
+  let maxUnsubs: number;
+  let onlyIds: Set<number> | undefined;
+  try {
+    maxUnsubs = parseMaxUnsubs(argv);
+    onlyIds = parseOnlyIds(argv, ["only-ids"])["only-ids"];
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message}`);
+    process.exitCode = 2;
+    return;
+  }
+  const result = await runKitSemAberturaSync(cfg, { push, maxAdd, sendDay, maxUnsubs, onlyIds }, {
     apoiadores: () => loadApoiadoresAtivos(ROOT), // #16244
     nowMs: Date.now(),
     log,
@@ -1022,6 +1206,9 @@ async function main(): Promise<void> {
       return s.fields?.[KIT_APOIO_NIVEL_FIELD_KEY] ?? null;
     },
     isBrevoBlacklisted: (email) => readBrevoBlacklisted(apiKey, email),
+    ...productionOptOutDeps(apiKey, kitCfg.config.apiKey, kitPacer), // #16442
+    registrarAmbiguo: (id, motivo) => registrarEAvisarAmbiguo("sync-kit-sem-abertura", id, motivo),
+    retencao: retencaoStore(),
     ingestBrevo: (email) => ingestWithOrigin(apiKey, listId, email),
     tagKit: (tagId, id) => tagAndConfirm(tagId, id, kitPacer),
     untagKit: (tagId, id) => untagAndConfirm(tagId, id, kitPacer),

@@ -17,13 +17,13 @@ import { computeOpenPrSlots, OPEN_PR_CAP, type OpenPrCapResult, type OpenPrLike 
 export const OPEN_PR_LIST_LIMIT = 200;
 const REPO = "vjpixel/diaria-studio";
 
-export function readOpenPrCap(run: typeof spawnSync = spawnSync, cap: number = OPEN_PR_CAP): OpenPrCapResult {
+export function readOpenPrCap(run: typeof spawnSync = spawnSync, cap: number = OPEN_PR_CAP, timeoutMs = 30_000): OpenPrCapResult {
   const unverified = (reason: string): OpenPrCapResult =>
     ({ verified: false, open: null, cap, slots: cap, counted: null, reason });
   const res = run(
     "gh",
-    ["pr", "list", "--repo", REPO, "--state", "open", "--limit", String(OPEN_PR_LIST_LIMIT), "--json", "number,headRefName,author,isCrossRepository"],
-    { encoding: "utf8", timeout: 30_000 },
+    ["pr", "list", "--repo", REPO, "--state", "open", "--limit", String(OPEN_PR_LIST_LIMIT), "--json", "number,headRefName,author,isCrossRepository,labels,body"],
+    { encoding: "utf8", timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
   );
   if (res.error || res.status !== 0) {
     return unverified(String(res.stderr ?? "").trim() || res.error?.message || `gh saiu ${res.status}`);

@@ -21,7 +21,12 @@ export class AgentCallError extends Error {}
 
 export interface AgentCallOptions {
   rootDir: string;
-  /** Pasta em que o agente roda: as ferramentas só enxergam o que está nela. */
+  /**
+   * Pasta em que o agente roda. Em `--print`, `Read` fora dela é negado porque
+   * ninguém concede a permissão (#16362, medido no CLI 2.1.341). Uma regra
+   * `Read` no allow de settings carregado, `--allowedTools` ou `--add-dir`
+   * desfazem esse limite: não passar nenhum deles aqui.
+   */
   cwd: string;
   tools: readonly string[];
   timeoutMs: number;

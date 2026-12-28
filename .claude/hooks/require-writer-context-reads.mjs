@@ -44,6 +44,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appendHookRunLog } from "./lib/hook-run-log.mjs";
+import { logHookBlock } from "./lib/hook-block-log.mjs";
 
 /** Arquivos que cada agent precisa ter lido antes do 1º Write (relativos à raiz do repo). */
 export const REQUIRED_READS = Object.freeze({
@@ -246,6 +247,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           },
         }),
       );
+      logHookBlock("require-writer-context-reads", result.reason);
     } catch {
       // Fail-open.
     }

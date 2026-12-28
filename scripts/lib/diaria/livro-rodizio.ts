@@ -1,12 +1,12 @@
 /**
  * scripts/lib/diaria/livro-rodizio.ts (#16243)
  *
- * Rodízio de livros no slot 2 da diária: um box por livro da curadoria
- * (`seed/books/livros-ia.json`), e o slot recebe o livro que está há mais
- * tempo sem sair. Aqui vivem o inventário dos boxes (quem vale, quem está
+ * Rodízio de livros da diária: um box por livro da curadoria
+ * (`seed/books/livros-ia.json`), e o livro que está há mais tempo sem sair é o
+ * único que concorre aos slots (#16310). Aqui vivem o inventário dos boxes (quem vale, quem está
  * quebrado, que livro não tem box), o histórico lido dos
- * `_internal/box-selection.json` das edições e a escolha. A precedência no
- * slot (pins, Retrospectiva) é de `scripts/select-boxes-by-clicks.ts`.
+ * `_internal/box-selection.json` das edições e a escolha. A disputa pelo slot
+ * é de `scripts/select-boxes-by-clicks.ts`.
  *
  * O box se liga ao livro pelo campo `livro_id:` do header (o `id` da
  * curadoria). A chave não é `livro:` porque as notas dos boxes já escrevem
@@ -225,13 +225,19 @@ export function formatLivroBoxWarnings(inv: LivroBoxInventory, minBoxes: number)
   const lines: string[] = [];
   if (valid < minBoxes) {
     lines.push(
-      `rodízio de livros no slot 2 INATIVO: ${valid} de ${total} livros com box válido, mínimo ${minBoxes} ` +
-        `(faltam ${minBoxes - valid} para ativar); o slot 2 segue como antes.`,
+      `rodízio de livros INATIVO: ${valid} de ${total} livros com box válido, mínimo ${minBoxes} ` +
+        `(faltam ${minBoxes - valid} para ativar); cada box de livro concorre sozinho.`,
     );
   }
   if (inv.missing.length > 0) {
     lines.push(`${inv.missing.length} livro(s) da curadoria sem box válido: ${inv.missing.map((b) => b.id).join(", ")}.`);
   }
-  for (const b of inv.broken) lines.push(`box fora do rodízio: ${b.file} (${b.reasons.join("; ")}).`);
+  const rascunhos = inv.broken.filter((b) => b.reasons.length === 1 && b.reasons[0] === "runtime: false");
+  if (rascunhos.length > 0) {
+    lines.push(`${rascunhos.length} box(es) de livro em rascunho, aguardando aprovação (runtime: false).`);
+  }
+  for (const b of inv.broken) {
+    if (!rascunhos.includes(b)) lines.push(`box fora do rodízio: ${b.file} (${b.reasons.join("; ")}).`);
+  }
   return lines;
 }

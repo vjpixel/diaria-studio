@@ -45,6 +45,8 @@ function pr(over: Partial<StuckPrInput> = {}): StuckPrInput {
     updateBranchDone: false,
     behindBy: 0,
     hoursSinceLastCommit: 24,
+    retido: false,
+    recentFix: false,
     ...over,
   };
 }

@@ -1,5 +1,5 @@
 /**
- * #13924 — o box da Retrospectiva (slot 2, alternado com o do Artigo
+ * #13924 — o box da Retrospectiva (slot 2, como o do Artigo
  * Especial) ficava sem `expires:` e seguia selecionado depois do ciclo.
  * `update-retrospectiva-box.ts` agora grava `expires:` no header — por padrão
  * o último dia do mês de ENVIO do ciclo — e a seleção

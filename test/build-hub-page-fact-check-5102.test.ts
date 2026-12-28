@@ -265,6 +265,21 @@ describe("CLI build-hub-page.ts --check-facts (#5102)", () => {
     });
   });
 
+  it("#17126: relatório fresco com veredito sem origem → exit 0 e AVISO no stderr", () => {
+    withTempFactCheckDir((dir) => {
+      runCli(["--hub", TEST_HUB, "--check", "--check-facts", "--fact-check-dir", dir]);
+      const manifestMtimeMs = statSync(join(dir, `${TEST_HUB}-facts.json`)).mtimeMs;
+      const reportPath = join(dir, `${TEST_HUB}-report.json`);
+      writeFileSync(reportPath, JSON.stringify({ claims: [{ claim_id: "s0p0c0", verdict: "SUSTAINED" }], contradictions: [] }));
+      const fresh = new Date(manifestMtimeMs + 10_000);
+      utimesSync(reportPath, fresh, fresh);
+
+      const result = runCli(["--hub", TEST_HUB, "--check", "--check-facts", "--fact-check-dir", dir]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stderr, /AVISO — 1 veredito\(s\) sem fonte lida \(unrecorded: s0p0c0\)/);
+    });
+  });
+
   it("relatório FRESCO com claim DIVERGENT, mas aprovado via {slug}-approvals.json → exit 0 (override via arquivo real, não só via decideHubFactCheckGate direto)", () => {
     withTempFactCheckDir((dir) => {
       runCli(["--hub", TEST_HUB, "--check", "--check-facts", "--fact-check-dir", dir]);

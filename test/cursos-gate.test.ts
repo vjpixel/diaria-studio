@@ -13,10 +13,8 @@ import worker, { type Env } from "../workers/cursos/src/index.ts";
 import { subscriberKvKey, sha256Hex } from "../scripts/lib/shared/subscriber-verify.ts";
 import { CURSOS_SESSION_COOKIE, issueSessionCookie, readSession } from "../workers/cursos/src/cookie.ts";
 import { CURSOS_FULL_HTML } from "../workers/cursos/src/courses-full.generated.ts";
-import { stripGtmLoader } from "../scripts/lib/shared/identity-request.ts";
+import { fetchFollowing } from "./_helpers/follow-identity-redirect.ts";
 
-// #16371: resposta a `?email=` sai sem o GTM.
-const FULL_SEM_GTM = stripGtmLoader(CURSOS_FULL_HTML);
 import { emailVerifyCooldownKey } from "../workers/cursos/src/gate.ts";
 import { CURSOS_ALARM_COUNTER_KEYS } from "../scripts/lib/shared/cursos-alarm-counters.ts";
 import { makeTrackedKvNamespace } from "./_helpers/make-tracked-kv.ts";
@@ -87,11 +85,8 @@ describe("workers/cursos GET / (#4052)", () => {
     const email = "assinante@example.com";
     const key = await subscriberKvKey(email);
     const env = baseEnv({ CURSOS_SUBSCRIBERS: makeTrackedKvNamespace({ [key]: "1" }) });
-    const res = await worker.fetch(
-      new Request(`https://cursos.diar.ia.br/?email=${encodeURIComponent(email)}`),
-      env,
-    );
-    assert.equal(await res.text(), FULL_SEM_GTM);
+    const res = await fetchFollowing(worker, new Request(`https://cursos.diar.ia.br/?email=${encodeURIComponent(email)}`), env);
+    assert.equal(await res.text(), CURSOS_FULL_HTML);
     assert.match(getCookieHeader(res) ?? "", /HttpOnly/);
   });
 
@@ -111,13 +106,14 @@ describe("workers/cursos GET / (#4052)", () => {
       lines.push(args.map(String).join(" "));
     };
     try {
-      await worker.fetch(
-        new Request(`https://cursos.diar.ia.br/?email=${encodeURIComponent(email)}`),
-        env,
-      );
+      await fetchFollowing(worker, new Request(`https://cursos.diar.ia.br/?email=${encodeURIComponent(email)}`), env);
     } finally {
       console.log = originalLog;
     }
+
+    // #16371: o log estruturado da requisição é JSON; aqui só o do gate.
+    for (const line of lines) assert.doesNotMatch(line, /assinante-log/);
+    lines.splice(0, lines.length, ...lines.filter((l) => !l.startsWith("{")));
 
     assert.equal(lines.length, 1, `esperava exatamente 1 console.log, obteve ${lines.length}: ${JSON.stringify(lines)}`);
     assert.match(lines[0], /\?email= confirmado como assinante ativo/);
@@ -501,11 +497,8 @@ describe("workers/cursos: gate no follow-up #4305", () => {
     const email = "assinante@example.com";
     const key = await subscriberKvKey(email);
     const env = baseEnv({ CURSOS_SUBSCRIBERS: makeTrackedKvNamespace({ [key]: "1" }) });
-    const res = await worker.fetch(
-      new Request(`https://cursos.diar.ia.br/index.html?email=${encodeURIComponent(email)}`),
-      env,
-    );
-    assert.equal(await res.text(), FULL_SEM_GTM);
+    const res = await fetchFollowing(worker, new Request(`https://cursos.diar.ia.br/index.html?email=${encodeURIComponent(email)}`), env);
+    assert.equal(await res.text(), CURSOS_FULL_HTML);
     assert.match(getCookieHeader(res) ?? "", /HttpOnly/);
   });
 
@@ -1003,8 +996,8 @@ describe("workers/cursos: cooldown do branch ?email= (#4390)", () => {
     const emailHash = await sha256Hex(email);
     map.delete(emailVerifyCooldownKey(emailHash));
 
-    const third = await worker.fetch(req(), env);
-    assert.equal(await third.text(), FULL_SEM_GTM, "após o cooldown expirar, o branch ?email= deve desbloquear");
+    const third = await fetchFollowing(worker, req(), env);
+    assert.equal(await third.text(), CURSOS_FULL_HTML, "após o cooldown expirar, o branch ?email= deve desbloquear");
     assert.match(getCookieHeader(third) ?? "", /HttpOnly/, "desbloqueio deve emitir cookie de sessão");
     assert.equal(getSubscriberGetCalls(), 2, "checkGateSubscriber deveria ter rodado de novo só após o cooldown expirar");
   });
@@ -1039,11 +1032,8 @@ describe("workers/cursos: cooldown do branch ?email= (#4390)", () => {
     const email = "email-param-ok@example.com";
     const key = await subscriberKvKey(email);
     const env = baseEnv({ CURSOS_SUBSCRIBERS: makeTrackedKvNamespace({ [key]: "1" }) });
-    const res = await worker.fetch(
-      new Request(`https://cursos.diar.ia.br/?email=${encodeURIComponent(email)}`),
-      env,
-    );
-    assert.equal(await res.text(), FULL_SEM_GTM);
+    const res = await fetchFollowing(worker, new Request(`https://cursos.diar.ia.br/?email=${encodeURIComponent(email)}`), env);
+    assert.equal(await res.text(), CURSOS_FULL_HTML);
     assert.match(getCookieHeader(res) ?? "", /HttpOnly/);
   });
 });

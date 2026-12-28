@@ -115,6 +115,7 @@ import { detectExecMode } from "./lib/exec-mode.ts";
 // esse script usa pra gravar `{campo}_url` em `04-newsletter-url.json`/
 // `05-social-preview.json` (só que agora com uma URL loopback, não Worker).
 import { persistFieldToJsonFile } from "./upload-html-public.ts";
+import { isLoopbackHostHeader } from "./lib/shared/loopback-host.ts";
 import { logEvent } from "./lib/run-log.ts";
 
 // #3546: SEMPRE loopback — nunca 0.0.0.0, nunca exposto na rede local.
@@ -395,6 +396,13 @@ export async function startPreviewServer(
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     armIdle();
     try {
+      // #16367: bind em loopback não barra página de outro domínio que resolva
+      // para 127.0.0.1; o `Host` dela não é loopback.
+      if (!isLoopbackHostHeader(req.headers.host)) {
+        res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Forbidden: Host fora de loopback. Abra o preview pelo endereco 127.0.0.1 ou localhost.");
+        return;
+      }
       const urlPath = decodeURIComponent((req.url ?? "/").split("?")[0]);
       if (opts.watch && urlPath === "/__live-reload") {
         res.writeHead(200, {

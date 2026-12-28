@@ -258,6 +258,8 @@ describe("registro: quem tem retry de rede (#13017)", () => {
     // idempotente, falha não apaga a última lista boa. Daily (retry exige não-interval).
     "Diaria-Aula-Inscritos",
     "Diaria-Aula-Inscritos-Noite",
+    // #16367: um GET sem credencial no host publico do Studio, sem efeito.
+    "Diaria-Studio-Tunnel-Access-Check",
   ];
   // Enviam e NÃO são idempotentes sob rerrodada (15/11/2026):
   // - Onboarding-Welcome-Run: o e-mail 1/2 só é marcado depois da resposta do
@@ -265,12 +267,7 @@ describe("registro: quem tem retry de rede (#13017)", () => {
   //   o e-mail 3 só vira `campaign_created` depois do POST /emailCampaigns,
   //   e a lista D+10 leva o segundo da rodada no nome (`d10ListNameFor`).
   //   Resposta perdida num POST que saiu = reenvio na rerrodada.
-  // - Google-Ads-Confirmations-Upload: exceção de rede no `events:ingest` é
-  //   ambígua (o lote pode ter sido processado) e o dedup do Google por
-  //   `transactionId` é best-effort; 16 rerrodadas em ~4h gastariam o teto
-  //   `MAX_UNCOUNTED_POST_ATTEMPTS` (5, pensado para dias) e descartariam a
-  //   linha como `skipped-failed-permanent`.
-  const SEM_RETRY_ENVIO = ["Diaria-Onboarding-Welcome-Run", "Diaria-Google-Ads-Confirmations-Upload"];
+  const SEM_RETRY_ENVIO = ["Diaria-Onboarding-Welcome-Run"];
 
   it("as units de leitura/sync de 13/11 têm a flag", () => {
     for (const name of COM_RETRY) {

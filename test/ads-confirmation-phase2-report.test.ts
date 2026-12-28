@@ -103,6 +103,10 @@ describe("#8543 fase 2 — buildPhase2Report", () => {
     assert.equal(o.coberturaImportCanal, null);
   });
 
+  it("texto avisa que os lotes de import foram aposentados (#16864)", () => {
+    assert.match(renderPhase2ReportText(r), /aposentados em 24\/12\/2026 \(#16571\)/);
+  });
+
   it("texto declara somente leitura, a janela do GA4 e não vaza e-mail", () => {
     const t = renderPhase2ReportText(r);
     assert.match(t, /Somente leitura/);

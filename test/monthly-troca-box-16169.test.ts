@@ -169,6 +169,23 @@ describe("#16169 item 2: o rollback só desfaz o que a troca gravou", () => {
   const ok = { ok: true, detail: "ok" };
   const count = (s: string, sub: string) => s.split(sub).length - 1;
 
+  it("snippet renomeado com o MESMO corpo: atualiza só o registro, sem tocar draft/HTML nem renderizar", () => {
+    const { root, dir } = setupBox();
+    writeFileSync(join(root, "data", "snippets", "aula-mensal.md"), AULA.replace("<!--\n", "<!--\ncopia sem tag\n"));
+    writeFileSync(join(root, "platform.config.json"), JSON.stringify({ monthly_produto_box: { snippet: "aula-mensal.md", utm_source: "clarice" } }));
+    const r = refreshStaleProdutoBox(CYCLE, "2026-12-15", {
+      rootDir: root,
+      renderPreview: () => {
+        throw new Error("não devia renderizar");
+      },
+    });
+    assert.deepEqual(r, { status: "fresh", message: null });
+    assert.equal(record(dir), "aula-mensal.md");
+    assert.equal(read(dir, "draft.md"), OLD_DRAFT);
+    assert.equal(read(dir, "_internal/cloudflare-preview.html"), OLD_HTML);
+    rmSync(root, { recursive: true, force: true });
+  });
+
   it("editor salvou o draft (com o box novo + edição) durante o render que falhou: o draft é preservado e o relatório diz o que conferir", () => {
     const { root, dir } = setupBox();
     let seenBox: string | null = "(nao chamado)";

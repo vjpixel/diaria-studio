@@ -60,7 +60,6 @@ function toLongBrDate(iso: string): string {
 describe("#4895 — google-gemini.ts cita a data de início real do hub", () => {
   const oldestIso = SOURCES[0]?.date;
   assert.ok(oldestIso, "sanity: SOURCES precisa ter pelo menos 1 entrada");
-  const shortDate = toShortBrDate(oldestIso as string);
   const longDate = toLongBrDate(oldestIso as string);
 
   it("sanity: sources[0].date do dataset commitado é 2025-08-27 (se este assert quebrar, o dataset mudou de novo e a prosa precisa ser revisada à mão, não só o teste)", () => {
@@ -108,18 +107,6 @@ describe("#4895 — google-gemini.ts cita a data de início real do hub", () => 
     assert.ok(
       section!.paragraphs[0].includes(`entre ${longDate}`),
       `esperado "entre ${longDate}" no 1º parágrafo da seção de ritmo, veio: "${section!.paragraphs[0].slice(0, 80)}..."`,
-    );
-  });
-
-  it("FAQ de lançamentos cita a data real de início (forma curta)", () => {
-    // #4899 trocou "A diar.ia.br noticiou N" por "Foram N" (a publicação não
-    // pode ser sujeito de verbo de cobertura). O que se garante aqui segue
-    // sendo a DATA derivada, não a frase.
-    const launchFaq = hub.faq.find((f) => /Foram \d+ lançamentos/.test(f.answer));
-    assert.ok(launchFaq, "sanity: FAQ de lançamentos não encontrado");
-    assert.ok(
-      launchFaq!.answer.includes(`entre ${shortDate}`),
-      `esperado "entre ${shortDate}" na resposta do FAQ de lançamentos, veio: "${launchFaq!.answer}"`,
     );
   });
 

@@ -275,12 +275,14 @@ export function latestGithubMarkersForSession(
  * `data/session-lifecycle.jsonl` (`readSessionLifecycleEvents`). Os três
  * eventos contam como fim: `ended` (fim limpo), `gc-removed-without-end` e
  * `swept-without-end` (sessão morta recolhida). Pura; evento com `ts`
- * ilegível é ignorado (#13172).
+ * ilegível é ignorado (#13172). Fim de `interactive` fica de fora (#16831): o
+ * mapa é só por `sessionId`, que a coordenadora da mesma sessão também usa, e
+ * contá-lo liberaria as claims dela.
  */
 export function endedSessionsFromLifecycle(events: readonly SessionLifecycleEvent[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const ev of events) {
-    if (!ev || typeof ev.sessionId !== "string" || typeof ev.ts !== "string") continue;
+    if (!ev || ev.kind === "interactive" || typeof ev.sessionId !== "string" || typeof ev.ts !== "string") continue;
     const ms = Date.parse(ev.ts);
     if (Number.isNaN(ms)) continue;
     const prev = out.get(ev.sessionId);

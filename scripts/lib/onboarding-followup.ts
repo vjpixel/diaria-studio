@@ -4,9 +4,9 @@
  * Núcleo PURO das duas sequências que vêm DEPOIS da escada de boas-vindas
  * (e-mails 1/2/3 em D0/D+3/D+10, `onboarding-state.ts`):
  *
- *  - **Pedido de apoio (#10604)** em D+30, D+90, D+180 e D+360 contados do
- *    CADASTRO (`created_at` do assinante no Kit), só para quem não apoia e
- *    está ativo.
+ *  - **Pedido de apoio (#10604)** em D+30, D+90, D+180 e D+360 contados da
+ *    assinatura ORIGINAL (menor data entre o `created_at` do Kit e o registro
+ *    unificado, #12569), só para quem não apoia e está ativo.
  *  - **Formulário de perfil/interesses (#10605)** com DOIS convites: o e-mail
  *    D+6 da escada (`form`, antes do pedido de apoio do e-mail 3) e o e-mail
  *    ÚNICO para a base já cadastrada (`form_base`, rascunho montado por
@@ -28,7 +28,15 @@
  *
  * ## Regras que este módulo torna estruturais
  *
- * - **Nunca atrasada (base atual, #10604).** Cada etapa só sai dentro da sua
+ * - **Apoio não tem janela (#12569, decisão do editor de 27/12/2026).** Cada
+ *   pessoa recebe os 4 pedidos na ordem, a partir do 1º que não recebeu: nunca
+ *   antes do D+N da etapa nem a menos de `apoio_min_gap_days` (60) do pedido de
+ *   apoio anterior (`apoioStepDue`). D+N conta da assinatura ORIGINAL (menor
+ *   data entre o Kit e o registro unificado, `applyOriginalSignups`), porque o
+ *   `created_at` do Kit é a data da importação para a base antiga. O texto diz
+ *   o tempo real (`{{TEMPO}}`, um lote por tempo). `apoio_new_since` e
+ *   `apoio_backlog_start` seguram quem já passava de 30 dias no lançamento.
+ * - **Nunca atrasada (convite D+6 do formulário, #10604).** Só sai dentro da
  *   janela `[D+N, D+N+grace)`. Quem já passou da janela — a base existente na
  *   data em que a sequência entra no ar, ou alguém cuja etapa caiu num período
  *   de envio travado — pula a etapa e segue para a PRÓXIMA ainda não vencida,
@@ -262,7 +270,8 @@ export interface FollowupSkipRecord {
 export interface FollowupPerson {
   kit_subscriber_id: number;
   email: string;
-  /** ISO — `created_at` do Kit na última vez que a pessoa foi vista. */
+  /** ISO — a data de cadastro mais antiga já vista: `created_at` do Kit ou, desde o
+   *  #12569, a data original do registro unificado. */
   cadastro_at: string | null;
   sends: FollowupSendRecord[];
   skips?: FollowupSkipRecord[];
@@ -291,7 +300,8 @@ export interface FollowupPerson {
    *  `--send` que adiou; sem efeito depois que a etapa tem envio/pulo. */
   ask_deferred?: { step: FollowupStepKind; at: string }[];
   /** #10763: etapas cuja leitura singular falhou na última tentativa (transitório,
-   *  NUNCA pulo terminal). Só rebaixa a pessoa na ordem do teto; sai no 1º sucesso. */
+   *  NUNCA pulo terminal). A entrada rebaixa a pessoa na ordem do teto e sai no
+   *  1º sucesso; `n` conta só rodadas seguidas (`consecutiveLiveFailures`). */
   live_failures?: { step: FollowupStepKind; at: string; n: number }[];
   /** #10774: e-mails anteriores (normalizados, mais recente por último) de
    *  quem trocou de e-mail no Kit. `applyFormResponses` também casa por eles:
@@ -305,7 +315,8 @@ export interface FollowupPerson {
  * (`kind`: conta como o mesmo lembrete, mesma dedup); só o corpo muda, então
  * sai num lote próprio (o corpo do broadcast é um só pro lote).
  */
-export type FollowupLotVariant = "rascunho";
+/** `t{n}` (#12569): tempo de assinatura do lote de apoio (`groupByTempo`), porque o corpo é um só por lote. */
+export type FollowupLotVariant = "rascunho" | `t${number}`;
 
 /** Lote Kit de uma etapa destas sequências — mesma forma do lote da escada. */
 export type FollowupLot = Omit<KitBroadcastLot, "kind"> & { kind: FollowupStepKind; variant?: FollowupLotVariant };
@@ -327,6 +338,8 @@ export type FollowupBlockReason =
   | "link_rejeitado_pelo_worker"
   | "respostas_indisponiveis"
   | "kit_indisponivel"
+  /** #12569: registro unificado ilegível — sem a data original o e-mail diria o tempo errado. */
+  | "registro_indisponivel"
   /** #12495: `results_url`/`results_published_at` ainda não registrados. */
   | "resultados_nao_publicados"
   | "desligado";
@@ -528,6 +541,12 @@ export interface FollowupConfigRaw {
   form_reminder_max?: number;
   /** #10605 regra B: o e-mail da base exclui quem vai receber o D+6 em até N dias. */
   base_invite_window_days?: number;
+  /** #12569: dias mínimos entre dois pedidos de APOIO da mesma pessoa (60). */
+  apoio_min_gap_days?: number;
+  /** #12569: `AAAA-MM-DD` (BRT). Quem assinou antes deste dia só recebe pedido de
+   *  apoio a partir de `apoio_backlog_start`. Os dois ausentes = sem espera. */
+  apoio_new_since?: string;
+  apoio_backlog_start?: string;
   max_recipients_per_lot?: number;
   form_url?: string | null;
   form_responses_url?: string | null;
@@ -552,6 +571,9 @@ export interface FollowupConfig {
   formReminderDaysBase: number[] | null;
   formReminderMax: number;
   baseInviteWindowDays: number;
+  apoioMinGapDays: number;
+  /** #12569: `null` = sem espera para a base antiga. */
+  apoioBacklog: ApoioBacklogGate | null;
   maxRecipientsPerLot: number;
   formUrl: string | null;
   formResponsesUrl: string | null;
@@ -564,6 +586,49 @@ export interface FollowupConfig {
 
 function posInt(v: unknown, dflt: number): number {
   return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : dflt;
+}
+
+/** #12569: quem assinou antes de `newSinceSec` espera até `startSec` (`Infinity` = segurado). */
+export interface ApoioBacklogGate {
+  newSinceSec: number;
+  startSec: number;
+}
+
+/** Intervalo mínimo entre dois pedidos de apoio (decisão do editor de 27/12/2026). */
+export const DEFAULT_APOIO_MIN_GAP_DAYS = 60;
+
+/** `AAAA-MM-DD` → epoch s da meia-noite BRT; data inexistente = `null`. */
+function brtDaySec(v: unknown): number | null {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const ms = Date.parse(`${v}T00:00:00Z`);
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== v) return null;
+  return ms / 1000 + 3 * 3600;
+}
+
+/** Config pela metade ou inválida SEGURA todo mundo (nunca libera a base antiga por erro de digitação). */
+function resolveApoioBacklog(newSince: unknown, start: unknown, warn: (msg: string) => void): ApoioBacklogGate | null {
+  if (newSince === undefined && start === undefined) return null;
+  const newSinceSec = brtDaySec(newSince);
+  const startSec = brtDaySec(start);
+  // Início antes do corte é ano errado ("2026-01-05"): liberaria a base antiga já.
+  if (newSinceSec == null || startSec == null || startSec <= newSinceSec) {
+    warn(`onboarding.followup.apoio_new_since/apoio_backlog_start inválidos (${JSON.stringify(newSince)}, ${JSON.stringify(start)}): precisam das duas datas AAAA-MM-DD, a segunda depois da primeira; nenhum pedido de apoio sai`);
+    return { newSinceSec: Infinity, startSec: Infinity };
+  }
+  return { newSinceSec, startSec };
+}
+
+/** Valor inválido avisa: cair calado em 60 desfaria um intervalo maior digitado errado. */
+function resolveApoioMinGap(v: unknown, warn: (msg: string) => void): number {
+  if (v === undefined) return DEFAULT_APOIO_MIN_GAP_DAYS;
+  if (typeof v === "number" && Number.isInteger(v) && v > 0) return v;
+  warn(`onboarding.followup.apoio_min_gap_days inválido (${JSON.stringify(v)}): usando ${DEFAULT_APOIO_MIN_GAP_DAYS}`);
+  return DEFAULT_APOIO_MIN_GAP_DAYS;
+}
+
+/** @pure — a pessoa ainda espera `apoio_backlog_start`? */
+export function apoioBacklogHolds(cadastroSec: number, nowSec: number, gate: ApoioBacklogGate | null | undefined): boolean {
+  return gate != null && cadastroSec < gate.newSinceSec && nowSec < gate.startSec;
 }
 
 /** Default dos lembretes do onboarding (dias da âncora). */
@@ -619,6 +684,8 @@ export function resolveFollowupConfig(
     formReminderDaysBase: isValidReminderDays(r.form_reminder_days_base) ? [...r.form_reminder_days_base] : null,
     formReminderMax: posInt(r.form_reminder_max, 3),
     baseInviteWindowDays: posInt(r.base_invite_window_days, 7),
+    apoioMinGapDays: resolveApoioMinGap(r.apoio_min_gap_days, warn),
+    apoioBacklog: resolveApoioBacklog(r.apoio_new_since, r.apoio_backlog_start, warn),
     maxRecipientsPerLot: posInt(r.max_recipients_per_lot, 300),
     formUrl: nonEmpty(r.form_url),
     formResponsesUrl: nonEmpty(r.form_responses_url),
@@ -666,6 +733,12 @@ export function apoioContentGate(snippets: FollowupSnippets): ContentGate {
         motivo: "snippet_invalido",
         detalhe: `data/snippets/${step.snippetFile} contém ${FORM_URL_PLACEHOLDER}, que só vale nos e-mails do formulário (o leitor veria o texto cru)`,
       };
+    }
+    // #12569: qualquer outro `{{...}}` que sobre depois do tempo chegaria cru ao leitor.
+    const s = snippets[step.kind]!;
+    const cru = [s.assunto ?? "", s.previewText ?? "", s.body].map((t) => renderTempo(t, 30)).join("\n").match(/\{\{[^}]*\}\}/);
+    if (cru) {
+      return { blocked: true, motivo: "snippet_invalido", detalhe: `data/snippets/${step.snippetFile} contém ${cru[0]}, que não é trocado neste e-mail (o leitor veria o texto cru)` };
     }
   }
   return { blocked: false };
@@ -861,6 +934,72 @@ export function renderStepBody(
   return out.split(RESPONDEU_EM_PLACEHOLDER).join(ctx.respondeuEm);
 }
 
+// ---------------------------------------------------------------------------
+// Tempo de assinatura no texto (#12569)
+// ---------------------------------------------------------------------------
+
+/** "quatro meses", "um ano", "mais de um ano". */
+export const TEMPO_PLACEHOLDER = "{{TEMPO}}";
+/** O mesmo, com maiúscula, para início de frase e assunto. */
+export const TEMPO_INICIO_PLACEHOLDER = "{{TEMPO_INICIO}}";
+
+const MESES_POR_EXTENSO = ["um mês", "dois meses", "três meses", "quatro meses", "cinco meses", "seis meses", "sete meses", "oito meses", "nove meses", "dez meses", "onze meses", "um ano"];
+
+/** @pure — blocos de 30 dias completos, 1 a 13 (13 = mais de um ano). */
+export function tempoMeses(dias: number): number {
+  return Math.min(13, Math.max(1, Math.floor(dias / 30)));
+}
+
+/** @pure — o tempo por extenso, como o leitor lê. */
+export function tempoLabel(dias: number): string {
+  return MESES_POR_EXTENSO[tempoMeses(dias) - 1] ?? "mais de um ano";
+}
+
+/** @pure — troca os dois placeholders de tempo. */
+export function renderTempo(text: string, dias: number): string {
+  const label = tempoLabel(dias);
+  return text
+    .split(TEMPO_INICIO_PLACEHOLDER).join(label[0].toUpperCase() + label.slice(1))
+    .split(TEMPO_PLACEHOLDER).join(label);
+}
+
+/** @pure — o texto cita o tempo (então o lote precisa ser por tempo)? */
+export function usesTempo(snip: Pick<OnboardingSnippet, "assunto" | "previewText" | "body">): boolean {
+  return [snip.assunto, snip.previewText, snip.body].some((t) => t != null && (t.includes(TEMPO_PLACEHOLDER) || t.includes(TEMPO_INICIO_PLACEHOLDER)));
+}
+
+export interface TempoGroup {
+  variant: FollowupLotVariant;
+  /** Dias que representam o grupo em `renderTempo`. */
+  dias: number;
+  recipients: FollowupDue[];
+}
+
+/** @pure — divide os destinatários por tempo de assinatura. Sem data não entra em
+ *  `due` (`apoioStepDue`); se entrar por outro caminho, lança em vez de inventar. */
+export function groupByTempo(recipients: readonly FollowupDue[], cadastroSec: (id: number) => number | null, nowSec: number): TempoGroup[] {
+  const by = new Map<number, FollowupDue[]>();
+  for (const d of recipients) {
+    const sec = cadastroSec(d.kit_subscriber_id);
+    if (sec == null) throw new Error(`[onboarding-followup] ${d.kind}: assinante ${d.kit_subscriber_id} sem data de cadastro`);
+    const n = tempoMeses((nowSec - sec) / DAY_S);
+    const list = by.get(n);
+    if (list) list.push(d);
+    else by.set(n, [d]);
+  }
+  return [...by].sort(([a], [b]) => a - b).map(([n, list]) => ({ variant: `t${n}` as const, dias: n * 30, recipients: list }));
+}
+
+/** @pure — troca o `created_at` do Kit pela data original quando ela é mais antiga. */
+export function applyOriginalSignups(candidates: readonly ApoioCandidate[], originals: ReadonlyMap<number, string>): ApoioCandidate[] {
+  return candidates.map((c) => {
+    const original = originals.get(c.kit_subscriber_id) ?? null;
+    const o = isoToSec(original);
+    const k = isoToSec(c.cadastro_at);
+    return o != null && (k == null || o < k) ? { ...c, cadastro_at: original } : c;
+  });
+}
+
 /** Template gravado por `--init-snippets` (nunca sobrescreve arquivo existente). */
 export function snippetTemplate(kind: FollowupStepKind): string {
   const isForm = isFormStep(kind);
@@ -926,33 +1065,32 @@ export function isAskDeferred(
   });
 }
 
+/** Folga do intervalo entre pedidos de apoio: o envio sai minutos depois da rodada
+ *  e a rodada anda de horário; sem ela o D+90 escorregaria para o D+91. */
+const APOIO_GAP_SLACK_S = DAY_S / 2;
 
-export interface ApoioDueResult {
-  /** Etapa de apoio dentro da janela e ainda não enviada/pulada — `null` = nenhuma. */
-  due: ApoioStepKind | null;
-  /** Etapas cuja janela já passou sem envio (nunca enviadas atrasadas). */
-  vencidas: ApoioStepKind[];
-}
-
-/** @pure — qual etapa de apoio está dentro da janela agora. */
+/**
+ * @pure — próxima etapa de apoio devida agora (#12569), `null` = nenhuma. A 1ª
+ * sem registro, se o D+N dela já passou e o último pedido de apoio tem
+ * `minGapDays` ou mais. O PULO também conta no intervalo: senão quem apoia
+ * queimaria as 4 etapas em 4 dias e não receberia mais nada se deixasse de apoiar.
+ */
 export function apoioStepDue(
   cadastroSec: number | null,
   nowSec: number,
   person: FollowupPerson | undefined,
-  graceDays: number,
-  askMinGapDays: number = DEFAULT_ASK_MIN_GAP_DAYS,
-): ApoioDueResult {
-  const vencidas: ApoioStepKind[] = [];
-  if (cadastroSec == null) return { due: null, vencidas };
-  for (const step of APOIO_STEPS) {
-    if (hasStepRecord(person, step.kind)) continue;
-    const start = cadastroSec + step.days * DAY_S;
-    if (nowSec < start) break; // etapas seguintes ainda mais no futuro
-    // Adiada pela regra de pedidos: espera, nunca é descartada pela janela.
-    if (nowSec < start + graceDays * DAY_S || isAskDeferred(person, step.kind, nowSec, askMinGapDays)) return { due: step.kind, vencidas };
-    vencidas.push(step.kind);
+  minGapDays: number = DEFAULT_APOIO_MIN_GAP_DAYS,
+): ApoioStepKind | null {
+  if (cadastroSec == null) return null;
+  const next = APOIO_STEPS.find((step) => !hasStepRecord(person, step.kind));
+  if (!next || nowSec < cadastroSec + next.days * DAY_S) return null;
+  for (const r of [...(person?.sends ?? []), ...(person?.skips ?? [])]) {
+    if (!isApoioStep(r.step)) continue;
+    const at = isoToSec(r.at);
+    // Data ilegível: não dá para provar o intervalo, então não envia.
+    if (at == null || nowSec < at + minGapDays * DAY_S - APOIO_GAP_SLACK_S) return null;
   }
-  return { due: null, vencidas };
+  return next.kind;
 }
 
 export type FormDueResult =
@@ -1279,8 +1417,8 @@ export function recordAskDeferrals(
 ): number {
   let n = 0;
   for (const d of deferred) {
-    // Sem janela (lembretes, base, reenvio anual, resultados): nada a proteger.
-    if (isFormReminder(d.kind) || d.kind === "form_base" || isFormAnnualStep(d.kind) || d.kind === "form_resultados") continue;
+    // Sem janela (apoio, lembretes, base, reenvio anual, resultados): nada a proteger.
+    if (isApoioStep(d.kind) || isFormReminder(d.kind) || d.kind === "form_base" || isFormAnnualStep(d.kind) || d.kind === "form_resultados") continue;
     const p = ensurePerson(people, d.kit_subscriber_id, d.email, cadastroById.get(d.kit_subscriber_id) ?? null);
     if (hasStepRecord(p, d.kind)) continue;
     // Adiada de novo nesta rodada: renova a marca (o adiamento vale enquanto a
@@ -1344,7 +1482,7 @@ export function planFollowup(opts: {
   people: Readonly<Record<string, FollowupPerson>>;
   nowSec: number;
   cfg: Pick<FollowupConfig, "graceDays" | "askMinGapDays" | "formFirstDays" | "formReminderDays"> &
-    Partial<Pick<FollowupConfig, "formReminderMax" | "formReminderDaysOnboarding" | "formReminderDaysBase" | "formAnnualDays" | "formAnnualReminderMax" | "results">>;
+    Partial<Pick<FollowupConfig, "apoioMinGapDays" | "apoioBacklog" | "formReminderMax" | "formReminderDaysOnboarding" | "formReminderDaysBase" | "formAnnualDays" | "formAnnualReminderMax" | "results">>;
   apoioBlocked: FollowupBlockReason | null;
   formBlocked: FollowupBlockReason | null;
   /**
@@ -1385,18 +1523,22 @@ export function planFollowup(opts: {
 
   for (const c of opts.apoioCandidates) {
     const person = people[String(c.kit_subscriber_id)];
-    const r = apoioStepDue(isoToSec(c.cadastro_at), nowSec, person, cfg.graceDays, cfg.askMinGapDays);
-    for (const v of r.vencidas) bump(counts, v, "vencida");
-    if (r.due == null) continue;
+    const cadastroSec = isoToSec(c.cadastro_at);
+    const step = apoioStepDue(cadastroSec, nowSec, person, cfg.apoioMinGapDays);
+    if (step == null) continue;
     if (isEnvioBrevo(c.email)) {
-      bump(counts, r.due, "envio_brevo");
+      bump(counts, step, "envio_brevo");
       continue;
     }
     if (opts.apoioBlocked) {
-      bump(counts, r.due, `bloqueado_${opts.apoioBlocked}`);
+      bump(counts, step, `bloqueado_${opts.apoioBlocked}`);
       continue;
     }
-    byId.set(c.kit_subscriber_id, { email: c.email, apoio: r.due, form: null });
+    if (apoioBacklogHolds(cadastroSec!, nowSec, cfg.apoioBacklog)) {
+      bump(counts, step, "base_antiga_aguarda");
+      continue;
+    }
+    byId.set(c.kit_subscriber_id, { email: c.email, apoio: step, form: null });
   }
 
   for (const c of opts.formCandidates) {
@@ -1487,7 +1629,7 @@ export function planFollowup(opts: {
     }
     if (v.apoio) {
       due.push({ kit_subscriber_id: id, email: v.email, kind: v.apoio });
-      // Os dois vencendo juntos: sai o de apoio (janela fixa); o formulário espera.
+      // Os dois vencendo juntos: sai o de apoio; o formulário espera.
       if (v.form) defer(id, v.email, v.form);
       continue;
     }
@@ -1568,9 +1710,9 @@ function sortByCapOrder(
  * perto disso.
  *
  * **Ordem determinística** dentro de cada etapa: `orderSec(d)` crescente (o
- * executor passa o `created_at` do Kit para as etapas de apoio e a âncora da
- * escada para o formulário — o cadastro mais ANTIGO sai primeiro, porque a
- * janela dele fecha antes), `null` por último, desempate por
+ * executor passa a data original de cadastro para as etapas de apoio e a âncora
+ * da escada para o formulário — o mais ANTIGO sai primeiro; no formulário,
+ * porque a janela dele fecha antes), `null` por último, desempate por
  * `kit_subscriber_id` crescente. **Rodízio (#10763):** `demoted(d)` (quem
  * falhou a leitura singular na rodada anterior) vai depois de quem não
  * falhou, mantendo a ordem acima dentro de cada grupo — falha recorrente não
@@ -1622,7 +1764,7 @@ export interface CapWindowOverflow {
  * Início da janela da etapa `[start, start + grace)` a partir da âncora que o
  * executor passa para a ordem do teto (`created_at` do Kit nas etapas de
  * apoio, âncora da escada no formulário). `null` = sem janela (âncora
- * ausente, ou `form_lembrete`, que não tem janela).
+ * ausente, `form_lembrete` e, desde o #12569, o apoio, que não têm janela).
  */
 export function capWindowStartSec(
   kind: FollowupStepKind,
@@ -1630,7 +1772,6 @@ export function capWindowStartSec(
   cfg: Pick<FollowupConfig, "formFirstDays">,
 ): number | null {
   if (anchorSec == null) return null;
-  if (isApoioStep(kind)) return anchorSec + APOIO_STEPS.find((s) => s.kind === kind)!.days * DAY_S;
   if (kind === "form") return anchorSec + cfg.formFirstDays * DAY_S;
   return null;
 }
@@ -1788,7 +1929,13 @@ export interface LookupFailure {
   transient: boolean;
   /** Âncora da janela da etapa (a mesma de `capWindowStartSec`). */
   anchorSec: number | null;
+  /** Rodadas seguidas em que a leitura desta etapa falhou ANTES desta (`live_failures`). */
+  previousFailures?: number;
 }
+
+/** #12569: etapa sem janela não tem "último dia"; a partir da N-ésima rodada seguida
+ *  falhando, a pessoa conta como falha em vez de ser adiada para sempre. */
+export const FOLLOWUP_LOOKUP_MAX_CONSECUTIVE = 3;
 
 /**
  * @pure — #10676: separa as leituras singulares que falharam (já depois do
@@ -1802,8 +1949,9 @@ export interface LookupFailure {
  *     só com `totalLookups ≥ FOLLOWUP_LOOKUP_SYSTEMIC_MIN_LOOKUPS` (#10694).
  *     Numa amostra pequena, uma pane real do Kit ainda aparece: a pessoa
  *     volta amanhã e, no último dia da janela, a falha conta.
- * O resto é `deferred`. `form_lembrete` não tem janela, então só sai por
- * erro não transitório ou falha sistêmica.
+ *   - `FOLLOWUP_LOOKUP_MAX_CONSECUTIVE` rodadas seguidas falhando (#12569: apoio
+ *     e lembretes não têm janela, então nunca chegariam ao "último dia").
+ * O resto é `deferred`.
  */
 export function classifyLookupFailures(
   failures: readonly LookupFailure[],
@@ -1822,7 +1970,8 @@ export function classifyLookupFailures(
   for (const f of failures) {
     const start = capWindowStartSec(f.due.kind, f.anchorSec, cfg);
     const lastChance = start != null && start + cfg.graceDays * DAY_S <= nowSec + DAY_S;
-    if (!f.transient || lastChance) blocking++;
+    const recorrente = (f.previousFailures ?? 0) + 1 >= FOLLOWUP_LOOKUP_MAX_CONSECUTIVE;
+    if (!f.transient || lastChance || recorrente) blocking++;
   }
   return { blocking, deferred: failures.length - blocking };
 }
@@ -1839,7 +1988,9 @@ function ensurePerson(
 ): FollowupPerson {
   const key = String(kitId);
   const p = (people[key] ??= { kit_subscriber_id: kitId, email, cadastro_at: cadastroAt, sends: [] });
-  if (cadastroAt != null && p.cadastro_at == null) p.cadastro_at = cadastroAt;
+  const novo = isoToSec(cadastroAt);
+  const atual = isoToSec(p.cadastro_at);
+  if (novo != null && (atual == null || novo < atual)) p.cadastro_at = cadastroAt;
   p.sends ??= [];
   return p;
 }
@@ -1907,6 +2058,21 @@ export function hasLiveFailure(person: FollowupPerson | undefined, step: Followu
 }
 
 /**
+ * @pure — #17319: rodadas SEGUIDAS, até a anterior, em que a leitura desta etapa
+ * falhou. Falha gravada antes da rodada anterior (`prevRunAt`, o
+ * `last_run.at`) é espaçada e conta 0. Sem rodada registrada, vale o `n`.
+ */
+export function consecutiveLiveFailures(
+  person: FollowupPerson | undefined,
+  step: FollowupStepKind,
+  prevRunAt: string | null | undefined,
+): number {
+  const f = person?.live_failures?.find((x) => x.step === step);
+  if (!f) return 0;
+  return prevRunAt != null && Date.parse(f.at) < Date.parse(prevRunAt) ? 0 : f.n;
+}
+
+/**
  * #10763: grava `consulta_falhou` como marca transitória (só rebaixa na ordem
  * do teto) e limpa a marca de quem leu bem. Nunca cria pulo terminal.
  */
@@ -1915,13 +2081,14 @@ export function recordLiveCheckFailures(
   excluded: readonly { due: FollowupDue; motivo: LiveExclusionReason }[],
   read: readonly FollowupDue[],
   nowIso: string,
+  prevRunAt?: string | null,
 ): void {
   for (const x of excluded) {
     if (x.motivo !== "consulta_falhou") continue;
     const person = ensurePerson(people, x.due.kit_subscriber_id, x.due.email);
     const list = (person.live_failures ??= []);
     const cur = list.find((f) => f.step === x.due.kind);
-    if (cur) { cur.n++; cur.at = nowIso; } else list.push({ step: x.due.kind, at: nowIso, n: 1 });
+    if (cur) { cur.n = consecutiveLiveFailures(person, x.due.kind, prevRunAt) + 1; cur.at = nowIso; } else list.push({ step: x.due.kind, at: nowIso, n: 1 });
   }
   const cleared = [...read, ...excluded.filter((x) => x.motivo !== "consulta_falhou").map((x) => x.due)];
   for (const d of cleared) {

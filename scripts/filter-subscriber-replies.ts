@@ -145,7 +145,6 @@ import { formatCapturedLintReport, lintCapturedReplies } from "./lib/captured-re
 import {
   CAMPAIGN_REPLY_TO_ADDRESSES,
   DEDICATED_SUBSCRIBER_REPLY_ADDRESSES,
-  KNOWN_NEWSLETTER_REPLY_ADDRESSES,
   matchesKnownReplyAddress,
 } from "./lib/newsletter-reply-addresses.ts";
 import {

@@ -72,6 +72,8 @@ function deps(opts: {
       calls.push(`check:${email}`);
       return opts.blacklisted.has(email);
     },
+    optOutStands: async () => false,
+    unsubscribeKit: async () => {},
     ingestBrevo: async (email) => {
       calls.push(`brevo:${email}`);
     },

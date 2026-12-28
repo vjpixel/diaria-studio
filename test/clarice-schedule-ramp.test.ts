@@ -919,7 +919,7 @@ describe("runScheduleLoop (#3652 bug 2 — persistência per-iteração, não em
     assert.deepEqual(putCalls, ["w1", "w2"]);
     assert.equal(w1.status, "scheduled");
     assert.equal(w2.status, "scheduled");
-    assert.equal(writes.length, 2, "1 write por wave persistida — não 1 write em lote no fim");
+    assert.equal(writes.length, 4, "2 writes por wave (PUT aceito #10211 + status verificado) — não em lote no fim");
   });
 
   it("wave já \"scheduled\" → pulada sem chamar putFn (idempotente)", async () => {
@@ -964,8 +964,8 @@ describe("runScheduleLoop (#3652 bug 2 — persistência per-iteração, não em
       assert.equal(w1.status, "scheduled", "w1 deveria ter sido persistida ANTES da exceção de w2 propagar");
       assert.equal(w2.status, "draft", "w2 não avança — seu próprio putFn falhou");
       assert.equal(w3.status, "draft", "w3 nunca foi tentada");
-      assert.equal(writes.length, 1, "exatamente 1 write — a persistência de w1, antes da exceção de w2");
-      const persisted = JSON.parse(writes[0]) as Array<{ key: string; status: string }>;
+      assert.equal(writes.length, 2, "só os 2 writes de w1, antes da exceção de w2");
+      const persisted = JSON.parse(writes.at(-1)!) as Array<{ key: string; status: string }>;
       assert.equal(persisted.find((e) => e.key === "w1")?.status, "scheduled");
     },
   );

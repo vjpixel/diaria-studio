@@ -36,6 +36,7 @@ import {
   ingestKitWebhookEvents,
   KIT_WEBHOOK_SINCE_SAFETY_MS,
 } from "../scripts/lib/kit-webhook-events-ingest.ts";
+import { kitActivationsFromStore } from "../scripts/lib/reinscricao-apos-saida.ts";
 import { main as ingestMain } from "../scripts/diaria-subscribers-ingest-kit-webhooks.ts";
 
 const SECRET = "s".repeat(32);
@@ -364,6 +365,8 @@ describe("integração com diaria-subscribers-db", () => {
     const [id] = findSubscriberIdsByEmail(db, "x@y.com");
     assert.deepEqual(getKitWebhookEventsForSubscriber(db, id).map((e) => e.type), ["unsubscribe"]);
     db.close();
+    // #16442: a rodada deixa a prova de ingestão recente, mesmo sem evento novo.
+    assert.deepEqual(await kitActivationsFromStore(dbPath)(77), []);
 
     assert.equal(await ingestMain(["--db", dbPath], workerFetch, {}), 0);
   });

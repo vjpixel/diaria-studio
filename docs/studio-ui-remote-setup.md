@@ -108,6 +108,8 @@ O script faz uma requisição **sem nenhum cookie/header de autenticação** con
 - `1` — **VAZAMENTO**: o conteúdo real respondeu sem autenticação. Revisar a policy do Access no painel imediatamente.
 - `2` — resposta ambígua ou erro de rede — tratado como falha por segurança (não confirma proteção).
 
+A task `Diaria-Studio-Tunnel-Access-Check` (diária, `docs/scheduled-tasks-registry.md`) roda o mesmo comando; `1` ou `2` deixam a unit `failed` e o `Diaria-Systemd-Failed-Units-Alarm` avisa (#16367).
+
 ---
 
 ## Quem o servidor aceita (`request-guard.ts`, #16367)
@@ -132,6 +134,8 @@ Desligado enquanto as duas variáveis faltarem (o server avisa no log na primeir
 STUDIO_ACCESS_TEAM_DOMAIN=<time>.cloudflareaccess.com   # Zero Trust -> Settings
 STUDIO_ACCESS_AUD=<AUD tag>                             # Access -> Applications -> a do Studio -> Overview
 ```
+
+As duas ficam só no `.env` da máquina que expõe o Studio (o `300`), não no Doppler: o `sync-env` as mantém (`MACHINE_LOCAL_ENV_KEYS`, #17094). Se o tunnel mudar de máquina, copie-as à mão.
 
 Vale para `studio.diar.ia.br` e o host de `STUDIO_REMOTE_URL`; loopback nunca exige. Se a renovação das chaves do Access falhar, a última chave obtida vale por até 24h (com aviso no log); depois disso, ou sem nenhuma chave, o host público é recusado. Com só uma das duas, o host público é recusado. Depois de reiniciar, abra o Studio pelo celular: se der 403, o motivo vem na resposta; para voltar atrás, apague as duas linhas e reinicie.
 

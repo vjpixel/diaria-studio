@@ -47,9 +47,9 @@ describe("#14475 — units fora do prefixo diaria-", () => {
     ]);
   });
 
-  it("as extras são nomes exatos, nunca glob", () => {
+  it("as extras são nomes exatos ou glob estreito `{prefixo}-*`", () => {
     for (const u of SYSTEMD_ALARM_EXTRA_UNITS) {
-      assert.match(u.unit, /^[A-Za-z0-9@._-]+\.service$/, `${u.unit} não pode ter glob`);
+      assert.match(u.unit, /^[A-Za-z0-9@._-]+(?:(?<=-)\*)?\.service$/, `${u.unit}: glob só depois de "{prefixo}-"`);
       assert.ok(SYSTEMD_ALARM_UNIT_PATTERNS.includes(u.unit));
     }
   });

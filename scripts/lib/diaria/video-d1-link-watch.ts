@@ -58,7 +58,7 @@ import {
   type FetchLike,
   type YouTubeCredentials,
 } from "./youtube-upload.ts";
-import { isAmbiguousHttpStatus, isPreSendNetworkError, resolveGraphPostId } from "../facebook-publish-retry.ts";
+import { isAmbiguousHttpStatus, isPreSendNetworkError, facebookGraphIdForEntry } from "../facebook-publish-retry.ts";
 
 /** Estado da aplicação, relativo ao diretório da edição. */
 export const VIDEO_LINK_APPLY_FILE = "_internal/05-video-link-apply.json";
@@ -205,11 +205,18 @@ async function graphJson(res: Response): Promise<Record<string, unknown>> {
 }
 
 /** Lê a mensagem atual do post do Facebook (`null` se a Graph API não devolver). */
-export async function fetchFacebookPostMessage(fetch: FetchLike, fb: FacebookTarget, postId: string): Promise<string | null> {
+export async function fetchFacebookPostMessage(
+  fetch: FetchLike,
+  fb: FacebookTarget,
+  postId: string,
+  /** #16582: o nó `video` guarda o texto em `description`. */
+  field: "message" | "description" = "message",
+): Promise<string | null> {
   // Token no header Authorization: Bearer, nunca na query string (#7893).
-  const url = `https://graph.facebook.com/${fb.apiVersion}/${encodeURIComponent(postId)}?fields=message`;
+  const url = `https://graph.facebook.com/${fb.apiVersion}/${encodeURIComponent(postId)}?fields=${field}`;
   const json = await graphJson(await fetch(url, { headers: { Authorization: `Bearer ${fb.token}` } }));
-  return typeof json.message === "string" ? json.message : null;
+  const text = json[field];
+  return typeof text === "string" ? text : null;
 }
 
 async function postFacebookForm(
@@ -316,7 +323,8 @@ async function applyFacebook(
   const recordedId = typeof entry.fb_post_id === "string" && entry.fb_post_id ? entry.fb_post_id : null;
   if (!recordedId) return { status: "manual", text: step.text ?? step.link_line, detail: "entrada do Facebook sem fb_post_id" };
   // #16614: foto única agendada é registrada com o id cru da foto; o nó `photo` não tem `message` (#3816).
-  const postId = resolveGraphPostId(recordedId, fb.pageId);
+  const postId = facebookGraphIdForEntry(entry, recordedId, fb.pageId);
+  const field = entry.media_format === "video" ? "description" : "message"; // #16582
   const base = `https://graph.facebook.com/${fb.apiVersion}/${encodeURIComponent(postId)}`;
   if (step.action === "edit_scheduled") {
     if (currentText == null) {
@@ -324,9 +332,9 @@ async function applyFacebook(
       return { status: "manual", text: step.link_line, detail: `não deu para ler a mensagem atual do post agendado${why} — edite à mão` };
     }
     const text = insertVideoLinkLine(currentText, videoUrl);
-    await postFacebookForm(deps.fetch, base, fb.token, { message: text });
+    await postFacebookForm(deps.fetch, base, fb.token, { [field]: text });
     // Releitura (#573): 2xx não prova que a mensagem mudou.
-    const reread = await fetchFacebookPostMessage(deps.fetch, fb, postId);
+    const reread = await fetchFacebookPostMessage(deps.fetch, fb, postId, field);
     if (!reread || !textHasVideoLink(reread, videoUrl)) {
       return { status: "failed", text, detail: "a Graph API aceitou a edição, mas a releitura não mostra o link" };
     }
@@ -476,7 +484,12 @@ export async function runVideoD1LinkWatch(deps: VideoD1WatchDeps, input: VideoD1
   let fbText: string | null = null;
   if (input.facebook && fbEntry && typeof fbEntry.fb_post_id === "string" && fbEntry.fb_post_id) {
     try {
-      fbText = await fetchFacebookPostMessage(deps.fetch, input.facebook, resolveGraphPostId(fbEntry.fb_post_id, input.facebook.pageId));
+      fbText = await fetchFacebookPostMessage(
+        deps.fetch,
+        input.facebook,
+        facebookGraphIdForEntry(fbEntry, fbEntry.fb_post_id, input.facebook.pageId),
+        fbEntry.media_format === "video" ? "description" : "message",
+      );
     } catch (e) {
       deps.log(`facebook: não deu para ler a mensagem atual — ${(e as Error).message}`);
     }

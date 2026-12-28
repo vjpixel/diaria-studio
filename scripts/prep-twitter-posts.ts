@@ -108,6 +108,7 @@ import {
   resolveUseMelhorImages,
   type UseMelhorDispatchPlan,
 } from "./lib/use-melhor-dispatch.ts"; // #9568 — 4º post (USE MELHOR)
+import { resolveNarrativeVideo, resolveSocialCarousel, type SocialCarouselFormat } from "./lib/narrative-carousel.ts"; // #16582
 import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #8056 — multi-imagem
 import { TWITTER_CHAR_LIMIT, TWITTER_URL_WEIGHT, computeTwitterWeightedLength } from "./lib/twitter-weight.ts"; // #10180
 import { buildTwitterVideoReplyText, injectVideoLinkWithinLimit, textHasVideoLink } from "./lib/diaria/d1-video-link.ts"; // #10772, #12762
@@ -267,7 +268,28 @@ export function resolveTwitterImages(
   editionDir: string,
   destaque: string,
   editionDate: string,
-): { images: Array<{ url: string; altText: string }>; reason: string | null } {
+): {
+  images: Array<{ url: string; altText: string }>;
+  reason: string | null;
+  carouselFormat?: SocialCarouselFormat;
+  /** #16582: vídeo único aprovado; `images` é a reserva parada. */
+  video?: { url: string; cover: string };
+} {
+  // #16735/#16582: capa + 3 slides, sem o convite (último).
+  const slidesOf = (urls: string[]) =>
+    urls.slice(0, -1).slice(0, TWITTER_IMAGE_LIMIT).map((url, i) => ({
+      url,
+      altText:
+        i === 0
+          ? `Capa do destaque ${destaque.toUpperCase()} da edição diar.ia.br de ${editionDate}`
+          : `Slide ${i} do destaque ${destaque.toUpperCase()} da edição diar.ia.br de ${editionDate}`,
+    }));
+  const video = resolveNarrativeVideo(editionDir, destaque);
+  if (video) {
+    return { images: slidesOf(video.stills), reason: null, carouselFormat: "video", video: { url: video.url, cover: video.cover } };
+  }
+  const illustrated = resolveSocialCarousel(editionDir, destaque, null);
+  if (illustrated.urls) return { images: slidesOf(illustrated.urls), reason: null, carouselFormat: "desenho" };
   const publicImagesPath = resolve(editionDir, "06-public-images.json");
   if (existsSync(publicImagesPath)) {
     try {
@@ -275,19 +297,8 @@ export function resolveTwitterImages(
         images?: Record<string, { url?: string }>;
       };
       const carousel = resolveCarouselImageUrls(parsed.images, destaque);
-      if (carousel) {
-        const slides = carousel.slice(0, -1).slice(0, TWITTER_IMAGE_LIMIT); // #8202: capa + 3 parágrafos, descarta o CTA (último)
-        return {
-          images: slides.map((url, i) => ({
-            url,
-            altText:
-              i === 0
-                ? `Capa do destaque ${destaque.toUpperCase()} da edição diar.ia.br de ${editionDate}`
-                : `Slide ${i} do destaque ${destaque.toUpperCase()} da edição diar.ia.br de ${editionDate}`,
-          })),
-          reason: null,
-        };
-      }
+      // #8202: capa + 3 parágrafos, descarta o CTA (último).
+      if (carousel) return { images: slidesOf(carousel), reason: null, carouselFormat: "atual" };
     } catch {
       // JSON corrompido — cai pro fallback de 1 imagem abaixo, mesmo comportamento de resolveTwitterImage.
     }
@@ -473,7 +484,7 @@ export function prepTwitterPosts(
       noVideo, // #15025
     });
 
-    const { images, reason: imageReason } = resolveTwitterImages(editionDir, d, editionDate);
+    const { images, reason: imageReason, carouselFormat, video } = resolveTwitterImages(editionDir, d, editionDate);
     if (imageReason) {
       skippedImage.push({ destaque: d, reason: imageReason });
     }
@@ -482,7 +493,7 @@ export function prepTwitterPosts(
     const imageUrl = images[0]?.url ?? null;
     const altText = images[0]?.altText ?? null;
 
-    posts.push({ destaque: d, text, dueAt, imageUrl, altText, images, videoReply });
+    posts.push({ destaque: d, text, dueAt, imageUrl, altText, images, videoReply, ...(carouselFormat && { carouselFormat }), ...(video && { video }) });
   }
 
   // ── 4º post (USE MELHOR, #9568) — `## um` de `# Curto`, slot use_melhor_time.

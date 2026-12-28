@@ -144,9 +144,9 @@ describe("github-claim-marker (#13154)", () => {
 
 describe("combineVerdict (#13154)", () => {
   it("falha de qualquer sinal vira cannot-verify", () => {
-    assert.equal(combineVerdict({ author: true, registry: undefined, github: null, openPr: { verdict: "no-open-pr", issueNumber: 1, matches: [], recommendation: "" } }).verdict, "cannot-verify");
-    assert.equal(combineVerdict({ author: true, registry: null, github: undefined, openPr: { verdict: "no-open-pr", issueNumber: 1, matches: [], recommendation: "" } }).verdict, "cannot-verify");
-    assert.equal(combineVerdict({ author: true, registry: null, github: null, openPr: undefined }).verdict, "cannot-verify");
+    assert.equal(combineVerdict({ author: true, plan: null, registry: undefined, github: null, openPr: { verdict: "no-open-pr", issueNumber: 1, matches: [], recommendation: "" } }).verdict, "cannot-verify");
+    assert.equal(combineVerdict({ author: true, plan: null, registry: null, github: undefined, openPr: { verdict: "no-open-pr", issueNumber: 1, matches: [], recommendation: "" } }).verdict, "cannot-verify");
+    assert.equal(combineVerdict({ author: true, plan: null, registry: null, github: null, openPr: undefined }).verdict, "cannot-verify");
   });
 });
 
@@ -288,6 +288,7 @@ describe("check-pre-dispatch-claim — autor da issue (#16365)", () => {
       main(["--issues", "7", "--session-id", "o1", "--kind", "overnight", "--announce"], process.cwd(), {
         runner: fakeRunner(opts, posted),
         registryLookup: freeRegistry,
+        planInflight: () => new Map(),
         endedSessions: () => new Map(),
         now: () => NOW,
       }),

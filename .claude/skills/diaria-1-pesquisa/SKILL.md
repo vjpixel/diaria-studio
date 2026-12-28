@@ -58,6 +58,8 @@ Antes de criar qualquer task nova, varrer `TaskList()` e marcar como `completed`
 
    **Só os playbooks principais por padrão (#14030):** `orchestrator-stage-0-preflight.md` e `orchestrator-stage-1-research.md` trazem o caminho dos runners (`stage-0-run.ts`, `stage-1-run.ts`) e os passos fora deles. `orchestrator-stage-0-fallback.md`, `orchestrator-stage-1-fallback.md` e `orchestrator-stage-0-replies.md` só são lidos no ponto em que o playbook principal manda (runner falhando fora dos codes previstos, seção citada, §0-replies com `pre_gate`).
 
+   **Gerador de imagem (#17289):** se o `notes[]` da fase `continue` do `stage-0-run.ts` trouxer um `AVISO (#17260)`, mostrar o texto ao editor na hora e seguir (só aviso, nunca pergunta).
+
    Variáveis pra alimentar o playbook:
    - `edition_date = $1` (AAMMDD)
    - `edition_iso = 20${AAMMDD.slice(0,2)}-${AAMMDD.slice(2,4)}-${AAMMDD.slice(4,6)}`
