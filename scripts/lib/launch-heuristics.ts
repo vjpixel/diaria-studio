@@ -2184,13 +2184,50 @@ function proposesCreationWithTool(title: string): boolean {
   return CREATION_WITH_TOOL_TITLE_RE.test(title) && !CREATION_ABUSE_TITLE_RE.test(title);
 }
 
+// #17337: lista de ferramentas ("N ferramentas/apps/IAs") que propõe teste ao
+// leitor. Caso real 261228 (Exame): "Cinco ferramentas de IA para testar no
+// recesso". As duas metades são exigidas: a lista no título E o convite, no
+// título ("... para testar") ou no summary ("veja como testar ..."). "usar" fica
+// de fora: no corpus, o único título "N ferramentas ... para usar" (261013,
+// "no seu negócio") foi aprovado no RADAR. Ranking ("as 10 melhores") não casa
+// (#3987).
+const TOOL_LIST_NOUN =
+  "(?:ferramentas?|apps?|aplicativos?|IAs|intelig[êe]ncias\\s+artificiais|assistentes|chatbots|plataformas|sites)";
+const TOOL_LIST_COUNT =
+  "(?:\\d{1,2}|duas|dois|tr[êe]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|quinze|vinte)";
+// Entre o número e o substantivo cabe um adjetivo ("cinco novas ferramentas").
+const TOOL_LIST_TITLE_SRC = `(?<![\\wÀ-ú.,$])${TOOL_LIST_COUNT}\\s+(?:(?!melhores\\b)[a-zà-ú-]+\\s+)?${TOOL_LIST_NOUN}(?![\\wÀ-ú])`;
+const TOOL_LIST_TITLE_RE = new RegExp(TOOL_LIST_TITLE_SRC, "i");
+const TOOL_LIST_RANKING_RE = /(?<![\wÀ-ú])(?:melhores|best|top\s+\d+)(?![\wÀ-ú])/i;
+// "para testar" colado ao substantivo (com "de IA"/"grátis" no meio) e sem
+// objeto depois: "3 ferramentas para testar modelos" é ferramenta de teste.
+const TOOL_LIST_TRY_TITLE_RE = new RegExp(
+  `${TOOL_LIST_TITLE_SRC}(?:\\s+(?:de\\s+(?:IA|intelig[êe]ncia\\s+artificial)|gratuit[ao]s|gr[áa]tis|nov[ao]s))*` +
+    `\\s+para\\s+(?:voc[êe]\\s+)?(?:testar|experimentar)` +
+    `(?=\\s*(?:$|[?!.,:;|(—–-]|(?:no|na|nos|nas|neste|nesta|em|hoje|agora|de\\s+gra[çc]a|antes|durante|e)(?![\\wÀ-ú])))`,
+  "i",
+);
+const TOOL_LIST_TRY_SUMMARY_RE = /(?<![\wÀ-ú])(?:veja|saiba|aprenda|confira)\s+como\s+(?:testar|experimentar)(?![\wÀ-ú])/i;
+
+function proposesToolListTrial(article: Article): boolean {
+  const title = article.title ?? "";
+  if (!TOOL_LIST_TITLE_RE.test(title) || TOOL_LIST_RANKING_RE.test(title)) return false;
+  return (
+    TOOL_LIST_TRY_TITLE_RE.test(title) ||
+    TOOL_LIST_TRY_SUMMARY_RE.test(decodeHtmlEntities(article.summary ?? ""))
+  );
+}
+
 /**
  * #13845: o texto do item diz ao leitor o que fazer (verbo de ação no título) e
- * onde (painel/configuração/passo no título ou no summary). Puro.
+ * onde (painel/configuração/passo no título ou no summary). A ferramenta
+ * nomeada (#16640) ou a lista de ferramentas com teste proposto (#17337)
+ * fazem o papel do "onde". Puro.
  */
 export function proposesReaderAction(article: Article): boolean {
   const title = article.title ?? "";
   if (proposesCreationWithTool(title)) return true;
+  if (proposesToolListTrial(article)) return true;
   if (!READER_ACTION_TITLE_RE.test(title)) return false;
   const hay = decodeHtmlEntities(`${title}\n${article.summary ?? ""}`);
   return READER_ACTION_WHERE_RE.test(hay);
