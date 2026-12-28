@@ -307,16 +307,18 @@ function prepareEditionMaterial(params: {
         `[eval-prompt-regression] fixture com peer title incompleto (highlights totais no fixture: ${peerTitles.length + 1}, esperado 3). Esperado em edições legítimas de 2 destaques.`,
       );
     }
-    // Fora só o que é comprovadamente de outro destaque: título sem URL que case
-    // (URL do slot trocada depois do approved) continua sendo checado.
+    // Com título publicado na URL do slot, só ele. Sem nenhum (URL trocada depois
+    // do approved), valem os órfãos: os que não casam com outro slot.
     const otherUrls = (capped.highlights ?? [])
       .filter((_, idx) => idx !== WRITER_DESTAQUE_SLOT - 1)
       .map((h) => h.article?.url ?? (h as { url?: string }).url ?? "");
-    leakTitles = (published ?? []).filter((d) => !otherUrls.some((u) => u && urlsMatch(d.url, u))).map((d) => d.title);
+    const own = (published ?? []).filter((d) => urlsMatch(d.url, article.url));
+    const orphans = (published ?? []).filter((d) => !otherUrls.some((u) => u && urlsMatch(d.url, u)));
+    leakTitles = (own.length ? own : orphans).map((d) => d.title);
     if (published?.length && !leakTitles.length) {
       notes.push("02-reviewed.md só tem títulos de outros destaques: vazamento de título não verificado");
     }
-    let categoryLabel = published?.find((d) => urlsMatch(d.url, article.url))?.label;
+    let categoryLabel = own[0]?.label;
     if (!categoryLabel) {
       categoryLabel = article.category ?? "NOTÍCIAS";
       notes.push(`category_label: rótulo publicado não encontrado para a URL do destaque; usado "${categoryLabel}" em todos os lados`);

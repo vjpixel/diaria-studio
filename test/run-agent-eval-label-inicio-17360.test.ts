@@ -5,7 +5,8 @@
  * depois das validações que não gastam cota. O script roda de verdade com `gh` e
  * `claude` falsos (`CLAUDE_BIN`): nenhum modelo é chamado.
  *
- * Forma das respostas do `gh api` falso:
+ * Forma das respostas do `gh` falso:
+ * - `pr view --json`: https://cli.github.com/manual/gh_pr_view
  * - labels: https://docs.github.com/en/rest/issues/labels
  * - contents (`.content` em base64): https://docs.github.com/en/rest/repos/contents
  * - pulls (`.base.sha`): https://docs.github.com/en/rest/pulls/pulls
@@ -45,7 +46,7 @@ process.exit(1);
 `;
 
 /** `edition`: existe uma edição legível, então as validações passam. */
-function run({ edition, deleteFails = false }: { edition: boolean; deleteFails?: boolean }) {
+function run({ edition, deleteFails = false, baselineRef = "HEAD" }: { edition: boolean; deleteFails?: boolean; baselineRef?: string }) {
   const dir = mkdtempSync(join(tmpdir(), "agent-eval-label-"));
   try {
     writeFileSync(join(dir, "gh"), FAKE_GH, { mode: 0o755 });
@@ -64,7 +65,7 @@ function run({ edition, deleteFails = false }: { edition: boolean; deleteFails?:
       process.execPath,
       [
         "--import", "tsx", resolve("scripts/run-agent-eval-for-pr.ts"), "--pr", "1", "--live",
-        "--editions-dir", editions, "--reports-root", join(dir, "relatorios"),
+        "--editions-dir", editions, "--reports-root", join(dir, "relatorios"), "--baseline-ref", baselineRef,
       ],
       {
         encoding: "utf8",
@@ -96,8 +97,16 @@ describe("label antiga na rodada --live (#17360)", { skip: process.platform === 
     const r = run({ edition: true });
     assert.equal(r.status, 1);
     assert.match(r.stdout, /label "agent-eval:passed" de rodada anterior removida/);
+    assert.match(r.calls, /MODELO/);
     const [before] = r.calls.split("MODELO");
     assert.match(before, /-X DELETE .*labels\/agent-eval%3Apassed/);
+  });
+
+  it("--baseline-ref inexistente mantém a label", () => {
+    const r = run({ edition: true, baselineRef: "refs/nao-existe" });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /nao-existe/);
+    assert.doesNotMatch(r.calls, /DELETE|MODELO/);
   });
 
   it("remoção recusada: para antes do modelo", () => {

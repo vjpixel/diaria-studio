@@ -131,7 +131,7 @@ import { readCostArtifactFromDisk } from "./lib/edition-cost.ts";
 import { registerReport } from "./lib/reports-registry.ts";
 import { AGENT_EVAL_LABEL } from "./check-agent-eval-required.ts";
 import { ClaudeCliError, preview } from "./lib/claude-cli-subprocess.ts";
-import { parseArms, type EvalArm } from "./lib/prompt-regression-eval.ts";
+import { parseArms, readAgentModelSpecAtGitRef, readAgentModelSpecFromDisk, type EvalArm } from "./lib/prompt-regression-eval.ts";
 import { resolveRepoRoot } from "./lib/session-registry.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 
@@ -849,7 +849,12 @@ export function publishAgentEvalResult(params: {
     bodyPath = reportPath.replace(/\.md$/, ".comment.md");
     writeFileSync(bodyPath, `${body.slice(0, PR_COMMENT_MAX_CHARS - 200)}\n\n_Relatório cortado: texto inteiro em ${reportPath}._\n`, "utf8");
   }
-  postComment(prNumber, bodyPath, runner);
+  try {
+    postComment(prNumber, bodyPath, runner);
+  } catch (err) {
+    if (!removeError) throw err;
+    throw new Error(`${removeError.message}\nE o comentário também falhou: ${(err as Error).message}`);
+  }
   if (removeError) throw removeError;
   return { labeled: problems.length === 0 };
 }
@@ -1192,6 +1197,11 @@ async function main(): Promise<void> {
   // meio, a PR não fica com um selo que ela não mediu (#17360).
   if (live) {
     try {
+      // Ref inexistente ou agent sem `model:` abortam antes de mexer na label.
+      for (const t of triggering) {
+        const specs = [readAgentModelSpecFromDisk(ROOT, t.agent), readAgentModelSpecAtGitRef(ROOT, t.agent, baselineRef)];
+        if (specs.some((s) => !s.model)) throw new Error(`[#17360] ${t.agent}: sem \`model:\` no frontmatter (disco ou ${baselineRef}).`);
+      }
       if (removeLabelIfPresent(prNumber, AGENT_EVAL_LABEL, runner)) {
         console.log(`[#17360] label "${AGENT_EVAL_LABEL}" de rodada anterior removida da PR #${prNumber}; só volta se esta rodada passar.`);
       }

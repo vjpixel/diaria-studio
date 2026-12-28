@@ -653,6 +653,18 @@ describe("selo agent-eval:passed (#17360)", () => {
     });
   });
 
+  it("remoção e comentário falhando: o erro leva os dois", () => {
+    withRoot((root) => {
+      const reportPath = join(root, "pr-1.md");
+      write(reportPath, "relatório");
+      const runner = () => ({ status: 1, stdout: "", stderr: "HTTP 502" });
+      assert.throws(
+        () => publishAgentEvalResult({ prNumber: "1", reportPath, problems: ["x"], runner }),
+        (err: Error) => /não li as labels.*HTTP 502/.test(err.message) && /gh pr comment 1 falhou: HTTP 502/.test(err.message),
+      );
+    });
+  });
+
   it("com medição nos dois lados aplica a label; comentário acima do teto é cortado", () => {
     withEdition((root) => {
       const report = evaluate(root, "writer-destaque", (p, c) => produce(p, c));
@@ -819,6 +831,15 @@ describe("achados do 2º review (#17360)", () => {
       write(join(dir, "02-reviewed.md"), reviewed.replace(URLS[0], "https://y.com/trocada"));
       write(join(root, "context", "editorial-rules.md"), `ex: ${title}\n`);
       assert.equal(evaluate(root, "writer-destaque", (p, c) => produce(p, c)).editions[0].comparable, false);
+    });
+  });
+
+  it("writer-destaque: D1 casa e o D2 teve a URL trocada: o título do D2 não descarta", () => {
+    withEdition((root, dir) => {
+      const other = "Outra manchete publicada no segundo destaque";
+      write(join(dir, "02-reviewed.md"), `${reviewed}\n**DESTAQUE 2 | 🚀 LANÇAMENTO**\n\n**[${other}](https://y.com/trocada)**\n\nCorpo.\n`);
+      write(join(root, "context", "editorial-rules.md"), `ex: ${other}\n`);
+      assert.equal(evaluate(root, "writer-destaque", (p, c) => produce(p, c)).editions[0].comparable, true);
     });
   });
 
