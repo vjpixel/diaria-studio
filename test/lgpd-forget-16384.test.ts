@@ -419,6 +419,8 @@ describe("comando de exclusão", () => {
     const { code, out } = await run(dir, sim, ["--execute"]);
     assert.equal(code, 0, out);
     assert.ok(!out.includes("leitora"), out);
+    // #16499: o resumo lembra o passo que só existe no painel da Stripe.
+    assert.match(out, /Passo manual na Stripe.*lgpd_esquecido/);
     assert.deepEqual(sim.kit.get("kit-diaria"), { id: 77, first_name: null, fields: { apoio_nivel: "" }, state: "cancelled" });
     assert.equal(sim.beehiiv, false);
     // O evento que o webhook gravou durante o próprio cancelamento também sai.

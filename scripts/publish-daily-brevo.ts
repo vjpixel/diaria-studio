@@ -70,7 +70,9 @@
  * falhou, ou ficou alguém fora da principal) ou rascunho registrado com outra
  * divisão (`--force` recria) — nenhuma campanha criada; também `--force` com
  * campanha já agendada (estado local `scheduled` ou releitura fora de
- * `draft`/`suspended`) ou com a releitura falhando (#14140). A cota da CONTA (#6146) NÃO tem exit
+ * `draft`/`suspended`) ou com a releitura falhando (#14140); 10 registro de
+ * exclusões (LGPD) ilegível ou sumido, ou quem pediu exclusão segue na lista
+ * depois da remoção (#16499, `lib/brevo-diaria-lgpd.ts`). A cota da CONTA (#6146) NÃO tem exit
  * code aqui de propósito — vira aviso, porque rascunho não consome cota e o
  * dia do envio ainda não é conhecido; o gate duro é a Etapa 6.
  *
@@ -147,6 +149,8 @@ import { brevoPost, brevoPut, brevoGetList, brevoListContacts, brevoGetCampaign 
 import { run as injectPollTokenBrevo, DEFAULT_POLL_KV_NAMESPACE_ID } from "./inject-poll-token-brevo.ts"; // #4517
 import { runInjectReativarToken as injectReativarToken } from "./inject-reativar-token-brevo.ts"; // #8194
 import { EDITOR_SEED_EMAILS } from "./lib/editor-copy.ts"; // #4631
+import { loadForgetGuard } from "./lib/lgpd-forget-ledger.ts"; // #16499
+import { removeForgottenFromBrevoLists, brevoForgottenListDeps } from "./lib/brevo-diaria-lgpd.ts"; // #16499
 import { applyKitActiveExclusionGuard } from "./lib/brevo-kit-active-exclusion.ts"; // #6485
 import { resolveKitConfig } from "./lib/kit-config.ts"; // #6485
 import { logEvent } from "./lib/run-log.ts"; // #6501
@@ -1222,6 +1226,15 @@ export async function main(rootDirOverride?: string): Promise<void> {
     log(`AVISO: não foi possível ler a cota da conta Brevo (informativo nesta etapa): ${(e as Error).message}`);
   }
 
+  // #16499: registro ilegível ou sumido sai com 10 aqui, antes de o injetor tropeçar nele.
+  try {
+    loadForgetGuard();
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message} Nenhuma campanha criada nem atualizada.`);
+    process.exitCode = 10;
+    return;
+  }
+
   // #4517: popula o token opaco de voto (`POLL_TOKEN`) pra TODA a lista Brevo
   // ANTES de criar a campanha — paridade com a proteção Beehiiv do #4487.
   // Roda INLINE (não uma task agendada, diferente da Beehiiv). Histórico: a
@@ -1246,6 +1259,15 @@ export async function main(rootDirOverride?: string): Promise<void> {
       kvNamespaceId: process.env.POLL_KV_NAMESPACE_ID ?? DEFAULT_POLL_KV_NAMESPACE_ID,
     },
   });
+  // Avisa antes de qualquer saída: depois do guard abaixo a pessoa deixa a lista
+  // e o injetor não a encontra mais para tentar de novo.
+  if (injectionResult.forgotten_removal_failed > 0) {
+    const aviso =
+      `LGPD (#16499): as chaves KV de ${injectionResult.forgotten_removal_failed} pessoa(s) com pedido de exclusão ` +
+      "não foram apagadas e não haverá nova tentativa por aqui. Rode o scripts/lgpd-forget.ts de novo para o endereço.";
+    log(`AVISO: ${aviso}`);
+    logEvent({ edition: basename(editionDir), stage: 5, agent: "publish-daily-brevo", level: "warn", message: aviso }, rootDir);
+  }
   if (injectionResult.failed > 0) {
     // #4532 (achado type-design): cita os e-mails que falharam (até 10) em
     // vez de só a contagem — sem isso o operador tinha que garimpar stderr
@@ -1285,6 +1307,16 @@ export async function main(rootDirOverride?: string): Promise<void> {
       `${injectionResult.skipped_already_correct} já corretos, ${injectionResult.skipped_forgotten} fora por LGPD, ` +
       `${injectionResult.total_contacts} contato(s) na lista.`,
   );
+
+  // #16499: quem pediu exclusão sai da lista antes de a campanha nascer. Depois
+  // do injetor de propósito: é ele que apaga os tokens dessa pessoa no KV.
+  try {
+    await removeForgottenFromBrevoLists(brevoForgottenListDeps(apiKey!), [brevoDiaria!.list_id as number], log);
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message} Nenhuma campanha criada nem atualizada.`);
+    process.exitCode = 10;
+    return;
+  }
 
   // #8194: token assinado do botão "Confirmar" (clique vale como confirmação,
   // sem DOI do Kit). FAIL-SOFT: contato sem token cai no fluxo DOI de sempre
