@@ -197,6 +197,10 @@ export type DesbloqueioStatus =
   | "reivindicada"
   | "erro-leitura";
 
+/** Claim ativa de outra sessão. `fonte: "registro"` = só no `data/sessions/`
+ * (#17340), que não guarda o instante da claim (`at` ausente). */
+export type ClaimDeOutraSessao = Omit<GithubClaimMarker, "at"> & { at?: string; fonte?: "registro" };
+
 /**
  * De qual bucket do backlog a candidata veio. Determina o que "a thread não
  * tem marcador nenhum" SIGNIFICA — e portanto o que o playbook faz com ela:
@@ -266,7 +270,7 @@ export interface DesbloqueioIssueInput {
   ultimoComentario?: UltimoComentario | null;
   /** #16606 — claim ativa de OUTRA sessão (`assessGithubClaims().claimedByOther`,
    * resolvida pelo caller, que tem os comentários com o vínculo do autor). */
-  claimDeOutraSessao?: GithubClaimMarker | null;
+  claimDeOutraSessao?: ClaimDeOutraSessao | null;
   /** Injetável pra teste; default `new Date()`. */
   now?: Date;
 }
@@ -298,7 +302,7 @@ export interface DesbloqueioCandidate {
   /** #16400 — roteamentos para `agendada` desde a última decisão do editor. */
   agendamentosSeguidos: number;
   /** #16606 — preenchido só com status `reivindicada`. */
-  claim: GithubClaimMarker | null;
+  claim: ClaimDeOutraSessao | null;
   status: DesbloqueioStatus;
   decision: IssueDecision | null;
   executionBlock: ExecutionBlock | null;
