@@ -56,10 +56,10 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitEnv } from "./git-env.ts";
+import { defaultTrainCopiesRoot, makeTrainCopyDir } from "./merge-train-copies.ts"; // #17448
 import { resolveWorktreeRemoval } from "./worktree-remove.ts"; // #8209
 import { listProcessesStrict } from "./list-processes.ts"; // #14335
 import { describeRescue, makeOrphanRescuer } from "./orphan-rescue.ts"; // #14335
@@ -106,8 +106,8 @@ export interface TrainRunner {
   sleep(ms: number): Promise<void>;
   /** ms desde uma origem arbitrária monotônica — só usado pra medir elapsed, nunca gravado. */
   now(): number;
-  /** Diretório temporário único pra um novo worktree (não cria nada — só
-   * reserva o path; `git worktree add` é quem cria de fato). */
+  /** Diretório único e vazio pra um novo worktree (`git worktree add` o
+   * preenche). Em disco, nunca no `/tmp` (#17448). */
   mkTempDir(prefix: string): string;
   /** Log de aviso não-fatal (achado a próxima do fleet review — cleanup
    * best-effort que falha precisa aparecer em algum lugar, não só ser
@@ -123,6 +123,7 @@ export function createRealTrainRunner(
   defaultCwd: string,
   platform: NodeJS.Platform = process.platform,
   spawn: typeof spawnSync = spawnSync,
+  copiesRoot: string = defaultTrainCopiesRoot(),
 ): TrainRunner {
   return {
     exec(cmd, args, cwd) {
@@ -138,7 +139,7 @@ export function createRealTrainRunner(
     },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
-    mkTempDir: (prefix) => mkdtempSync(join(tmpdir(), prefix)),
+    mkTempDir: (prefix) => makeTrainCopyDir(prefix, copiesRoot),
     warn: (message) => console.error(`run-merge-train: AVISO — ${message}`),
   };
 }
@@ -1197,6 +1198,16 @@ export function cleanupIntegrationBranch(runner: TrainRunner, branchName: string
     );
   }
 
+  // #17448: `worktree add` que não aconteceu deixa só a pasta vazia do
+  // `mkTempDir`. `rmdir` só apaga pasta vazia.
+  if (existsSync(worktreePath)) {
+    try {
+      rmdirSync(worktreePath);
+    } catch {
+      // não vazia: os avisos acima já disseram por quê.
+    }
+  }
+
   runner.exec("git", ["push", "origin", "--delete", branchName], mainCwd); // best-effort — branch pode nunca ter sido pushada
   const deleteLocal = runner.exec("git", ["branch", "-D", branchName], mainCwd);
   if (!deleteLocal.ok && removeWorktree.ok) {
@@ -1567,6 +1578,38 @@ export async function runMergeTrain(
   prInfos: readonly TrainPrInfo[],
   opts: RunMergeTrainOptions,
 ): Promise<TrainBatchOutcome[]> {
+  const copies: OpenCopy = { current: null };
+  try {
+    return await runMergeTrainLoop(runner, initialBatch, prInfos, opts, copies);
+  } finally {
+    // #17448: exceção no meio do lote não pode deixar a cópia em disco.
+    try {
+      discardCopy(runner, copies, opts.mainCwd);
+    } catch (err) {
+      runner.warn(`limpeza da cópia do trem falhou (#17448): ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+}
+
+/** A cópia do lote em andamento: os lotes são sequenciais, há no máximo uma. */
+interface OpenCopy {
+  current: { branchName: string; worktreePath: string } | null;
+}
+
+function discardCopy(runner: TrainRunner, copies: OpenCopy, mainCwd: string): void {
+  const open = copies.current;
+  if (!open) return;
+  copies.current = null;
+  cleanupIntegrationBranch(runner, open.branchName, open.worktreePath, mainCwd);
+}
+
+async function runMergeTrainLoop(
+  runner: TrainRunner,
+  initialBatch: TrainBatch,
+  prInfos: readonly TrainPrInfo[],
+  opts: RunMergeTrainOptions,
+  copies: OpenCopy,
+): Promise<TrainBatchOutcome[]> {
   const baseBranch = opts.baseBranch ?? "master";
   const ciTimeoutMs = opts.ciTimeoutMs ?? DEFAULT_CI_TIMEOUT_MS;
   const ciPollIntervalMs = opts.ciPollIntervalMs ?? DEFAULT_CI_POLL_INTERVAL_MS;
@@ -1695,12 +1738,13 @@ export async function runMergeTrain(
     seq++;
     const branchName = `${branchPrefix}/lote-${seq}-${batch.prs.join("-")}`;
     const integ = buildIntegrationBranch(runner, batch, prInfos, { baseBranch, branchName, mainCwd });
+    copies.current = { branchName: integ.branchName, worktreePath: integ.worktreePath };
     if (!integ.ok) {
       // Achado do fleet review: SEMPRE limpar (remove o worktree) antes de
       // bissectar — o worktree isolado nunca poluiu o checkout principal,
       // mas ainda assim é um diretório temp e uma branch local que não
       // devem sobreviver além deste lote.
-      cleanupIntegrationBranch(runner, integ.branchName, integ.worktreePath, mainCwd);
+      discardCopy(runner, copies, mainCwd);
       if (integ.missingRefPr !== undefined) {
         // #16778: branch apagada é problema só desta PR. Mergeada fora do trem
         // neste meio tempo = terminal ok; senão `solo-failed`, sem repetir.
@@ -1743,7 +1787,7 @@ export async function runMergeTrain(
     try {
       trainPrNumber = openTrainPr(runner, branchName, baseBranch, buildTrainPrTitle(batch), buildTrainPrBody(batch, prInfos));
     } catch (err) {
-      cleanupIntegrationBranch(runner, branchName, integ.worktreePath, mainCwd);
+      discardCopy(runner, copies, mainCwd);
       failOrBisect(batch, `abrir PR-trem falhou (${err instanceof Error ? err.message : String(err)})`, 0);
       continue;
     }
@@ -1778,7 +1822,7 @@ export async function runMergeTrain(
       if (!mergeResult.ok) {
         runner.exec("gh", ["pr", "close", String(trainPrNumber)]);
       }
-      cleanupIntegrationBranch(runner, branchName, integ.worktreePath, mainCwd);
+      discardCopy(runner, copies, mainCwd);
       const mergedWarnings = mergeResult.warnings ? { warnings: mergeResult.warnings } : {};
       if (mergeResult.ok && batch.prs.length === 1) {
         // #10997: PR sozinho revalidado sobre a base atual (veio de um lote
@@ -1897,7 +1941,7 @@ export async function runMergeTrain(
         // TrainBatchOutcome.status): não reentra na fila, exige nova
         // invocação do trem.
         runner.exec("gh", ["pr", "close", String(trainPrNumber)]);
-        cleanupIntegrationBranch(runner, branchName, integ.worktreePath, mainCwd);
+        discardCopy(runner, copies, mainCwd);
         outcomes.push({
           batch,
           status: "indeterminate",
@@ -1916,7 +1960,7 @@ export async function runMergeTrain(
     // (nunca mergear por engano) e o worktree, bissecta. Todo PR do lote
     // passa a exigir CI sobre a base atual até o merge (#10997).
     runner.exec("gh", ["pr", "close", String(trainPrNumber)]);
-    cleanupIntegrationBranch(runner, branchName, integ.worktreePath, mainCwd);
+    discardCopy(runner, copies, mainCwd);
     for (const pr of batch.prs) needsBaseRevalidation.add(pr);
     failOrBisect(batch, `CI do lote: ${finalVerdict}${reconfirmNote}`, 1);
   }
