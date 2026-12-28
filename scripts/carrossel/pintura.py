@@ -96,7 +96,8 @@ def linha_continua(deitada, a, b, i):
     Cobertura é a fração das colunas que saltam mais que o dobro do entorno. A emenda atravessa a folha; um objeto
     que muda de painel pode anular a nota dela pela borda espelhada, e sobra a pincelada. Medido nas folhas da 261223
     e 261224: corte errado em pincelada cobre até 0,22, mas emenda real também desce a 0,20. O 0,25 sozinho não separa
-    os dois; quem protege a emenda fraca é só trocar por uma linha com 0,35 ou mais."""
+    os dois. A emenda fraca se protege de duas formas: a troca pede uma linha com 0,35 ou mais, e recusa a linha que
+    é borda de CENA (#17322): a mesma, à mesma distância de `i`, aparece junto ao extremo da folha, onde não há emenda."""
     topo = max(0, a - 12)
     d = np.abs(np.diff(deitada[topo : b + 14].astype(np.float32), axis=0)).mean(axis=2)
 
@@ -107,7 +108,15 @@ def linha_continua(deitada, a, b, i):
     if max(cobertura(s) for s in (i - 1, i, i + 1)) >= 0.25:
         return i
     melhor = max(range(a, b), key=cobertura)
-    return melhor if cobertura(melhor) >= 0.35 else i
+    if cobertura(melhor) < 0.35:
+        return i
+    dist, fim = i - melhor, len(deitada) - 1  # `fim` = quantidade de saltos ao longo do eixo
+
+    def salto(s):
+        return deitada[s + 1].astype(np.float32) - deitada[s]
+
+    r = fim - dist if dist > 0 else -dist - 1
+    return i if dist and repete(salto(melhor), salto(r)) else melhor
 
 
 def paineis(im, n, m):
