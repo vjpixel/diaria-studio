@@ -1,0 +1,77 @@
+/** #17445 — o sync de data/ troca o registro por uma versão antiga; a claim solta continua solta. */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  claimIssue,
+  isIssueClaimedByActiveSession,
+  listActiveSessions,
+  registerSession,
+  unclaimIssue,
+} from "../scripts/lib/session-registry.ts";
+import { sessionFilePath } from "../scripts/lib/sessions/store.ts";
+
+const SID = "sess-17445";
+const TAG = "m";
+const iso = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
+
+function setup(issues: (number | { repo: string; number: number })[]) {
+  const root = mkdtempSync(join(tmpdir(), "claim-release-"));
+  registerSession(root, "develop", SID, { tag: TAG, now: iso(-60_000) });
+  for (const issue of issues) claimIssue(root, "develop", SID, issue, TAG, iso(-50_000));
+  const path = sessionFilePath(root, "develop", TAG, SID);
+  return { root, path, stale: readFileSync(path, "utf8") };
+}
+
+const claimsOf = (root: string) => listActiveSessions(root)[0]!.claimed_issues ?? [];
+
+describe("claim solta não volta depois do sync (#17445)", () => {
+  it("arquivo real trocado pela versão anterior ao unclaim", () => {
+    const { root, path, stale } = setup([16653, 16654]);
+    try {
+      unclaimIssue(root, "develop", SID, 16653, TAG);
+      writeFileSync(path, stale);
+      assert.deepEqual(claimsOf(root), [16654]);
+      assert.equal(isIssueClaimedByActiveSession(root, 16653), null);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("cópia de conflito antiga ao lado do real", () => {
+    const { root, path, stale } = setup([16653]);
+    try {
+      unclaimIssue(root, "develop", SID, 16653, TAG);
+      writeFileSync(path.replace(/\.json$/, `-${TAG}-safeBackup-0001.json`), stale);
+      assert.deepEqual(claimsOf(root), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reivindicar de novo depois de solta volta a valer", () => {
+    const { root, path, stale } = setup([16653]);
+    try {
+      unclaimIssue(root, "develop", SID, 16653, TAG);
+      writeFileSync(path, stale);
+      claimIssue(root, "develop", SID, 16653, TAG);
+      assert.deepEqual(claimsOf(root), [16653]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("claim de issue de outro repo também fica solta", () => {
+    const ref = { repo: "vjpixel/diaria-design", number: 7 };
+    const { root, path, stale } = setup([ref]);
+    try {
+      unclaimIssue(root, "develop", SID, ref, TAG);
+      writeFileSync(path, stale);
+      assert.deepEqual(listActiveSessions(root)[0]!.claimed_foreign_issues ?? [], []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

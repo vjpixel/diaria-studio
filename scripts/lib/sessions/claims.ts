@@ -37,6 +37,7 @@ import {
   writeJsonSafe,
   writeJsonSafeWithCas,
 } from "./store.ts";
+import { writeClaimReleases } from "./claim-releases.ts";
 import { heartbeat, listActiveSessions, registerSession } from "./registry.ts";
 import { readSessionLifecycleLog } from "../session-lifecycle-io.ts";
 
@@ -1476,6 +1477,10 @@ export function unclaimIssues(
     toRemove.push(target);
   }
   if (toRemove.length === 0) return { ok: false, writes: 0, entries };
+  // #17445: carimbos lidos antes de a remoção os apagar.
+  const copies = [path, ...sessionGroupBackupPaths(repoRoot, path)]
+    .map((p) => readJsonSafe<SessionRecord>(p))
+    .filter((r): r is SessionRecord => r !== null);
   const removeAll = (record: SessionRecord): SessionRecord => {
     let out = record;
     for (const target of toRemove) out = withClaimRemoved(out, target);
@@ -1544,6 +1549,16 @@ export function unclaimIssues(
       // que é a direção segura, e a próxima execução retenta.
     }
   }
+
+  // #17445: o marcador vem DEPOIS das reescritas. Gravado antes, a leitura já
+  // filtraria a claim e os `holdsAny` acima pulariam as cópias em disco.
+  writeClaimReleases(
+    sessionsDir(repoRoot),
+    sessionId,
+    toRemove.map((t) => t.legacy ?? t.foreignKey!),
+    copies,
+    now,
+  );
 
   return { ok: entries.every((e) => e.ok), writes: 1, entries };
 }
