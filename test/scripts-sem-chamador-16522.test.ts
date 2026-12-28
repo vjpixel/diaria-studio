@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  collect,
   isClean,
   KNIP_CONFIG,
   MAX_BODY_CHARS,
@@ -21,7 +22,7 @@ import {
   runKnipSemTestes,
   type DeadCodeData,
 } from "../scripts/dead-code-report.ts";
-import { findScriptsSemChamador, hasUsoManual } from "../scripts/lib/scripts-sem-chamador.ts";
+import { findScriptsSemChamador, hasUsoManual, hasValidOneOffMarker } from "../scripts/lib/scripts-sem-chamador.ts";
 import { isOneOffScriptFilename, isReportedOneOffFilename } from "../scripts/lib/one-off-script-validity.ts";
 import { findExpiredOneOffScripts } from "../scripts/list-expired-one-off-scripts.ts";
 
@@ -255,6 +256,7 @@ const data = (over: Partial<DeadCodeData> = {}): DeadCodeData => ({
   soDocs: [],
   dinamicos: [],
   usoManual: 0,
+  oneOffValidity: 0,
   knip: { files: [], exports: [] },
   expired: [],
   semValidade: [],
@@ -336,5 +338,25 @@ describe("issue mensal", () => {
     const failed = data({ semChamador: [], knip: null, knipError: "boom" });
     assert.equal(isClean(failed), false);
     assert.match(renderBody(failed, "2027-01-01"), /não medido[\s\S]*boom/);
+  });
+});
+
+describe("#17336 isenção por @one-off-validity", () => {
+  const marker = '@one-off-validity: expira=2027-03-31 pergunta="ainda serve?"';
+
+  it("exemplo indentado no cabeçalho não declara", () => {
+    assert.equal(hasValidOneOffMarker("a.ts", `/**\n *   ${marker}\n */\n`, new Date("2027-01-01T00:00:00Z")), false);
+    assert.equal(hasValidOneOffMarker("a.ts", `/**\n * ${marker}\n */\n`, new Date("2027-01-01T00:00:00Z")), true);
+  });
+
+  it("collect repassa o now e o relatório conta os isentos", () => {
+    const root = fixture({ "scripts/solto.ts": `/**\n * ${marker}\n */\n` });
+    const antes = collect(root, new Date("2027-03-01T00:00:00Z"));
+    assert.deepEqual(antes.semChamador, []);
+    assert.equal(antes.oneOffValidity, 1);
+    assert.match(renderBody(antes, "2027-03-01"), /1 com `@one-off-validity` em vigor/);
+    const depois = collect(root, new Date("2027-04-01T00:00:00Z"));
+    assert.deepEqual(depois.semChamador, ["scripts/solto.ts"]);
+    assert.equal(depois.oneOffValidity, 0);
   });
 });
