@@ -141,6 +141,7 @@ import {
   recordLiveCheckSkips,
   recordLiveCheckFailures,
   hasLiveFailure,
+  consecutiveLiveFailures,
   isCapDemoted,
   refreshPeopleEmailsFromChecks,
   resolveFollowupExitCode,
@@ -1297,7 +1298,7 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
   const checks = await liveCheckDue(dueWithinCap, opts, deps);
   const failures: LookupFailure[] = [];
   for (const f of checks.failed.values()) {
-    const previousFailures = block.people[String(f.due.kit_subscriber_id)]?.live_failures?.find((x) => x.step === f.due.kind)?.n ?? 0;
+    const previousFailures = consecutiveLiveFailures(block.people[String(f.due.kit_subscriber_id)], f.due.kind, block.last_run?.at);
     failures.push({ due: f.due, transient: f.transient, anchorSec: windowAnchor(f.due), previousFailures });
   }
   const lookupSplit = classifyLookupFailures(failures, checks.total, nowSec, cfg);
@@ -1314,7 +1315,7 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
   if (send) {
     persistFollowupPeople(storePath, (people) => {
       recordLiveCheckSkips(people, excluded, nowIso);
-      recordLiveCheckFailures(people, excluded, liveOk, nowIso);
+      recordLiveCheckFailures(people, excluded, liveOk, nowIso, block.last_run?.at);
       recordApoioChecks(people, liveOk, nowIso);
       // #10774: o link do formulário é assinado com o e-mail ATUAL do Kit;
       // a resposta tem de casar com ele, não com o e-mail da 1ª gravação.

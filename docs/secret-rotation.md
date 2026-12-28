@@ -18,6 +18,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 | Google OAuth (`refresh_token`) | `~/.config/diaria/.credentials.json` | Raramente expira (revogação manual ou 6 meses sem uso) | `google-auth.ts` retorna `invalid_grant` |
 | Facebook Page token | `~/.config/diaria/.fb-credentials.json` (`page_access_token`) | 60 dias se short-lived; nunca se long-lived com renew | `publish-facebook.ts` retorna 190 (`OAuthException`) |
 | `INSTAGRAM_ACCESS_TOKEN` | Doppler + `.env` (Neo e 300) + secret do Worker `diaria-linkedin-cron` | Sem expiração (token de usuário do sistema) | Itens `channel="instagram"` vão pra DLQ no Worker; `publish-instagram.ts` retorna 190 (`OAuthException`) |
+| `BREVO_DIARIA_API_KEY` | Doppler + `.env`; copiada no secret `BREVO_API_KEY` do Worker `retrospectiva` (ao rotacionar, repetir `npx tsx scripts/sync-retrospectiva-worker-secret.ts --secret BREVO_API_KEY --push`) e no secret `BREVO_DIARIA_API_KEY` dos Workers `reativar` e `brevo-dashboard` (`wrangler secret put` em cada um). `diaria-site` e `poll` têm um `BREVO_API_KEY` cuja conta o repo não fixa: conferir | Sem expiração nativa (até revogação) | Brevo responde 401; no `retrospectiva`, log `envio recusado pela Brevo (HTTP 401)` |
 | `CLOUDFLARE_API_TOKEN` | env var (`.env`) | Sem expiração nativa (até revogação) | `cloudflare-image.js` retorna 401 / `Authentication error` |
 | `CLOUDFLARE_WORKERS_TOKEN` (dois tokens com o mesmo nome, ver a seção) | Doppler + `.env` (máquinas); **secret do GitHub** (só do CI) | Sem expiração nativa (até revogação) | `wrangler deploy` no CI falha com `Authentication error [code: 10000]` |
 | `BOT_APP_PRIVATE_KEY` (App `diaria-ci-pr`, #16376) | **secret do environment `bot-pr`** do GitHub | Sem expiração nativa (até revogação) | passo "Token do App" falha em `regen-home.yml`/`weekly-bug-heatmap.yml`; chave nova: Settings do App, depois `gh secret set BOT_APP_PRIVATE_KEY --env bot-pr` |
@@ -27,6 +28,27 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 ---
 
 ## Por credencial
+
+## Provar um token (#17292)
+
+Token recém-colado se prova com uma consulta de **leitura** à API, nunca com um
+publicador: `publish-instagram.ts` ignorava `--dry-run` e publicava de verdade, e
+exit 0 de um ensaio não prova que a API foi chamada. Esperado: status `200` com o
+`id` da conta. `401`, ou `400` com `code: 190`, é token inválido. Os comandos
+leem o `.env` sem imprimir o valor:
+
+```bash
+# Facebook Page (se o token estiver no .env; no arquivo, ver a seção do Facebook)
+node --env-file=.env -e 'fetch("https://graph.facebook.com/v25.0/me?fields=id,name&access_token="+process.env.FACEBOOK_PAGE_ACCESS_TOKEN).then(async r=>console.log(r.status, await r.text()))'
+# Instagram
+node --env-file=.env -e 'fetch("https://graph.facebook.com/v25.0/"+process.env.INSTAGRAM_BUSINESS_ACCOUNT_ID+"?fields=id,username&access_token="+process.env.INSTAGRAM_ACCESS_TOKEN).then(async r=>console.log(r.status, await r.text()))'
+# Threads
+node --env-file=.env -e 'fetch("https://graph.threads.net/v1.0/me?fields=id,username&access_token="+process.env.THREADS_ACCESS_TOKEN).then(async r=>console.log(r.status, await r.text()))'
+```
+
+Google e Cloudflare têm checagem própria: `npx tsx scripts/check-google-token.ts`
+e `npx tsx scripts/check-cloudflare-token.ts` (este sai 0 também em erro de
+rede transitório: ler a saída, não só o código).
 
 ### `CLARICE_API_KEY`
 
@@ -108,13 +130,12 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
      ```
      Depois `GET /me/accounts` retorna o `access_token` da Page.
 - **Onde atualizar:** `~/.config/diaria/.fb-credentials.json` (0600; `data/.fb-credentials.json` só é lido enquanto o novo não existir, #16377), no campo `page_access_token`. Manter `page_id` e `api_version` inalterados se ainda válidos.
-- **Como testar:**
+- **Como testar:** consulta de leitura (abaixo), nunca com um publicador (#17292).
   ```bash
-  npx tsx scripts/verify-facebook-posts.ts \
-    --post-id $(jq -r '.page_id' ~/.config/diaria/.fb-credentials.json)_TESTE \
-    --check-access-only
+  T=$(node -p 'JSON.parse(require("fs").readFileSync(require("os").homedir()+"/.config/diaria/.fb-credentials.json","utf8")).page_access_token')
+  curl -s -w "\n%{http_code}\n" "https://graph.facebook.com/v25.0/me?fields=id,name&access_token=$T"; unset T
   ```
-  ou simplesmente rodar `npx tsx scripts/publish-facebook.ts --dry-run` se houver flag.
+  esperado: `200` com o `id` e o nome da Página.
 - **Sinais de expiração:** Graph API retorna `code: 190 OAuthException — Error validating access token`. Aparece no `06-social-published.json` como `status: "failed"` com `reason` mencionando `OAuth`.
 - **Downtime esperado:** 5-10 minutos (Graph API Explorer + token exchange manual).
 - **Cadência sugerida:** mesmo com long-lived, rotacionar **a cada 90 dias** por higiene + verificar permissões da app.

@@ -50,6 +50,8 @@
  * lista sem adivinhar qual endereço causou o quê.
  */
 
+import { maskForLog } from "./shared/email-mask.ts";
+
 /** Estado do assinante no Kit, como `planSeed` precisa vê-lo. */
 export interface SeedKitSubscriber {
   /** Id NUMÉRICO do Kit — nunca um `sub_...` da Beehiiv (ver #7670). */
@@ -285,14 +287,17 @@ export function planSeed(input: SeedInput): SeedPlan {
  * verificável por um humano, os 31 endereços são. O #6043 teria sido pego
  * exatamente aqui — o recorte errado era invisível num total.
  */
-export function renderSeedPlan(plan: SeedPlan, opts: { send: boolean; seededBy: string }): string {
+export function renderSeedPlan(
+  plan: SeedPlan,
+  opts: { send: boolean; seededBy: string; argv?: readonly string[] },
+): string {
   const linhas: string[] = [];
   if (!plan.ok) {
     linhas.push(`[onboarding:seed] ABORTADO — ${plan.refusals.length} recusa(s), nenhuma entrada escrita:`);
     for (const r of plan.refusals) {
       linhas.push(`  - ${r.email || "(lista)"}: ${r.reason}${r.detalhe ? ` (${r.detalhe})` : ""}`);
     }
-    return linhas.join("\n");
+    return maskForLog(linhas.join("\n"), opts.argv); // #17274
   }
   const modo = opts.send ? "GRAVANDO" : "dry-run (nada é escrito sem --send)";
   linhas.push(`[onboarding:seed] ${modo} — ${plan.entries.length} entrada(s), origem ${opts.seededBy}:`);
@@ -300,5 +305,5 @@ export function renderSeedPlan(plan: SeedPlan, opts: { send: boolean; seededBy: 
     const e1 = e.email1_sent_at ? `e-mail 1 marcado como enviado em ${e.email1_sent_at}` : "e-mail 1 PENDENTE (sai na próxima rodada)";
     linhas.push(`  - ${e.email} · kit=${e.subscription_id} · ${e1}`);
   }
-  return linhas.join("\n");
+  return maskForLog(linhas.join("\n"), opts.argv);
 }

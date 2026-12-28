@@ -61,7 +61,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, write
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import {
@@ -1099,5 +1099,6 @@ async function main(): Promise<void> {
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-claude-semanal-kit.ts", ["send", "mark-sent"])) process.exit(2); // #17292
   main();
 }

@@ -46,7 +46,7 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
@@ -416,13 +416,19 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 }
 
 if (isMainModule(import.meta.url)) {
-  main().then(
-    (code) => {
-      process.exitCode = code;
-    },
-    (e) => {
-      console.error(`[linkedin-personal] erro: ${(e as Error).message}`);
-      process.exitCode = ARM_EXIT.error;
-    },
-  );
+  // #17292: `--arm` não lê `--dry-run` (`--check` é o ensaio dele); `--fire-due` lê.
+  const argv = process.argv.slice(2);
+  if (!argv.includes("--check") && refuseDryRun(argv, "publish-linkedin-personal.ts", ["arm"])) {
+    process.exitCode = ARM_EXIT.error;
+  } else {
+    main().then(
+      (code) => {
+        process.exitCode = code;
+      },
+      (e) => {
+        console.error(`[linkedin-personal] erro: ${(e as Error).message}`);
+        process.exitCode = ARM_EXIT.error;
+      },
+    );
+  }
 }

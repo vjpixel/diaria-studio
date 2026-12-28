@@ -29,9 +29,10 @@ em `docs/rodadas-autonomas-historico.md` (âncoras `dr-*`).
 Editar código de publisher **é ok**; **EXECUTAR é proibido**. Nunca rodar
 `scripts/publish-*`, `clarice-schedule-sends`, `clarice-import-*`, `close-poll`
 ou qualquer script que toque Beehiiv/LinkedIn/Facebook/Brevo ao vivo — nem em
-"teste". (Exceção controlada, só no `/diaria-develop` e só pelo coordenador
-top-level, nunca pelo subagente: `publish-*.ts --dry-run` para validar token
-recém-colado, cat. A.)
+"teste". Token recém-colado (cat. A) se prova com uma consulta de LEITURA à
+API (comandos em `docs/secret-rotation.md`, "Provar um token"), nunca com um
+publicador: nem todo `publish-*.ts` tem ensaio, e o que tem pode sair com 0 sem
+ter chamado a API (#17292).
 
 ## 2. Convenção de branch (#3321 — instrução literal, não implícita)
 

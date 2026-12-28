@@ -14,10 +14,10 @@ function setup(t: TestContext, content?: string) {
   return plan;
 }
 
-function run(args: Record<string, string>, availableGib: number | null) {
+function run(args: Record<string, string>, availableGib: number | null, env: Record<string, string> = {}) {
   const logs: string[] = [];
   const warns: string[] = [];
-  const code = runMemoryGuard(args, {}, {
+  const code = runMemoryGuard(args, env, {
     readMeminfo: () => {
       if (availableGib === null) throw new Error("ENOENT: /proc/meminfo");
       return `MemTotal: 30408704 kB\nMemAvailable: ${availableGib * 1024 * 1024} kB\n`;
@@ -100,3 +100,30 @@ test("--plan sem caminho avisa e mantém o veredito", () => {
   assert.equal(r.code, 0);
   assert.match(r.warns, /--plan sem caminho/);
 });
+
+for (const [caso, args, env, grava] of [
+  ["de outra sessão pela env", {}, { CLAUDE_CODE_SESSION_ID: "minha" }, false],
+  ["de outra sessão por --session-id", { "session-id": "minha" }, {}, false],
+  ["desta sessão", {}, { CLAUDE_CODE_SESSION_ID: "dona" }, true],
+  ["com dono e sessão desconhecida", {}, {}, true],
+] as const) {
+  test(`--plan ${caso} (#17287)`, (t) => {
+    const original = JSON.stringify({ session_id: "dona", memory_checks: [] });
+    const plan = setup(t, original);
+    for (const [gib, code] of [[24, 0], [4, 1]] as const) {
+      writeFileSync(plan, original);
+      const r = run({ "units-in-flight": "0", ...args, plan }, gib, env);
+      assert.equal(r.code, code);
+      assert.equal(r.logs.length, 1);
+      assert.doesNotMatch(r.warns, /flag desconhecida/);
+      if (grava) {
+        assert.equal(checks(plan).length, 1);
+        assert.doesNotMatch(r.warns, /não gravada/);
+        assert.equal(/sem conferir o dono/.test(r.warns), Object.keys(env).length === 0);
+      } else {
+        assert.equal(readFileSync(plan, "utf8"), original);
+        assert.match(r.warns, /medição não gravada no plano: .*sessão dona, não desta \(minha\)/);
+      }
+    }
+  });
+}

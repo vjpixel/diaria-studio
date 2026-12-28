@@ -869,6 +869,32 @@ async function runPhaseA(deps: Stage0RunDeps, opts: Stage0RunOptions, report: Re
     if (persist) logEvent(deps, opts.edition, "warn", "preflight-external-locks: trava(s) bloqueante(s) detectada(s)", { details: locksResult.result.stdout.trim() });
   }
 
+  // #17289: a Etapa 1 isolada não passa por `run-edition-stages.ts`, que é quem
+  // avisa da falta de gerador de imagem (#17260). Mesmo texto, via a flag dele.
+  // Só na fase que grava, para o aviso sair uma vez. Nunca bloqueia.
+  if (persist) {
+    const imageCheck = softStep(deps, report, "geradores de imagem (0c)", "scripts/run-edition-stages.ts", [
+      "--edition",
+      opts.edition,
+      "--check-image-generators",
+    ]);
+    const notice = imageCheck.result.stdout.trim();
+    if (notice.startsWith("AVISO")) {
+      report.note(notice);
+      logEvent(deps, opts.edition, "warn", "gerador de imagem indisponível ou não verificado", { details: notice });
+    }
+  }
+
+  // #17306: só avisa; aplicar amplia permissão e é do editor. 1 = falta liberar, 2 = erro.
+  if (persist) {
+    const dataPermission = deps.exec("scripts/setup-data-permission.ts", ["--check"]);
+    if (dataPermission.code !== 0) {
+      const detail = dataPermission.stderr.trim().split("\n")[0];
+      report.note(`⚠️  0c — gravar em data/ pode pedir aprovação: ${detail}`);
+      logEvent(deps, opts.edition, "warn", `setup-data-permission --check saiu com ${dataPermission.code}`, { details: detail });
+    }
+  }
+
   const cfResult = deps.exec("scripts/check-cloudflare-token.ts", []);
   const cloudflareTokenOk = cfResult.code === 0;
   if (!cloudflareTokenOk && persist) {

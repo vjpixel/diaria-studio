@@ -132,8 +132,9 @@ describe("onboarding-welcome-run.ts — modo dirigido (#7674)", () => {
       );
 
       assert.equal(r.status, 0, `stderr: ${r.stderr}`);
-      assert.match(r.stdout, /um@example\.com/, "dry-run precisa nomear cada endereço");
-      assert.match(r.stdout, /dois@example\.com/);
+      assert.match(r.stdout, /u\*\*\*@example\.com/, "dry-run precisa nomear cada endereço (mascarado, #17274)");
+      assert.match(r.stdout, /d\*\*\*@example\.com/);
+      assert.doesNotMatch(r.stdout, /um@example|dois@example/);
       assert.match(r.stdout, /dry-run/);
       assert.equal(readFileSync(storePath, "utf8"), antes, "dry-run não pode tocar no store");
     } finally {
@@ -228,7 +229,8 @@ describe("onboarding-welcome-run.ts — modo dirigido (#7674)", () => {
 
       assert.equal(r.status, 1, `recusa precisa sair 1 — stdout: ${r.stdout} stderr: ${r.stderr}`);
       assert.match(r.stdout, /ABORTADO/);
-      assert.match(r.stdout, /um@example\.com: ja_no_store/, "a recusa nomeia o endereço");
+      assert.match(r.stdout, /u\*\*\*@example\.com: ja_no_store/, "a recusa nomeia o endereço, mascarado (#17274)");
+      assert.doesNotMatch(r.stdout, /um@example/);
       assert.equal(
         readFileSync(storePath, "utf8"),
         antes,

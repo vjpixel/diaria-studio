@@ -308,7 +308,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
 import { isSameRepoPr } from "./lib/trusted-item-author.ts";
 import { createHash, randomUUID } from "node:crypto";
-import { getArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import {
   buildArchivePageHtml,
   UnresolvedMergeTagError,
@@ -4009,6 +4009,7 @@ export async function main(): Promise<void> {
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-edition-site-page.ts")) process.exit(1); // #17292
   await main();
 }
 

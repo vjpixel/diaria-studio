@@ -165,6 +165,17 @@ export interface PlanIssueWithPrLike {
   [key: string]: unknown;
 }
 
+/**
+ * #17294: a entrada cita a PR aberta de OUTRA lane e a rodada a deixou com o
+ * dono ou esperando o CI. Com `merge-via-gate2`/`despachar-fixer` a rodada
+ * ASSUMIU a PR (#12950) e ela segue cobrada; sem `orphan_action` gravado
+ * também, porque não dá para saber.
+ */
+export function isPrLeftToItsLane(entry: { status?: unknown; motivo?: unknown; orphan_action?: unknown }): boolean {
+  return entry.status === "pulada" && entry.motivo === "pr-em-voo" &&
+    (entry.orphan_action === "editor" || entry.orphan_action === "aguardar-ci");
+}
+
 /** Status de issue que atestam "o coordenador sabe o que aconteceu com o PR
  * desta issue" — o PR pode legitimamente seguir aberto no GitHub com
  * qualquer um destes (`draft-ci-vermelho`) ou já ter sido fechado
@@ -476,6 +487,7 @@ export function findRegisteredNotTerminal(
     if (unevaluatedRepos.has(repo)) continue;
     if (!openPrKeys.has(k)) continue; // PR já fechado/mergeado no GitHub — nada a checar aqui
     if (retidaPrKeys.has(k)) continue; // #10430: retida no GitHub = handoff terminal
+    if (issues.every(({ entry }) => isPrLeftToItsLane(entry))) continue; // #17294
     // #16207: o status no plano não segura o merge (os gates leem só a PR).
     const retidaSemSinal = issues.some(({ entry }) => entry.status === "retida-para-editor");
     const accounted = issues.some(

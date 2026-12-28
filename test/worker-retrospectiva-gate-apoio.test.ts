@@ -320,15 +320,16 @@ describe("handleGet — allowed mas artigo ausente do KV → 404 dedicado, não 
 });
 
 describe("fetch handler — método != GET → 405 (#3940)", () => {
-  it("POST → 405", async () => {
+  // #16508: o POST num gate de apoio é o pedido do link e responde a página
+  // neutra; os demais métodos, e o POST no gate de cadastro, seguem 405.
+  it("PUT no gate de apoio e POST no de cadastro → 405", async () => {
     const worker = (await import("../workers/retrospectiva/src/index.ts")).default;
     const articles: MockKV = new Map([[`article:${CYCLE}`, ARTICLE_HTML]]);
     const env = makeEnv(articles, JSON.stringify(["apoiador10@x.com"]));
-    const res = await worker.fetch(
-      new Request(`https://retrospectiva.diar.ia.br/${CYCLE}`, { method: "POST" }),
-      env,
-    );
-    assert.equal(res.status, 405);
+    for (const [path, method] of [[CYCLE, "PUT"], ["2026", "POST"]]) {
+      const res = await worker.fetch(new Request(`https://retrospectiva.diar.ia.br/${path}`, { method }), env);
+      assert.equal(res.status, 405, `${method} /${path}`);
+    }
   });
 });
 

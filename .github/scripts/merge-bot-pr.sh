@@ -78,12 +78,34 @@ if [ "$listed" != true ] || [ -n "$bad" ]; then
   exit 1
 fi
 
+# Só avisa: o merge já deu certo e o exit code não muda (#17285).
+warn_leftover_branch() {
+  local branch refs
+  if ! branch=$(gh pr view "$PR" --json headRefName -q .headRefName) || [ -z "$branch" ] ||
+    ! refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$branch" --jq '.[].ref'); then
+    echo "::warning::PR #$PR mergeada; não consegui conferir se a branch remota foi apagada."
+    return 0
+  fi
+  # matching-refs casa por prefixo: só a linha exata conta.
+  if grep -qxF "refs/heads/$branch" <<<"$refs"; then
+    echo "::warning::PR #$PR mergeada, mas a branch remota $branch ficou. Apague à mão."
+  fi
+}
+
 # `--match-head-commit` torna a repetição segura.
+# `--repo` faz o gh não mexer na branch local: no checkout de `github.sha` não
+# há `master`, e ele sairia antes de apagar a branch remota (#17285).
 for i in 1 2 3; do
-  GH_TOKEN="$MERGE_TOKEN" gh pr merge "$PR" --squash --delete-branch --match-head-commit "$HEAD_SHA" && exit 0
+  if GH_TOKEN="$MERGE_TOKEN" gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --delete-branch --match-head-commit "$HEAD_SHA"; then
+    warn_leftover_branch
+    exit 0
+  fi
   # A resposta pode se perder com o merge já feito (ou só o delete da branch falhar).
   state=$(gh pr view "$PR" --json state -q .state 2>/dev/null || echo "")
-  [ "$state" = "MERGED" ] && exit 0
+  if [ "$state" = "MERGED" ]; then
+    warn_leftover_branch
+    exit 0
+  fi
   echo "::warning::gh pr merge falhou na PR #$PR (tentativa $i de 3)."
   [ "$i" -lt 3 ] && sleep 30
 done

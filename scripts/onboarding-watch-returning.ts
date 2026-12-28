@@ -15,6 +15,9 @@
  *   npx tsx scripts/onboarding-watch-returning.ts            # dry-run
  *   npx tsx scripts/onboarding-watch-returning.ts --send     # grava
  *
+ * A saída vai para o log da task com os endereços mascarados (#17274);
+ * `--show-emails` mostra os endereços.
+ *
  * ## Fresta conhecida
  *
  * A task roda no minuto :00 de cada hora e a rodada de onboarding às 09:05.
@@ -29,6 +32,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { getKitSubscriberByEmail } from "./lib/kit-subscribers.ts";
 import { readStore, writeStore, type OnboardingEntry } from "./lib/onboarding-store.ts";
 import {
@@ -69,8 +73,9 @@ function parseArgs(argv: string[]): Args {
     else if (v === "--watchlist") a.watchlistPath = argv[++i];
     else if (v === "--store") a.storePath = argv[++i];
     else if (v === "--env-root") a.envRoot = argv[++i];
+    else if (v === "--show-emails") continue; // lida por maskForLog (#17274)
     else {
-      process.stderr.write(`[watch-returning] flag desconhecida: ${v}\n`);
+      process.stderr.write(maskForLog(`[watch-returning] flag desconhecida: ${v}\n`));
       process.exit(2);
     }
   }
@@ -93,9 +98,12 @@ function readWatchlist(path: string): ReturningWatchlist {
   try {
     return JSON.parse(readFileSync(path, "utf8")) as ReturningWatchlist;
   } catch (err) {
+    // O erro de JSON.parse cita um trecho do arquivo, que tem endereços.
     process.stderr.write(
-      `[watch-returning] watchlist ILEGÍVEL em ${path}: ${err instanceof Error ? err.message : String(err)}\n` +
-        `[watch-returning] abortando — tratar como lista vazia esconderia quem estava sendo observado.\n`,
+      maskForLog(
+        `[watch-returning] watchlist ILEGÍVEL em ${path}: ${err instanceof Error ? err.message : String(err)}\n` +
+          `[watch-returning] abortando — tratar como lista vazia esconderia quem estava sendo observado.\n`,
+      ),
     );
     process.exit(2);
   }
@@ -122,14 +130,14 @@ async function main(): Promise<void> {
     }
     const r = addToWatchlist(list, args.add, args.reason, new Date().toISOString());
     if (!r.added) {
-      console.log(`[watch-returning] ${args.add} já estava em observação — nada a fazer.`);
+      console.log(maskForLog(`[watch-returning] ${args.add} já estava em observação — nada a fazer.`));
       return;
     }
     if (args.send) {
       writeWatchlist(r.list, watchlistPath);
-      console.log(`[watch-returning] ${args.add} adicionado à observação (origem ${args.reason}).`);
+      console.log(maskForLog(`[watch-returning] ${args.add} adicionado à observação (origem ${args.reason}).`));
     } else {
-      console.log(`[watch-returning] dry-run: ${args.add} SERIA adicionado (origem ${args.reason}). Use --send.`);
+      console.log(maskForLog(`[watch-returning] dry-run: ${args.add} SERIA adicionado (origem ${args.reason}). Use --send.`));
     }
     return;
   }
@@ -188,7 +196,9 @@ async function main(): Promise<void> {
       kit = await getKitSubscriberByEmail(entry.email, kitCfg);
     } catch (err) {
       process.stderr.write(
-        `[watch-returning] ERRO consultando ${entry.email}: ${err instanceof Error ? err.message : String(err)} — segue em observação\n`,
+        maskForLog(
+          `[watch-returning] ERRO consultando ${entry.email}: ${err instanceof Error ? err.message : String(err)} — segue em observação\n`,
+        ),
       );
       falhasDeConsulta++;
       continue;
@@ -284,6 +294,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  process.stderr.write(`[watch-returning] falhou: ${err instanceof Error ? err.stack : String(err)}\n`);
+  process.stderr.write(maskForLog(`[watch-returning] falhou: ${err instanceof Error ? err.stack : String(err)}\n`));
   process.exit(1);
 });

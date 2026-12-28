@@ -33,11 +33,13 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isSameRepoPr } from "./lib/trusted-item-author.ts";
+import { DEFAULT_ISSUE_REPO } from "./lib/issue-repos.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { spawnGhSync } from "./lib/shared/gh-run.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import {
   classifyPr,
+  comparePlanPrs,
   discoverRoundPrs,
   existingReconcileBody,
   extractTrainPr,
@@ -48,6 +50,7 @@ import {
   stripReconcileBlock,
   upsertReconcileBlock,
   type PrListItem,
+  type PlanPr,
   type PrView,
   type ReconciledPr,
 } from "./lib/overnight-report-reconcile.ts";
@@ -64,15 +67,20 @@ export const realGhJson: GhJson = (args) => {
   }
 };
 
-function viewPr(n: number, gh: GhJson): PrView {
-  const r = gh(["pr", "view", String(n), "--json", "number,title,url,state,mergedAt,comments,body,labels,statusCheckRollup"]);
+function viewPr({ repo, number: n }: PlanPr, gh: GhJson): PrView {
+  const foreign = repo !== DEFAULT_ISSUE_REPO;
+  const r = gh([
+    "pr", "view", String(n), "--json", "number,title,url,state,mergedAt,comments,body,labels,statusCheckRollup",
+    ...(foreign ? ["--repo", repo] : []),
+  ]);
   if (!r.ok) throw new Error(r.error);
   const d = r.data as Partial<PrView>;
   if (typeof d?.state !== "string") throw new Error(`gh pr view ${n}: payload sem state`);
   return {
     number: n,
+    ...(foreign ? { repo } : {}),
     title: typeof d.title === "string" ? d.title : "",
-    url: typeof d.url === "string" ? d.url : `#${n}`,
+    url: typeof d.url === "string" ? d.url : `https://github.com/${repo}/pull/${n}`,
     state: d.state,
     mergedAt: typeof d.mergedAt === "string" && d.mergedAt ? d.mergedAt : null,
     comments: Array.isArray(d.comments) ? d.comments : [],
@@ -115,7 +123,11 @@ export function reconcileReport(params: {
   }
   const plan: unknown = read.plan;
 
-  const numbers = new Set<number>([...prsFromPlan(plan), ...params.extraPrs]);
+  const warn = params.warn ?? console.error;
+  const targets = new Map<string, PlanPr>();
+  const addPr = (pr: PlanPr) => targets.set(`${pr.repo}#${pr.number}`, pr);
+  prsFromPlan(plan, (msg) => warn(`[reconcile-overnight-report] ${msg}`)).forEach(addPr);
+  for (const n of params.extraPrs) addPr({ repo: DEFAULT_ISSUE_REPO, number: n });
   const startedAt = (plan as { started_at?: unknown } | null)?.started_at;
   if (params.discover && typeof startedAt === "string") {
     const r = params.gh(["pr", "list", "--state", "all", "--limit", "200", "--json", "number,createdAt,body,isCrossRepository"]);
@@ -124,25 +136,25 @@ export function reconcileReport(params: {
     // #16481: a descoberta casa por texto do corpo; fork (ou campo ausente) fica fora.
     const own = (r.data as PrListItem[]).filter(isSameRepoPr);
     if (own.length < r.data.length) {
-      (params.warn ?? console.error)(`[reconcile-overnight-report] ${r.data.length - own.length} PR(s) de fork ou sem isCrossRepository ignorada(s) (#16481)`);
+      warn(`[reconcile-overnight-report] ${r.data.length - own.length} PR(s) de fork ou sem isCrossRepository ignorada(s) (#16481)`);
     }
-    for (const n of discoverRoundPrs(own, startedAt, roundIssuesFromPlan(plan))) numbers.add(n);
+    for (const n of discoverRoundPrs(own, startedAt, roundIssuesFromPlan(plan))) addPr({ repo: DEFAULT_ISSUE_REPO, number: n });
   }
 
   let views: PrView[];
   try {
-    views = [...numbers].sort((a, b) => a - b).map((n) => viewPr(n, params.gh));
+    views = [...targets.values()].sort(comparePlanPrs).map((pr) => viewPr(pr, params.gh));
   } catch (err) {
     return fail((err as Error).message);
   }
   // PR-trem citado nos comentários: precisa do estado dele pra dizer se a original foi mergeada.
   const trainStates = new Map<number, string>();
   for (const v of views) {
-    if (v.state !== "CLOSED") continue;
+    if (v.state !== "CLOSED" || v.repo) continue;
     const t = extractTrainPr(v.comments);
     if (t === null || trainStates.has(t)) continue;
     try {
-      trainStates.set(t, viewPr(t, params.gh).state);
+      trainStates.set(t, viewPr({ repo: DEFAULT_ISSUE_REPO, number: t }, params.gh).state);
     } catch (err) {
       return fail((err as Error).message);
     }

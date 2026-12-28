@@ -198,7 +198,18 @@ describe("#7658 — quem informa e-mail e NÃO está na allowlist recebe o mesmo
     }
   });
 
-  it("e-mail NA allowlist continua lendo a edição completa", async () => {
+  it('#16508: com APOIO_GATE_ACCEPT_EMAIL="false", o ?email= de apoiador não abre a edição', async () => {
+    const res = await handleGet(
+      new Request("https://retrospectiva.diar.ia.br/2607?email=mantenedor@x.com"),
+      { ...envComTrecho(), APOIO_GATE_ACCEPT_EMAIL: "false" },
+      kitVazio,
+    );
+    const body = await res.text();
+    assert.match(body, /amostra pública/);
+    assert.doesNotMatch(body, /MARCADOR-SO-DA-EDICAO-PAGA/);
+  });
+
+  it("e-mail NA allowlist continua lendo a edição completa enquanto a var for \"true\"", async () => {
     const res = await handleGet(
       new Request("https://retrospectiva.diar.ia.br/2607?email=mantenedor@x.com"),
       envComTrecho(),
