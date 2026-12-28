@@ -377,6 +377,7 @@ describe("comando de exclusão", () => {
       receiptDir: receipts,
       log: (l) => lines.push(l),
       pollFetch: async (url, init) => {
+        if (String(url).endsWith("/admin/stats-resync")) return new Response('{"ok":true}', { status: 200 });
         const body = JSON.parse(String(init?.body)) as { email: string; brand: string; sig: string };
         const sig = createHmac("sha256", ENV.ADMIN_SECRET).update(`purge-score-do:${body.brand}:${body.email}`).digest("hex");
         assert.ok(String(url).endsWith("/admin/purge-score-do") && body.sig === sig, "contrato do Worker");

@@ -116,6 +116,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { buildPurgePlan, type PurgeKvOps } from "./lib/purge-leaderboard-plan.ts";
 import { purgeScoreCounterDo } from "./lib/purge-score-counter-do.ts"; // #4474
+import { resyncStatsDo } from "./lib/stats-do-resync.ts"; // #17331
 import { dohFetch } from "./lib/doh-fetch.ts"; // #4474
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #4474
 import { summarizePurgeDoResults, type PurgeDoStepResult } from "./lib/purge-leaderboard-do-summary.ts"; // #4477 achado 1
@@ -520,11 +521,24 @@ async function main(): Promise<void> {
   // de fato apagado — uma falha de DELETE no meio + re-run não desconta duas
   // vezes (ver scripts/lib/purge-vote-stats.ts).
   console.log("\n[purge] deletando votos...");
+  const statsDoFailures: string[] = [];
   await deleteVotesAndAdjustStats(
     { get: kvGet, put: kvPut, delete: kvDelete },
     plan.plans.flatMap((p) => p.voteKeys),
     BP,
     (line) => console.log(line),
+    async (edition, stats) => {
+      const failure = await resyncStatsDo(BRAND, edition, stats, {
+        secret: ADMIN_SECRET!,
+        workerUrl: POLL_WORKER_URL,
+        fetchFn: dohFetch,
+        put: kvPut,
+      });
+      if (!failure) return;
+      const brandFlag = BRAND === "diaria" ? "" : ` --brand ${BRAND}`;
+      console.error(`  [warn] ${failure} — refazer com: rebuild-stats.ts --edition ${edition}${brandFlag} --execute`);
+      statsDoFailures.push(edition);
+    },
   );
 
   console.log("\n[purge] deletando keys...");
@@ -584,8 +598,15 @@ async function main(): Promise<void> {
       `KV limpo, mas a purga do DO ScoreCounter falhou para ${doSummary.failures.length} identidade(s)`,
     );
     process.exitCode = 1;
-  } else {
+  } else if (statsDoFailures.length === 0) {
     recordEmailResult(true, totalKeys, null);
+  }
+
+  if (statsDoFailures.length > 0) {
+    const motivo = `KV limpo, mas o contador do DO StatsCounter não foi acertado nas edições ${statsDoFailures.join(", ")}`;
+    console.error(`\n[purge] ERRO: ${motivo} — rodar rebuild-stats.ts --edition <edição> --execute em cada uma.`);
+    recordEmailResult(false, totalKeys, motivo);
+    process.exitCode = 1;
   }
 }
 

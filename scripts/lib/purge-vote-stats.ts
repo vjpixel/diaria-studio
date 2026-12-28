@@ -48,6 +48,8 @@ export async function deleteVotesAndAdjustStats(
   voteKeys: readonly string[],
   bp: string,
   log: (line: string) => void = () => {},
+  // #17331: chamado por edição depois do PUT do stats, pra acertar o DO. Não deve lançar.
+  onAdjusted: (edition: string, stats: StatsRecord) => Promise<void> = async () => {},
 ): Promise<DeleteVotesResult> {
   const deltas = new Map<string, Delta>();
   const deleted: string[] = [];
@@ -111,6 +113,7 @@ export async function deleteVotesAndAdjustStats(
     }
     statsAdjusted.push(sKey);
     log(`  [adj]  ${sKey} → total=${s.total} a=${s.voted_a} b=${s.voted_b} correct=${s.correct_count}`);
+    await onAdjusted(edition, s);
   }
 
   if (statsFailures.length > 0) {

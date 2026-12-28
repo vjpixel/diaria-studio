@@ -43,6 +43,7 @@ import {
   resolveListAudiences,
 } from "./meta-publicos.ts";
 import { purgeScoreCounterDo, type PurgeScoreCounterFetchFn } from "./purge-score-counter-do.ts";
+import { resyncStatsDo } from "./stats-do-resync.ts"; // #17331
 import { deleteVotesAndAdjustStats } from "./purge-vote-stats.ts";
 import { apoioDesdeKvKey } from "./shared/apoiador-meses.ts";
 import { eleitorHash } from "./shared/voto-tema-core.ts";
@@ -579,7 +580,16 @@ export async function runKvPoll(ctx: RemoteCtx): Promise<StoreResult> {
       }
       // Antes dos votos e do score-by-month: é deles que a repetição tira o que apagar.
       for (const key of [...counted, ...snapshots]) await ops.delete(key);
-      await deleteVotesAndAdjustStats(ops, votes, bp);
+      await deleteVotesAndAdjustStats(ops, votes, bp, undefined, async (edition, stats) => {
+        if (!adminSecret) return void (await ops.put(`${bp}stats-do-stale:${edition}`, "1"));
+        const failure = await resyncStatsDo(brand, edition, stats, {
+          secret: adminSecret,
+          workerUrl: ctx.env.POLL_WORKER_URL || DIARIA_EIA_URL,
+          fetchFn: ctx.pollFetch ?? dohFetch,
+          put: ops.put,
+        });
+        if (failure) problems.push(failure);
+      });
       for (const key of [...rest, ...pending]) await ops.delete(key);
       // Sem o contador tratado, o vínculo com a identidade anônima fica: é por ele que o rerun a acha.
       if (counterOk) links.push(...plan.identifyLinkedKeys);
