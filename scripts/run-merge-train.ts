@@ -109,6 +109,7 @@ import {
   TRAIN_REPO,
   type TrainBatchOutcome,
 } from "./lib/merge-train-live.ts";
+import { sweepOrphanTrainCopies } from "./lib/merge-train-copies.ts";
 import { logEvent } from "./lib/run-log.ts";
 import { resolveReviewThreads, EXIT_OK as THREADS_EXIT_OK } from "./resolve-review-threads.ts";
 import { reconcileReport, realGhJson } from "./reconcile-overnight-report.ts";
@@ -366,6 +367,9 @@ async function main() {
       return;
     }
   }
+
+  // #17448: cópia de um trem que morreu no meio (nenhum `finally` roda ali).
+  for (const dir of sweepOrphanTrainCopies(runner, cwd)) console.log(`run-merge-train: cópia órfã removida (#17448): ${dir}`);
 
   // #10294: PR retida para o editor (label `retido-para-editor` ou marcador
   // no corpo, #10278) sai do trem ANTES de compor os lotes, com motivo
