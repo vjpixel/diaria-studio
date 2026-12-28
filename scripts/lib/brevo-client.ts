@@ -503,6 +503,8 @@ export async function brevoListContacts(
   apiKey: string,
   listId: number,
   _sleep = _defaultSleep,
+  /** #16499: onde a lista lida prova ausência, corpo sem `contacts` lança em vez de valer lista vazia. */
+  opts: { requireContacts?: boolean } = {},
 ): Promise<string[]> {
   const out: string[] = [];
   const limit = 500;
@@ -519,6 +521,9 @@ export async function brevoListContacts(
       }
       return (await res.json()) as { contacts?: { email?: string }[]; count?: number };
     }, _sleep);
+    if (opts.requireContacts && !Array.isArray(page?.contacts)) {
+      throw new Error(`GET /contacts/lists/${listId}/contacts respondeu sem o array \`contacts\`.`);
+    }
     const contacts = page.contacts ?? [];
     for (const c of contacts) {
       if (typeof c.email === "string" && c.email) out.push(c.email);

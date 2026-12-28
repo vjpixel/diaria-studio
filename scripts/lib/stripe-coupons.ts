@@ -239,7 +239,15 @@ export interface SubscriptionRaw {
 export interface CustomerRaw {
   id: string;
   email: string | null;
+  metadata?: Record<string, string> | null;
 }
+
+/**
+ * #16499: chave de metadata que o editor põe no customer da Stripe num pedido
+ * de exclusão. A CI que regrava `coupons:usage` não tem o registro de exclusões.
+ */
+export const LGPD_FORGOTTEN_METADATA_KEY = "lgpd_esquecido";
+export const LGPD_FORGOTTEN_EMAIL = "removido (LGPD)";
 
 /** #2743: cobrança Stripe (payment). Só os campos usados p/ somar o realizado. */
 export interface ChargeRaw {
@@ -568,7 +576,9 @@ export function aggregateCouponUsage(input: {
   for (const c of coupons) couponById.set(c.id, c);
 
   const emailById = new Map<string, string>();
-  for (const c of customers) emailById.set(c.id, c.email ?? "");
+  for (const c of customers) {
+    emailById.set(c.id, c.metadata?.[LGPD_FORGOTTEN_METADATA_KEY] ? LGPD_FORGOTTEN_EMAIL : (c.email ?? ""));
+  }
 
   const codeToCouponIds = new Map<string, Set<string>>();
   for (const pc of codes) {

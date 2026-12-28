@@ -6,7 +6,7 @@ import {
   clariceClassKey,
   normalizeClariceClassPayload,
 } from "../scripts/lib/coupon-clarice-class.ts";
-import type { CouponUsageReport } from "../scripts/lib/stripe-coupons.ts";
+import { LGPD_FORGOTTEN_EMAIL, type CouponUsageReport } from "../scripts/lib/stripe-coupons.ts";
 
 const DAY = 86400;
 const redeemed = Math.floor(Date.parse("2026-10-01T12:00:00Z") / 1000);
@@ -33,6 +33,25 @@ describe("classifyRedeemer (#9571)", () => {
   });
   it("sem nenhuma data → antigo, sinalizado como undated", () => {
     assert.deepEqual(classifyRedeemer({ created: null, brevo_created_at: null }, redeemed), { cls: "antigo", undated: true });
+  });
+});
+
+describe("buildClariceClasses × pedido de exclusão (#16499)", () => {
+  it("resgate com o e-mail removido não vira novo nem antigo", () => {
+    const row = { sub_created: redeemed, discount_start: redeemed };
+    const usage = {
+      CUPOM: {
+        redemptions: [
+          { ...row, customer_email: LGPD_FORGOTTEN_EMAIL },
+          { ...row, customer_email: "fica@example.com" },
+        ],
+      },
+    } as unknown as CouponUsageReport;
+    const consultados: string[] = [];
+    const { classes, undated } = buildClariceClasses(usage, (email) => (consultados.push(email), null));
+    assert.deepEqual(Object.values(classes), ["novo"]);
+    assert.deepEqual(consultados, ["fica@example.com"]);
+    assert.equal(undated, 0);
   });
 });
 
