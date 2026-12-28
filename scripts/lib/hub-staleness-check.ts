@@ -335,6 +335,34 @@ export function filterOverdue(
   return aged.filter((e) => e.ageDays >= thresholdDays);
 }
 
+/** Prazo do `Diaria-Hub-Weekly-Regen` (#17209): sexta, task às 02:30 BRT e
+ * hubs em produção até 04:00 BRT, ou 07:00 UTC. Um teste confere o dia e a
+ * hora contra a tabela de tasks agendadas. */
+export const WEEKLY_REGEN_DEADLINE_UTC = { day: 5, hour: 7 } as const;
+
+/** Pura: `YYYY-MM-DD` da última sexta cujo prazo do regen já passou. */
+export function lastWeeklyRegenDate(now: Date): string {
+  const d = new Date(now.getTime() - WEEKLY_REGEN_DEADLINE_UTC.hour * 3_600_000);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() - WEEKLY_REGEN_DEADLINE_UTC.day + 7) % 7));
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Pura: separa o que um regen semanal já deveria ter incluído (`missed`) do
+ * que o próximo resolve sozinho (`awaiting`, #17209). A edição sai às 06:00
+ * BRT, depois do regen da madrugada: a da própria sexta ainda espera o seguinte.
+ */
+export function splitByWeeklyRegen<T extends Pick<StaleHubEdition, "date">>(
+  entries: readonly T[],
+  now: Date,
+): { missed: T[]; awaiting: T[] } {
+  const cutoff = lastWeeklyRegenDate(now);
+  return {
+    missed: entries.filter((e) => e.date < cutoff),
+    awaiting: entries.filter((e) => e.date >= cutoff),
+  };
+}
+
 export interface StalenessAlarmState {
   /** Fingerprint do conjunto vencido já alarmado (`null` = nenhum pendente
    * conhecido, "re-armado" — mesmo contrato de `HubDriftAlarmState`). */

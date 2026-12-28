@@ -55,6 +55,9 @@
  * `alarmFailure` pula `reconcileAlarms` (sem `gh issue create`/`comment`)
  * quando `dryRunActive` — uma falha em `--dry-run` só loga e sai != 0.
  *
+ * **Cache Kit (#17205):** fora de `--dry-run`, roda `kit-sync.ts` antes de
+ * planejar (ver `refreshKitCache`).
+ *
  * **Fail-soft (mesmo padrão de `hub-staleness-check.ts`/#2643):** sem o
  * junction `data/` (sessão cloud, clone fresco, ou este próprio worktree de
  * implementação — `loadPosts()` precisa de `data/beehiiv-cache/posts`),
@@ -361,6 +364,57 @@ export function planAllHubsOrAlarm(
   }
 }
 
+const KIT_SYNC_TIMEOUT_MS = 10 * 60_000;
+
+function runKitSync(): string {
+  return execFileSync(process.execPath, ["--import", "tsx", "scripts/kit-sync.ts"], {
+    cwd: ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    timeout: KIT_SYNC_TIMEOUT_MS,
+  });
+}
+
+/**
+ * Atualiza `data/kit-cache/` antes do planejamento (#17205). Fora daqui, quem
+ * atualiza o cache no ciclo diário é o Stage 0: em semana com feriado, a
+ * edição enviada depois do último Stage 0 ficava fora do regen.
+ *
+ * Fail-soft: o regen segue com o cache que há, e a falha volta como achado de
+ * alarme pro caller reconciliar. `--dry-run` não sincroniza (nunca escreve).
+ */
+export function refreshKitCache(dryRun: boolean, sync: () => string = runKitSync): AlarmFinding[] {
+  if (dryRun) {
+    process.stderr.write(`${LOG_PREFIX} [dry-run] kit-sync não roda — o plano usa o cache Kit como está em disco.\n`);
+    return [];
+  }
+  let failure: string;
+  try {
+    const summary = /^\{.*\}$/m.exec(sync().trim());
+    const failed = summary ? (JSON.parse(summary[0]) as { broadcasts_failed?: number }).broadcasts_failed : undefined;
+    if (failed === 0) return [];
+    failure = failed === undefined ? "saída sem o resumo JSON" : `${failed} broadcast(s) falharam o fetch`;
+  } catch (e) {
+    failure = (e as Error).message;
+  }
+  process.stderr.write(`${LOG_PREFIX} ⚠ kit-sync falhou (${failure}) — seguindo com o cache Kit em disco.\n`);
+  return [
+    toAlarmFinding(
+      "hubs-weekly-regen",
+      "falha:kit-sync",
+      "[diar.ia.br] regen semanal de hubs rodou com o cache Kit desatualizado",
+      [
+        "Achado automático de `scripts/hubs-weekly-regen.ts` (#17205).",
+        "",
+        `O \`kit-sync.ts\` que antecede o regen falhou: ${failure}.`,
+        "O regen seguiu com o cache em disco, então edições recentes podem ter",
+        "ficado fora dos hubs. Rodar `npx tsx scripts/kit-sync.ts` e conferir o",
+        "erro no log da execução.",
+      ].join("\n"),
+    ),
+  ];
+}
+
 /** Cria um `git worktree` dedicado a partir de `origin/master` (nunca do
  * `master` local sem fetch — #8949 item 4: sem isso, se o checkout
  * compartilhado não tiver sido atualizado entre execuções semanais, a PR
@@ -518,14 +572,19 @@ async function main(): Promise<void> {
   }
 
   try {
-    const planned = planAllHubsOrAlarm(today, resolve(workRoot, "scripts/lib/hubs"));
+    // Antes do plano: `planAllHubs` é quem lê o cache.
+    const syncFindings = refreshKitCache(dryRun);
+    const planned = planAllHubsOrAlarm(today, resolve(workRoot, "scripts/lib/hubs"), {
+      openProse: () => [...syncFindings, ...openProseFindings()],
+    });
     if (!planned) {
       process.exitCode = 1;
       return;
     }
     const { hubPlans, proseAlarmSlugs, proseState } = planned;
 
-    const proseFindings = proseAlarmSlugs.map(proseAlarmFinding);
+    // Achados que toda reconciliação daqui em diante leva junto.
+    const pendingFindings = [...syncFindings, ...proseAlarmSlugs.map(proseAlarmFinding)];
     const touched = hubPlans.filter((h) => h.plan.hasDataChange);
 
     if (dryRun) {
@@ -545,8 +604,8 @@ async function main(): Promise<void> {
     saveProseReviewState(proseState);
 
     if (touched.length === 0) {
-      // Sem mudança de dados: só reconcilia os achados de prosa (se houver) e sai.
-      reconcileAlarms(proseFindings);
+      // Sem mudança de dados: só reconcilia os achados pendentes (se houver) e sai.
+      reconcileAlarms(pendingFindings);
       process.stderr.write(`${LOG_PREFIX} nenhum hub com mudança de dados — nada a commitar.\n`);
       return;
     }
@@ -555,7 +614,7 @@ async function main(): Promise<void> {
       alarmFailure(
         "session-id-ausente",
         "Regen com mudança de dados exige --session-id pro merge lock (#8906, nota do editor) — abortando antes do commit.",
-        proseFindings,
+        pendingFindings,
       );
       process.exitCode = 1;
       return;
@@ -581,7 +640,7 @@ async function main(): Promise<void> {
       );
       run("npx", ["tsc", "--noEmit"], workRoot);
     } catch (e) {
-      alarmFailure("build-ou-testes", `Build/testes falharam após regen de ${touchedSlugs.join(", ")}: ${(e as Error).message}`, proseFindings);
+      alarmFailure("build-ou-testes", `Build/testes falharam após regen de ${touchedSlugs.join(", ")}: ${(e as Error).message}`, pendingFindings);
       process.exitCode = 1;
       return;
     }
@@ -615,14 +674,14 @@ async function main(): Promise<void> {
       // que agendava o auto-merge). Ver docstring de `mergeHubsRegenPr`.
       const mergeResult = await mergeHubsRegenPr(createRealTrainRunner(ROOT), prNumber, { sessionId });
       if (!mergeResult.ok) {
-        alarmFailure("ci-vermelho-ou-merge-falhou", `PR #${prNumber} não foi mergeada: ${mergeResult.error}`, proseFindings);
+        alarmFailure("ci-vermelho-ou-merge-falhou", `PR #${prNumber} não foi mergeada: ${mergeResult.error}`, pendingFindings);
         process.exitCode = 1;
         return;
       }
       process.stderr.write(`${LOG_PREFIX} PR #${prNumber} mergeada (squash síncrono, confirmado via gh pr view).\n`);
-      reconcileAlarms(proseFindings);
+      reconcileAlarms(pendingFindings);
     } catch (e) {
-      alarmFailure("git-ou-gh", `Falha no fluxo de commit/PR/merge: ${(e as Error).message}`, proseFindings);
+      alarmFailure("git-ou-gh", `Falha no fluxo de commit/PR/merge: ${(e as Error).message}`, pendingFindings);
       process.exitCode = 1;
     }
   } finally {

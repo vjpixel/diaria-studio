@@ -30,6 +30,10 @@
  * fingerprint (mesmo padrão de `hub-drift-check.ts`/`apoios-diff-alarm.ts`
  * — não reenvia todo dia pelo MESMO conjunto ainda não resolvido).
  *
+ * **Regen semanal (#17209).** Além da idade, a entrada só conta quando o
+ * prazo de um `Diaria-Hub-Weekly-Regen` posterior à publicação já passou
+ * (`splitByWeeklyRegen`). Vale para a task e para o passo 6b-9 do Stage 6.
+ *
  * **Política de commit (#5123 item 4, decisão do editor registrada aqui e
  * no corpo do #5123): só alarma, NUNCA regenera nem commita.** O
  * `.generated.ts` é asset versionado — commitar automaticamente por trás do
@@ -92,6 +96,8 @@ import {
   emptyStalenessAlarmState,
   toAlarmFinding,
   groupOverdueByHub,
+  splitByWeeklyRegen,
+  staleEntryKey,
   type StaleHubEdition,
   type StaleFirstSeenMap,
   type StalenessAlarmState,
@@ -202,6 +208,32 @@ function todayISO(now: Date = new Date()): string {
   return now.toISOString().slice(0, 10);
 }
 
+/** Diagnóstico vai pra stderr: o passo 6b-9 do Stage 6 cola todo o stdout sob
+ * o aviso de hubs defasados e omite o bloco quando ele vem vazio (#17209). */
+function log(message: string): void {
+  console.error(message);
+}
+
+/** Imprime em `out` só o relatório do que o regen semanal já deveria ter
+ * incluído; o resto é diagnóstico. */
+export function reportStaleHubs(
+  stale: readonly StaleHubEdition[],
+  now: Date,
+  out: (text: string) => void = console.log,
+  err: (text: string) => void = log,
+): void {
+  const { missed, awaiting } = splitByWeeklyRegen(stale, now);
+  const report = formatStaleHubReport(missed);
+  if (report) out(report);
+  if (awaiting.length > 0) {
+    err(
+      `${LOG_PREFIX} ${awaiting.length} entrada(s) aguardando o próximo regen semanal: ` +
+        `${awaiting.map(staleEntryKey).join(", ")}.`,
+    );
+  }
+  if (stale.length === 0) err(`${LOG_PREFIX} todos os hubs em dia — nada a reportar.`);
+}
+
 /** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
 export const CLI_SPEC: CliSpec = {
   script: "scripts/hub-staleness-check.ts",
@@ -239,21 +271,16 @@ async function main(): Promise<void> {
 
   for (const w of warnings) process.stderr.write(`${LOG_PREFIX} ⚠ ${w}\n`);
 
-  const report = formatStaleHubReport(stale);
-  if (report) {
-    console.log(report);
-  } else {
-    console.log(`${LOG_PREFIX} todos os hubs em dia — nada a reportar.`);
-  }
-
   const now = new Date();
+  reportStaleHubs(stale, now);
+
   const today = todayISO(now);
   const state = loadState();
   const firstSeen = computeFirstSeenMap(stale, state.firstSeen, today);
   const aged = computeAgedStale(stale, firstSeen, today);
-  const overdue = filterOverdue(aged, thresholdDays);
+  const overdue = splitByWeeklyRegen(filterOverdue(aged, thresholdDays), now).missed;
 
-  console.log(
+  log(
     `${LOG_PREFIX} ${stale.length} entrada(s) stale, ${overdue.length} vencida(s) (>= ${thresholdDays} dia(s)).`,
   );
 
@@ -269,14 +296,14 @@ async function main(): Promise<void> {
 
   if (isDryRun) {
     const actions = planAlarmReconciliation(alarmFindings, alarmIssuesState, CLOSE_ALARM_ISSUE_AFTER_RUNS);
-    console.log(
+    log(
       `${LOG_PREFIX} --dry-run: ${actions.length} ação(ões) de issue seriam tomadas ` +
         `(${actions.map((a) => a.kind).join(", ") || "nenhuma"}) — gh NÃO foi chamado.`,
     );
-    console.log(`${LOG_PREFIX} --dry-run: snapshot NÃO persistido, alarme NÃO enviado, cursor NÃO avançado.`);
+    log(`${LOG_PREFIX} --dry-run: snapshot NÃO persistido, alarme NÃO enviado, cursor NÃO avançado.`);
     if (shouldAlarmStaleness(state.alarm, overdue)) {
       const { subject, body } = buildStalenessAlarmEmail(overdue, thresholdDays, now);
-      console.log(`${LOG_PREFIX} --dry-run: alarmaria com:\n--- subject ---\n${subject}\n--- body ---\n${body}`);
+      log(`${LOG_PREFIX} --dry-run: alarmaria com:\n--- subject ---\n${subject}\n--- body ---\n${body}`);
     }
     return;
   }
@@ -300,7 +327,7 @@ async function main(): Promise<void> {
     if (o.action === "failed") {
       console.error(`${LOG_PREFIX} [${o.check}] issue não criada/reusada: ${o.error}`);
     } else {
-      console.log(`${LOG_PREFIX} [${o.check}] issue #${o.issueNumber} (${o.action}): ${o.url}`);
+      log(`${LOG_PREFIX} [${o.check}] issue #${o.issueNumber} (${o.action}): ${o.url}`);
     }
   }
 
@@ -309,7 +336,7 @@ async function main(): Promise<void> {
   mkdirSync(HUBS_DATA_DIR, { recursive: true });
   const snapshotPath = join(HUBS_DATA_DIR, `staleness-${today}.json`);
   writeFileAtomic(snapshotPath, JSON.stringify({ date: today, thresholdDays, stale: aged }, null, 2) + "\n");
-  console.log(`${LOG_PREFIX} snapshot gravado em ${snapshotPath}.`);
+  log(`${LOG_PREFIX} snapshot gravado em ${snapshotPath}.`);
 
   // Alarme — #5123 item 3.
   let nextAlarmState = state.alarm;
@@ -327,17 +354,17 @@ async function main(): Promise<void> {
       { cwd: ROOT, platformConfigPath: PLATFORM_CONFIG_PATH, emailTo: toOverride, legacyResendIntent: "dedupe-new-occurrences-only" },
     );
     if (result.qualifying.length === 0) {
-      console.log(`${LOG_PREFIX} ${overdue.length} vencida(s), mas política '${result.emailPolicy}': sem novo e-mail.`);
+      log(`${LOG_PREFIX} ${overdue.length} vencida(s), mas política '${result.emailPolicy}': sem novo e-mail.`);
     } else if (result.emailSent) {
       // Marca alarmado só em envio CONFIRMADO — se o push falhar, não
       // avança (mesmo racional do `sem try/catch` pré-#7960).
       nextAlarmState = advanceStalenessState(computeStalenessFingerprint(overdue), now);
-      console.log(`${LOG_PREFIX} e-mail de alarme enviado (${overdue.length} vencida(s)).`);
+      log(`${LOG_PREFIX} e-mail de alarme enviado (${overdue.length} vencida(s)).`);
     } else {
       console.error(`${LOG_PREFIX} falha ao enviar e-mail: ${result.emailError}`);
     }
   } else {
-    console.log(`${LOG_PREFIX} nenhuma entrada vencida — sem alarme.`);
+    log(`${LOG_PREFIX} nenhuma entrada vencida — sem alarme.`);
     nextAlarmState = advanceStalenessState(null, now);
   }
 
