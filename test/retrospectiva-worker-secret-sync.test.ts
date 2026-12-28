@@ -27,6 +27,10 @@ import { main, maskSecretPreview, type SyncSecretDeps } from "../scripts/sync-re
 
 type FetchFn = typeof fetch;
 
+// Formato dos corpos da Cloudflare (`result`: `{ name, type }`; `errors`: `{ code, message }`),
+// com só os campos que a lib lê. Fontes (list e put de Workers Scripts → Secrets):
+// https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/secrets/methods/list/
+// https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/secrets/methods/update/
 function mockFetch(
   status: number,
   body: unknown,

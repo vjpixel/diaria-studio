@@ -2,13 +2,10 @@
 /**
  * sync-retrospectiva-worker-secret.ts (#8046)
  *
- * Sincroniza os secrets do Worker `workers/retrospectiva` (`--secret`, padrão
- * `KIT_API_KEY`) com a origem local. O caso original é o do `KIT_API_KEY`: fecha o gap da retro do #8046: o gate de
- * cadastro (`retrospectiva.diar.ia.br/{slug}?email=...`) passou a recusar
- * assinantes `active` de verdade porque o secret DEPLOYADO no Worker (setado
- * manualmente via `wrangler secret put`, ver `workers/retrospectiva/README.md`
- * §Cutover) tinha ficado defasado em relação à key ativa localmente — não
- * existia nenhum script que reconciliasse os dois lados.
+ * Grava os secrets do Worker `workers/retrospectiva` (`--secret`, padrão
+ * `KIT_API_KEY`) a partir da origem local. Nasceu no #8046, quando o
+ * `KIT_API_KEY` deployado ficou defasado e o gate de cadastro passou a recusar
+ * assinantes `active`.
  *
  * Miolo puro (requisições HTTP injetáveis) em
  * `scripts/lib/retrospectiva-worker-secret-sync.ts` — este arquivo só faz
@@ -34,12 +31,9 @@
  * Nunca imprime o valor de um secret. Só o `KIT_API_KEY` tem preview mascarado
  * (8 primeiros chars + "..."); dos secrets da Brevo sai apenas presente/ausente.
  *
- * Rodar sempre que `KIT_API_KEY` rotacionar, ou `BREVO_DIARIA_API_KEY` (aí com
- * `--secret BREVO_API_KEY --push`): o Worker guarda uma cópia (mesmo cuidado que motivou o
- * #8046: a key local mudou e ninguém lembrou de repetir o `wrangler secret
- * put` manual no Worker). Não é gatilho automático de deploy — é um passo
- * manual reduzido a 1 comando, chamado explicitamente pelo editor (ou por
- * quem estiver mexendo em `KIT_API_KEY`).
+ * Rodar sempre que `KIT_API_KEY` ou `BREVO_DIARIA_API_KEY` rotacionar (a
+ * segunda com `--secret BREVO_API_KEY --push`): o Worker guarda uma cópia, e o
+ * deploy não grava secrets.
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
