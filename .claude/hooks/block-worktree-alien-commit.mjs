@@ -749,9 +749,51 @@ function countHeredocOperators(command) {
  * 4.0.3. É o mesmo teto de aninhamento do parser (`MAX_SYNTAX_NESTING`). */
 const MAX_AST_UNCLOSED = 256;
 
-/** Aberturas de substituição menos `)`, no texto cru (ver `MAX_AST_UNCLOSED`). */
+/**
+ * Substituições abertas e não fechadas (ver `MAX_AST_UNCLOSED`). `)` entre
+ * aspas, em comentário ou escapado não fecha nada (#17424); `$(` entre aspas
+ * simples não abre. Uma passada, linear. Aproximação (heredoc não é
+ * reconhecido): só decide custo, o tokenizador lê o comando de qualquer jeito.
+ */
 function countUnclosedSubstitutions(command) {
-  return (command.match(/[$<>]\(/g)?.length ?? 0) - (command.match(/\)/g)?.length ?? 0);
+  // Pilha: `"` = aspas duplas, `$` = substituição, `(` = parêntese comum.
+  const stack = [];
+  let open = 0;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    const next = command[i + 1];
+    const dq = stack[stack.length - 1] === '"';
+    if (ch === "\\") {
+      i++;
+    } else if (ch === "$" && next === "(") {
+      stack.push("$");
+      open++;
+      i++;
+    } else if (ch === '"') {
+      if (dq) stack.pop();
+      else stack.push('"');
+    } else if (dq) {
+      continue;
+    } else if ((ch === "<" || ch === ">") && next === "(") {
+      stack.push("$");
+      open++;
+      i++;
+    } else if (ch === "'") {
+      const ansi = command[i - 1] === "$";
+      let j = i + 1;
+      while (j < command.length && command[j] !== "'") j += ansi && command[j] === "\\" ? 2 : 1;
+      // Aspa sem par (apóstrofo em corpo de heredoc) é texto.
+      if (j < command.length) i = j;
+    } else if (ch === "#" && (i === 0 || " \t\n;&|(".includes(command[i - 1]))) {
+      const nl = command.indexOf("\n", i);
+      i = nl === -1 ? command.length : nl;
+    } else if (ch === "(") {
+      stack.push("(");
+    } else if (ch === ")" && stack.length > 0) {
+      if (stack.pop() === "$") open--;
+    }
+  }
+  return open;
 }
 
 /** `$'…'` (ver `parserEntries`). Sem ambiguidade: custo linear. */
@@ -891,6 +933,7 @@ function topLevelHeredocBodies(ast, src) {
   };
   walk(ast.commands);
   reds.sort((a, b) => a.pos - b.pos);
+  const errPos = firstErrorPos(ast);
   const out = [];
   let cursor = 0;
   for (const r of reds) {
@@ -901,7 +944,14 @@ function topLevelHeredocBodies(ast, src) {
       start = nl === -1 ? src.length : nl + 1;
     }
     const delim = r.delimiter?.value;
-    if (typeof delim !== "string") throw new ShellAstUnsupported("heredoc sem delimitador");
+    if (typeof delim !== "string") {
+      // `<<` sem palavra, com erro de sintaxe nele ou depois (#17424): o bash
+      // já rodou o que veio antes; o corpo dele vai até o fim do texto.
+      if (errPos === Infinity || errPos < r.pos) throw new ShellAstUnsupported("heredoc sem delimitador");
+      out.push({ pos: r.pos, start, end: src.length });
+      cursor = src.length;
+      continue;
+    }
     const dash = r.operator === "<<-";
     let i = start;
     let end = src.length;
@@ -1039,7 +1089,9 @@ function ansiCEnd(src, i) {
  * O `unbash` parou no meio do statement que começa em `start`: o texto a
  * partir dali vai para o tokenizador até o primeiro ponto de recomeço
  * (`resyncCuts`: separador fora de aspas e de corpo de heredoc) em que o
- * resto do comando parseia sem erro, e o resto segue pela AST. Sem ponto de
+ * resto do comando parseia sem erro, ou com pelo menos um statement inteiro
+ * antes do próximo erro (#17424: `emitAstTopLevel` recomeça de novo dali), e
+ * o resto segue pela AST. Sem ponto de
  * recomeço (ou depois de `MAX_AST_RESYNCS` parses), o texto inteiro fica com
  * o tokenizador.
  */
@@ -1053,8 +1105,12 @@ function emitAstResync(src, start, end, bodies, out, state, depth = 0, minAfter 
     if (state.resyncs >= MAX_AST_RESYNCS) break;
     state.resyncs++;
     const rest = src.slice(cut);
-    const ast = parseShellScript(rest);
+    const ast = parseShellScript(rest, true);
     if (ast === null) continue;
+    if (ast.errors?.length > 0) {
+      const errPos = firstErrorPos(ast);
+      if (!ast.commands.some((c) => c.end < errPos)) continue;
+    }
     state.recovered = true;
     out.push(...shellEntries(statementText(src, start, cut, bodies)));
     emitAstTopLevel(ast, rest, out, state, depth);
@@ -1182,11 +1238,6 @@ function astRunsShell(node) {
   return node?.type === "Command" && segmentRunsShell(astCommandWords(node));
 }
 
-/** Índice de array (`${a[…]}`, `x[…]=1`) que o `unbash` devolve só como
- * texto: com substituição dentro (`$(`, `${`, crase), o statement fica com o
- * tokenizador; `$i` é só valor (#14913, A). */
-const AST_INDEX_SUBST_RE = /[`]|\$[({]/;
-
 /** Redirecionamento que lê o stdin (fd ausente ou 0; `{var}<<` conta). */
 function astReadsStdin(r) {
   return r.descriptor?.type !== "FileDescriptor" || r.descriptor.value === 0;
@@ -1264,15 +1315,15 @@ function emitAstRedirects(redirects, pre, post, ctx, runsShell) {
 }
 
 /** Atribuição (prefixo, ou argumento de `declare`/`export`): substituições do
- * valor. No prefixo, índice com substituição fica com o tokenizador (#14913,
- * A); no argumento, o `unbash` 6 o estrutura e ele é lido como palavra. */
-function emitAstAssignmentExpansions(a, out, ctx, argument = false) {
-  if (argument) emitAstWordExpansions(a.index, out, ctx);
-  else if (a.index && AST_INDEX_SUBST_RE.test(a.index.text ?? "$(")) throw new ShellAstUnsupported("índice");
-  if (a.value?.type === "ArrayValue") {
-    for (const w of astList(a.value.elements, "array")) emitAstWordExpansions(w, out, ctx);
-  } else if (a.value) {
-    emitAstWordExpansions(a.value, out, ctx);
+ * índice (`a[…]=`, que o `unbash` 6 estrutura) e do valor. */
+function emitAstAssignmentExpansions(a, out, ctx) {
+  emitAstWordExpansions(a.index, out, ctx);
+  // Até `x=` traz `value` (palavra vazia): ausente é formato novo.
+  const value = astRequiredWord(a.value);
+  if (value.type === "ArrayValue") {
+    for (const w of astList(value.elements, "array")) emitAstWordExpansions(w, out, ctx);
+  } else {
+    emitAstWordExpansions(value, out, ctx);
   }
 }
 
@@ -1301,7 +1352,7 @@ function emitAstNode(node, out, ctx, extraRedirects, pipeShell) {
       if (node.name) emitAstWordExpansions(node.name, pre, ctx);
       for (const s of node.suffix) {
         if (isAstRedirect(s)) redirects.push(s);
-        else if (s.type === "Assignment") emitAstAssignmentExpansions(s, pre, ctx, true);
+        else if (s.type === "Assignment") emitAstAssignmentExpansions(s, pre, ctx);
         else emitAstWordExpansions(s, pre, ctx);
       }
       const runsShell = pipeShell || segmentRunsShell(words);
@@ -1469,7 +1520,8 @@ function emitAstParameterOperation(part, out, ctx, inDq) {
   const word = (w) => emitAstWordExpansions(astRequiredWord(w), out, ctx, inDq);
   switch (op?.type) {
     case undefined:
-      if (/`|\$\(|[<>]\(/.test(part.text ?? "$(")) throw new ShellAstUnsupported("${} sem operação");
+      // O índice já foi lido por quem chamou: só o resto do texto é conferido.
+      if (/`|\$\(|[<>]\(/.test((part.text ?? "$(").replace(part.index?.text ?? "", ""))) throw new ShellAstUnsupported("${} sem operação");
       return;
     case "Default":
     case "Remove":
@@ -1535,7 +1587,7 @@ function emitAstPartExpansions(part, out, ctx, inDq = false) {
       for (const p of astList(part.parts, "aspas")) emitAstPartExpansions(p, out, ctx, true);
       return;
     case "ParameterExpansion":
-      if (part.index && AST_INDEX_SUBST_RE.test(part.index.text ?? "$(")) throw new ShellAstUnsupported("índice");
+      emitAstWordExpansions(part.index, out, ctx, inDq);
       emitAstParameterOperation(part, out, ctx, inDq);
       return;
     case "CommandExpansion":
@@ -1562,7 +1614,7 @@ function emitAstPartExpansions(part, out, ctx, inDq = false) {
 }
 
 function emitAstArithmeticExpansions(e, out, ctx) {
-  if (!e || typeof e !== "object") return;
+  if (!e || typeof e !== "object") throw new ShellAstUnsupported("operando ausente");
   switch (e.type) {
     case "ArithmeticBinary":
       emitAstArithmeticExpansions(e.left, out, ctx);
@@ -1593,14 +1645,14 @@ function emitAstArithmeticExpansions(e, out, ctx) {
 }
 
 function emitAstTestExpansions(e, out, ctx) {
-  if (!e || typeof e !== "object") return;
+  if (!e || typeof e !== "object") throw new ShellAstUnsupported("operando ausente");
   switch (e.type) {
     case "TestUnary":
-      emitAstWordExpansions(e.operand, out, ctx);
+      emitAstWordExpansions(astRequiredWord(e.operand), out, ctx);
       return;
     case "TestBinary":
-      emitAstWordExpansions(e.left, out, ctx);
-      emitAstWordExpansions(e.right, out, ctx);
+      emitAstWordExpansions(astRequiredWord(e.left), out, ctx);
+      emitAstWordExpansions(astRequiredWord(e.right), out, ctx);
       return;
     case "TestLogical":
       for (const x of astList(e.operands, "teste")) emitAstTestExpansions(x, out, ctx);
