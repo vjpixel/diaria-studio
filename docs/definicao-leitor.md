@@ -193,8 +193,10 @@ Medição: 7 a 8 de 1.316 assinantes, que respondem por pelo menos 34% dos cliqu
 | Ranking das caixas (`box-click-report.ts`, `select-boxes-by-clicks.ts`) | `leitor-v1`, contagem de leitores e CTR da base (`leitor.ts`, `leitor-store.ts`) |
 | Use Melhor e Radar do mensal (`monthly-click-sections.ts`) | Arquivo `link-ctr-table.csv` (`build-link-ctr.ts`) |
 | Seleções semanais (`select-linkedin-weekly.ts`, que o `weekly-shared-selection.ts` usa, `prep-weekly-twitter.ts`, `publish-weekly-social.ts`) | Pergunta de frequência (conta pessoas, não cliques) |
-| Leitura do CSV em `update-audience.ts`, `lib/audience-affinity.ts`, `build-diaria-dashboard-data.ts`, `whatsapp-share-report.ts` | `analyze-h4.ts`, `analyze-scorer-impact.ts`, `check-calibration-regression.ts` (estudos e linha de base) |
+| Leitura do CSV em `build-diaria-dashboard-data.ts` e `whatsapp-share-report.ts` | `analyze-h4.ts`, `analyze-scorer-impact.ts`, `check-calibration-regression.ts` (estudos e linha de base) |
 | Amostra do viral score (`calibrate-viral-score.ts`) | Painéis da Brevo e `kit-provider-split.ts` (sem a medida) |
+
+Fora: muda a pontuação dos artigos, depende de aprovação do editor: `update-audience.ts` (gera o `audience-profile.md` que o scorer lê) e `lib/audience-affinity.ts`.
 
 **O desconto é um piso:** só alcança os cliques que o store capturou por link (10.209 de 15.445 na medição). Edição nova só é descontada depois de uma nova medição, que hoje é manual.
 
