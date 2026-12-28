@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { confirmLinkedInVideo, linkedinEntryToSwap, type QueueItem } from "../scripts/linkedin-video-guiado.ts";
+import { alreadySwapped, confirmLinkedInVideo, linkedinEntryToSwap, type QueueItem } from "../scripts/linkedin-video-guiado.ts";
 import { analyzePrevSocial } from "../scripts/lib/prev-social-status.ts";
 import { classifyConditionalCancel } from "../scripts/lib/worker-queue-client.ts";
 import type { PostEntry } from "../scripts/lib/social-published-store.ts";
@@ -46,6 +46,8 @@ test("cancelamento confirmado: registro vira vídeo, sem key, e não troca duas 
   assert.equal(s.first().carousel_format, "video");
   assert.equal(s.first().worker_queue_key, undefined);
   await assert.rejects(swap(s.path, 200, cancelled), /já trocado/);
+  assert.equal(alreadySwapped([s.first()], "d2"), true);
+  assert.equal(alreadySwapped([entry], "d2"), false);
 });
 
 test("already_fired manda apagar o vídeo, sem consultar mais nada", async (t) => {

@@ -50,6 +50,7 @@ import {
   resolveFacebookPageForEntry,
   type ResolvedFacebookPage,
 } from "./lib/facebook-pages.ts"; // #10458
+import { LINKEDIN_GUIDED_ROUTE } from "./linkedin-video-guiado.ts";
 import { fetchVideoState, type GraphPostResponse } from "./verify-facebook-posts.ts"; // #17093
 import { META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts"; // #14124
 import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
@@ -454,6 +455,16 @@ export function reconcileLinkedin(
       ...base,
       verified: true,
       reason: "post_pixel: publicação manual no feed pessoal (Chrome), fora do Worker queue (#1690)",
+    };
+  }
+
+  // #16582: vídeo agendado no compositor da página; o carrossel já saiu da fila.
+  // Sem este desvio, a busca por destaque daria falha falsa ou casaria com outro item.
+  if (entry.route === LINKEDIN_GUIDED_ROUTE) {
+    return {
+      ...base,
+      unverifiable: true,
+      reason: "vídeo agendado à mão na página do LinkedIn: conferir em Posts agendados",
     };
   }
 

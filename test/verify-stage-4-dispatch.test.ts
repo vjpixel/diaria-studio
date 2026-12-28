@@ -172,6 +172,15 @@ describe("#917 reconcileLinkedin", () => {
     assert.match(r.reason ?? "", /manual|Chrome|#1690/);
   });
 
+  it("#16582: vídeo guiado não é conferido na fila, com ou sem outro item do destaque", () => {
+    const entry = liEntry({ route: "linkedin_guiado", worker_queue_key: undefined });
+    for (const queue of [[], [mkQueueItem("d1", "2026-05-08T09:00:00Z")]]) {
+      const r = reconcileLinkedin(entry, queue, NOW);
+      assert.equal(r.verified, false);
+      assert.equal(r.unverifiable, true);
+    }
+  });
+
   it("verified=false quando destaque ausente no KV (silent fail)", () => {
     const queue = [mkQueueItem("d2", "2026-05-08T09:00:00Z")];
     const r = reconcileLinkedin(liEntry(), queue, NOW);

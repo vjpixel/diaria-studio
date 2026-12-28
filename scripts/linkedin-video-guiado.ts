@@ -36,6 +36,11 @@ const MAX_BYTES = 10_000_000;
 /** Folga mínima até o disparo: agendar no compositor leva alguns minutos. */
 const MIN_LEAD_MS = 15 * 60_000;
 
+/** Retomada da Etapa 5 depois da troca: não é falha. */
+export function alreadySwapped(posts: readonly PostEntry[], destaque: string): boolean {
+  return posts.some((p) => p.platform === "linkedin" && p.destaque === destaque && p.route === LINKEDIN_GUIDED_ROUTE);
+}
+
 /**
  * A entry principal do LinkedIn do destaque que ainda dá para trocar. Lança com o motivo quando não dá.
  * A folga (`minLeadMs`) só vale para começar a troca: na confirmação o vídeo já
@@ -197,6 +202,10 @@ async function main(): Promise<number> {
   const video = pickDestaqueVideo(editionDir);
   if (!video) {
     console.log("sem vídeo aprovado nesta edição: nada a trocar");
+    return 0;
+  }
+  if (alreadySwapped(readSocialPublished(publishedPath).posts, video.destaque)) {
+    console.log(`linkedin/${video.destaque}: já trocado pelo vídeo, nada a fazer`);
     return 0;
   }
   const config = JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8"));
