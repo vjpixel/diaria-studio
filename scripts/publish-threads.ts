@@ -95,6 +95,7 @@ import {
   dailyWorkerEnqueueFailure,
   dailyWorkerQueueIdempotencyKey,
   enqueueDailyWorkerPost,
+  type DailyWorkerEnqueueResult,
   isRetryOverFiredKey,
   isWorkerSendUnknownEntry,
   workerRetryAlreadyFiredFailure,
@@ -117,7 +118,7 @@ import {
   useMelhorDispatchIds,
   type UseMelhorReadyPlan,
 } from "./lib/use-melhor-dispatch.ts"; // #9568 — 4º post (USE MELHOR)
-import { resolveSocialCarousel } from "./lib/narrative-carousel.ts"; // #16582
+import { resolveNarrativeVideo, resolveSocialCarousel, withNetworkCta } from "./lib/narrative-carousel.ts"; // #16582
 import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #6095 — carrossel diário reusado (Instagram já usa este helper)
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893 — capa do carrossel com o indicador
 import { resolveEditionDirArgOrExit } from "./lib/resolve-edition-dir-arg.ts"; // #9427
@@ -130,7 +131,7 @@ import {
   waitForThreadsContainer,
   ThreadsApiError,
 } from "./lib/threads-api.ts"; // #10772 — cliente compartilhado com o vertical do perfil pessoal
-import { resolveSocialWorkerToken, resolveSocialWorkerUrl } from "./lib/worker-queue-client.ts"; // #14062
+import { resolveSocialWorkerToken, resolveSocialWorkerUrl, WorkerQueueError, type WorkerQueuePayload } from "./lib/worker-queue-client.ts"; // #14062
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -463,6 +464,27 @@ async function publishThread(
       }
     },
   });
+}
+
+/**
+ * #16582 — enfileira o vídeo aprovado do destaque, com as pinturas paradas de
+ * reserva na mesma entry. 400 do Worker (versão sem `media_type: "VIDEO"`, ou
+ * URL recusada) é recusa antes de gravar: a reserva é enfileirada na mesma
+ * chave. Qualquer outro erro propaga (pode ter gravado).
+ */
+export async function enqueueThreadsPost<P extends WorkerQueuePayload>(
+  payload: P,
+  video: { url: string } | null,
+  send: (p: P) => Promise<DailyWorkerEnqueueResult>,
+): Promise<{ response: DailyWorkerEnqueueResult; format: "video" | "video_parado" | null }> {
+  if (!video) return { response: await send(payload), format: null };
+  try {
+    return { response: await send({ ...payload, media_type: "VIDEO", video_url: video.url }), format: "video" };
+  } catch (e) {
+    if (!(e instanceof WorkerQueueError) || e.status !== 400) throw e;
+    console.warn(`AVISO threads/${payload.destaque}: Worker recusou o vídeo (${e.message}) — enfileirando a reserva (#16582)`);
+    return { response: await send(payload), format: "video_parado" };
+  }
 }
 
 /** #11105 — ids aceitos por `--retry` (destaques + 4º post USE MELHOR). */
@@ -1051,23 +1073,31 @@ async function main(): Promise<number | void> {
       // resolveCarouselImageUrls (mesmo helper que o Instagram já usa).
       // #9568: 4º post — carrossel tipográfico de N slides (ou só texto).
       // #14893: o carrossel do Threads desliza — capa com o indicador quando o flag está ligado.
+      const normal = umReady ? null : resolveCarouselImageUrls(publicImages.images, d, { swipeCover: isCarouselSwipeIndicatorEnabled() });
+      const video = umReady ? null : resolveNarrativeVideo(editionDir, d); // #16582
       const carousel = umReady
         ? { urls: umReady.carouselUrls, format: null }
-        : resolveSocialCarousel(editionDir, d, resolveCarouselImageUrls(publicImages.images, d, { swipeCover: isCarouselSwipeIndicatorEnabled() })); // #16582
+        : video
+          ? { urls: withNetworkCta(video.stills, normal), format: null }
+          : resolveSocialCarousel(editionDir, d, normal); // #16582
       const carouselImageUrls = carousel.urls;
 
       try {
         // #14010 — chave fixa por edição/canal/destaque (ver publish-instagram.ts).
         const idempotencyKey = dailyWorkerQueueIdempotencyKey("threads", editionDate, d, { isTest, editionDir });
-        const response = await enqueueDailyWorkerPost(workerUrl, workerToken, {
-          idempotency_key: idempotencyKey,
-          text: chunks[0],
-          image_url: null,
-          ...(carouselImageUrls && { image_urls: carouselImageUrls }),
-          scheduled_at: scheduledIso,
-          destaque: d,
-          channel: "threads",
-        }, { logPrefix: "publish-threads" });
+        const { response, format: videoFormat } = await enqueueThreadsPost(
+          {
+            idempotency_key: idempotencyKey,
+            text: chunks[0],
+            image_url: null,
+            ...(carouselImageUrls && { image_urls: carouselImageUrls }),
+            scheduled_at: scheduledIso,
+            destaque: d,
+            channel: "threads",
+          },
+          video,
+          (p) => enqueueDailyWorkerPost(workerUrl, workerToken, p, { logPrefix: "publish-threads" }),
+        );
         // #14300 — `--retry` sobre chave já disparada: nada novo enfileirado (ver publish-instagram.ts).
         if (isRetryOverFiredKey(response, retryIds?.has(d) ?? false)) {
           const failure = workerRetryAlreadyFiredFailure(idempotencyKey, response.key);
@@ -1083,7 +1113,8 @@ async function main(): Promise<number | void> {
             status: "scheduled",
             scheduled_at: scheduledIso,
             worker_queue_key: response.key,
-            ...(carousel.format && { carousel_format: carousel.format }), // #16582
+            // #16582: no vídeo é o PEDIDO; reserva no disparo aparece em /video-fallbacks.
+            ...((videoFormat ?? carousel.format) && { carousel_format: videoFormat ?? carousel.format }),
           };
           tagAndAppend(entry);
           results.push(entry);

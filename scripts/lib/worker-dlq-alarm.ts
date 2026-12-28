@@ -144,6 +144,7 @@ export function buildDlqAlarmFindings(
 /** Item do `GET /video-fallbacks` do Worker (#16273). */
 export interface VideoFallbackItem {
   key: string;
+  channel?: unknown;
   destaque?: unknown;
   scheduled_at?: unknown;
   reason?: unknown;
@@ -161,9 +162,13 @@ export function buildVideoFallbackFindings(items: readonly VideoFallbackItem[], 
     return [{
       check: DLQ_ALARM_CHECK,
       fingerprint: item.key,
-      title: `Worker social: carrossel com vídeo instagram/${destaque} de ${when} saiu com os slides parados`,
+      title: item.channel === "threads" // #16582
+        ? `Worker social: vídeo threads/${destaque} de ${when} saiu com a reserva`
+        : `Worker social: carrossel com vídeo instagram/${destaque} de ${when} saiu com os slides parados`,
       body: [
-        "Os vídeos do carrossel falharam e o Worker publicou os mesmos slides parados (#16273). **O post está no ar: não republicar.**",
+        item.channel === "threads"
+          ? "O vídeo do Threads falhou e o Worker publicou a reserva da mesma entry (#16582). **O post está no ar: não republicar.**"
+          : "Os vídeos do carrossel falharam e o Worker publicou os mesmos slides parados (#16273). **O post está no ar: não republicar.**",
         "",
         `Key: \`${item.key}\``,
         "",
