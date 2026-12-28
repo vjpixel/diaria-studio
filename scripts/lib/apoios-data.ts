@@ -157,8 +157,6 @@ import {
   validateNucleoDate,
   nucleoMugDueOn,
   type ApoioContact,
-  type CreateContactInput,
-  type CreateContactOptions,
   type UpdateContactPatch,
 } from "./apoio-contacts-store.ts";
 
@@ -178,8 +176,6 @@ export {
   serializeContactsJsonl,
   upsertContact,
   type ApoioContact,
-  type CreateContactInput,
-  type CreateContactOptions,
   type UpdateContactPatch,
 } from "./apoio-contacts-store.ts";
 import {

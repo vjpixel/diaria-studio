@@ -291,7 +291,7 @@ const SUBSCRIBE_UTM_BY_SOURCE: Record<SubscribeSource, SubscribeUtm> = {
  * também precisa dela pro mesmo fix. Re-exportado aqui pra não quebrar os
  * imports existentes (`test/poll-subscribe-apex-utm-6427.test.ts` e afins).
  */
-export { CLIENT_UTM_SOURCE_ALLOWED_PREFIXES, isAllowedClientUtmSource } from "../../../scripts/lib/shared/client-utm-allowlist.ts";
+export { isAllowedClientUtmSource } from "../../../scripts/lib/shared/client-utm-allowlist.ts";
 import { isAllowedClientBioUtmSource, isAllowedClientInternalUtmSource, isAllowedClientSocialUtmSource, isAllowedClientUtmSource, resolveOrigemPagaWithClickIdFallback } from "../../../scripts/lib/shared/client-utm-allowlist.ts";
 
 /** #4530 Parte B: `magic-link.ts` reusa o triplo UTM de `"jogar-identify"`

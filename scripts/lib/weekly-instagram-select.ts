@@ -73,13 +73,11 @@ import {
   isCommercialOrOwnLink,
   hasSuspiciousCommercialLanguage,
   withinClickNoise,
-  hasBrazilAngle,
-  hasProfessionalImplication,
   editorialTiebreakScore,
   byRateDescThenTitle,
 } from "./weekly-social-click-rank.ts";
 
-export { isCommercialOrOwnLink, hasSuspiciousCommercialLanguage, withinClickNoise, hasBrazilAngle, hasProfessionalImplication, editorialTiebreakScore };
+export { isCommercialOrOwnLink, hasSuspiciousCommercialLanguage, withinClickNoise, editorialTiebreakScore };
 
 // ─── Extração de candidatos (destaques + RADAR — #4513, USE MELHOR excluído #5319) ────────
 
@@ -227,12 +225,10 @@ export interface InstagramPostNeedingClicks {
  * precisar trocar de import.
  */
 export {
-  aammddFromEpochSeconds,
   matchPostsToWindow,
   detectPostCutoverBeehiivDates,
   detectDualOriginDates,
   KIT_SEND_CUTOVER_AAMMDD,
-  MIN_REAL_DELIVERY_RECIPIENTS,
 } from "./shared/click-window-resolution.ts";
 
 /** Pure: posts da janela que ainda precisam de enriquecimento de clicks via MCP. */

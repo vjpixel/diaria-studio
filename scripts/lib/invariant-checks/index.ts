@@ -53,4 +53,4 @@ export function getRulesForStage(
   return rules;
 }
 
-export type { InvariantRule, InvariantViolation, InvariantSeverity } from "./types.ts";
+export type { InvariantRule } from "./types.ts";

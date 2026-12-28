@@ -40,7 +40,7 @@ import {
   parseDriveFileMetadata,
   parseDriveFileUploadResponse,
 } from "./schemas/drive-api.ts"; // #649
-import type { DriveCache, FileEntry, EditionCache } from "./schemas/drive-cache.ts";
+import type { DriveCache } from "./schemas/drive-cache.ts";
 
 // import.meta.dirname aqui é scripts/lib/ — repo root fica 2 níveis acima
 // (drive-sync.ts original, em scripts/, usava só 1 "..").
@@ -114,8 +114,8 @@ export interface SyncResult {
   skip_reason?: string;
 }
 
-// Re-export types imported from schema so test imports remain unchanged
-export type { DriveCache, FileEntry, EditionCache };
+// Re-export type imported from schema so test imports remain unchanged
+export type { DriveCache };
 
 /**
  * Whitelist de arquivos MD que viram Google Docs nativos no push (#89).
