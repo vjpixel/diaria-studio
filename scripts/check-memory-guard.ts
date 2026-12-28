@@ -13,11 +13,16 @@
  * caiu junto.
  *
  * Uso:
- *   npx tsx scripts/check-memory-guard.ts [--min-available-gb N] [--units-in-flight N] [--plan {plan.json}]
+ *   npx tsx scripts/check-memory-guard.ts [--min-available-gb N] [--units-in-flight N] [--plan {plan.json}] [--session-id ID]
  *
  * `--plan` anexa a medição a `memory_checks` do `plan.json`, em todo veredito,
  * com `source: "check-memory-guard"` (#17225). Falha ao gravar só avisa no
  * stderr: o exit code é sempre o veredito de memória.
+ *
+ * Plano cujo `session_id` é de outra sessão não é gravado (#17287). A sessão
+ * vem de `--session-id` ou de `CLAUDE_CODE_SESSION_ID` (o hook
+ * `inject-session-id.mjs` não cobre este script). Sessão desconhecida grava no
+ * plano informado e avisa que o dono não foi conferido.
  *
  * Limiar também por ambiente: `DIARIA_MEM_GUARD_MIN_AVAILABLE_GB` (default 8).
  *
@@ -43,6 +48,7 @@ import { basename, dirname } from "node:path";
 import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
 import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
+import { currentSessionId } from "./lib/session-transcript.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
 import {
   computeSlots,
@@ -70,7 +76,7 @@ export interface MemoryGuardDeps {
 }
 
 /** Anexa a linha medida a `memory_checks`. Nunca lança: o exit code é o veredito. */
-function appendToPlan(rawPath: string, line: string, warn: (msg: string) => void): void {
+function appendToPlan(rawPath: string, line: string, sessionId: string | null, warn: (msg: string) => void): void {
   const skip = (why: string) => warn(`[mem-guard] medição não gravada no plano: ${why}`);
   // `parseArgsWithTrueDefault` devolve "true" para a flag sem valor.
   if (rawPath === "" || rawPath === "true") return skip("--plan sem caminho");
@@ -79,6 +85,14 @@ function appendToPlan(rawPath: string, line: string, warn: (msg: string) => void
     recoverPlanFromSafeBackupWithWarning(planPath);
     const plan: unknown = JSON.parse(readFileSync(planPath, "utf8"));
     if (plan === null || typeof plan !== "object" || Array.isArray(plan)) return skip("raiz não é um objeto");
+    const owner = (plan as Record<string, unknown>).session_id;
+    const owned = typeof owner === "string" && owner !== "";
+    if (owned && sessionId !== null && owner !== sessionId) {
+      return skip(
+        `${planPath} é da sessão ${owner}, não desta (${sessionId}); ` +
+          "use o plan.json desta rodada (caminho resolvido, com sufixo)",
+      );
+    }
     // `writePlanJsonAtomic` descarta a escrita em plano de overnight encerrado sem lançar.
     if (basename(dirname(dirname(planPath))) === "overnight" && (plan as Record<string, unknown>).ended_at) {
       return skip("plano encerrado (ended_at); não copiar à mão");
@@ -87,6 +101,9 @@ function appendToPlan(rawPath: string, line: string, warn: (msg: string) => void
     if (!Array.isArray(checks)) return skip("memory_checks não é um array");
     const entry = { ...JSON.parse(line), source: "check-memory-guard" };
     writePlanJsonAtomic(planPath, JSON.stringify({ ...plan, memory_checks: [...checks, entry] }, null, 2) + "\n");
+    if (owned && sessionId === null) {
+      warn(`[mem-guard] sessão desconhecida: medição gravada em ${planPath} sem conferir o dono (sessão ${owner})`);
+    }
   } catch (e) {
     skip((e as Error).message);
   }
@@ -100,6 +117,9 @@ export function runMemoryGuard(
 ): number {
   const threshold = resolveMinAvailableBytes(args, env);
   const inFlight = resolveUnitsInFlight(args);
+  // Flag sem valor chega como "true".
+  const flagId = args["session-id"] === "true" ? "" : (args["session-id"] ?? "").trim();
+  const sessionId = flagId || currentSessionId(env);
   const { minAvailableBytes } = threshold;
   const { unitsInFlight } = inFlight;
   for (const w of [...unknownFlagWarnings(args), ...threshold.warnings, ...inFlight.warnings]) {
@@ -122,7 +142,7 @@ export function runMemoryGuard(
       motivo,
     });
     deps.log(line);
-    if (args.plan !== undefined) appendToPlan(args.plan, line, deps.warn);
+    if (args.plan !== undefined) appendToPlan(args.plan, line, sessionId, deps.warn);
   };
   const unknown = (why: string): number => {
     deps.warn(`[mem-guard] ${why}; seguindo sem o guard (exit 2).`);

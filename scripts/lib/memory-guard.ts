@@ -134,7 +134,7 @@ export function resolveUnitsInFlight(args: Record<string, string | undefined>): 
 
 /** Nome de flag errado cairia calado no default; só avisa. */
 export function unknownFlagWarnings(args: Record<string, string | undefined>): string[] {
-  const known: string[] = [MIN_AVAILABLE_FLAG, UNITS_IN_FLIGHT_FLAG, "plan"];
+  const known: string[] = [MIN_AVAILABLE_FLAG, UNITS_IN_FLIGHT_FLAG, "plan", "session-id"];
   return Object.keys(args)
     .filter((k) => !known.includes(k))
     .map((k) => `flag desconhecida --${k}, ignorada`);

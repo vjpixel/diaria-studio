@@ -700,3 +700,41 @@ describe("review de várias PRs (#17272)", () => {
     assert.deepEqual(events[0].details.prs, [17216, 17218, 17220]);
   });
 });
+
+describe("review por PR sem a palavra PR (#17279)", () => {
+  const classe = (description: string) => classifySubagent({ agentType: "dev-revisor", description }).message;
+
+  it("#N ou PRs sem número, sem marca de consolidado, é review por PR", () => {
+    for (const d of [
+      "Re-review #17152 após fixer",
+      "Review final #17154",
+      "Review da #16595 (Studio e alarmes)",
+      "Re-review fixer delta #17185",
+      "Review das 3 PRs do contínuo no HEAD atual",
+    ]) {
+      assert.equal(classe(d), FLEET_REVIEW_METRICS_MESSAGE, d);
+    }
+  });
+
+  it("marca de consolidado vence #N e PRs sem número", () => {
+    for (const d of [
+      "Review consolidado da #17291",
+      "Review consolidado das PRs da rodada",
+      "Review pós-rodada #1 #2",
+      "Review 1.5b do fix #9",
+      "Review 1.5x #9",
+      "Consolidated review of #9",
+      "Review consolidado overnight 261209",
+      "Review das claims",
+    ]) {
+      assert.equal(classe(d), REVIEW_METRICS_MESSAGE, d);
+    }
+  });
+
+  it("lista com ', e' e ';' captura todos os números; tamanho de diff não é PR", () => {
+    assert.deepEqual(extractRefs("Review PRs #1, #2, e #3"), { issues: [], prs: [1, 2, 3] });
+    assert.deepEqual(extractRefs("Review PRs #1; #2"), { issues: [], prs: [1, 2] });
+    assert.deepEqual(extractRefs("Review PR #17277 1500 linhas"), { issues: [], prs: [17277] });
+    assert.deepEqual(extractRefs("Review PR #17277, 2000 adições"), { issues: [], prs: [17277] });
+  });
+});
