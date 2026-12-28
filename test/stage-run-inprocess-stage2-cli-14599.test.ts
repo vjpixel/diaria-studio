@@ -391,6 +391,13 @@ test("check-humanizer-social: in-process == spawn (record-run, pendência, write
   equivalentDir(script, ["--write", "--edition-dir", dir], dir, files);
   assert.equal(equivalentDir(script, ["--write", "--edition-dir", dir], dir, {}).result.code, 1);
   assert.equal(equivalentDir(script, ["--write"], dir, {}).result.code, 1);
+  // Os exits 3 e 4 decidem o ramo pós-gate do runner (#12377).
+  const write = ["--write", "--edition-dir", dir];
+  equivalentDir(script, write, dir, files);
+  const seal = readFileSync(join(dir, "_internal", ".humanizer-social-done.json"), "utf8");
+  const edited = { "_internal/.humanizer-social-done.json": seal, "03-social.md": `${after}\nLinha do editor.\n` };
+  assert.equal(equivalentDir(script, write, dir, edited).result.code, 3);
+  assert.equal(equivalentDir(script, [...write, "--bypass-reason", "gate"], dir, edited).result.code, 4);
 });
 
 test("sync-coverage-line: in-process == spawn (grava, --check, no-op, sem pool e uso)", (t) => {
