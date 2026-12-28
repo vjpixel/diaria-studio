@@ -12,6 +12,8 @@
  *
  * Exit: 0 = passa; 1 = BTL inválida (lista os problemas); 2 = uso/erro de leitura.
  * Não fala com a Brevo: só lê arquivo local.
+ *
+ * @uso-manual: conferir HTML de envio avulso antes de colar na Brevo
  */
 
 import { readFileSync } from "node:fs";

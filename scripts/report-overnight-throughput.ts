@@ -14,6 +14,8 @@
  * Uso:
  *   npx tsx scripts/report-overnight-throughput.ts --since 261023 [--top 10] [--json]
  *   npx tsx scripts/report-overnight-throughput.ts --plan data/overnight/{AAMMDD}/plan.json [--json]
+ *
+ * @uso-manual: vazão do overnight, lida antes e depois de mudança
  */
 import { existsSync } from "node:fs";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";

@@ -19,6 +19,8 @@
  *
  * Env: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_WORKERS_TOKEN, CURSOS_KV_NAMESPACE_ID.
  * Exit: 0 ok; 1 sem leitura do KV; 2 tabela parcial (CSV ou store ausente, "?").
+ *
+ * @uso-manual: leitura dos compartilhamentos por WhatsApp (#16231)
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";

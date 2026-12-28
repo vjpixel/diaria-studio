@@ -30,6 +30,8 @@
  *                    `avulso`). Sem a flag, só imprime o markdown.
  *
  * Env: BREVO_CLARICE_API_KEY; STRIPE_API_KEY (dispensada com --coupons-json).
+ *
+ * @uso-manual: relatório de cada campanha avulsa da Clarice
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

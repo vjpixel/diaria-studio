@@ -14,6 +14,8 @@
  * número, ficam fora dos relatos, da seção "Outro" e da contagem de relatos.
  * Saída padrão: data/reports/form-results-artifact.html (local, gitignored).
  * Lê .env de --root e o Worker ao vivo via buildFormResultsView.
+ *
+ * @uso-manual: atualizar o artefato de resultados do formulário
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";

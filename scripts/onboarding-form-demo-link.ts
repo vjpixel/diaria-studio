@@ -27,6 +27,8 @@
  *
  * Saída: o link no stdout (uma linha); avisos no stderr. Exit 1 com segredo
  * ausente/curto ou `form_url` não configurado; exit 2 com argumento inválido.
+ *
+ * @uso-manual: link assinado do formulário para demonstração
  */
 
 import { readFileSync } from "node:fs";
