@@ -65,7 +65,8 @@
  *       threads falhou na revalidação, sem lista confiável),
  *       `gate2-pendente` (#14814 — o CI de um PR original ainda estava
  *       pendente na revalidação do Gate 2; não é lock: reexecutar o trem
- *       quando o CI fechar),
+ *       quando o CI fechar; se a pendência era rodada nova de checks já
+ *       verdes no mesmo commit, o trem já esperou até `--ci-timeout-ms`, #17345),
  *       `retido-ilegivel` (#10299 — sinal de retenção
  *       ilegível no instante do merge) OU `indeterminate` (falha real de
  *       merge, ou lote sem resolução — não

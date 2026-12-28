@@ -575,3 +575,21 @@ export function evaluatePrChecksGate(
 export function isPrChecksGateGreen(result: PrChecksGateResult): boolean {
   return result.verdict === "pass";
 }
+
+/**
+ * #17345: `true` quando o rollup está `pending` SÓ por rodada nova de checks
+ * que já passaram neste mesmo commit (label posta na PR refaz os workflows).
+ * O `statusCheckRollup` é do commit HEAD e mantém a entrada antiga ao lado da
+ * nova. Não autoriza merge: só diz que vale esperar a rodada fechar. Check
+ * pendente sem conclusão anterior verde (inclusive `StatusContext` e check
+ * sem nome) devolve `false`.
+ */
+export function isRerunOfGreenChecks(statusCheckRollup: unknown): boolean {
+  if (!Array.isArray(statusCheckRollup)) return false;
+  const gate = evaluatePrChecksGate(statusCheckRollup);
+  if (gate.verdict !== "pending" || gate.pendingChecks.length === 0) return false;
+  const done = (statusCheckRollup as PrCheckNode[]).filter((n) => n?.status === "COMPLETED" && n.conclusion !== "CANCELLED");
+  if (evaluatePrChecksGate(done).verdict !== "pass") return false;
+  const green = new Set(done.map((n) => n.name).filter(Boolean));
+  return gate.pendingChecks.every((name) => green.has(name));
+}
