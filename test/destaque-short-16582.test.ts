@@ -1,0 +1,88 @@
+/**
+ * #16582 — Short do vídeo do destaque: agendado 1 vez por edição, registrado em
+ * 06-social-published.json.
+ *
+ * Formatos das respostas do YouTube nos stubs: recurso `video` de
+ * `videos.insert`/`videos.list` (`id`, `status.uploadStatus|privacyStatus|publishAt`,
+ * https://developers.google.com/youtube/v3/docs/videos) e sessão resumable pelo
+ * header `Location`
+ * (https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol).
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { publishDestaqueShort } from "../scripts/publish-destaque-short.ts";
+import { planRetraction } from "../scripts/retract-social-destaque.ts";
+import { planDestaqueReschedule } from "../scripts/lib/edition-destaque-reschedule.ts";
+import type { PostEntry } from "../scripts/lib/social-published-store.ts";
+
+function edition(t: { after: (fn: () => void) => void }, video = true) {
+  const root = mkdtempSync(join(tmpdir(), "short-16582-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "261229");
+  mkdirSync(join(dir, "_internal"), { recursive: true });
+  const w = (f: string, v: string) => writeFileSync(join(dir, f), v);
+  w("_internal/01-approved.json", JSON.stringify({ highlights: [1, 2, 3].map((n) => ({ url: `https://n.example/${n}` })) }));
+  const img = (i: number) => `https://img.example/${i}.jpg`;
+  if (video) {
+    const stills = [1, 2, 3, 4, 5, 6].map(img);
+    w("_internal/carrossel-narrativo.json", JSON.stringify([{
+      source_url: "https://n.example/2", stills, media: stills.map((url) => ({ type: "image", url })),
+      video: { url: "https://img.example/v.mp4", cover: img(1) },
+    }]));
+  }
+  w("_internal/05-edition-url.txt", "https://diar.ia.br/p/x\n");
+  w("02-reviewed.md", [1, 2, 3].map((n) => `**DESTAQUE ${n} | 🚀 LANÇAMENTO**\n\n**[Título ${n}](https://n.example/${n})**\n\nCorpo.\n\nPor que isso importa:\n\nPorque sim.\n`).join("\n---\n\n"));
+  w("03-social.md", "# Curto\n\n## d1\n\nUm {edition_url}\n\n## d2\n\nDois {edition_url}\n\n## d3\n\nTrês {edition_url}\n");
+  return { dir, published: join(dir, "_internal", "06-social-published.json") };
+}
+
+const config = { publishing: { social: { timezone: "America/Sao_Paulo", fallback_schedule: { d1_time: "18:00", d2_time: "12:00", d3_time: "21:00", day_offset: 0 } } } };
+const env = { GOOGLE_CLIENT_ID: "a", GOOGLE_CLIENT_SECRET: "b", YOUTUBE_REFRESH_TOKEN: "c", YOUTUBE_CHANNEL_ID: "d" };
+const posts = (p: string) => (JSON.parse(readFileSync(p, "utf8")) as { posts: PostEntry[] }).posts;
+
+test("sem vídeo aprovado não faz nada", async (t) => {
+  const e = edition(t, false);
+  const r = await publishDestaqueShort({ editionDir: e.dir, publishedPath: e.published, config, env });
+  assert.equal(r.status, "skip");
+});
+
+test("plano: destaque do vídeo, horário dele e link da edição com UTM do YouTube", async (t) => {
+  const e = edition(t);
+  const r = await publishDestaqueShort({ editionDir: e.dir, publishedPath: e.published, config, env, dryRun: true });
+  assert.ok(r.status === "dry_run");
+  assert.equal(r.destaque, "d2");
+  assert.equal(r.title, "Título 2");
+  assert.match(r.description, /utm_source=youtube/);
+});
+
+test("falha antes do envio vira failed, e retry não fica travado", async (t) => {
+  const e = edition(t);
+  const deps = { now: () => new Date(), fetch: async () => new Response('{"error":"invalid_grant"}', { status: 400 }) };
+  const run = () => publishDestaqueShort({ editionDir: e.dir, publishedPath: e.published, config, env, deps, fetchVideo: async () => Buffer.from("x") });
+  const r = await run();
+  assert.ok(r.status === "done" && r.entry.status === "failed");
+  assert.equal(posts(e.published)[0].status, "failed");
+  assert.equal((await run()).status, "done");
+  assert.equal(posts(e.published).length, 1);
+});
+
+test("registro já reivindicado não sobe um segundo Short", async (t) => {
+  const e = edition(t);
+  writeFileSync(e.published, JSON.stringify({ posts: [{ platform: "youtube", destaque: "d3", status: "send_unknown", url: null, scheduled_at: null }] }));
+  let calls = 0;
+  const deps = { now: () => new Date(), fetch: async () => (calls++, new Response("{}")) };
+  const r = await publishDestaqueShort({ editionDir: e.dir, publishedPath: e.published, config, env, deps });
+  assert.equal(r.status, "skip");
+  assert.equal(calls, 0);
+});
+
+test("trocar ou reagendar o destaque trata o Short como passo manual", () => {
+  const entry: PostEntry = { platform: "youtube", destaque: "d2", status: "scheduled", url: "https://youtube.com/shorts/a", scheduled_at: "2099-01-01T12:00:00-03:00" };
+  assert.equal(planRetraction([entry], "d2", ["youtube"])[0].action, "manual");
+  const plan = planDestaqueReschedule([entry], "d2", "15:00", new Date("2026-12-28T00:00:00Z"));
+  assert.deepEqual(plan.manual, [entry]);
+  assert.equal(plan.moves.length, 0);
+});
