@@ -45,6 +45,12 @@
  *
  * Item barrado (comentário novo, claim, issue fechada) com só um dos dois passos
  * publicado, rota ou comentário, sai `falhou`; com os dois ou nenhum, `pulado`.
+ * `decisao` é a exceção (#17341), para a resposta do editor não se perder:
+ * - barrada só pela claim de outra sessão: o comentário com o marcador sai e a
+ *   issue NÃO é roteada (`gravada-sem-rota`). Rodar o mesmo plano depois de
+ *   solta a claim faz o roteamento, sem comentar de novo.
+ * - barrada sem nada publicado (issue fechada, comentário novo): `nao-gravada`.
+ * O resumo lista os refs dos dois casos; `nao-gravada` não muda o exit.
  * A rota é reconhecida pelo comentário dela: se o `route-issue.ts` mudou labels
  * e caiu antes de comentar, a retomada barrada não enxerga essa escrita.
  *
@@ -234,12 +240,23 @@ function contentHash(item: ApplyItem): string {
   return createHash("sha256").update(JSON.stringify(content)).digest("hex").slice(0, 16);
 }
 
-export type ItemStatus = "ok" | "falhou" | "pulado" | "simulado" | "ja-aplicado";
+export type ItemStatus =
+  | "ok"
+  | "falhou"
+  | "pulado"
+  | "simulado"
+  | "ja-aplicado"
+  /** #17341: decisão publicada, roteamento barrado por claim de outra sessão. */
+  | "gravada-sem-rota"
+  /** #17341: item `decisao` barrado sem nada publicado. */
+  | "nao-gravada";
 
 export interface ItemResult {
   ref: string;
   status: ItemStatus;
   detail: string;
+  /** #17341: item `decisao` cuja resposta não está (ou não se sabe se está) na issue. */
+  decisaoForaDaIssue?: boolean;
 }
 
 export interface ApplyState {
@@ -291,28 +308,48 @@ function isOwnRoute(body: string, item: ApplyItem, plano: string): boolean {
   return body.includes(`Roteado para **${item.track}**${reason}`);
 }
 
-/** Motivo para não tocar na issue, ou `null`. */
-function skipReason(
+/** Motivos para não tocar na issue, separados: a claim não barra o registro de decisão. */
+interface Barriers {
+  closed: string | null;
+  claim: string | null;
+  newComment: string | null;
+}
+
+/** O motivo que se cita. Em `decisao` o comentário novo vem antes da claim: é
+ * ele que impede a gravação, e reler a thread resolve. */
+function citedBarrier(item: ApplyItem, b: Barriers): string | null {
+  if (b.closed) return b.closed;
+  if (item.action === "decisao" && b.newComment) return [b.newComment, b.claim].filter(Boolean).join("; ");
+  return b.claim ?? b.newComment;
+}
+
+/** #17341: só a claim barra um item `decisao`. */
+const onlyClaimOnDecision = (item: ApplyItem, b: Barriers): string | null =>
+  item.action === "decisao" && !b.closed && !b.newComment ? b.claim : null;
+
+function barriers(
   thread: IssueThread,
   item: ApplyItem,
   seen: Set<string>,
   plano: string,
   target: { repo: string; number: number },
   d: Deps,
-): string | null {
-  if (thread.state.toLowerCase() !== "open") return "issue fechada";
-
+): Barriers {
+  const closed = thread.state.toLowerCase() !== "open" ? "issue fechada" : null;
   const claim = assessGithubClaims(thread.comments, {
     excludeSessionId: d.sessionId ?? "",
     now: d.now().getTime(),
     endedSessions: d.endedSessions(),
   })?.claimedByOther;
-  if (claim) return `reivindicada por outra sessão (${claim.kind} em ${claim.host || "?"}, ${claim.at})`;
   const registry = d.claimRegistry ?? defaultClaimRegistry(d.cwd);
   const holder = registry
     .holders(isDefaultIssueRepo(target.repo) ? target.number : target)
     .find((h) => h.sessionId !== d.sessionId);
-  if (holder) return `reivindicada por outra sessão no registro (${holder.kind} em ${holder.machineTag})`;
+  const claimReason = claim
+    ? `reivindicada por outra sessão (${claim.kind} em ${claim.host || "?"}, ${claim.at})`
+    : holder
+      ? `reivindicada por outra sessão no registro (${holder.kind} em ${holder.machineTag})`
+      : null;
 
   const novo = thread.comments.find(
     (c) =>
@@ -322,7 +359,11 @@ function skipReason(
       !isClaimLifecycleComment(c.body) &&
       !isOwnRoute(c.body, item, plano),
   );
-  return novo ? `comentário novo depois da leitura (${novo.author || "?"}, ${novo.createdAt})` : null;
+  return {
+    closed,
+    claim: claimReason,
+    newComment: novo ? `comentário novo depois da leitura (${novo.author || "?"}, ${novo.createdAt})` : null,
+  };
 }
 
 /** Corpo do comentário do item, ou `null` quando só roteia. */
@@ -384,6 +425,8 @@ function writePrivateRecord(item: ApplyItem, plano: string, repo: string, number
 interface Progress {
   steps: string[];
   publicado?: string;
+  /** O comentário com o conteúdo DESTE item está na issue. */
+  gravada?: boolean;
 }
 
 const ghError = (r: GhSpawnResult): string => r.stderr.trim() || `gh saiu com status ${r.status}`;
@@ -409,16 +452,37 @@ function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress):
   const published = trusted.filter((c) => hasMarker(c.body, plano)).at(-1);
   const posted = published !== undefined;
   const { steps } = progress;
+  /** Hash do conteúdo que o comentário publicado carrega (no privado, o do registro). */
+  const publishedHash = (body: string): string | undefined => {
+    const record = privateRecordFile(d.cwd, repo, number);
+    return (
+      markerHash(body, plano) ??
+      (existsSync(record) ? markerHash(readFileSync(record, "utf8"), plano) : undefined) ??
+      progress.publicado
+    );
+  };
+  progress.gravada = published !== undefined && publishedHash(published.body) === contentHash(item);
+  const isRouted = (): boolean =>
+    thread.comments.some((c) => isTrustedCommentAuthor(c) && isOwnRoute(c.body, item, plano));
   /** Só um dos dois passos publicado é falha parcial (exit 1), nunca `pulado`. */
   const halted = (reason: string, commented: boolean): Omit<ItemResult, "ref"> => {
-    const routed = thread.comments.some((c) => isTrustedCommentAuthor(c) && isOwnRoute(c.body, item, plano));
+    const routed = isRouted();
+    if (item.action === "decisao" && !commented && !routed) return { status: "nao-gravada", detail: `decisão não gravada: ${reason}` };
     if (item.action === "rotear" || !item.track || commented === routed) return { status: "pulado", detail: reason };
     const feito = steps.join(", ") || (commented ? "comentário já publicado por este plano" : "rota já publicada por este plano");
     const falta = commented ? "não roteada" : "decisão não registrada na issue";
     return { status: "falhou", detail: `${feito}; ${falta}: ${reason}` };
   };
-  const skip = skipReason(thread, item, seen, plano, target, d);
-  if (skip) return halted(skip, posted);
+  /** Decisão na issue sem rotear: a claim de outra sessão barra o resto. */
+  const recordedOnly = (claim: string): Omit<ItemResult, "ref"> =>
+    isRouted()
+      ? { status: "ok", detail: `${steps.join(", ")}; rota já publicada por este plano` }
+      : { status: "gravada-sem-rota", detail: `${steps.join(", ")}; não roteada: ${claim}` };
+
+  const first = barriers(thread, item, seen, plano, target, d);
+  const claimed = onlyClaimOnDecision(item, first);
+  const skip = citedBarrier(item, first);
+  if (skip && !claimed) return halted(skip, posted);
 
   const body = buildComment(item, plano, d.now(), repo, number);
   const publicText = [
@@ -439,11 +503,7 @@ function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress):
     throw new Error("data/ indisponível: decisão privada não foi gravada");
   }
   if (published && body !== null) {
-    const record = privateRecordFile(d.cwd, repo, number);
-    const before =
-      markerHash(published.body, plano) ??
-      (existsSync(record) ? markerHash(readFileSync(record, "utf8"), plano) : undefined) ??
-      progress.publicado;
+    const before = publishedHash(published.body);
     if (before !== contentHash(item)) {
       const why = before ? "o conteúdo mudou depois do comentário publicado" : "não dá para conferir o conteúdo publicado";
       throw new Error(`${why} por este plano; a issue segue com o anterior. Use outro \`plano\``);
@@ -457,6 +517,7 @@ function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress):
   const commentStep = body === null ? null : posted ? "comentário já publicado por este plano" : `comentar (${item.action})`;
   const routeStep = item.track ? `rotear para ${item.track}` : null;
   if (d.dryRun) {
+    if (claimed) return { status: "simulado", detail: `${commentStep}, sem rotear: ${claimed}` };
     const order = routeFirst ? [routeStep, commentStep] : [commentStep, routeStep];
     return { status: "simulado", detail: order.filter(Boolean).join(", depois ") };
   }
@@ -474,6 +535,7 @@ function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress):
       throw new Error(`falha ao comentar: ${ghError(r)}`);
     }
     progress.publicado = contentHash(item);
+    progress.gravada = true;
     steps.push(r.status === 0 ? "comentado" : "comentado (gh sem resposta; conferido na releitura)");
   };
 
@@ -541,6 +603,10 @@ function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress):
     }
   };
 
+  if (claimed) {
+    comment();
+    return recordedOnly(claimed);
+  }
   if (routeFirst) {
     route();
     comment();
@@ -551,8 +617,11 @@ function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress):
     // Releitura antes de rotear: o comentário que acabou de sair não conta.
     readAt = d.now().toISOString();
     thread = read();
-    const late = skipReason(thread, item, seen, plano, target, d);
-    if (late) return halted(late, body !== null);
+    const late = barriers(thread, item, seen, plano, target, d);
+    const lateClaim = onlyClaimOnDecision(item, late);
+    if (lateClaim) return recordedOnly(lateClaim);
+    const reason = citedBarrier(item, late);
+    if (reason) return halted(reason, body !== null);
     route();
   }
   return { status: "ok", detail: steps.join(", ") };
@@ -592,6 +661,8 @@ export function applyPlan(options: ApplyOptions): { results: ItemResult[]; state
         const detail = [progress.steps.join(", "), (e as Error).message].filter(Boolean).join("; ");
         result = { ref: item.ref, status: "falhou", detail };
       }
+      const semDecisao = result.status === "nao-gravada" || (result.status === "falhou" && !progress.gravada);
+      if (item.action === "decisao" && semDecisao) result.decisaoForaDaIssue = true;
       if (!options.dryRun) {
         const { publicado } = progress;
         state.itens[item.ref] = { hash, status: result.status, detail: result.detail, ...(publicado ? { publicado } : {}) };
@@ -672,8 +743,14 @@ export function main(argv: string[], deps: MainDeps = {}): number {
   const count = (status: ItemStatus) => results.filter((r) => r.status === status).length;
   console.log(
     `resumo: ${count("ok")} ok, ${count("ja-aplicado")} já aplicado(s), ${count("pulado")} pulado(s), ` +
-      `${count("falhou")} falha(s), ${count("simulado")} simulado(s)`,
+      `${count("falhou")} falha(s), ${count("simulado")} simulado(s), ` +
+      `${count("gravada-sem-rota")} decisão(ões) gravada(s) sem roteamento, ${count("nao-gravada")} decisão(ões) não gravada(s)`,
   );
+  const list = (label: string, items: ItemResult[]) => {
+    if (items.length > 0) console.log(`${label}: ${items.map((r) => r.ref).join(", ")}`);
+  };
+  list("decisões gravadas sem roteamento", results.filter((r) => r.status === "gravada-sem-rota"));
+  list("decisões NÃO gravadas na issue (ou não conferidas)", results.filter((r) => r.decisaoForaDaIssue));
   return count("falhou") > 0 ? 1 : 0;
 }
 

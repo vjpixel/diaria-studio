@@ -198,12 +198,14 @@ describe("#16835 — desbloqueia-apply", () => {
       holders: (t) => (t === 4 ? [{ kind: "overnight", sessionId: "outra", machineTag: "300" }] : []),
     };
     const { results } = run(w, itens, { claimRegistry: registry });
-    assert.deepEqual(results.map((r) => r.status), ["pulado", "pulado", "pulado", "pulado"]);
-    assert.match(results[0].detail, /fechada/);
+    assert.deepEqual(results.map((r) => r.status), ["nao-gravada", "gravada-sem-rota", "nao-gravada", "gravada-sem-rota"]);
+    assert.match(results[0].detail, /decisão não gravada: issue fechada/);
     assert.match(results[1].detail, /reivindicada por outra sessão \(develop em zen/);
     assert.match(results[2].detail, /comentário novo/);
     assert.match(results[3].detail, /no registro/);
-    assert.deepEqual(w.writes, []);
+    assert.deepEqual(results.map((r) => r.decisaoForaDaIssue ?? false), [true, false, true, false]);
+    // Só o registro da decisão nas reivindicadas; nenhuma rota.
+    assert.deepEqual(w.writes, ["comment #2", "comment #4"]);
   });
 
   it("claim da própria sessão e comentário de autor sem vínculo não barram", () => {
@@ -533,5 +535,126 @@ describe("#17055 — gh sem resposta ao comentar", () => {
     const { results } = run(w, [item(w, 1)], { ghRun: timeoutNoComentario(w, { publica: true, alvo: "rota" }) });
     assert.equal(results[0].status, "ok", results[0].detail);
     assert.equal(bodies(w, 1).filter((b) => b.startsWith("<!-- route-issue")).length, 1);
+  });
+});
+
+describe("#17341 — issue reivindicada por outra sessão", () => {
+  const holds: ClaimRegistryPort = {
+    ...noRegistry,
+    holders: () => [{ kind: "develop", sessionId: "outra", machineTag: "zen" }],
+  };
+  const rotas = (w: ReturnType<typeof world>, n: number) => bodies(w, n).filter((b) => b.startsWith("<!-- route-issue"));
+
+  it("decisao grava o marcador sem rotear nem mexer em label", () => {
+    const w = world({ 1: {} });
+    const { results } = run(w, [item(w, 1)], { claimRegistry: holds });
+    assert.equal(results[0].status, "gravada-sem-rota", results[0].detail);
+    assert.match(results[0].detail, /^comentado; não roteada: reivindicada/);
+    assert.equal(latestDecisionFor(bodies(w, 1))?.resposta, "sim");
+    assert.deepEqual(w.writes, ["comment #1"]);
+  });
+
+  it("adiamento, comentario e rotear seguem pulados, sem escrita", () => {
+    const w = world({ 1: {}, 2: {}, 3: {} });
+    const { results } = run(
+      w,
+      [
+        { ref: `${REPO}#1`, action: "adiamento", threadFile: dump(w, 1), acao: "colar a chave" },
+        { ref: `${REPO}#2`, action: "comentario", threadFile: dump(w, 2), texto: "Revisado por /diaria-desbloqueia" },
+        { ref: `${REPO}#3`, action: "rotear", threadFile: dump(w, 3), track: "overnight" },
+      ],
+      { claimRegistry: holds },
+    );
+    assert.deepEqual(results.map((r) => r.status), ["pulado", "pulado", "pulado"]);
+    assert.ok(results.every((r) => !r.decisaoForaDaIssue));
+    assert.deepEqual(w.writes, []);
+  });
+
+  it("claim solta: o mesmo plano só roteia, sem comentar de novo", () => {
+    const w = world({ 1: {} });
+    const itens = [item(w, 1)];
+    const first = run(w, itens, { claimRegistry: holds });
+    const again = run(w, itens, { claimRegistry: holds, state: first.state });
+    assert.equal(again.results[0].status, "gravada-sem-rota", again.results[0].detail);
+    const last = run(w, itens, { state: again.state });
+    assert.equal(last.results[0].status, "ok", last.results[0].detail);
+    assert.equal(decisions(w, 1).length, 1);
+    assert.equal(rotas(w, 1).length, 1);
+  });
+
+  it("renovação em agendada também não roteia", () => {
+    const w = world({ 1: {} });
+    const { results } = run(w, [item(w, 1, { track: "agendada", until: "2027-01-15", reason: "reavaliar" })], {
+      claimRegistry: holds,
+    });
+    assert.equal(results[0].status, "gravada-sem-rota", results[0].detail);
+    assert.equal(rotas(w, 1).length, 0);
+    assert.equal(decisions(w, 1).length, 1);
+  });
+
+  it("claim que chega depois do comentário: gravada sem rota", () => {
+    const w = world({ 1: {} });
+    let claimed = false;
+    w.hooks.afterComment = () => (claimed = true);
+    const { results } = run(w, [item(w, 1)], {
+      claimRegistry: { ...noRegistry, holders: () => (claimed ? holds.holders(1) : []) },
+    });
+    assert.equal(results[0].status, "gravada-sem-rota", results[0].detail);
+    assert.equal(rotas(w, 1).length, 0);
+  });
+
+  it("decisão privada: teor só em data/, issue recebe o ponteiro", () => {
+    const w = world({ 1: {} });
+    const root = dir();
+    mkdirSync(join(root, "data"));
+    const { results } = run(w, [item(w, 1, { privado: true, resposta: "TEOR-SIGILOSO" })], { cwd: root, claimRegistry: holds });
+    assert.equal(results[0].status, "gravada-sem-rota", results[0].detail);
+    assert.ok(!bodies(w, 1).join("\n").includes("TEOR-SIGILOSO"));
+    assert.match(readFileSync(join(root, "data", "decisoes-privadas", "vjpixel__diaria-studio__1.md"), "utf8"), /TEOR-SIGILOSO/);
+  });
+
+  it("comentário novo na issue reivindicada: não grava e cita o comentário, depois a claim", () => {
+    const w = world({ 1: {} });
+    const itens = [item(w, 1)];
+    w.data.get(1)!.comments.push(comment("mudou tudo", "2026-12-24T19:00:00Z"));
+    const { results } = run(w, itens, { claimRegistry: holds });
+    assert.equal(results[0].status, "nao-gravada", results[0].detail);
+    assert.match(results[0].detail, /^decisão não gravada: comentário novo .*; reivindicada por outra sessão/);
+    assert.ok(results[0].decisaoForaDaIssue);
+    assert.deepEqual(w.writes, []);
+  });
+
+  it("falha ao comentar entra na lista de não gravadas", () => {
+    const w = world({ 1: {} });
+    const { results } = run(w, [item(w, 1)], {
+      claimRegistry: holds,
+      ghRun: (args, cwd) => (args[1] === "comment" ? { status: 1, stdout: "", stderr: "HTTP 502" } : w.ghRun(args, cwd)),
+    });
+    assert.equal(results[0].status, "falhou");
+    assert.ok(results[0].decisaoForaDaIssue);
+  });
+
+  it("--dry-run mostra que não vai rotear", () => {
+    const w = world({ 1: {} });
+    const { results } = run(w, [item(w, 1)], { claimRegistry: holds, dryRun: true });
+    assert.match(results[0].detail, /^comentar \(decisao\), sem rotear: reivindicada/);
+    assert.deepEqual(w.writes, []);
+  });
+
+  it("CLI lista os refs gravados sem rota e não gravados, com exit 0", (t) => {
+    const w = world({ 1: {}, 2: { state: "closed" } });
+    const plan = join(dir(), "plano.json");
+    writeFileSync(plan, JSON.stringify({ plano: "rodada-1", itens: [item(w, 1), item(w, 2)] }));
+    const log = t.mock.method(console, "log", () => {});
+    const code = main(["--plan", plan, "--session-id", "minha"], {
+      ghRun: w.ghRun,
+      claimRegistry: holds,
+      endedSessions: () => new Map(),
+      loadSecrets: () => [],
+    });
+    const out = log.mock.calls.map((c) => String(c.arguments[0])).join("\n");
+    assert.equal(code, 0, out);
+    assert.match(out, /decisões gravadas sem roteamento: vjpixel\/diaria-studio#1$/m);
+    assert.match(out, /decisões NÃO gravadas na issue \(ou não conferidas\): vjpixel\/diaria-studio#2$/m);
   });
 });

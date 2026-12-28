@@ -60,6 +60,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { isMainModule } from "./cli-args.ts";
 import { logEvent, type RunLogEvent } from "./run-log.ts";
+import { DEDUP_BLOCK_PLACEHOLDER, readDedupBlock } from "./stage4-dedup.ts"; // #17325
 import { CLARICE_GATE_PLACEHOLDER, markClariceGateWarned, normalizeClariceBannerLine, readClariceGateBlock } from "./stage4-clarice-gate-banner.ts"; // #15133, #15166, #15170
 
 /** Resumo do pré-gate (mesmo valor de `PREGATE_SUMMARY_REL` em `stage4-pregate.ts`; aqui sem import para não criar ciclo). */
@@ -136,11 +137,12 @@ export interface GateBlockText {
 
 /**
  * Todos os blocos de cópia literal do gate: o banner da Clarice (#15133),
- * vazio com a Clarice em dia, e os dois de newsletters.
+ * vazio com a Clarice em dia, o de dedup (#17325) e os dois de newsletters.
  */
 export function readGateBlocks(editionDir: string): GateBlockText[] {
   return [
     { placeholder: CLARICE_GATE_PLACEHOLDER, text: readClariceGateBlock(editionDir) },
+    { placeholder: DEDUP_BLOCK_PLACEHOLDER, text: readDedupBlock(editionDir) },
     ...readNewsletterGateBlocks(editionDir),
   ];
 }
@@ -243,7 +245,10 @@ export function checkGatePresentation(
     ? checkBlocksPresented(presented, [{ placeholder: CLARICE_GATE_PLACEHOLDER, text: clariceText }], normalizeClariceBannerLine)[0]
     : null;
   const newsletterOk = blocks.every((b) => b.present);
-  const ok = newsletterOk && (clarice === null || clarice.present);
+  // #17325: vazio só sem 02-reviewed.md; lido do disco agora, então resultado vencido exige o texto novo.
+  const dedupText = readDedupBlock(editionDir);
+  const dedup = dedupText === "" ? null : checkBlocksPresented(presented, [{ placeholder: DEDUP_BLOCK_PLACEHOLDER, text: dedupText }])[0];
+  const ok = newsletterOk && (clarice === null || clarice.present) && (dedup === null || dedup.present);
   const missing = blocks.filter((b) => !b.present).map((b) => b.placeholder);
   const log = opts.log ?? ((e: RunLogEvent) => logEvent(e));
   const edition = opts.edition ?? editionFromDir(editionDir);
@@ -280,7 +285,21 @@ export function checkGatePresentation(
   } catch {
     // logging nunca derruba o check
   }
-  return { ok, blocks: clarice === null ? blocks : [clarice, ...blocks], clarice_unavailable: clariceUnavailable };
+  if (dedup !== null && !dedup.present) {
+    try {
+      log({
+        edition,
+        stage: 4,
+        agent: "orchestrator",
+        level: "warn",
+        message: "gate_dedup_block_missing: bloco Dedup ausente ou desatualizado no resumo apresentado",
+        details: { missing_lines: dedup.missing_lines.length },
+      });
+    } catch {
+      // logging nunca derruba o check
+    }
+  }
+  return { ok, blocks: [...(clarice ? [clarice] : []), ...(dedup ? [dedup] : []), ...blocks], clarice_unavailable: clariceUnavailable };
 }
 
 const USAGE =
