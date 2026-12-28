@@ -101,7 +101,7 @@ export async function buildShortsRunPlan(input: {
   // #11070: Short pela Data API com a credencial do horizontal (YOUTUBE_*, youtube-oauth-setup.ts).
   const ytMissing = missingYouTubeCredentials(process.env);
   // #11265: a fila do Worker só entra com o backend antigo. O R2 é cobrado no
-  // plano: X, Threads e, desde o #11355, o Reels da @diar.ia.br dependem dele.
+  // plano: X, Threads e, desde o #11355/#15224, o Reels dependem dele.
   const instagramQueue =
     shortsCfg.instagramBackend === "worker-r2"
       ? resolveInstagramQueueReadiness({

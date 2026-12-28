@@ -196,7 +196,7 @@ export interface R2UploadDeps {
  * pior caso, com um corte `_Instagram_` diferente do genérico todo dia (#11355,
  * chave própria com hash), ~550 MB/dia e ~4 GB, e cada troca de corte no mesmo
  * dia soma um objeto. Corte idêntico ao genérico não ocupa nada a mais. O Reels
- * por `video_url` baixa o objeto logo depois do upload (pior caso medido: 72 s).
+ * por `video_url` baixa o objeto logo depois do upload (pior caso medido: 82 s).
  *
  * A limpeza roda no próprio upload, com a mesma chave de API (escrita no
  * bucket já inclui listar e apagar objetos). Uma regra de lifecycle no bucket

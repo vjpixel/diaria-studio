@@ -176,7 +176,7 @@ describe("#15224 autora e collabs do Reels por corte", () => {
     assert.equal(loadShortsConfig(withCorteShortsOverrides({ publishing: { shorts: { ...shorts, instagram_author_page: "vjpixel" } } }, { instagram_author_page: null })).instagramAuthorPage, null);
   });
 
-  it("cenário do episódio #1: @vjpixel autora com 55 s cai no teto de 40 s da conta e vira passo guiado com a legenda própria", () => {
+  it("teto por conta (fixture de 40 s; o real é 75, #15224): @vjpixel autora com 55 s passa do teto e vira passo guiado com a legenda própria", () => {
     const config = withCorteShortsOverrides(base.config, { instagram_author_page: "vjpixel", instagram_collaborators: ["diar.ia.br"] });
     assert.equal(resolveInstagramApiMaxSeconds(config, "vjpixel").maxSeconds, 40);
     const p = planShortsPublish({ ...base, config, corte: { ...CORTE, captions: CAPTIONS }, now: BEFORE });

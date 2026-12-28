@@ -226,6 +226,7 @@ describe("#10769 plano do publish-shorts", () => {
     instagramReady: true,
     published: { aammdd: "261022", entries: [] },
     video: { path: "v.mp4", exists: true, sizeBytes: 10 },
+    publicVideo: { ready: true as const },
     editionUrl: EDITION_URL,
   };
 

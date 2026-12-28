@@ -715,7 +715,7 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
     }
     // Só quando o caller MEDIU e não conseguiu ler (null); ausente = não medido (testes, chamadas antigas).
     if (input.videoDurationSeconds === null && igMax !== null && input.video.exists && input.instagramReady) {
-      warnings.push(`instagram: duração do vertical não lida do MP4 — sobe pela API sem conferir o teto de ~${igMax} s (#10893); se o rupload der ProcessingFailedError, poste à mão`);
+      warnings.push(`instagram: duração do vertical não lida do MP4 — sobe pela API sem conferir o teto de ~${igMax} s (#10893); se der ProcessingFailedError ou 2207076, poste à mão`);
     }
     for (const w of input.instagramWarnings ?? []) warnings.push(`instagram: ${w}`);
     if (!input.instagramReady) {
@@ -730,13 +730,13 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
       warnings.push(`instagram: ${(e as Error).message}`);
       return { destination: dest.id, mode: "api", action: "skip_invalid", detail: (e as Error).message };
     }
-    // #11355: na @diar.ia.br o Reels depende da URL pública. Sem R2 o publish não
+    // #11355/#15224: na rota `video_url` o Reels depende da URL pública. Sem R2 o publish não
     // chega a tentar: o timer alarma citando o R2 (`cause`), e a limpeza do
     // vertical não conta o destino como terminal (#11478).
     const publishOrBlocked = (text: string): ShortsPlanItem => {
       if (instagramReelUploadRoute(cfg.instagramAuthorPage) === "video_url" && input.publicVideo?.ready !== true) {
         const why = input.publicVideo?.ready === false ? (input.publicVideo.cause ?? input.publicVideo.reason) : "não conferido";
-        const detail = `o Reels da @diar.ia.br sobe por URL pública (video_url, #11355), indisponível nesta rodada: ${why}`;
+        const detail = `o Reels do Instagram sobe por URL pública (video_url, #11355), indisponível nesta rodada: ${why}`;
         warnings.push(`instagram: ${detail}`);
         return { destination: dest.id, mode: "api", action: "skip_missing_credentials", detail, cause: "public_video" };
       }
@@ -746,7 +746,7 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
     const schedule = scheduleFor(slot);
     if (instagramViaTimer) {
       // #11265: rodada do timer do 300. Antes do horário espera; até 3 h depois
-      // publica (`video_url` na @diar.ia.br, #11355); depois disso não publica
+      // publica (por `video_url`, #11355/#15224); depois disso não publica
       // sozinho fora do horário do teste (#10831), mesmo teto do linkedin_profile.
       if (schedule.mode === "scheduled") {
         return {
