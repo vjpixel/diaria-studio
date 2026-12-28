@@ -182,7 +182,7 @@ it("--desfazer tira também da lista de esquecimento da Clarice, do store e do l
   db.close();
 
   const out: string[] = [];
-  const code = await main(["--desfazer", "--data-dir", dir], {
+  const code = await main(["--desfazer", "--execute", "--data-dir", dir], {
     input: `${EMAIL}\n${EMAIL}`,
     env: { POLL_SECRET: "segredo-de-teste" },
     log: (line) => out.push(line),

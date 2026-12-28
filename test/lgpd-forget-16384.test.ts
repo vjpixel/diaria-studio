@@ -868,7 +868,7 @@ describe("comando de exclusão", () => {
     assert.match(dry.out, /uso de cupons/);
     assert.equal((await call(dir, sim, ["--execute"], `${nobody}\n${nobody}`)).code, 3);
     assert.ok(loadForgetGuard(join(dir, FORGET_LEDGER_RELATIVE)).isForgotten(nobody));
-    assert.equal((await call(dir, sim, ["--desfazer"], `${nobody}\n${nobody}`)).code, 0);
+    assert.equal((await call(dir, sim, ["--desfazer", "--execute"], `${nobody}\n${nobody}`)).code, 0);
     assert.equal(loadForgetGuard(join(dir, FORGET_LEDGER_RELATIVE)).size, 0);
   });
 
@@ -999,7 +999,7 @@ describe("comando de exclusão", () => {
     const dir = make();
     const ledger = join(dir, FORGET_LEDGER_RELATIVE);
     for (const e of [EMAIL, OUTRA]) appendForgetRequest(ledger, e, ENV.POLL_SECRET, "2026-12-23", "t");
-    assert.equal((await call(dir, newSim(), ["--desfazer"], `${EMAIL}\n${EMAIL}`)).code, 0);
+    assert.equal((await call(dir, newSim(), ["--desfazer", "--execute"], `${EMAIL}\n${EMAIL}`)).code, 0);
     const guard = loadForgetGuard(ledger);
     assert.ok(!guard.isForgotten(EMAIL) && guard.isForgotten(OUTRA));
   });

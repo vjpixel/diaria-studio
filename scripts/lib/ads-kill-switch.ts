@@ -162,7 +162,7 @@ export interface KillSwitchGuardrails {
 /**
  * Defaults PROVISÓRIOS — mesma disciplina de `DEFAULT_PLANNED_DAILY_BUDGET_BRL`
  * em `ads-test-watch.ts`: um valor de negócio plausível, documentado,
- * sempre overridable via CLI (`ads-kill-switch-alarm.ts --min-leitores` etc)
+ * sem override por CLI no `ads-kill-switch-alarm.ts` (muda-se aqui)
  * — quem decide de verdade é a medição ao vivo depois de #5524 ter gasto
  * real, não este número congelado antes de qualquer dado existir.
  *

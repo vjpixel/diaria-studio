@@ -35,6 +35,7 @@ import { clariceCycleDir, ensureDir, parseCycleArg } from "./lib/clarice-paths.t
 import { stratify, apportion } from "./clarice-build-edition-sends.ts";
 import { loadSendsSummary } from "./lib/send-plan.ts";
 import { toImportCsv } from "./clarice-import-sends.ts";
+import { dropForgottenCsvRows, type ImportForgetOpts } from "./lib/clarice-forget.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 
 loadProjectEnv();
@@ -88,6 +89,11 @@ export function parseBlockArg(argv: string[]): number {
   return block;
 }
 
+/** #16499: o CSV da célula já vai a disco sem quem pediu exclusão. */
+export function buildCellCsv(rows: readonly Row[], opts?: ImportForgetOpts): string {
+  return dropForgottenCsvRows(Papa.unparse({ fields: ["email", "NOME", "TIER"], data: [...rows] }), opts);
+}
+
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
   const cycle = parseCycleArg(argv);
   if (!cycle) {
@@ -121,7 +127,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     const cells = stratify(rows, caps);
     cells.forEach((cellRows: Row[], ci: number) => {
       const cellFile = `d${String(s.n).padStart(2, "0")}-${CELLS[ci]}.csv`;
-      const raw = Papa.unparse({ fields: ["email", "NOME", "TIER"], data: cellRows });
+      const raw = buildCellCsv(cellRows);
       writeFileAtomic(resolve(cellsDir, cellFile), raw);
       const { csv, count } = toImportCsv(raw);
       plan.push({ n: s.n, day: s.day, cell: CELLS[ci], file: cellFile, count, csv });

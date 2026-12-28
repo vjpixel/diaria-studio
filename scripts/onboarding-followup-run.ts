@@ -66,6 +66,7 @@ import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { listAllKitSubscribers, getSubscriberById, updateSubscriberFields, getKitSubscriberByEmail } from "./lib/kit-subscribers.ts";
 import { DEFAULT_DB_PATH } from "./lib/diaria-subscribers-db.ts";
 import { KIT_APOIO_NIVEL_FIELD_KEY } from "./lib/apoio-segments-canonical-kit.ts";
+import { splitForgotten, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts";
 import { findTagIdByName, listAllTagSubscriberEmails, listSubscriberTags, deleteBroadcast, tagSubscriber } from "./lib/kit-broadcasts.ts";
 import { getBroadcast } from "./lib/kit-client.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
@@ -414,6 +415,8 @@ export function initFollowupSnippets(dirAbs: string, draftsDirAbs: string = FOLL
 // ---------------------------------------------------------------------------
 
 export interface FollowupRoundDeps {
+  /** #16499: registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. */
+  forgetGuard?: () => ForgetGuard;
   listActiveSubscribers(): Promise<ApoioCandidate[]>;
   /**
    * #12569: data original de assinatura (ISO) por id Kit, do registro unificado
@@ -1246,9 +1249,14 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
     bump(d.kind, "ja_em_lote");
     return false;
   });
+  // #16499: quem pediu exclusão sai antes de qualquer leitura ou escrita no Kit
+  // (a assinatura do formulário gravaria dado dela). Registro ilegível lança.
+  const lgpd = splitForgotten(dueRaw, (d) => d.email, deps.forgetGuard);
+  for (const d of lgpd.forgotten) bump(d.kind, "lgpd");
+  if (lgpd.forgotten.length > 0) process.stderr.write(`${LOG} ${lgpd.forgotten.length} envio(s) pulado(s) por LGPD\n`);
   // #12490: o convite anual diz "você respondeu em {mês/ano}" e o corpo é um
   // só pro lote — sai um mês de resposta por vez; o resto fica para amanhã.
-  const monthPick = pickAnnualMonthBatch(dueRaw, block.people);
+  const monthPick = pickAnnualMonthBatch(lgpd.kept, block.people);
   for (const d of monthPick.deferred) bump(d.kind, "adiado_mes");
   const due = monthPick.keep;
 

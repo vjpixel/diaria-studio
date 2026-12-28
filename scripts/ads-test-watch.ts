@@ -36,7 +36,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, getStringArg, getIntArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, getStringArg, getIntArg, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor, notifyEditorResultReachedEditor, type NotifyEditorFinding, type NotifyEditorResult } from "./lib/editor-notify.ts";
@@ -406,7 +406,22 @@ function saveWatchState(state: AdsTestWatchState, path: string): void {
   writeFileAtomic(path, JSON.stringify(state, null, 2) + "\n");
 }
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/ads-test-watch.ts",
+  booleans: ["dry-run"],
+  values: ["to", "run-state-path", "watch-state-path", "clicks-csv-path", "planned-d0", "planned-daily-budget"],
+  usage: [
+    "uso: npx tsx scripts/ads-test-watch.ts [--dry-run] [--to <valor>] [--run-state-path <valor>] [--watch-state-path <valor>] [--clicks-csv-path <valor>] [--planned-d0 <valor>] [--planned-daily-budget <valor>] [--help | -h]",
+    "Sem --dry-run envia e-mail, comenta em issue e grava estado.",
+  ].join("\n"),
+};
+
 export async function main(argv: string[] = process.argv.slice(2), depsOverride: Partial<AdsTestWatchDeps> = {}): Promise<void> {
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) {
+    process.exitCode = exit;
+    return;
+  }
   loadProjectEnv(ROOT);
 
   const isDryRun = hasFlag(argv, "dry-run");

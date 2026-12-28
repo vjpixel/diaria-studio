@@ -72,10 +72,18 @@ export function redirectToCleanUrl(
  * Cookie HttpOnly com os parâmetros de identidade da URL, como vieram. Não vale
  * mais que o link: quem lê valida de novo. `name` deve começar com `__Host-`.
  */
-export function identityCookie(name: string, url: URL, params: readonly string[], maxAgeSec: number): string {
+export function identityCookie(
+  name: string,
+  url: URL,
+  params: readonly string[],
+  maxAgeSec: number,
+  /** Cookie atual: parâmetro que a URL não traz continua valendo (#16508). */
+  previous: string | null = null,
+): string {
   const kept = new URLSearchParams();
+  const stored = new URLSearchParams(previous ?? "");
   for (const key of params) {
-    const value = url.searchParams.get(key);
+    const value = url.searchParams.get(key) ?? stored.get(key);
     if (value !== null) kept.set(key, value);
   }
   return buildSetCookieHeader(name, kept.toString(), maxAgeSec);

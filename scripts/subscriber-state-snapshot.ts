@@ -45,7 +45,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { brtDayKey } from "./lib/shared/brt.ts";
@@ -182,9 +182,24 @@ async function runRecent(config: ReturnType<typeof loadKitConfig>, isDryRun: boo
   );
 }
 
+const CLI_SPEC: CliSpec = {
+  script: "scripts/subscriber-state-snapshot.ts",
+  booleans: ["dry-run", "recent"],
+  values: ["date", "root", "out-root"],
+  usage: [
+    "uso: npx tsx scripts/subscriber-state-snapshot.ts [--dry-run] [--recent] [--date <valor>] [--root <valor>] [--out-root <valor>] [--help | -h]",
+    "Sem --dry-run grava o snapshot.",
+  ].join("\n"),
+};
+
 async function main(): Promise<void> {
-  loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) {
+    process.exitCode = exit;
+    return;
+  }
+  loadProjectEnv(ROOT);
   const date = getArg(argv, "date") || brtDayKey();
   const root = getArg(argv, "root") || snapshotRootDefault(DATA_DIR);
   const isDryRun = hasFlag(argv, "dry-run");

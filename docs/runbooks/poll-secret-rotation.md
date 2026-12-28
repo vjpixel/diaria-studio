@@ -150,13 +150,13 @@ npx tsx scripts/apoiador-revogar.ts --push
 Sobe a época da pessoa (`apoiadorepoca:{sha256(e-mail)}` no `POLL`), apaga as entradas dela e ESPERA (até 3 min) a época nova aparecer no KV. Só rodar os geradores depois de o comando terminar com `revogado`; se ele sair dizendo que a época não apareceu, rodar de novo antes de qualquer gerador ou envio. O link antigo deixa de abrir (o KV pode levar até 60 s para propagar). Depois rodar o Passo 4 do `/diaria-apoios-sync` com `--push` para emitir os links novos, que só chegam à pessoa no próximo e-mail.
 
 Limites:
-- O gate de `retrospectiva.diar.ia.br` ainda aceita `?email=` (`APOIO_GATE_ACCEPT_EMAIL`); revogar o token não fecha esse caminho.
+- O gate de `retrospectiva.diar.ia.br` não aceita mais `?email=` (`APOIO_GATE_ACCEPT_EMAIL = "false"`, #16508). O link que a pessoa pede no form (`entradatoken:`, aleatório, 30 dias) não é revogado por este comando: vale até vencer.
 - O injetor de `voto_token` (`inject-poll-token-brevo.ts`, no envio diário) usa a época. Se não conseguir lê-la, mantém o token já gravado; quem ainda não tem token recebe o da época 0, com aviso no log.
 - O pedido de exclusão (`lgpd-forget.ts`) apaga o registro de época (o registro de exclusões guarda só o hash do e-mail e sai no `--desfazer`, então a época não é levada para ele). Quem teve link revogado, pede exclusão e volta a apoiar recebe o token da época 0: o link vazado volta a abrir. Nesse caso, revogar de novo depois de rodar os geradores. A saída do `lgpd-forget.ts` avisa quando havia revogação.
 
 ### Vazaram os links em massa
 
-1. Listar e apagar as entradas, por prefixo: `apoiadortoken:`, `apoiadorconteudo:`, `apoiadorconteudo-de:` (no `POLL` e no `ALLOWLIST`), `apoiotoken:` (`ALLOWLIST`), `preftoken:` e `polltoken:` (`POLL`).
+1. Listar e apagar as entradas, por prefixo: `apoiadortoken:`, `apoiadorconteudo:`, `apoiadorconteudo-de:` (no `POLL` e no `ALLOWLIST`), `apoiotoken:` e `entradatoken:` (`ALLOWLIST`), `preftoken:` e `polltoken:` (`POLL`).
    ```bash
    npx wrangler kv key list --namespace-id ID --prefix apoiadortoken: --remote > chaves.json
    npx wrangler kv bulk delete chaves.json --namespace-id ID --remote
