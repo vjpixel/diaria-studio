@@ -96,7 +96,6 @@ export type PromptEvalAgent = (typeof PROMPT_EVAL_AGENTS)[number];
  * teto num caso que hoje falha aos 20, não achar o mínimo exato; se 40 ainda
  * esgotar, `ClaudeCliError.maxTurnsExhausted` deixa isso nomeado no log em
  * vez de "erro inesperado" (não precisa mais adivinhar via 3 hipóteses).
- * `social-writer` não muda — sem sinal de que ele esgota o default.
  */
 export const WRITER_DESTAQUE_REPLAY_MAX_TURNS = 40;
 /** O replay do `social-writer` chegou a 24 turnos medidos (#17240), acima do default de 20, antes de ler o contexto (#17360). */
@@ -740,6 +739,26 @@ export interface AgentRunOutcome {
 }
 
 /**
+ * Envelope de erro do `--output-format json`: erro de API (login, limite de uso)
+ * vem com `is_error: true` e `subtype: "success"`, mesmo com saída 0.
+ * https://code.claude.com/docs/en/headless#get-structured-output
+ */
+function cliErrorEnvelope(stdout: string): string | null {
+  let e: { is_error?: unknown; subtype?: unknown; result?: unknown } | null;
+  try {
+    e = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (e?.is_error !== true || e.subtype === "error_max_turns") return null;
+  return `is_error (subtype=${String(e.subtype ?? "?")}): ${typeof e.result === "string" ? e.result : "sem result"}`;
+}
+
+function cliErrorCause(err: ClaudeCliError): string {
+  return cliErrorEnvelope(err.stdout) ?? (err.stderr || err.stdout);
+}
+
+/**
  * Roda `opts.repetitions` execuções do MESMO prompt (agent + input) sobre o
  * MESMO fixture. Em modo dry-run, nunca chama `callClaudeCliFn` — só monta
  * `opts.repetitions` entradas vazias, pra o chamador poder demonstrar/testar
@@ -801,8 +820,10 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
       // #8405: o stderr/stdout vai para o log e para o resultado; a mensagem
       // do ClaudeCliError não ecoa o prompt.
       const cli = err instanceof ClaudeCliError ? err : null;
-      const output = cli ? preview(cli.stderr || cli.stdout, 600) : "";
-      const reason = `${err instanceof Error ? err.message : String(err)}${output ? ` | ${output}` : ""}`;
+      const output = cli ? preview(cliErrorCause(cli), 600) : "";
+      // Causa primeiro: o relatório corta o fim, e a mensagem carrega o comando inteiro (#17360).
+      const message = err instanceof Error ? err.message : String(err);
+      const reason = output ? `${output} | ${message}` : message;
       console.error(`[prompt-regression-eval] ${opts.agent} repetição ${i}: ${reason}`);
       if (cli?.maxTurnsExhausted) {
         outcomes.push({
@@ -817,6 +838,12 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
       } else {
         outcomes.push({ ...base, rawText: null, producedOutput: false, verdicts: [], usage: null, notExecuted: reason });
       }
+      continue;
+    }
+    const errorEnvelope = cliErrorEnvelope(raw);
+    if (errorEnvelope) {
+      console.error(`[prompt-regression-eval] ${opts.agent} repetição ${i}: ${errorEnvelope}`);
+      outcomes.push({ ...base, rawText: null, producedOutput: false, verdicts: [], usage: null, notExecuted: errorEnvelope });
       continue;
     }
     const usage = parseClaudeCliJsonResult(raw);

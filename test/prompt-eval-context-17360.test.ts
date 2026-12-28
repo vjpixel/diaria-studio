@@ -9,12 +9,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { REQUIRED_READS } from "../.claude/hooks/require-writer-context-reads.mjs";
 import { findSourceText, materializeContext } from "../scripts/lib/prompt-eval-context.ts";
 import { extractAgentWarnings, readAgentModelSpecFromDisk, runAgentRepetitions } from "../scripts/lib/prompt-regression-eval.ts";
 import { ClaudeCliError, type ClaudeCliCallOptions } from "../scripts/lib/claude-cli-subprocess.ts";
-import { exitCodeFor, runPromptRegressionEval, summaryLines } from "../scripts/eval-prompt-regression.ts";
+import { collectSideFailures, exitCodeFor, runPromptRegressionEval, summaryLines } from "../scripts/eval-prompt-regression.ts";
 import { agentEvalGateProblems, publishAgentEvalResult, renderAgentEvalPrReport } from "../scripts/run-agent-eval-for-pr.ts";
 
 const URLS = ["https://x.com/um", "https://x.com/dois", "https://x.com/tres"];
@@ -463,6 +463,10 @@ describe("payload igual ao da produção (#17360)", () => {
 });
 
 describe("erro do CLI (#17360)", () => {
+  // Forma do envelope: https://code.claude.com/docs/en/headless#get-structured-output
+  // ("If an API error such as a failed sign-in or a rate limit ends the run, is_error
+  // is true. The subtype field is still success."). `error_max_turns`: #8405, em
+  // claude-cli-subprocess.ts.
   const cliError = (maxTurnsExhausted: boolean): ClaudeCliError =>
     new ClaudeCliError(maxTurnsExhausted ? "max-turns esgotado" : "claude CLI falhou (status 1)", {
       status: 1,
@@ -577,10 +581,17 @@ describe("título publicado no material (#17360)", () => {
 });
 
 describe("selo agent-eval:passed (#17360)", () => {
-  function fakeRunner(calls: string[]) {
+  /** `deleteStatus` != 0 simula a remoção recusada: a label continua lá. */
+  function fakeRunner(calls: string[], deleteStatus = 0) {
+    let labeled = true;
     return (_cmd: string, args: string[]) => {
       calls.push(args.join(" "));
-      return { status: 0, stdout: "agent-eval:passed\n", stderr: "" };
+      if (args.includes("DELETE")) {
+        if (deleteStatus === 0) labeled = false;
+        return { status: deleteStatus, stdout: "", stderr: deleteStatus ? "HTTP 500" : "" };
+      }
+      if (args.includes("POST")) labeled = true;
+      return { status: 0, stdout: labeled ? "agent-eval:passed\n" : "", stderr: "" };
     };
   }
 
@@ -595,8 +606,13 @@ describe("selo agent-eval:passed (#17360)", () => {
       write(reportPath, "relatório");
       const gh: string[] = [];
       assert.deepEqual(publishAgentEvalResult({ prNumber: "1", reportPath, problems, runner: fakeRunner(gh) }), { labeled: false });
-      assert.equal(gh.length, 1);
-      assert.match(gh[0], /^pr comment 1/);
+      assert.match(gh[1], /-X DELETE .*labels\/agent-eval%3Apassed/);
+      assert.match(gh.at(-1)!, /^pr comment 1/);
+      assert.ok(!gh.some((c) => c.includes("POST")));
+      assert.throws(
+        () => publishAgentEvalResult({ prNumber: "1", reportPath, problems, runner: fakeRunner([], 1) }),
+        /continua na PR #1.*HTTP 500/,
+      );
     });
   });
 
@@ -642,6 +658,120 @@ describe("faltas que antes saíam caladas (#17360)", () => {
       assert.match(found.reason, /blocked \(403\)/);
       write(join(dir, "_internal", "01-approved.json"), JSON.stringify({ highlights: [] }));
       assert.equal(evaluate(root, "social-writer", () => OK).editions[0].comparable, false);
+    });
+  });
+});
+
+describe("achados do 2º review (#17360)", () => {
+  const title = "Agentes da Anthropic poderiam sabotá-la sem ser pegos";
+  const reviewed = `**DESTAQUE 1 | 🛡️ SEGURANÇA**\n\n**[${title}](${URLS[0]})**\n\nCorpo.\n`;
+  const setD1 = (dir: string, file: string, article: Record<string, unknown>): void => {
+    const highlights = URLS.map((url, i) => ({ article: { url, title: `Título ${i + 1}`, ...(i === 0 ? article : {}) } }));
+    write(join(dir, "_internal", file), JSON.stringify({ highlights }));
+  };
+  const comparable = (approved: Record<string, unknown>, gate1?: Record<string, unknown>): boolean => {
+    let out = false;
+    withEdition((root, dir) => {
+      write(join(dir, "02-reviewed.md"), reviewed);
+      setD1(dir, "01-approved.json", approved);
+      if (gate1) setD1(dir, "01-approved.gate1.json", gate1);
+      out = evaluate(root, "writer-destaque", (p, c) => produce(p, c)).editions[0].comparable;
+    });
+    return out;
+  };
+
+  it("título publicado no payload: title_options (261111) ou title mudado desde o gate 1", () => {
+    assert.equal(comparable({ title, title_options: [title] }), false);
+    assert.equal(comparable({ title }, { title: "Manchete original" }), false);
+    assert.equal(comparable({ title }, { title }), true);
+    assert.equal(comparable({ title }), true);
+  });
+
+  it("variação de acento, aspas e pontuação não esconde o título", () => {
+    withEdition((root, dir) => {
+      write(join(dir, "02-reviewed.md"), reviewed);
+      write(join(root, "context", "editorial-rules.md"), 'ex: "Agentes da Anthropic poderiam sabota-la, sem ser pegos!"\n');
+      assert.equal(evaluate(root, "writer-destaque", (p, c) => produce(p, c)).editions[0].comparable, false);
+    });
+  });
+
+  it("destaque sai do approved com caps, como na produção", () => {
+    withEdition((root, dir) => {
+      const path = join(dir, "_internal", "01-approved.json");
+      const approved = JSON.parse(readFileSync(path, "utf8"));
+      // espelho do mesmo anúncio, que o caps tira do `cluster_sources` (#9384)
+      approved.highlights[0].article.cluster_sources = [{ url: "https://y.com/espelho", title: "Título 1" }];
+      write(path, JSON.stringify(approved));
+      const report = evaluate(root, "writer-destaque", (p, c) => {
+        assert.equal((replayInput(p).destaque as Record<string, unknown>).cluster_sources, undefined);
+        return produce(p, c);
+      });
+      assert.equal(report.summary?.not_executed, 0);
+    });
+  });
+
+  it("is_error com saída 0 é não executado; a causa vem antes do comando no motivo", () => {
+    withEdition((root) => {
+      const envelope = JSON.stringify({ is_error: true, subtype: "success", result: "Claude usage limit reached" });
+      let calls = 0;
+      const report = evaluate(root, "writer-destaque", (p, c) => {
+        if (++calls === 1) return envelope;
+        throw new ClaudeCliError(`claude CLI falhou (status 1): ${"x".repeat(800)}`, {
+          status: 1,
+          stdout: envelope,
+          stderr: "",
+          command: "claude",
+          maxTurnsExhausted: false,
+        });
+      });
+      const [edition] = report.editions;
+      assert.equal(report.summary?.not_executed, 2);
+      assert.equal(edition.baseline.outcomes[0].failure, undefined);
+      assert.match(collectSideFailures(edition.candidate)[0], /usage limit reached/);
+      assert.deepEqual(edition.deltas, []);
+    });
+  });
+
+  it("baseline só precisa ter executado, e braço não bloqueia o selo", () => {
+    withEdition((root) => {
+      let calls = 0;
+      const report = evaluate(
+        root,
+        "writer-destaque",
+        (p, c) => {
+          calls++;
+          if (calls === 3) throw new Error("rede");
+          return calls === 1 ? OK : produce(p, c);
+        },
+        { arms: [{ model: "b" }] },
+      );
+      assert.equal(report.editions[0].baseline.outcomes[0].failure?.kind, "no-file");
+      assert.deepEqual(agentEvalGateProblems(triggering, { "writer-destaque": report }), []);
+    });
+  });
+
+  it("diretório de trabalho não diz o lado", () => {
+    withEdition((root) => {
+      const cwds: string[] = [];
+      const report = evaluate(
+        root,
+        "writer-destaque",
+        (p, c) => {
+          cwds.push(basename(c));
+          assert.doesNotMatch(readFileSync(join(c, "_internal", "replay-manifest.json"), "utf8"), /baseline|candidate|arm/);
+          return produce(p, c);
+        },
+        { arms: [{ model: "b" }] },
+      );
+      assert.deepEqual(cwds, ["a", "b", "c"].map((s) => `replay-writer-destaque-261210-${s}`));
+      assert.equal(report.summary?.not_executed, 0);
+    });
+  });
+
+  it("nenhuma edição comparável sai com código diferente de 0", () => {
+    withEdition((root) => {
+      rmSync(join(root, "context", "audience-profile.md"));
+      assert.equal(exitCodeFor(evaluate(root, "writer-destaque", (p, c) => produce(p, c))), 1);
     });
   });
 });

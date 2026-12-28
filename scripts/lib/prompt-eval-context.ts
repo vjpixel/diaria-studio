@@ -214,17 +214,81 @@ export function readPublishedDestaques(editionDirs: ReadonlyArray<string>): Publ
   return out;
 }
 
+/** Sem acento, aspas nem pontuação: variação tipográfica não esconde o título. */
+function normalizeTitle(t: string): string {
+  return t.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+interface TitledNode {
+  url: string;
+  title?: string;
+  options: string[];
+}
+
+function titledNodes(node: unknown, inheritedUrl = "", out: TitledNode[] = []): TitledNode[] {
+  if (Array.isArray(node)) {
+    for (const item of node) titledNodes(item, inheritedUrl, out);
+  } else if (node && typeof node === "object") {
+    const o = node as { url?: unknown; title?: unknown; title_options?: unknown; article?: { url?: unknown } | null };
+    const own = typeof o.url === "string" ? o.url : typeof o.article?.url === "string" ? o.article.url : "";
+    const url = own || inheritedUrl;
+    const title = typeof o.title === "string" ? o.title : undefined;
+    const options = Array.isArray(o.title_options) ? o.title_options.filter((t): t is string => typeof t === "string") : [];
+    if (title !== undefined || options.length > 0) out.push({ url, title, options });
+    for (const value of Object.values(o)) titledNodes(value, url, out);
+  }
+  return out;
+}
+
+/**
+ * Título publicado no approved que o replay recebe (payload e arquivo).
+ * `title_options` com ele sempre conta; `title` só conta se o artigo já tem
+ * `title_options` ou se o título mudou desde o gate 1: a manchete original que
+ * o editor manteve não é vazamento.
+ */
+export function findApprovedTitleLeaks(
+  titles: ReadonlyArray<string>,
+  what: string,
+  approved: unknown,
+  gate1: unknown | null,
+): { missing: MissingItem[]; notes: string[] } {
+  const nodes = titledNodes(approved);
+  const before = gate1 === null ? [] : titledNodes(gate1);
+  const missing: MissingItem[] = [];
+  const notes: string[] = [];
+  for (const title of new Set(titles)) {
+    const needle = normalizeTitle(title);
+    if (!needle) continue;
+    const has = (t: string | undefined): boolean => t !== undefined && normalizeTitle(t).includes(needle);
+    const leak = (field: string): void => {
+      missing.push({ kind: "leak", what, reason: `${field} contém o título publicado "${title}"` });
+    };
+    for (const node of nodes) {
+      if (node.options.some(has)) leak("title_options");
+      if (!has(node.title)) continue;
+      if (nodes.some((n) => n.url === node.url && n.options.length > 0)) {
+        leak("title");
+        continue;
+      }
+      const original = before.filter((n) => urlsMatch(n.url, node.url) && n.title !== undefined);
+      if (original.length > 0 && !original.some((n) => has(n.title))) leak("title (mudou desde o gate 1)");
+      else if (gate1 === null) notes.push(`sem 01-approved.gate1.json: "${title}" tratado como manchete original`);
+    }
+  }
+  return { missing, notes: [...new Set(notes)] };
+}
+
 /** Título publicado dentro do material que o agent lê: a edição deixa de medir a escrita. */
 export function findTitleLeaks(
   titles: ReadonlyArray<string>,
   materials: ReadonlyArray<{ what: string; text: string }>,
 ): MissingItem[] {
-  const norm = (t: string): string => t.toLowerCase().replace(/\s+/g, " ").trim();
   const out: MissingItem[] = [];
   for (const m of materials) {
-    const text = norm(m.text);
+    const text = normalizeTitle(m.text);
     for (const title of new Set(titles)) {
-      if (text.includes(norm(title))) out.push({ kind: "leak", what: m.what, reason: `contém o título publicado "${title}"` });
+      const needle = normalizeTitle(title);
+      if (needle && text.includes(needle)) out.push({ kind: "leak", what: m.what, reason: `contém o título publicado "${title}"` });
     }
   }
   return out;

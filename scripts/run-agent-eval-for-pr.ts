@@ -309,6 +309,22 @@ export function postComment(prNumber: string, bodyFilePath: string, runner: Comm
   }
 }
 
+/** Tira uma label antiga quando a rodada não mediu. Lança se não conseguir confirmar a remoção. */
+export function removeLabelIfPresent(prNumber: string, label: string, runner: CommandRunner): void {
+  const present = (): boolean => {
+    const r = runner("gh", ["api", `repos/{owner}/{repo}/issues/${prNumber}/labels?per_page=100`, "--jq", ".[].name"]);
+    if (r.status !== 0) {
+      throw new Error(`[#17360] não li as labels da PR #${prNumber}; ${label} pode estar aplicada: ${r.stderr || `exit ${r.status}`}`);
+    }
+    return r.stdout.split("\n").map((s) => s.trim()).includes(label);
+  };
+  if (!present()) return;
+  const d = runner("gh", ["api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${prNumber}/labels/${encodeURIComponent(label)}`]);
+  if (d.status !== 0 || present()) {
+    throw new Error(`[#17360] a label ${label} continua na PR #${prNumber}; remover à mão: ${d.stderr || `exit ${d.status}`}`);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Reexecução do check "Check agent-eval gate" depois da label (#12830)
 // ---------------------------------------------------------------------------
@@ -772,21 +788,26 @@ function summarizeAgentEvalVerdicts(input: AgentEvalPrReportInput): string[] {
 
 /**
  * Motivos para NÃO aplicar `agent-eval:passed`: algum agent sem nenhuma edição
- * comparável com saída válida no baseline e no candidato, ou execução não feita.
+ * comparável em que o baseline executou e o candidato deu saída válida, ou
+ * execução não feita num dos dois. Braço extra não bloqueia.
  */
 export function agentEvalGateProblems(
   triggering: TriggeringAgent[],
   reports: Partial<Record<PromptEvalAgent, PromptRegressionEvalReport>>,
 ): string[] {
-  const measured = (side: PromptRegressionEvalReport["editions"][number]["baseline"]): boolean =>
+  type Side = PromptRegressionEvalReport["editions"][number]["baseline"];
+  const executed = (side: Side): boolean => side.outcomes.some((o) => !o.dryRun && !o.notExecuted);
+  const measured = (side: Side): boolean =>
     side.outcomes.some((o) => !o.dryRun && o.producedOutput && !o.failure && !o.notExecuted);
   const problems: string[] = [];
   for (const t of triggering) {
     const report = reports[t.agent];
-    if (!report?.editions.some((e) => e.comparable && measured(e.baseline) && measured(e.candidate))) {
-      problems.push(`${t.agent}: nenhuma edição comparável com saída no baseline e no candidato`);
+    if (!report?.editions.some((e) => e.comparable && executed(e.baseline) && measured(e.candidate))) {
+      problems.push(`${t.agent}: nenhuma edição comparável com o baseline executado e saída do candidato`);
     }
-    const notExecuted = report ? summarizeEvalReport(report).not_executed : 0;
+    const notExecuted = (report?.editions ?? [])
+      .flatMap((e) => [...e.baseline.outcomes, ...e.candidate.outcomes])
+      .filter((o) => o.notExecuted).length;
     if (notExecuted > 0) problems.push(`${t.agent}: ${notExecuted} execução(ões) não executada(s)`);
   }
   return problems;
@@ -807,6 +828,7 @@ export function publishAgentEvalResult(params: {
 }): { labeled: boolean } {
   const { prNumber, reportPath, problems, runner } = params;
   if (problems.length === 0) addLabel(prNumber, AGENT_EVAL_LABEL, runner);
+  else removeLabelIfPresent(prNumber, AGENT_EVAL_LABEL, runner);
   let bodyPath = reportPath;
   const body = readFileSync(reportPath, "utf8");
   if (body.length > PR_COMMENT_MAX_CHARS) {
