@@ -155,13 +155,15 @@ describe("#12100 opção 2 — comando do ffmpeg (puro)", () => {
     assert.ok(args.includes("+faststart"));
   });
 
-  it("#17501: áudio mono sai a 128k (192k trava o AAC do ffmpeg 9.1); estéreo segue 192k", () => {
-    const bitrate = (audioChannels: number) => {
-      const args = buildFirstFrameCoverFfmpegArgs({ ...base, probe: { ...PROBE, audioChannels }, frames: 12 });
-      return args[args.indexOf("-b:a") + 1];
-    };
-    assert.equal(bitrate(1), "128k");
-    assert.equal(bitrate(2), "192k");
+  it("#17501: mono sai em 48 kHz a 128k, qualquer que seja a taxa da origem; estéreo segue a origem a 192k", () => {
+    for (const audioSampleRate of [32000, 44100, 48000]) {
+      for (const [audioChannels, sr, bitrate] of [[1, 48000, "128k"], [2, audioSampleRate, "192k"]] as const) {
+        const args = buildFirstFrameCoverFfmpegArgs({ ...base, probe: { ...PROBE, audioChannels, audioSampleRate }, frames: 12 });
+        assert.equal(args[args.indexOf("-b:a") + 1], bitrate);
+        assert.ok(args.some((a) => a.startsWith("anullsrc=") && a.endsWith(`:sample_rate=${sr}`)));
+        assert.match(args[args.indexOf("-filter_complex") + 1], new RegExp(`aresample=${sr},`));
+      }
+    }
   });
 
   it("sem áudio: nenhuma entrada de silêncio e concat a=0", () => {
@@ -537,9 +539,10 @@ const hasFfmpeg = spawnSync("ffmpeg", ["-version"], FF).status === 0 && spawnSyn
 
 describe("#12100 opção 2 — ffmpeg real (pulado sem ffmpeg na máquina)", () => {
   const audioCases = [
-    { name: "estéreo", channels: 2 as number | null },
-    { name: "mono", channels: 1 as number | null },
-    { name: "sem áudio", channels: null as number | null },
+    { name: "estéreo", channels: 2 as number | null, rate: 48000 },
+    { name: "mono", channels: 1 as number | null, rate: 48000 },
+    { name: "mono 32 kHz", channels: 1 as number | null, rate: 32000 },
+    { name: "sem áudio", channels: null as number | null, rate: 48000 },
   ];
   for (const ac of audioCases) it(`o 1º frame do derivado é a capa e o vertical original não muda (${ac.name})`, { skip: !hasFfmpeg && "ffmpeg/ffprobe ausentes" }, () => {
     const dir = mkdtempSync(join(tmpdir(), "ff-12100-"));
@@ -550,7 +553,7 @@ describe("#12100 opção 2 — ffmpeg real (pulado sem ffmpeg na máquina)", () 
         const r = spawnSync("ffmpeg", ["-y", "-loglevel", "error", ...args], FF);
         assert.equal(r.status, 0, r.error?.message ?? String(r.stderr));
       };
-      const audioIn = ac.channels === null ? [] : ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"];
+      const audioIn = ac.channels === null ? [] : ["-f", "lavfi", "-i", `sine=frequency=440:sample_rate=${ac.rate}`];
       const audioOut = ac.channels === null ? [] : ["-c:a", "aac", "-ac", String(ac.channels)];
       ff(["-f", "lavfi", "-i", "color=blue:size=180x320:rate=30", ...audioIn, "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", ...audioOut, video]);
       ff(["-f", "lavfi", "-i", "color=red:size=90x160", "-frames:v", "1", cover]);
