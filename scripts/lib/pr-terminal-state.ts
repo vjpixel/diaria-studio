@@ -476,6 +476,8 @@ export function findRegisteredNotTerminal(
     if (unevaluatedRepos.has(repo)) continue;
     if (!openPrKeys.has(k)) continue; // PR já fechado/mergeado no GitHub — nada a checar aqui
     if (retidaPrKeys.has(k)) continue; // #10430: retida no GitHub = handoff terminal
+    // #17294: `pr-em-voo` cita a PR de OUTRA lane; o desfecho dela não é desta rodada.
+    if (issues.every(({ entry }) => entry.status === "pulada" && entry.motivo === "pr-em-voo")) continue;
     // #16207: o status no plano não segura o merge (os gates leem só a PR).
     const retidaSemSinal = issues.some(({ entry }) => entry.status === "retida-para-editor");
     const accounted = issues.some(

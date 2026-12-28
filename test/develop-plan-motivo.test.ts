@@ -25,6 +25,7 @@ import {
   type DevelopPlanIssueLike,
 } from "../scripts/lib/develop-plan-motivo.ts";
 
+import { findRegisteredNotTerminal } from "../scripts/lib/pr-terminal-state.ts";
 import { findStaleBlocks, type BlockStalenessConsultor } from "../scripts/lib/block-staleness.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -81,8 +82,12 @@ describe("findInvalidPuladaMotivos — filtro puro", () => {
     const issues = [{ number: 1, status: "pulada", motivo: "pr-em-voo", pr: 200 }];
     const res = spawnSync(process.execPath, ["--import", "tsx", CLI, "--plan", writePlanFixture({ issues })], { encoding: "utf8" });
     assert.equal(res.status, 0, res.stderr);
+    // A PR alheia ainda aberta não reprova o outro gate da mesma fase.
+    const open = [{ number: 200, headRefName: "overnight/fix-1" }];
+    assert.deepEqual(findRegisteredNotTerminal(open, issues), []);
+    assert.equal(findRegisteredNotTerminal(open, [...issues, { number: 2, status: "pendente", pr: 200 }]).length, 1);
     const stale = findStaleBlocks(issues, {
-      getPrState: () => "MERGED", getIssueState: () => "OPEN", isClaimed: () => false, hasLabel: () => false,
+      getPrState: () => "MERGED", getIssueState: () => "OPEN", isIssueClaimedActive: () => false, hasLabel: () => false,
     } as unknown as BlockStalenessConsultor);
     assert.equal(stale.length, 1);
   });

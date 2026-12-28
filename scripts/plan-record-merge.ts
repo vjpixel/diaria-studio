@@ -65,7 +65,7 @@ const OPEN_PR_STATUSES: ReadonlySet<string> = new Set(['retida-para-editor', 'dr
 export function isExpectedOpenPr(rows: Entry[], pull: Pull): boolean {
   const citing = rows.filter(e => e.pr === pull.number);
   return !pull.mergedAt && pull.state === 'OPEN' && citing.length > 0 &&
-    citing.every(e => OPEN_PR_STATUSES.has(e.status ?? ''));
+    citing.every(e => OPEN_PR_STATUSES.has(e.status ?? '') || (e.status === 'pulada' && e.motivo === 'pr-em-voo'));
 }
 export function recordMerge(rows: Entry[], pull: Pull, review: string): void {
   if (!pull.mergedAt || !rows.length) throw new Error('PR não mergeada ou unidade não registrada no dispatch');
