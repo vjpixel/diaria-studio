@@ -43,6 +43,7 @@ import {
   type SectionPair,
 } from "./lib/social-rewrite-diff.ts";
 import { canonicalizeUrl } from "./apply-gate-edits.ts";
+import { isPlaceholderMirror } from "./lib/eia-sync.ts";
 import type { Article } from "./lib/types/article.ts";
 import { logEvent } from "./lib/run-log.ts";
 import {
@@ -121,6 +122,44 @@ function normalizeSectionKey(raw: string): string {
 const SECTION_KEY_ALIASES: Readonly<Record<string, string>> = { lancamento: "lancamentos", videos: "video" };
 /** Chave normalizada de "É IA?" — computada, nunca hardcoded separadamente (#7974). */
 const EIA_SECTION_KEY = normalizeSectionKey("É IA?");
+
+/**
+ * #17364: texto do "É IA?" sem o que os scripts escrevem sozinhos — o placar da
+ * edição anterior, reatualizado perto do envio (`eia-poll-refresh.ts`, #15934),
+ * e espaço em branco. Sem isso, o placar mudar de 46% para 44% virava
+ * `eia-choice` (261218, 261222, 261223).
+ */
+function eiaEditorText(text: string): string {
+  const semPlacar = text
+    .split("\n")
+    .filter((l) => !/^\s*Resultado da última edição:/i.test(l))
+    .map((l) => l.trimEnd())
+    .join("\n");
+  return normalizeBlankLines(semPlacar);
+}
+
+/** Folga de contexto em volta do trecho que mudou, na descrição do pedido. */
+const EXCERPT_CONTEXT = 30;
+const EXCERPT_MAX = 100;
+
+/**
+ * #17364: os dois lados do trecho que mudou (tira o começo e o fim comuns). Os
+ * primeiros 100 caracteres do bloco saíam iguais quando a mudança vinha depois.
+ */
+export function changedExcerpts(oldText: string, newText: string): [string, string] {
+  const max = Math.min(oldText.length, newText.length);
+  let head = 0;
+  while (head < max && oldText[head] === newText[head]) head++;
+  let tail = 0;
+  while (tail < max - head && oldText[oldText.length - 1 - tail] === newText[newText.length - 1 - tail]) tail++;
+  const excerpt = (text: string): string => {
+    const start = Math.max(0, head - EXCERPT_CONTEXT);
+    const end = Math.min(text.length, text.length - tail + EXCERPT_CONTEXT);
+    const cut = text.slice(start, Math.min(end, start + EXCERPT_MAX));
+    return `${start > 0 ? "..." : ""}${cut}${start + cut.length < text.length ? "..." : ""}`;
+  };
+  return [excerpt(oldText), excerpt(newText)];
+}
 
 /**
  * #8694: decide se duas linhas de URL do markdown do destaque apontam para
@@ -619,6 +658,15 @@ export function classifyNewsletterDiff(
     const trimEnds = (t: string) => t.split("\n").map((l) => l.trimEnd()).join("\n");
     if (trimEnds(oldSectionText) === trimEnds(newSectionText)) continue;
 
+    // #17364: no "É IA?", bloco que ainda não existia (ou era o placeholder) foi
+    // preenchido pela Etapa 3, e o placar é do script — nenhum é pedido do editor.
+    if (
+      section === EIA_SECTION_KEY &&
+      (!oldSectionText || isPlaceholderMirror(oldSectionText) || eiaEditorText(oldSectionText) === eiaEditorText(newSectionText))
+    ) {
+      continue;
+    }
+
     // #9879/#9880: numa seção de pool, mudança no CONJUNTO de itens (por URL)
     // é corte/adição/troca de item e vence o "length-cut" por tamanho da seção.
     // Medição 260930..261008: 31 itens cortados, 0 descrições encurtadas.
@@ -879,10 +927,15 @@ export function classifyNewsletterDiff(
     // nunca como uma história fabricada.
     const articleUrl = (newUrlLine ?? oldUrlLine)?.trim() ?? null;
 
+    // #17364: no "É IA?" o placar fica fora do trecho (é o script que o muda).
+    const [before, after] =
+      section === EIA_SECTION_KEY
+        ? changedExcerpts(eiaEditorText(oldText), eiaEditorText(newText))
+        : changedExcerpts(oldText, newText);
     results.push({
       request_type: requestType,
       target,
-      description: `Mudança detectada em ${section}: ${oldText.slice(0, 100)}... → ${newText.slice(0, 100)}...`,
+      description: `Mudança detectada em ${section}: ${before} → ${after}`,
       resolution: "accepted",
       context: {
         section,

@@ -150,6 +150,8 @@ import {
 import {
   collectBrevoDiariaSubjects,
   collectKitBroadcastSubjects,
+  collectKitCursosBroadcastSubjects,
+  collectGmailBatchSubjects,
   collectOnboardingSubjects,
 } from "./lib/campaign-reply-subjects.ts";
 import {
@@ -1585,12 +1587,19 @@ async function main(): Promise<void> {
     ...collectBrevoDiariaSubjects(resolve(ROOT, "data", "editions")),
     ...collectOnboardingSubjects(resolve(ROOT, "data", "snippets")),
   ];
-  // #15899: broadcasts do Kit (API v4) fora da edição diária. Fail-soft: sem chave/API, só avisa.
+  // #15899/#17352: envios fora da edição diária (Kit diária, Kit cursos, lote
+  // pelo Gmail). Cada origem é independente e fail-soft: sem chave/API, só avisa.
   loadProjectEnv();
-  const kit = await collectKitBroadcastSubjects();
-  campaignSubjects.push(...kit.subjects);
-  if (kit.skippedReason) {
-    console.error(`ℹ️  assuntos de broadcasts do Kit não coletados ou incompletos (${kit.skippedReason}) — respostas a broadcasts fora da diária seguem em droppedByTo; use --campaign-subjects (#15899).`);
+  const remote = await Promise.all([
+    collectKitBroadcastSubjects().then((r) => ["broadcasts do Kit", r] as const),
+    collectKitCursosBroadcastSubjects().then((r) => ["broadcasts do Kit dos cursos", r] as const),
+    collectGmailBatchSubjects().then((r) => ["envios em lote pelo Gmail", r] as const),
+  ]);
+  for (const [source, result] of remote) {
+    campaignSubjects.push(...result.subjects);
+    if (result.skippedReason) {
+      console.error(`ℹ️  assuntos de ${source} não coletados ou incompletos (${result.skippedReason}) — respostas a esses envios podem seguir em droppedByTo; use --campaign-subjects (#15899/#17352).`);
+    }
   }
   const extraArg = values["campaign-subjects"];
   if (typeof extraArg === "string" && extraArg) {
