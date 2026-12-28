@@ -183,9 +183,10 @@ describe("#16653 — regras que não podem se perder", () => {
       ["N", /\*\*Com `--dry-run`, nada do núcleo tem efeito externo:\*\* pular o passo 6; nenhum comando leva `--apply`; não rodar `route-issue\.ts`; nenhuma label, comentário, claim, despacho, review ou merge\./],
     ]],
     ["campo pr antes do merge só nas exceções do plan-record-merge", [
-      ["N", /Passa só com a PR aberta e a entrada em `retida-para-editor`, em `draft-ci-vermelho`, ou em `pulada` `pr-em-voo` com `orphan_action` `editor` ou `aguardar-ci`/],
+      ["N", /Passa só com a PR aberta e toda entrada que a cita em `retida-para-editor`, em `draft-ci-vermelho`, ou em `pulada` `pr-em-voo` com `orphan_action` `editor` ou `aguardar-ci`/],
       ["N", /PR em voo da rodada, `merge-via-gate2`, `despachar-fixer` ou `pulada` sem `orphan_action`: sem `pr`, o número vai em `nota: "PR #N"`\./],
       ["N", /Vai assumir PR que estava em `editor` ou `aguardar-ci`: tirar o `pr` antes do `dispatch`\./],
+      ["N", /PR dessas fechada sem merge: tirar o `pr` \(o número fica na `nota`\)\./],
       ["N", /Registrar a branch, antes de mergear ou de despachar fixer\.\*\* Só PR com `orphanAction: despachar-fixer` pula os itens 1 a 4, e só para despachar o fixer; com a CI verde, ela volta ao item 1\. Qualquer outra com CI vermelha falha no item 1\. O registro do merge só acha a unidade pelo `branch` do `dispatch`\. .{0,120}plan-record-merge\.ts dispatch --plan \{plano\} --issues N --branch \{branch da PR\} --wave \{id\}`, com uma onda só dela\./],
       ["N", /Até mergear, a issue fica `pulada`, `pr-em-voo`, com `orphan_action` e `nota: "PR #N"`: é o que `npx tsx scripts\/check-block-staleness\.ts --plan \{plano\}` lê para avisar que a CI terminou\./],
       ["DV", /`pr-em-voo`, PR de outra lane, com `orphan_action` e `pr`/],
@@ -288,7 +289,7 @@ describe("#16653 — regras que não podem se perder", () => {
       ["DV", /`fechada-durante-a-sessao`, com `fechada_evidencia`; também para a issue encerrada porque o editor respondeu "não fazer"\./],
     ]],
     ["retida e draft levam pr até o fechamento", [
-      ["N", /toda unidade `retida-para-editor` e `draft-ci-vermelho` tem `pr`, como número puro, sem aspas nem `#`: texto é ignorado\./],
+      ["N", /toda unidade `retida-para-editor` e `draft-ci-vermelho` de PR aberta tem `pr`, como número puro, sem aspas nem `#`: texto é ignorado\./],
       ["N", /É o que faz o passo 1 reprovar PR retida sem a label\./],
       ["N", /primeiro o `dispatch` do passo 5 do gate extra, depois `dev-fixer` na branch da PR/],
     ]],
@@ -356,5 +357,8 @@ describe("#17435 — v2 bate com o código sobre pr-em-voo e o campo pr", () => 
     const lane = (orphan_action?: string) => accepts({ status: "pulada", motivo: "pr-em-voo", orphan_action });
     for (const a of ["editor", "aguardar-ci"]) assert.ok(lane(a), a);
     for (const a of ["merge-via-gate2", "despachar-fixer", undefined]) assert.ok(!lane(a), String(a));
+    // Toda entrada que cita a PR precisa estar numa exceção, e a PR, aberta.
+    assert.ok(!isExpectedOpenPr([{ status: "retida-para-editor", pr: 9 }, { status: "pendente", pr: 9 }], open));
+    assert.ok(!isExpectedOpenPr([{ status: "retida-para-editor", pr: 9 }], { ...open, state: "CLOSED" }));
   });
 });

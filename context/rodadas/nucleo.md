@@ -126,15 +126,17 @@ diferentes. O agrupamento é decisão do coordenador, sem perguntar.
 2. Issue `pr-aberta` (aparece no passo 5 da onda, ou antes em `npx tsx scripts/check-issue-open-pr.ts --issue N --session-id {ID}`): PR de `overnight/`, `develop/` ou `continuo/` segue o `orphanAction`: `merge-via-gate2` (**gate extra** e depois o gate de merge, seção 5), `despachar-fixer` (primeiro o `dispatch` do passo 5 do gate extra, depois `dev-fixer` na branch da PR), `aguardar-ci` (rever a cada varredura), `editor` (não tocar). Até mergear, a issue fica `pulada`, `pr-em-voo`, com `orphan_action` e `nota: "PR #N"`: é o que `npx tsx scripts/check-block-staleness.ts --plan {plano}` lê para avisar que a CI terminou. PR de pessoa segura a issue só se o autor é conhecido, a CI está verde ou rodando e houve atualização nas últimas 48 h; faltou uma, a issue segue. Exit 2 nunca é "sem PR": tentar de novo.
 
 **Campo `pr` antes do merge:** o `check` e o `wave-end` do `plan-record-merge.ts`
-leem `pr` como merge feito e reprovam. Passa só com a PR aberta e a entrada em
-`retida-para-editor`, em `draft-ci-vermelho`, ou em `pulada` `pr-em-voo` com
+leem `pr` como merge feito e reprovam. Passa só com a PR aberta e toda entrada que
+a cita em `retida-para-editor`, em `draft-ci-vermelho`, ou em `pulada` `pr-em-voo` com
 `orphan_action` `editor` ou `aguardar-ci`: nesses casos, gravar `pr: N`, número
 (`pr-em-voo` com PR em repo diferente do da issue: `"owner/repo#N"`). PR em voo da
 rodada, `merge-via-gate2`, `despachar-fixer` ou `pulada` sem `orphan_action`: sem
 `pr`, o número vai em `nota: "PR #N"`. Vai assumir PR que estava em `editor` ou
 `aguardar-ci`: tirar o `pr` antes do `dispatch`. Desistiu dela sem mergear:
 `orphan_action: "editor"` e `pr`. Fora isso, quem grava `pr` é o
-`plan-record-merge.ts`, depois do merge.
+`plan-record-merge.ts`, depois do merge. PR dessas fechada sem merge: tirar o `pr`
+(o número fica na `nota`). Nenhum script muda o status; a `pr-em-voo` se reavalia
+(o `check-block-staleness.ts` a aponta).
 
 **Por onda:**
 
@@ -282,8 +284,8 @@ pular e dizer.
 
 ## 8. Fechamento
 
-**Antes do passo 1:** toda unidade `retida-para-editor` e `draft-ci-vermelho` tem
-`pr`, como número puro, sem aspas nem `#`: texto é ignorado. É o que faz o passo 1
+**Antes do passo 1:** toda unidade `retida-para-editor` e `draft-ci-vermelho` de PR
+aberta tem `pr`, como número puro, sem aspas nem `#`: texto é ignorado. É o que faz o passo 1
 reprovar PR retida sem a label.
 
 1. Do checkout principal (sem `data/sessions/` a cobertura sai incompleta): `npx tsx scripts/check-round-closing-gates.ts --plan {plano} --kind {K}`. Cada linha traz status, itens e ação; embaixo, a prova (`detail` no `--json`).
