@@ -13,6 +13,7 @@
  */
 
 import { logEvent } from "../run-log.ts";
+import { spawnGhSync } from "../shared/gh-run.ts";
 import {
   MERGE_GRANT_CONSUMED_D1_TTL_MS,
   type D1Client,
@@ -44,7 +45,7 @@ import { listActiveSessions, readMergedSessionGroups, type RegisterSessionResult
 import { type MergeLockBackend, resolveD1ForRepo, type SharedLockOptions, stderrWarn } from "./merge-lock.ts";
 import type { SessionGcResult } from "./gc.ts";
 import { type GrantMergeResult, grantMergeWindow, grantRepoOf, isMergeGrantLive } from "./merge-grant.ts";
-import { readMergeGrantConsumptions, withLedgerConsumption } from "./merge-grant-ledger.ts";
+import { mergeGrantIdentityKey, readMergeGrantConsumptions, withLedgerConsumption } from "./merge-grant-ledger.ts";
 
 /**
  * Marca no D1 o consumo único de `grant` (#12842). `null` = sem D1 (vale só
@@ -271,10 +272,53 @@ export async function clearPresenceForGcRemovals(
   return cleared;
 }
 
+/** `true` = o GitHub confirma a PR mergeada; `false` = não mergeada; `null` = não deu para consultar. */
+export type PrMergedProbe = (repo: string, pr: number) => boolean | null;
+
+function ghPrMerged(repoRoot: string): PrMergedProbe {
+  return (repo, pr) => {
+    // Sob o runner de teste nunca consulta o GitHub real (os números de PR das
+    // fixtures existem lá); o teste injeta `prMerged`.
+    if (process.env.NODE_TEST_CONTEXT) return null;
+    const r = spawnGhSync(["api", `repos/${repo}/pulls/${pr}`, "--jq", ".merged"], repoRoot);
+    const out = r.status === 0 ? r.stdout.trim() : "";
+    return out === "true" ? true : out === "false" ? false : null;
+  };
+}
+
+/**
+ * #17449: prova positiva de que uma concessão já não autoriza nada, para quem
+ * não vê o registro da beneficiária (ela é de outra máquina, o sync não
+ * chegou): a marca de consumo no D1 ou a PR da concessão mergeada. `null` =
+ * sem prova, inclusive quando a consulta falha — a concessão segue viva.
+ */
+async function spentGrantEvidence(
+  repoRoot: string,
+  d1: D1Client | null,
+  grant: MergeGrant,
+  opts: SharedLockOptions & { prMerged?: PrMergedProbe },
+): Promise<string | null> {
+  const warn = opts.warn ?? stderrWarn;
+  const consumed = await isMergeGrantConsumedInD1(d1, grant, opts.d1Now !== undefined ? { now: opts.d1Now } : {});
+  if (consumed?.ok && consumed.value) return "consumo registrado no D1";
+  if (consumed && !consumed.ok) {
+    reportD1Failure(repoRoot, "grant-merge (consumo da concessão anterior não conferido)", consumed, warn);
+  }
+  const repo = grantRepoOf(grant);
+  const pr = grant.pr;
+  if (repo === null || pr === undefined || !Number.isSafeInteger(pr) || pr <= 0) return null;
+  const merged = (opts.prMerged ?? ghPrMerged(repoRoot))(repo, pr);
+  if (merged === null) {
+    warn(`⚠️  session-registry (#17449): não consegui conferir no GitHub se a PR #${pr} de ${repo} mergeou.\n`);
+  }
+  return merged === true ? `PR #${pr} de ${repo} já mergeada` : null;
+}
+
 /**
  * `grantMergeWindow` + espelho no D1 (#13242). Todas as recusas são as do
- * arquivo (rodam antes, inalteradas); o D1 só recebe concessão que o arquivo
- * aceitou. Falha do D1 nunca desfaz a concessão local: vira aviso de que ela
+ * arquivo; o D1 só recebe concessão que o arquivo aceitou. Nas duas recusas por
+ * concessão viva, uma comprovadamente gasta (`spentGrantEvidence`, #17449) é
+ * descontada e o pedido é refeito. Falha do D1 nunca desfaz a concessão local: vira aviso de que ela
  * só chega a outra máquina pelo sync.
  */
 export async function grantMergeWindowShared(
@@ -283,12 +327,27 @@ export async function grantMergeWindowShared(
   sessionId: string,
   grantedTo: string,
   meta: { pr?: number; repo?: string; tag?: string; now?: string; force?: boolean } = {},
-  opts: SharedLockOptions = {},
+  opts: SharedLockOptions & { prMerged?: PrMergedProbe } = {},
 ): Promise<SharedGrantMergeResult> {
-  const local = grantMergeWindow(repoRoot, kind, sessionId, grantedTo, meta);
-  if (!local.ok || !local.grant) return local;
   const warn = opts.warn ?? stderrWarn;
-  const d1 = resolveD1ForRepo(repoRoot, opts);
+  let d1Memo: D1Client | null | undefined;
+  const resolveD1 = () => (d1Memo === undefined ? (d1Memo = resolveD1ForRepo(repoRoot, opts)) : d1Memo);
+  const spentGrantKeys = new Set<string>();
+  let local = grantMergeWindow(repoRoot, kind, sessionId, grantedTo, meta);
+  while (
+    local.grant &&
+    (local.reason === "live-grant-would-be-overwritten" || local.reason === "pr-already-granted-elsewhere")
+  ) {
+    const key = mergeGrantIdentityKey(local.grant);
+    if (!key || spentGrantKeys.has(key)) break;
+    const why = await spentGrantEvidence(repoRoot, resolveD1(), local.grant, opts);
+    if (!why) break;
+    spentGrantKeys.add(key);
+    warn(`session-registry (#17449): concessão anterior para ${local.grant.grantedTo} já gasta (${why}) — não bloqueia.\n`);
+    local = grantMergeWindow(repoRoot, kind, sessionId, grantedTo, { ...meta, spentGrantKeys });
+  }
+  if (!local.ok || !local.grant) return local;
+  const d1 = resolveD1();
   if (!d1) return { ...local, backend: "local" };
   const d1Opts = opts.d1Now !== undefined ? { now: opts.d1Now } : {};
   const grant = local.grant;
@@ -305,11 +364,10 @@ export async function grantMergeWindowShared(
   const withPresence = <T extends SharedGrantMergeResult>(r: T): T => (presence === null ? r : { ...r, presence });
   let w = await d1WriteMergeGrant(d1, grant, MERGE_GRANT_TTL_MS, { ...d1Opts, ...(meta.force ? { force: true } : {}) });
   if (w.ok && !w.value.written) {
-    // Linha viva de OUTRA concedente. Se ela já foi consumida, não protege
-    // nada: substitui. Viva e não consumida: avisa, sem sobrescrever.
+    // Linha viva de OUTRA concedente. Se ela já foi gasta, não protege nada:
+    // substitui. Viva e sem prova de uso: avisa, sem sobrescrever.
     const prior = await d1ReadMergeGrant(d1, grantedTo, grantRepoOf(grant) ?? DEFAULT_ISSUE_REPO, d1Opts);
-    const priorConsumed = prior.ok && prior.value ? await isMergeGrantConsumedInD1(d1, prior.value, d1Opts) : null;
-    if (priorConsumed?.ok && priorConsumed.value) {
+    if (prior.ok && prior.value && (await spentGrantEvidence(repoRoot, d1, prior.value as MergeGrant, opts))) {
       w = await d1WriteMergeGrant(d1, grant, MERGE_GRANT_TTL_MS, { ...d1Opts, force: true });
     }
   }
