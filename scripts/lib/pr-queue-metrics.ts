@@ -7,6 +7,7 @@
  * 20 merges por dia, e PR fechada sem merge só conta se o trabalho entrou por
  * outra PR ou a issue voltou à fila. PRs do Dependabot e `retido-para-editor`
  * ficam fora (vale a retenção de HOJE: label tirada depois conta o tempo todo).
+ * PR de bot é contada à parte (`bots`, prazo de 48 h, #17368) e não entra em `met`.
  *
  * Puro (sem I/O). CLI: `scripts/measure-pr-queue.ts`.
  */
@@ -23,6 +24,7 @@ export const SLOW_MAX_RATIO = 0.02;
 export const CROWDED_AT = 8;
 export const CROWDED_MAX_HOURS = 2;
 export const MIN_MERGES_PER_DAY = 20;
+export const BOT_MAX_AGE_HOURS = 48;
 const HOUR = 3_600_000;
 
 export interface QueuePr {
@@ -52,6 +54,31 @@ export interface PrQueueReport {
   closedWithoutDestination: number[];
   windowValid: boolean;
   met: boolean;
+  bots: BotPrReport;
+}
+
+export interface BotPrReport {
+  open: number;
+  /** Abertas agora há mais de 48 h: o alarme. */
+  openOverdue: number[];
+  /** Abertas agora ou fechadas na janela que passaram de 48 h (2 ciclos semanais). */
+  windowOverdue: number[];
+}
+
+/** Pura: a linha das PRs de bot (#17368), separada do critério da fila. */
+export function measureBotPrs(prs: readonly QueuePr[], now: number): BotPrReport {
+  const start = now - WINDOW_DAYS * 24 * HOUR;
+  const bots = prs.filter(
+    (pr) => !pr.fork && isBotPr(pr) && Date.parse(pr.createdAt) <= now && (!pr.closedAt || Date.parse(pr.closedAt) > start),
+  );
+  const overdue = (pr: QueuePr) =>
+    (pr.closedAt ? Date.parse(pr.closedAt) : now) - Date.parse(pr.createdAt) > BOT_MAX_AGE_HOURS * HOUR;
+  const open = bots.filter((pr) => !pr.closedAt);
+  return {
+    open: open.length,
+    openOverdue: open.filter(overdue).map((pr) => pr.number),
+    windowOverdue: bots.filter(overdue).map((pr) => pr.number),
+  };
 }
 
 /** Branch do trem de merge: a PR do lote não conta como merge, as unidades sim. */
@@ -137,6 +164,7 @@ export function measurePrQueue(prs: readonly QueuePr[], now: number, issueState:
     mergesPerDay,
     closedWithoutDestination,
     windowValid,
+    bots: measureBotPrs(prs, now),
     met:
       windowValid &&
       over12h.length === 0 &&
@@ -158,5 +186,6 @@ export function formatPrQueueReport(r: PrQueueReport): string {
     `- maior sequência com ${CROWDED_AT} ou mais: ${r.longestCrowdedHours.toFixed(1)} h (meta ${CROWDED_MAX_HOURS} h) [${mark(r.longestCrowdedHours <= CROWDED_MAX_HOURS)}]`,
     `- fechadas sem merge e sem destino: ${r.closedWithoutDestination.length}${list(r.closedWithoutDestination)} [${mark(r.closedWithoutDestination.length === 0)}]`,
     `- merges por dia: ${r.mergesPerDay.toFixed(1)} (mínimo ${MIN_MERGES_PER_DAY}) [${r.windowValid ? "janela válida" : "JANELA NÃO VALE"}]`,
+    `PRs de bot (fora do critério): ${r.bots.open} abertas, ${r.bots.openOverdue.length} há mais de ${BOT_MAX_AGE_HOURS} h${list(r.bots.openOverdue)} [${r.bots.openOverdue.length ? "ALARME" : "ok"}]; ${r.bots.windowOverdue.length} passaram do prazo na janela${list(r.bots.windowOverdue)}`,
   ].join("\n");
 }
