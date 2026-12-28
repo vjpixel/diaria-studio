@@ -239,6 +239,55 @@ window_check() {
   fi
 }
 
+count_slashes() {
+  s_only=$(printf '%s' "$1" | tr -cd /)
+  echo "${#s_only}"
+}
+
+# 0 = o bisync desta rodada não copia $1 (caminho relativo), então gravar nele
+# não segura a janela. Lê o filtro do checkout, que é o que este `--resync`
+# instala. Cobre só `- padrão` de nome (`*.stderr.log`) e ancorado sem `**`
+# (`/overnight/*.log`); regra que não se entende não exclui, e qualquer `+`/`!`
+# encerra a leitura (o rclone para na 1ª regra que casa): na dúvida, conta.
+excluded_by_filter() {
+  rel=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+  while IFS= read -r rule || [ -n "$rule" ]; do
+    case "$rule" in
+      ''|'#'*|';'*) continue ;;
+      '- '*) pat=$(printf '%s' "${rule#- }" | tr 'A-Z' 'a-z') ;;
+      *) return 1 ;;
+    esac
+    case "$pat" in
+      *'**'*|*'['*|*'{'*|*\\*) continue ;;
+      /*)
+        pat=${pat#/}
+        # com o mesmo número de barras, o `*` do `case` não atravessa pasta
+        [ "$(count_slashes "$pat")" = "$(count_slashes "$rel")" ] || continue
+        subject=$rel
+        ;;
+      */*) continue ;;
+      *) subject=${rel##*/} ;;
+    esac
+    case "$subject" in $pat) return 0 ;; esac
+  done < "$FILTERS_SRC"
+  return 1
+}
+
+# Põe em $recent o 1º arquivo gravado depois de $marker que o bisync copiaria.
+# Falha se não deu para listar.
+find_recent_write() {
+  recent=""
+  list="$STATE_DIR/resync-recent.txt"
+  find -H "$LOCAL" -type f -newer "$marker" -print > "$list" || return 1
+  while IFS= read -r f; do
+    if ! excluded_by_filter "${f#"${LOCAL%/}"/}"; then
+      recent=$f
+      break
+    fi
+  done < "$list"
+  rm -f "$list"
+}
+
 wait_resync_window() {
   max_wait="${GDRIVE_RESYNC_WINDOW_MAX_WAIT:-300}"
   poll="${GDRIVE_RESYNC_WINDOW_POLL:-30}"
@@ -254,30 +303,34 @@ wait_resync_window() {
     report=$(window_check $IGNORE_SESSIONS)
     wrc=$?
     code=0
+    hint=""
     if [ "$wrc" -eq 10 ]; then
       code=76
       why="ha rodada ativa"
+      hint="espere a rodada encerrar; para a sua propria sessao, --ignore-session=ID"
     elif [ "$wrc" -ne 0 ]; then
       if [ "$ALLOW_UNREADABLE" -eq 1 ]; then
         echo "gdrive-bisync: aviso — --allow-unreadable-registry: seguindo sem saber se ha rodada ativa (exit $wrc): $report (#17221)" >&2
       else
         code=77
         why="nao sei se ha rodada ativa (exit $wrc); --allow-unreadable-registry segue mesmo assim"
+        hint="confira data/sessions/ no checkout deste script"
       fi
     fi
     if [ "$code" -eq 0 ]; then
-      if touch "$marker" && sleep "$quiet" &&
-        recent=$(find -H "$LOCAL" -type f -newer "$marker" -print -quit); then
+      if touch "$marker" && sleep "$quiet" && find_recent_write; then
         if [ -z "$recent" ]; then
           rm -f "$marker"
           [ -z "$report" ] || printf '%s\n' "$report" >&2
           return 0
         fi
         code=76
-        why="ainda ha gravacao na pasta local (ex.: ${recent#"$LOCAL"/})"
+        why="ainda ha gravacao na pasta local (ex.: ${recent#"${LOCAL%/}"/})"
+        hint="espere a gravacao nesse arquivo parar"
       else
         code=76
         why="nao consegui conferir se ha gravacao recente em $LOCAL"
+        hint="confira o acesso a essa pasta"
       fi
     fi
     left=$((deadline - $(date +%s)))
@@ -285,7 +338,7 @@ wait_resync_window() {
       rm -f "$marker"
       echo "gdrive-bisync: --resync NAO comecou: prazo de ${max_wait}s vencido, $why (#17221)" >&2
       [ -z "$report" ] || printf '%s\n' "$report" >&2
-      echo "gdrive-bisync: espere a rodada encerrar (ou aumente GDRIVE_DATA_RESYNC_WINDOW_MAX_WAIT, em segundos); para a sua propria sessao, --ignore-session=ID. O watchdog e as sessoes interativas tambem gravam em data/ (#17221)" >&2
+      echo "gdrive-bisync: $hint (ou aumente GDRIVE_DATA_RESYNC_WINDOW_MAX_WAIT, em segundos). O watchdog e as sessoes interativas tambem gravam em data/ (#17221)" >&2
       exit "$code"
     fi
     if [ "$why $report" != "$last_report" ]; then

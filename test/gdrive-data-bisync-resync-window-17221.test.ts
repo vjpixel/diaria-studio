@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { evaluateResyncWindow, EXIT_BUSY, EXIT_CLEAR, EXIT_UNKNOWN } from "../scripts/resync-window-check.ts";
 
 const REPO = join(import.meta.dirname, "..");
@@ -145,6 +145,8 @@ describe("--resync manual espera janela sem rodada ativa (#17221)", posix, () =>
     const r = run(b, ["--resync"], { GDRIVE_DATA_RESYNC_WINDOW_CMD: fakeWindow(b.sb, [10]) });
     notStarted(b, r, 76);
     assert.match(r.stderr, /rodada ativa: overnight aaaa/);
+    assert.match(r.stderr, /espere a rodada encerrar/);
+    assert.doesNotMatch(r.stderr, /espere a gravacao/);
   });
 
   it("rodada encerra dentro do prazo → espera e roda", () => {
@@ -176,15 +178,32 @@ describe("--resync manual espera janela sem rodada ativa (#17221)", posix, () =>
     notStarted(b, run(b, ["--resync", "--allow-unreadable-registry"], { GDRIVE_DATA_RESYNC_WINDOW_CMD: fakeWindow(b.sb, [10]) }), 76);
   });
 
-  it("gravação durante a pausa segura o começo → 76", () => {
+  /** Janela livre que deixa um gravador rodando durante a pausa de 1 s. */
+  function writeDuringPause(files: string[]) {
     const b = box();
-    // o comando de janela deixa um gravador rodando durante a pausa
+    for (const f of files) mkdirSync(dirname(join(b.local, f)), { recursive: true });
     const window = join(b.sb, "window");
-    writeFileSync(window, `#!/bin/sh\n(sleep 0.3; echo x > '${join(b.local, "novo.txt")}') >/dev/null 2>&1 &\n`);
+    const writes = files.map((f) => `echo x > '${join(b.local, f)}'`).join("; ");
+    writeFileSync(window, `#!/bin/sh\n(sleep 0.3; ${writes}) >/dev/null 2>&1 &\n`);
     chmodSync(window, 0o755);
-    const r = run(b, ["--resync"], { GDRIVE_DATA_RESYNC_WINDOW_CMD: window, GDRIVE_DATA_RESYNC_QUIET_SECS: "1" });
-    notStarted(b, r, 76);
-    assert.match(r.stderr, /gravacao na pasta local \(ex\.: novo\.txt\)/);
+    return { b, r: run(b, ["--resync"], { GDRIVE_DATA_RESYNC_WINDOW_CMD: window, GDRIVE_DATA_RESYNC_QUIET_SECS: "1" }) };
+  }
+
+  it("arquivo que o filtro exclui gravado durante a pausa não segura", () => {
+    const { r } = writeDuringPause(["x.stderr.log", "overnight/run.LOG", "a/b/run-log.jsonl", "continuo/c.log"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.calls.length, 1);
+  });
+
+  it("arquivo que o bisync copia segura → 76, e a orientação fala da gravação", () => {
+    // `editions/a.log` e `overnight/sub/a.log`: fora das regras ancoradas de log
+    for (const file of ["novo.txt", "editions/a.log", "overnight/sub/a.log"]) {
+      const { b, r } = writeDuringPause([file]);
+      notStarted(b, r, 76);
+      assert.ok(r.stderr.includes(`gravacao na pasta local (ex.: ${file})`), r.stderr);
+      assert.match(r.stderr, /espere a gravacao nesse arquivo parar/);
+      assert.doesNotMatch(r.stderr, /rodada encerrar/);
+    }
   });
 
   it("rodada do timer e --dry-run não consultam a janela: mesma chamada do rclone", () => {
@@ -217,15 +236,14 @@ describe("--resync manual espera janela sem rodada ativa (#17221)", posix, () =>
   });
 
   it("o CLI devolve o veredito como exit code", () => {
-    const r = spawnSync("npx", ["tsx", "scripts/resync-window-check.ts", "--root", registry([]).root], {
-      cwd: REPO,
-      encoding: "utf8",
-    });
+    const cli = (root: string) =>
+      spawnSync(process.execPath, ["--import", "tsx", "scripts/resync-window-check.ts", "--root", root], {
+        cwd: REPO,
+        encoding: "utf8",
+      });
+    const r = cli(registry([]).root);
     assert.equal(r.status, EXIT_CLEAR, r.stderr);
-    const busy = spawnSync("npx", ["tsx", "scripts/resync-window-check.ts", "--root", registry([{ kind: "develop", sessionId: "d1" }]).root], {
-      cwd: REPO,
-      encoding: "utf8",
-    });
+    const busy = cli(registry([{ kind: "develop", sessionId: "d1" }]).root);
     assert.equal(busy.status, EXIT_BUSY, busy.stderr);
     assert.match(busy.stdout, /rodada ativa: develop d1/);
   });
