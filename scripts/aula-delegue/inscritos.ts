@@ -1,7 +1,7 @@
 /**
  * scripts/aula-delegue/inscritos.ts (#15346, #15447)
  *
- * Atualiza a lista de inscritos da aula de 17/12: lê o form da aula no Kit
+ * Atualiza a lista de inscritos de uma aula (#16346): lê o form da aula no Kit
  * dos cursos (reusa `fetchKitCursosInscritos`, #15273), marca quem está no
  * grupo do WhatsApp (mapa em `data/`, fora do git) e grava, em
  * `data/aula-delegue/`, o snapshot que a página do Studio lê
@@ -15,6 +15,9 @@
  *   npx tsx scripts/aula-delegue/inscritos.ts [flags]
  *
  *   --form ID        form do Kit dos cursos (default: o único de kit_cursos.utm_forms)
+ *   --turma T        aula: AAAA-MM-DD ou sem-campo (17/12); default: a próxima
+ *                    pelos produtos de data/anuncios/produtos.json. Cada turma tem
+ *                    os seus arquivos (sufixo -AAAA-MM-DD; sem-campo sem sufixo)
  *   --grupo PATH     mapa do grupo do WhatsApp (default: data/aula-delegue/grupo-whatsapp.json)
  *   --sem-grupo      gera a página sem o mapa (todo mundo "fora do grupo")
  *   --template PATH  default: scripts/aula-delegue/template.html
@@ -42,6 +45,7 @@ import { loadKitCursosConfig, type KitCursosConfig } from "../lib/kit-cursos-utm
 import { pickForm } from "../lib/kit-cursos-inscritos.ts";
 import {
   atualizarInscritos,
+  aulaAtual,
   carregarGrupo,
   decidirAgendado,
   hojeBrt,
@@ -61,13 +65,14 @@ export function loadGrupo(args: Pick<InscritosArgs, "grupo" | "semGrupo">, root 
 
 /** Decide se a rodada agendada chama a API (data de fim da aula). */
 export function decidirRodadaAgendada(
-  args: Pick<InscritosArgs, "formId">,
+  args: Pick<InscritosArgs, "formId" | "turma">,
   root = ROOT,
   agora: Date = new Date(),
   loadConfig: () => KitCursosConfig = () => loadKitCursosConfig(resolve(root, "platform.config.json")),
 ): DecisaoAgendado {
   const form = pickForm(loadConfig(), args.formId);
-  const fim = resolverFimDaAula(loadAnunciosConfig(root).config, form.id);
+  const config = loadAnunciosConfig(root).config;
+  const fim = args.turma ? resolverFimDaAula(config, form.id, args.turma) : aulaAtual(config, form.id, hojeBrt(agora)).fim;
   return decidirAgendado(fim, hojeBrt(agora), form.id);
 }
 
@@ -84,6 +89,7 @@ export async function runInscritos(
     root,
     origem: args.agendado ? "agendado" : "terminal",
     formId: args.formId,
+    turma: args.turma,
     grupo: args.grupo,
     semGrupo: args.semGrupo,
     template: args.template,
@@ -115,7 +121,7 @@ async function main(): Promise<void> {
   }
   if (args.help) {
     process.stdout.write(
-      "Uso: npm run inscritos -- [--form ID] [--grupo PATH | --sem-grupo] [--template PATH] [--out PATH] [--de-json PATH] [--agendado]\n",
+      "Uso: npm run inscritos -- [--form ID] [--turma T] [--grupo PATH | --sem-grupo] [--template PATH] [--out PATH] [--de-json PATH] [--agendado]\n",
     );
     return;
   }

@@ -1,0 +1,28 @@
+
+  .bh__byline_wrapper {
+    font-size: .875rem;
+    line-height: 1.25rem;
+    vertical-align: middle;
+    justify-content: space-between;
+    display: block;
+  }
+  
+  .bh__byline_social_wrapper {
+    display: flex;
+    margin-top: 0.5rem;
+    align-items: center;
+  }
+  
+  .bh__byline_social_wrapper > * + * {
+    margin-left: 0.5rem;
+  }
+  
+  @media (min-width: 768px) {
+    .bh__byline_wrapper {
+      display: flex;
+    }
+  
+    .bh__byline_social_wrapper {
+      margin-top: 0rem;
+    }
+  }

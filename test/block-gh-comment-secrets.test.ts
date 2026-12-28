@@ -13,8 +13,10 @@ import {
   evaluateBodyFileName,
   isUniqueBodyFileName,
   BODY_FILE_STALE_MS,
+  ASSIGN_VALUE_LIMIT,
 } from "../.claude/hooks/block-gh-comment-secrets.mjs";
 import { OVERNIGHT_REQUIRED_BASH_COMMANDS } from "../scripts/lib/overnight-required-bash-commands.ts";
+import { tokenizeShell } from "../scripts/lib/protected-path-bash-write.mjs";
 
 // #8827: a chave OpenRouter do Hermes vazou num comentário da PR #8800
 // (repo público) e foi revogada. Os valores abaixo são SINTÉTICOS e montados
@@ -425,5 +427,143 @@ describe("#16505: ajustes do review (cd, operador citado, delimitador numérico,
   it("nome comparado sem distinção de maiúsculas", () => {
     denies(`${write}cat s.txt > ./C-16505.MD\n${post}`);
     denies(`${write}cat s.txt | tee ./C-16505.MD\n${post}`);
+  });
+});
+
+describe("#16505: heredoc sem aspas não libera variável de substituição ou com nome de segredo", () => {
+  const stdin = (body: string) => `gh issue comment 1 --body-file - <<EOF\n${body}\nEOF`;
+  const denies = (cmd: string) => assert.match(evaluate(cmd, "/w", () => "limpo") ?? "", /#16505/, cmd);
+  const allows = (cmd: string) => assert.equal(evaluate(cmd, "/w", () => "limpo"), null, cmd);
+
+  for (const assign of [
+    "T=$(cat s.txt)",
+    'T="$(cat s.txt)"',
+    "T=`cat s.txt`",
+    'export T="Bearer $(printenv X)"',
+    "A=$(cat s.txt); T=$A",
+    "T+=$(cat s.txt)",
+    "for T in $(cat s.txt); do :; done",
+    'read -r T <<<"$(cat s.txt)"',
+    "read -r T < <(cat s.txt)",
+    'printf -v T %s "$(cat s.txt)"',
+    ': "${T:=$(cat s.txt)}"',
+    "T=($(cat s.txt))",
+  ]) {
+    it(`nega variável atribuída por ${assign}`, () => {
+      denies(`${assign}\n${stdin("valor $T")}`);
+      denies(`${assign}\n${stdin("valor ${T}")}`);
+    });
+  }
+
+  for (const name of ["GH_TOKEN", "OPENROUTER_API_KEY", "CLIENT_SECRET", "DB_PASSWORD", "STRIPE_KEY", "api_key"]) {
+    it(`nega variável com nome de segredo: ${name}`, () => {
+      denies(stdin(`x $${name} y`));
+      denies(stdin(`x \${${name}:-nada} y`));
+    });
+  }
+
+  for (const assign of [
+    "T=$GH_TOKEN",
+    'T="${OPENROUTER_API_KEY}"',
+    "A=$GH_TOKEN; T=$A",
+    "while read -r T; do :; done < <(cat s.txt)",
+    "cat s.txt | while read -r T; do :; done",
+    "cat s.txt | while IFS= read -r T; do :; done",
+    "cat s.txt | { read T; }",
+    "A=$(cat s.txt); T='Bearer '\"$A\"",
+  ]) {
+    it(`nega cópia ou leitura: ${assign}`, () => denies(`${assign}\n${stdin("valor $T")}`));
+  }
+
+  it("nega valor que passa do teto de análise, sem custo quadrático", () => {
+    denies(`T="${"x".repeat(ASSIGN_VALUE_LIMIT + 1)}$GH_TOKEN"\n${stdin("$T")}`);
+    allows(`T="${"x".repeat(100)}"\n${stdin("$T")}`);
+    const start = Date.now();
+    for (const filler of ['a="'.repeat(34_000), "read ".repeat(20_000), Array.from({ length: 14_000 }, (_, i) => `a${i}="`).join("")]) {
+      evaluate(`${filler}\n${stdin("$T")}`, "/w", () => "limpo");
+    }
+    assert.ok(Date.now() - start < 60_000, `levou ${Date.now() - start} ms`);
+  });
+
+  it("nega nas outras formas de o heredoc chegar ao gh", () => {
+    const set = "T=$(cat s.txt)\n";
+    denies(`${set}cat <<EOF | gh pr comment 1 --body-file -\n$T\nEOF`);
+    denies(`${set}gh pr comment 1 --body "$(cat <<EOF\n$T\nEOF\n)"`);
+    denies(`${set}cat > c-16505.md <<EOF\n$T\nEOF\ngh issue comment 1 --body-file c-16505.md`);
+    denies(`${set}cat > c-16505.md <<1\n$T\n1\ngh issue comment 1 --body-file c-16505.md`);
+    denies(`bash <<'FIM'\n${set}${stdin("$T")}\nFIM`);
+  });
+
+  it("segue liberando o que não vem de comando nem tem nome de segredo", () => {
+    allows(stdin("em $HOME e $PWD, item $N"));
+    allows(`T=abc\n${stdin("$T")}`);
+    allows(`n=$((1+2))\n${stdin("$n")}`);
+    allows(`T=$(date)\n${stdin("custa \\$T e ${#T} letras")}`);
+    allows("T=$(date)\ngh issue comment 1 --body-file - <<'EOF'\n$T $GH_TOKEN\nEOF");
+  });
+});
+
+describe("#17155: quebra de linha e comentário entre o pipe e o gh", () => {
+  const gh = "gh pr comment 1 --body-file -";
+  const cat = "cat a-17155.md s-17155.md";
+  const forms = [
+    `echo "$(${cat})" |\n # c\n ${gh}`,
+    `echo "$(${cat})" |\n ${gh}`,
+    `echo "$(${cat})" | # c\n\n ${gh}`,
+    `${cat} |\n # c\n ${gh}`,
+    // subshell que recebe o pipe
+    `${cat} | (${gh})`,
+    `${cat} |\n # c\n (${gh})`,
+    `${cat} | ( true; ${gh} )`,
+    `${cat} | (cd . && ${gh})`,
+    `${cat} | ( (${gh}) )`,
+    `${cat} | (echo $(date); ${gh})`,
+    `${cat} | (cat) | ${gh}`,
+    `${cat} | { ${gh}; }`,
+  ];
+  it("nega quando o arquivo do pipe tem segredo", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gh-17155-"));
+    try {
+      writeFileSync(join(dir, "a-17155.md"), "texto");
+      writeFileSync(join(dir, "s-17155.md"), OR_KEY);
+      // #8827 = segredo visto; #16473 = produtor opaco. Os dois negam.
+      for (const c of forms) assert.match(evaluate(c, dir) ?? "", /#8827|#16473/, c);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("o subshell não prende ao pipeline o que vem depois dele", () => {
+    const [a, b, c, d] = tokenizeShell("x | (y; z)\nw");
+    assert.deepEqual([b.pipeline, c.pipeline], [a.pipeline, a.pipeline]);
+    assert.notEqual(d.pipeline, a.pipeline);
+  });
+});
+
+describe("#17173: heredoc de um irmão no subshell não vale pelo arquivo do outro", () => {
+  const post = "gh pr comment 1 --body-file f-17173.md";
+  const sub = (body: string) => `cat s-17173.md | (${body}\nx\nEOF\n${post}`;
+  const forms = [
+    sub("cat <<'EOF' >/dev/null; cat > f-17173.md)"),
+    sub("cat <<'EOF' >/dev/null && cat > f-17173.md)"),
+    sub("cat <<'EOF' | cat >/dev/null; cat > f-17173.md)"),
+    sub("(cat <<'EOF' >/dev/null); cat > f-17173.md)"),
+    sub("cat <<'EOF' >/dev/null; cat | tee f-17173.md)"),
+    `cat s-17173.md | (cat <<'EOF' >/dev/null\nx\nEOF\ncat > f-17173.md)\n${post}`,
+  ];
+  it("nega o arquivo que ainda não existe", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gh-17173-"));
+    try {
+      writeFileSync(join(dir, "s-17173.md"), OR_KEY);
+      for (const c of forms) assert.notEqual(evaluate(c, dir), null, c);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("heredoc que de fato alimenta a gravação segue liberado", () => {
+    for (const c of [`cat <<'EOF' | (cat > f-17173.md)\nx\nEOF\n${post}`, `true | (cat > f-17173.md <<'EOF'\nx\nEOF\n)\n${post}`]) {
+      assert.equal(evaluate(c, "/w"), null, c);
+    }
   });
 });

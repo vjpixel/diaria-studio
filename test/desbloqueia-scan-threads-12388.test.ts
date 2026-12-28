@@ -22,6 +22,7 @@ import {
   trustedThreadComments,
   type GhRunFn,
 } from "../scripts/desbloqueia-scan.ts";
+import { GH_PAGINATED_TIMEOUT_MS, GH_SPAWN_TIMEOUT_MS } from "../scripts/lib/shared/gh-run.ts";
 import { withOwnerAuthors } from "./_helpers/rest-authors.ts";
 
 const ISSUE_BODY = "Corpo da issue 42: falta o token X.";
@@ -136,5 +137,75 @@ describe("#12388 — desbloqueia-scan devolve a thread que já leu", () => {
       [{ author: null, createdAt: null, body: "a" }],
     );
     assert.deepEqual(trustedThreadComments(null), []);
+  });
+});
+
+describe("#17019 — leitura em lote sem resposta", () => {
+  const morto = { status: null, stdout: "", stderr: "" };
+  /** As `n` primeiras chamadas que casam com `alvo` não respondem. */
+  function lento(alvo: "api" | "list", n: number) {
+    const inner = fakeGh().run;
+    const tetos: Array<number | undefined> = [];
+    const run: GhRunFn = (args, cwd, timeoutMs) => {
+      if (args[0] === alvo || args[1] === alvo) {
+        tetos.push(timeoutMs);
+        if (tetos.length <= n) return morto;
+      }
+      return inner(args, cwd);
+    };
+    return { run, tetos };
+  }
+
+  for (const alvo of ["api", "list"] as const) {
+    it(`${alvo}: a 2ª tentativa funciona e o scan conclui, com teto maior que o padrão`, () => {
+      const { run, tetos } = lento(alvo, 1);
+      const report = runDesbloqueioScan(".", { runGh: run });
+      assert.equal(report.precisaPergunta.length, 1);
+      assert.deepEqual(tetos, [GH_PAGINATED_TIMEOUT_MS, GH_PAGINATED_TIMEOUT_MS]);
+      assert.ok(GH_PAGINATED_TIMEOUT_MS > GH_SPAWN_TIMEOUT_MS);
+    });
+
+    it(`${alvo}: todas falhando, a mensagem cita timeout`, () => {
+      assert.throws(() => runDesbloqueioScan(".", { runGh: lento(alvo, 99).run }), /timeout após 60 s \(2 tentativa/);
+    });
+  }
+});
+
+describe("#17055 — thread de issue pedida fora do escopo", () => {
+  const foraDoEscopo: GhRunFn = (args, cwd) =>
+    args[1] === "list"
+      ? {
+          status: 0,
+          stdout: JSON.stringify([
+            { number: 7, title: "já roteada", labels: [{ name: "triada-overnight" }], body: "corpo 7", state: "OPEN", updatedAt: "2026-09-01T00:00:00Z" },
+          ]),
+          stderr: "",
+        }
+      : fakeGh().run(args, cwd);
+
+  it("--issues + --dump-threads grava a thread e aponta threadFile", () => {
+    const dir = mkdtempSync(join(tmpdir(), "desbloqueia-threads-17055-"));
+    try {
+      const report = runDesbloqueioScan(".", { runGh: withOwnerAuthors(foraDoEscopo), issues: [7], dumpThreadsDir: dir });
+      assert.deepEqual(report.foraDoEscopo, [7]);
+      const file = report.foraDoEscopoTracks[0].threadFile!;
+      const dump = JSON.parse(readFileSync(file, "utf8"));
+      assert.equal(dump.ref, "vjpixel/diaria-studio#7");
+      assert.equal(dump.body, "corpo 7");
+      assert.deepEqual(dump.comments.map((c: { body: string }) => c.body), ["comentário do editor"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("sem --issues, fora do escopo segue sem arquivo nem chamada extra", () => {
+    const dir = mkdtempSync(join(tmpdir(), "desbloqueia-threads-17055-"));
+    try {
+      const report = runDesbloqueioScan(".", { runGh: withOwnerAuthors(foraDoEscopo), dumpThreadsDir: dir });
+      assert.equal(report.foraDoEscopoTracks[0].threadFile, undefined);
+      assert.deepEqual(readdirSync(dir), []);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

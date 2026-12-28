@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
+import { childClosed } from "./_helpers/child-closed.ts";
 import {
   sessionFilePath,
   sessionsDir,
@@ -574,11 +575,11 @@ describe("instrumentação de ciclo de vida (#6624)", () => {
     assert.deepEqual(ev.claimed_issues_ever, [700, 701]);
   });
 
-  it("endSession de sessão INTERACTIVE não grava nada — só coordenadora é instrumentada", () => {
+  it("endSession de sessão INTERACTIVE também grava o fim (#16831)", () => {
     const root = freshRoot();
     registerSession(root, "interactive", "sess-6624b", { tag: "host-a" });
     endSession(root, "interactive", "sess-6624b", "host-a");
-    assert.equal(readLifecycleEvents(root).length, 0);
+    assert.deepEqual(readLifecycleEvents(root).map((e) => [e.kind, e.event]), [["interactive", "ended"]]);
   });
 
   it("endSession que não remove nada (sessão já ausente) não grava evento", () => {
@@ -3561,6 +3562,7 @@ describe("#6952 — escrita concorrente sob o lock do registro de sessão", () =
 
     // A sessão bate heartbeat no meio disso.
     const child = cliAsync(root, ["heartbeat", "--kind", "overnight", "--session-id", "coord-6952"]);
+    const closed = childClosed(child);
 
     // A asserção que separa o código corrigido do defeituoso: com o lock
     // retido, o heartbeat corrigido está bloqueado e não escreveu nada. O
@@ -3579,7 +3581,7 @@ describe("#6952 — escrita concorrente sob o lock do registro de sessão", () =
     renameSync(tmp, recordPath);
     unlinkSync(lockPath);
 
-    const status: number = await new Promise((r) => child.on("close", (c) => r(c ?? 0)));
+    const status = await closed;
     assert.equal(status, 0, "o heartbeat deve suceder depois de esperar");
 
     const after = JSON.parse(readFileSync(recordPath, "utf8"));
@@ -3611,6 +3613,7 @@ describe("#6952 — escrita concorrente sob o lock do registro de sessão", () =
     const child = cliAsync(root, [
       "claim-issue", "--issue", "6952", "--kind", "overnight", "--session-id", "coord-6952",
     ]);
+    const closed = childClosed(child);
 
     await new Promise((r) => setTimeout(r, 1500));
     const midFlight = JSON.parse(readFileSync(recordPath, "utf8"));
@@ -3625,7 +3628,7 @@ describe("#6952 — escrita concorrente sob o lock do registro de sessão", () =
     renameSync(tmp, recordPath);
     unlinkSync(lockPath);
 
-    await new Promise((r) => child.on("close", r));
+    await closed;
 
     const after = JSON.parse(readFileSync(recordPath, "utf8"));
     assert.deepEqual(
@@ -4037,6 +4040,7 @@ describe("#6952 — troca de concessão durante a espera do lock", () => {
       ["--import", TSX, CLI, "consume-merge-grant", "--session-id", "benef-1"],
       { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
     );
+    const closed = childClosed(child);
     let stdout = "";
     child.stdout.on("data", (c) => (stdout += String(c)));
 
@@ -4056,7 +4060,7 @@ describe("#6952 — troca de concessão durante a espera do lock", () => {
     renameSync(tmp, recordPath);
     unlinkSync(lockPath);
 
-    await new Promise((r) => child.on("close", r));
+    await closed;
 
     const after = JSON.parse(readFileSync(recordPath, "utf8"));
     assert.equal(

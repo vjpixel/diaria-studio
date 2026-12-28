@@ -75,6 +75,7 @@ import { clusterUrlsOf, readExtrasManifest } from "./lib/fact-check-extra-source
 import { isPaywall } from "./lib/paywalls.ts"; // #14824
 import { isPaidUrl } from "./lib/diaria/paywall-section-policy.ts"; // #14824
 import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts"; // #14824
+import { readTextCapped, safeFetch } from "./lib/safe-fetch.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -378,9 +379,8 @@ export function isHeadOnlyRejection(note: string | undefined): boolean {
  */
 export async function probeGetWithBrowserUa(url: string, timeoutMs = 15_000): Promise<GetProbeResult> {
   try {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       method: "GET",
-      redirect: "follow",
       headers: { "user-agent": BROWSER_UA },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -388,7 +388,7 @@ export async function probeGetWithBrowserUa(url: string, timeoutMs = 15_000): Pr
       await res.body?.cancel().catch(() => {});
       return { ok: false, status: res.status, note: `GET ${res.status}` };
     }
-    const body = (await res.text()).slice(0, 50_000).toLowerCase();
+    const body = (await readTextCapped(res)).slice(0, 50_000).toLowerCase();
     const soft404 = detectSoft404Title(body);
     if (soft404) {
       return { ok: false, status: res.status, note: `possível soft 404 (title: "${soft404}")` };

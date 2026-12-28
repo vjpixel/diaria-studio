@@ -26,6 +26,7 @@
  */
 
 import { isMainModule, parseArgs, getIntArg } from "./lib/cli-args.ts";
+import { playbooksTouched } from "./lib/orchestrator-snapshot.ts";
 import { composeTrainBatches, worstCaseCiRuns, type TrainCandidate } from "./lib/merge-train.ts";
 import { filesForPr, discoverOpenPrs, parsePrsArg } from "./lib/merge-train-discovery.ts";
 
@@ -39,6 +40,15 @@ export function printPlan(candidates: TrainCandidate[], maxBatchSize: number): s
   for (const [i, batch] of batches.entries()) {
     const label = batch.prs.length === 1 ? "singleton (caminho de hoje, sem trem)" : `trem de ${batch.prs.length}`;
     lines.push(`  lote ${i + 1} [${label}]: PRs ${batch.prs.map((n) => `#${n}`).join(", ")}`);
+  }
+  // #16792: PRs no mesmo playbook do orchestrator colidem (lotes separados);
+  // o plano diz qual, para quem monta a onda poder juntá-las numa unidade.
+  const byPlaybook = new Map<string, number[]>();
+  for (const c of candidates) {
+    for (const playbook of playbooksTouched(c.files)) byPlaybook.set(playbook, [...(byPlaybook.get(playbook) ?? []), c.pr]);
+  }
+  for (const [playbook, prs] of byPlaybook) {
+    if (prs.length > 1) lines.push(`colisão de playbook ${playbook}: PRs ${prs.map((n) => `#${n}`).join(", ")} em lotes separados`);
   }
   const runsHoje = candidates.length;
   const runsComTrem = batches.length; // 1 run por lote no caminho feliz (sem vermelho)

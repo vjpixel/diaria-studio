@@ -56,9 +56,11 @@ id = "132c0969a2cf4dfda0a9e7fb511695a4"
 
 # #14576: link mágico do gate de APOIO (`/AAMM` e `/manual-de-bolso/AAMM`).
 # `"true"` = o `?email=` antigo continua aceito ao lado do `?t=TOKEN` (janela de
-# transição: o form "já apoia? entre com seu e-mail" e o link do mural do
-# apoia.se ainda não levam token). `"false"` = só o token abre; o `?email=` é
-# ignorado e o `?entrar=1` manda usar o link do e-mail. Valor ilegível conta
+# transição: o link do mural do apoia.se ainda não leva token, e o form "já
+# apoia? entre com seu e-mail" só manda o link pessoal com o envio configurado,
+# #16508). `"false"` = só o token abre; o `?email=` é
+# ignorado e o `?entrar=1` mostra o form que manda o link (envio configurado)
+# ou, sem envio, manda usar o link do e-mail. Valor ilegível conta
 # como `"false"` (`parseAcceptEmailFlag`, `scripts/lib/shared/apoio-gate-token.ts`).
 # Não afeta o gate de CADASTRO (`/AAAA`, `/aniversarioAAAA`), que verifica no Kit.
 # #14648: NÃO trocar para `"false"` enquanto o aviso do guia (Manual de Bolso)
@@ -66,6 +68,11 @@ id = "132c0969a2cf4dfda0a9e7fb511695a4"
 # (kind `guia`) sai da tag e nunca mais recebe o `?t=`; com o `?email=` ligado
 # ainda entra pelo form, desligado fica sem acesso mesmo pagando. Antes de
 # desligar, criar outra porta com token para quem saiu do aviso.
+# #16373: a porta para quem saiu do aviso é o pedido do link por e-mail
+# (`src/entrada.ts`), ligada pelos secrets `BREVO_API_KEY` e
+# `BREVO_SENDER_EMAIL` (`wrangler secret put`). Conferir um envio real antes
+# do merge que muda o form público (ordem no README) e antes de desligar o
+# `?email=`.
 [vars]
 APOIO_GATE_ACCEPT_EMAIL = "true"
 
@@ -80,6 +87,16 @@ head_sampling_rate = 1
 [observability.logs]
 enabled = true
 invocation_logs = false
+
+# #16863: limite atômico de envio do link mágico (`src/entrada-limiter.ts`).
+# O deploy cria o namespace; a migration é obrigatória.
+[[durable_objects.bindings]]
+name = "ENTRADA_LIMITER"
+class_name = "EntradaLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["EntradaLimiter"]
 
 # #15967: contagem de uso por path, sem cookie nem dado pessoal (free tier).
 # O dataset é criado na primeira escrita; nada a provisionar à mão.

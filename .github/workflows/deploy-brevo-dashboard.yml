@@ -11,18 +11,9 @@ name: Deploy brevo-dashboard Worker
 #
 # Secrets reusados (os mesmos do refresh-coupons-kv.yml, #2750; de repo até o
 # editor movê-los para o environment `production`, #16375): CLOUDFLARE_ACCOUNT_ID
-# e CLOUDFLARE_WORKERS_TOKEN. NOTA: CLOUDFLARE_WORKERS_TOKEN foi documentado em
-# .env.example com escopo "Workers KV Storage:Edit" (uso original: push de
-# dados pro KV via scripts/*, não deploy de Worker script). Deploy de Worker
-# via `wrangler deploy` precisa do escopo "Workers Scripts:Edit" (tipicamente
-# incluído no template Cloudflare "Edit Cloudflare Workers"). Se este workflow
-# falhar com 403/erro de permissão na primeira execução, o editor precisa
-# either (a) adicionar o escopo "Workers Scripts:Edit" ao token existente em
-# dash.cloudflare.com/profile/api-tokens, ou (b) criar um novo token dedicado
-# e apontar o secret CLOUDFLARE_WORKERS_TOKEN pra ele. Não havia nenhum
-# secret CLOUDFLARE_API_TOKEN configurado no repo no momento deste PR
-# (verificado via `gh secret list`) — só CLOUDFLARE_ACCOUNT_ID,
-# CLOUDFLARE_WORKERS_TOKEN e STRIPE_API_KEY.
+# e CLOUDFLARE_WORKERS_TOKEN. Permissões do token e o que
+# conferir se o deploy falhar com 403: docs/secret-rotation.md, seção
+# CLOUDFLARE_WORKERS_TOKEN.
 #
 # Não valida se o deploy anterior (manual) já estava desatualizado — essa
 # verificação (`wrangler deployments list`) requer credenciais Cloudflare

@@ -10,7 +10,7 @@ de o coordenador reproduzir o texto das regras a cada dispatch (#3453 Rec 4 /
 **Divisão subagente × coordenador (#14043).** Critérios e passos que só o
 coordenador executa vivem em `context/overnight-coordinator-rules.md`, com a
 MESMA numeração: os itens 15, 16, 17, 18, 21, 22, 24, 25, 26, 28 e 38 inteiros, o
-procedimento do item 33 e a parte do coordenador dos itens 9, 11, 32, 35, 36 e 39.
+procedimento do item 33 e a parte do coordenador dos itens 9, 11, 32, 35, 36, 39 e 41.
 O coordenador lê os dois arquivos; o subagente, só este. Uma citação "item N de
 `context/overnight-dispatch-rules.md`" com um desses números vale para o
 arquivo do coordenador. Os incidentes e medições que motivaram as regras estão
@@ -29,9 +29,10 @@ em `docs/rodadas-autonomas-historico.md` (âncoras `dr-*`).
 Editar código de publisher **é ok**; **EXECUTAR é proibido**. Nunca rodar
 `scripts/publish-*`, `clarice-schedule-sends`, `clarice-import-*`, `close-poll`
 ou qualquer script que toque Beehiiv/LinkedIn/Facebook/Brevo ao vivo — nem em
-"teste". (Exceção controlada, só no `/diaria-develop` e só pelo coordenador
-top-level, nunca pelo subagente: `publish-*.ts --dry-run` para validar token
-recém-colado, cat. A.)
+"teste". Token recém-colado (cat. A) se prova com uma consulta de LEITURA à
+API (comandos em `docs/secret-rotation.md`, "Provar um token"), nunca com um
+publicador: nem todo `publish-*.ts` tem ensaio, e o que tem pode sair com 0 sem
+ter chamado a API (#17292).
 
 ## 2. Convenção de branch (#3321 — instrução literal, não implícita)
 
@@ -56,8 +57,11 @@ como sempre.
 
 Primeiro passo é **`npm ci`** — worktree novo não tem `node_modules/` nem a
 junction `data/`. **Rodar o `npm ci` DENTRO do worktree é obrigatório, não
-opcional (#15939):** sem `node_modules/tsx/dist/loader.mjs` o hook de preflight
-do `gh pr create` não roda e a checagem só acontece na CI. A proibição abaixo é
+opcional (#15939):** o hook de preflight do `gh pr create` usa o
+`node_modules/tsx/dist/loader.mjs` do worktree ou, na falta, o de um diretório
+acima (#17158), cujas dependências podem estar atrasadas em relação ao
+`package.json` da branch; sem loader em nenhum deles, o preflight não roda e a
+checagem só acontece na CI. A proibição abaixo é
 de symlinkar `node_modules` para o checkout principal e de rodar `npm ci` NO
 principal; ela não dispensa o `npm ci`
 no próprio worktree. Confira com `ls node_modules/tsx/dist/loader.mjs` antes do
@@ -334,6 +338,12 @@ do próprio worktree (nunca o `tsx` do checkout principal), `npx tsx
 scripts/gh-pr-update-branch.ts --pr N [--repo owner/name]` para atualizar a
 branch da PR com a base. Se a forma canônica for negada, não tente as
 variantes: registre a negação no retorno ao coordenador.
+
+**Exceção a `git -C` (#17018):** na fase autônoma do overnight, o hook
+`deny-permission-overnight-autonomous.mjs` aprova `git -C <worktree>
+status|diff` somente-leitura quando `<worktree>` é a raiz do checkout do
+próprio cwd (studio; flags por lista, sem `--output`, pipe ou redirect). O
+resto de `git -C` segue como acima.
 
 **Atualizar a branch da PR (#11448).** O `gh` instalado no `300` não tem o
 subcomando `gh pr update-branch` (rodada 261027e), e `git merge` e `gh api`
@@ -897,6 +907,17 @@ classifica `develop`, com a mesma precedência de `windows`.
   editor (#12780). Contorno: script num arquivo do scratchpad que lê esse
   texto de um arquivo de dados à parte (o caminho não pode estar no código do
   script, que o guard também lê), ou o Write/Edit direto no arquivo-alvo.
+- **Apagar arquivo ou pasta protegida é do editor (#16799).** Edit/Write não
+  apagam, e o guard barra `rm`/`git rm` mesmo com a liberação do editor no
+  chat. Pedir a ele informando o alvo completo, conferido por você (o trecho
+  que a mensagem do guard cita pode estar cortado ou ser relativo), e nunca
+  apagar por outro caminho; o subagente devolve o pedido ao coordenador, com
+  `REFS #N, NÃO CLOSES`.
+- **Montar o caminho para o guard não ver é contornar (#16608),** mesmo com a
+  intenção certa e o mesmo diff no fim: variável, concatenação, `join` por
+  partes ou codificação que esconda o `.claude/` de um comando que escreve ali.
+  O guard cobre engano, não toda forma de escrita. Se só esse caminho resolve,
+  a unidade para ali e volta ao coordenador.
 - **Coordenador no modo agendado:** issue que voltou assim (ou que, pelo
   corpo, só mexe em `.claude/`) é roteada com `npx tsx scripts/route-issue.ts
   --issue N --track develop --motivo claude-dir --reason '<arquivos de
@@ -1020,3 +1041,70 @@ na árvore acaba no `git add`.
 A parte do coordenador deste item (a proibição no prompt do revisor e a
 conferência `snapshot`/`check` do `git status`) está no
 item 39 de `context/overnight-coordinator-rules.md`.
+
+## 40. Modelo local só roda sob teto de memória: `scripts/run-heavy.ts` (#16803)
+
+`rembg`, `onnxruntime` e qualquer modelo local rodam **só** pelo
+`scripts/run-heavy.ts`, inclusive em venv temporário de teste e em script
+avulso:
+
+```
+npx tsx scripts/run-heavy.ts [--max 10G] -- <comando>
+```
+
+No Linux (o `300`), o comando roda um por vez, só com `teto + 2 GB` de memória
+livre (espera até 15 min) e num scope próprio do systemd com o teto: estourou,
+morre o comando e a sessão continua. Sem isso, o OOM leva o scope tmux inteiro,
+com o Claude dentro (24/12/2026). Saídas além da do comando: `137` bateu no
+teto; `75` não iniciou (lock ocupado ou memória insuficiente: tentar depois,
+nunca rodar sem o teto); `69` não há como aplicar o teto (reportar a causa).
+Como a espera passa do limite do Bash do agente (2 min por padrão, 10 no
+máximo), **rodar em segundo plano** (`run_in_background`). O pico impresso é o
+`memory.peak` do scope e inclui page cache. A transcrição
+(`scripts/video/transcribe_words.py`) ainda não passa pelo run-heavy.
+Comando Node (`tsc`) sob o teto precisa de
+`NODE_OPTIONS=--max-old-space-size=4608` no ambiente, senão o heap cai para
+~2 GB e aborta com 134 (#16805).
+
+`scripts/setup-rembg.py --input` já se reexecuta pelo run-heavy no Linux. O
+guard `.claude/hooks/block-heavy-model-outside-run-heavy.mjs` nega, no Linux, o
+CLI `rembg` e o python que importa `rembg`/`onnxruntime` fora dele; ele não lê
+o conteúdo de um script avulso fora do `.venv-rembg`, então a regra vale mesmo
+quando o guard não barra. Ele é rede para engano, não barreira.
+
+## 41. Clone, cópia e cache: só na pasta temporária da rodada (#16788)
+
+O prompt de dispatch cita a pasta temporária da rodada
+(`~/.cache/diaria-rodadas/{rodada}/`, por caminho absoluto). Tudo o que for
+grande e ficar fora do worktree (clone, cópia do repo, `node_modules` próprio,
+cache de teste) vai numa subpasta dela com o número da PR ou issue. Nunca criar
+pasta solta em `~/.cache`, `~` ou `/tmp`. Sem pasta citada no prompt, usar só o
+scratchpad (item 39) e avisar o coordenador se precisar de mais. Nada de
+trabalho não enviado ali: a pasta é apagada no fim da rodada.
+
+Remoção recursiva por `find -delete`, `find -exec rm`, `xargs rm` ou variante
+de `rm -rf` é negada (`block-unsafe-shared-checkout-ops.mjs`). Não contornar:
+a limpeza é `npx tsx scripts/cleanup-round-tmp.ts`, do coordenador.
+
+A parte do coordenador deste item está no item 41 de `context/overnight-coordinator-rules.md`.
+
+## 42. Dado pessoal em `data/`: nunca imprimir linhas (#16790)
+
+Arquivo de `data/` com pessoas (inscritos, assinantes, apoiadores, contatos,
+votos, respostas de formulário, exports de ESP, e-mails) só se consulta por
+contagem (`wc -l`, `grep -c`, `jq length`), por nomes de campo (cabeçalho do
+CSV, `jq 'keys'`) ou com fixture sintética. Nunca `cat`, `head`, `tail`,
+`grep` sem `-c`/`-q`, `jq` de valores, `Read` ou `console.log` que mostre uma
+linha real: o que sai fica no transcript da sessão. Na dúvida sobre o arquivo
+ter pessoas, tratar como se tivesse. O mesmo vale para corpo de PR, comentário
+e teste: nenhum dado real de pessoa.
+
+## 43. Laço de espera com tempo máximo; `pgrep -f` que não casa consigo (#16795)
+
+Todo laço de espera (`until`, `while`) tem tempo máximo: `timeout 600 bash -c
+'...'` ou contador com saída. `until grep ...; do sleep ...; done` sem limite
+fica vivo para sempre se o texto não sair. `pgrep -f`/`ps | grep` com padrão
+presente na própria linha de comando nunca termina: esperar pelo PID (`kill -0
+$PID`) ou escrever o padrão como `[r]un-merge-train`. Antes de retornar,
+encerrar o que deixou em segundo plano. `session-close-check.ts` e
+`check-session-background-processes.ts` listam o que passa de 10 minutos.

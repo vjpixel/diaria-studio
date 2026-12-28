@@ -27,7 +27,7 @@
  * que escreva um `gh` falso sem passar por aqui.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -52,6 +52,16 @@ export const FAKE_GH_SKIP_WIN32: string | false =
 /** Linha que responde à sonda; vai logo depois do shebang (bash ou node). */
 const PROBE_LINE_SH = `if [ "\${1:-}" = "${FAKE_GH_PROBE_ARG}" ]; then echo "${FAKE_GH_PROBE_REPLY}"; exit 0; fi`;
 const PROBE_LINE_NODE = `if (process.argv[2] === ${JSON.stringify(FAKE_GH_PROBE_ARG)}) { process.stdout.write(${JSON.stringify(FAKE_GH_PROBE_REPLY + "\n")}); process.exit(0); }`;
+
+/**
+ * `gh` falso que é o próprio node (o teste injeta o comportamento por
+ * `NODE_OPTIONS`). Symlink, nunca cópia: o binário passa de 100 MB (#16932).
+ * No Windows symlink pede privilégio, então copia.
+ */
+export function linkNodeAsGh(ghPath: string): void {
+  if (process.platform === "win32") copyFileSync(process.execPath, ghPath);
+  else symlinkSync(process.execPath, ghPath);
+}
 
 /**
  * Escreve o shim `gh` em `dir` (cria o executável) a partir de um script com

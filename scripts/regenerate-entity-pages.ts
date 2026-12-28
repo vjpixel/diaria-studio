@@ -27,9 +27,11 @@
  * `filterOverdue` (`scripts/lib/entity-staleness-check.ts`) contra o
  * corpus sincronizado e alarma por e-mail (idempotente por fingerprint)
  * quando uma edição casa o padrão de uma entidade publicada, ainda não
- * está no `mentions` dela, e já passou do limiar de dias (default 3 — a
- * data de 1ª detecção é persistida entre execuções, então uma edição
- * detectada hoje não alarma imediatamente). Esta parte é DETECÇÃO, não
+ * está no `mentions` dela, e já passou do limiar de dias (default 3; a
+ * task semanal passa `--threshold-days 1`). A idade conta do que vier antes,
+ * publicação da edição ou 1ª detecção (persistida entre execuções), então uma
+ * edição detectada hoje mas publicada há mais que o limiar já alarma (#17180).
+ * Esta parte é DETECÇÃO, não
  * correção — escrever a entrada nova exige síntese editorial (ler
  * `content.free.web`, sintetizar 1-3 frases próprias), que este script não
  * tenta fazer sozinho (ver docstring de `entity-staleness-check.ts` para o

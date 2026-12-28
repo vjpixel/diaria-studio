@@ -71,9 +71,14 @@ import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { evaluatePrChecksGate } from "./lib/pr-checks-gate.ts";
 import { classifyChangedPaths } from "./lib/sensitive-path-guard.ts";
 import { isTrustedItemAuthor, itemAuthorFromRest } from "./lib/trusted-item-author.ts";
-import { extractIndependentReviewVerdict, extractIndependentReviewHeadSha } from "./lib/pr-review-authenticity.ts";
+import {
+  extractIndependentReviewVerdict,
+  extractIndependentReviewHeadSha,
+  hasPendingHighConfidenceFinding,
+} from "./lib/pr-review-authenticity.ts";
 import { extractClosingIssueNumbers, computeSupersededVerdict } from "./lib/continuo-superseded-check.ts";
 import { evaluateContinuoMergeGate, parseOpenThreadAuthors, type ContinuoMergeGateResult } from "./lib/continuo-merge-gate.ts";
+import { checkHubProsePr } from "./lib/hub-prose-gate.ts";
 import { evaluatePrRetido } from "./lib/pr-retido-para-editor.ts";
 import { normalizeMergeable, rereadMergeableWhileUnknown, sleepSync } from "./lib/mergeable-reread.ts";
 
@@ -243,6 +248,7 @@ function run(): number {
     : initialChecks;
   const verdict = extractIndependentReviewVerdict(payload.comments);
   const reviewedHeadSha = extractIndependentReviewHeadSha(payload.comments);
+  const highConfidencePending = hasPendingHighConfidenceFinding(payload.comments);
 
   const files = fetchChangedFiles(prNumber, cwd);
   const sensitive = files === null ? null : classifyChangedPaths(files).sensitive;
@@ -276,6 +282,7 @@ function run(): number {
     superseded: supersededVerdict.superseded,
     retidoParaEditor: retido.retido,
     verdict,
+    highConfidencePending,
     currentHeadSha,
     reviewedHeadSha,
     sensitive,
@@ -286,14 +293,29 @@ function run(): number {
     openThreadAuthors,
   });
 
-  const result = gateResult.action === "merge" && !claims.ok
+  const claimed = gateResult.action === "merge" && !claims.ok
     ? { action: "escalate" as const, reason: claims.reason }
     : gateResult;
+  // #17072: prosa de hub sem fact-check aprovado não sai sozinha.
+  const hubProse = claimed.action === "merge" && files !== null
+    ? checkHubProsePr((args) => {
+        const r = spawnSync("gh", args, { cwd, encoding: "utf8", timeout: 30_000 });
+        return { ok: !r.error && r.status === 0, stdout: r.stdout ?? "", stderr: r.error?.message ?? r.stderr ?? "" };
+      }, prNumber, { files })
+    : null;
+  const result = hubProse && hubProse.blocked !== false
+    ? { action: "escalate" as const, reason: hubProse.reason }
+    : claimed;
+
+  if (hubProse?.warnings) {
+    console.error(`[check-continuo-merge-gate] PR #${prNumber}: AVISO (não bloqueia, #17126): ${hubProse.warnings.join("; ")}`);
+  }
 
   const output = {
     pr: prNumber,
     action: result.action,
     reason: result.reason,
+    ...(hubProse?.warnings ? { avisos: hubProse.warnings } : {}),
     details: {
       isCrossRepository,
       authorTrusted,
@@ -303,6 +325,7 @@ function run(): number {
       superseded: supersededVerdict,
       retidoParaEditor: retido,
       verdict,
+      highConfidencePending,
       currentHeadSha,
       reviewedHeadSha,
       sensitive,

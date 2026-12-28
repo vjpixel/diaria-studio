@@ -110,6 +110,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { autonomousRefusal } from "./lib/overnight-model-probe-record.ts";
 
 /** Fases da rodada (#4450) — ver docblock do topo do arquivo. */
 export type OvernightPhase = "briefing" | "autonomous";
@@ -544,7 +545,14 @@ if (isMainModule(import.meta.url)) {
     } else {
       try {
         const sessionId = resolveSessionIdOrThrow(rawSessionId, allowAnonymous);
-        if (setPhase(repoRoot, phase, sessionId)) {
+        const refusal =
+          phase === "autonomous" && sessionId
+            ? autonomousRefusal(repoRoot, sessionId, parsed.values["accept-divergent-model"])
+            : null;
+        if (refusal) {
+          process.stderr.write(`overnight-session-marker: erro — ${refusal}\n`);
+          process.exitCode = 1;
+        } else if (setPhase(repoRoot, phase, sessionId)) {
           process.stdout.write(
             `overnight session marker: phase=${phase}${sessionId ? `, session_id=${sessionId}` : ""}\n`,
           );

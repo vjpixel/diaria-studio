@@ -25,11 +25,18 @@
 // quebra num comando que publica. Só o parse do payload segue fail-open, com o
 // erro no stderr.
 //
+// #16505: comando que publica e tem heredoc sem aspas expandindo variável vinda
+// de substituição de comando ou com nome de segredo é negado (`heredocSecretVars`).
+//
 // #16473: o que mais é lido ou negado: `bash -c`/`-lc`/`eval`; stdin por
 // heredoc, `<`, ou `cat|head|tail|echo|printf` num pipe (outro produtor é
 // negado); `$(cat A B)`, `$(head X)`, `$(< X)` e crase; curinga em anexo,
 // expandido a partir do cwd. `$(...)` em posição que não publica (número da
 // issue/PR, `-f query=`, trecho de rota `repos/.../`) não exige arquivo legível.
+//
+// #16505: além do Bash, olha `PowerShell`, `Monitor` e o terminal do app
+// (`OTHER_SHELL_TOOLS`, matcher próprio no settings.json). Na sintaxe PowerShell
+// o comando é normalizado (`fromPowerShell`) antes da mesma análise.
 //
 // Brechas conhecidas e deliberadamente fora de escopo deste hook — as duas
 // primeiras resolvidas por `hermes/scripts/gh-wrapper.mjs` (#8884), que
@@ -39,19 +46,47 @@
 //     vê o texto do COMANDO antes de executar;
 // (2) o agente Hermes (GLM) roda fora do Claude Code — hooks daqui não se
 //     aplicam a esse processo;
-// (3) stdin montado por subshell ou `$(...)` sem aspas antes do pipe
-//     (`(a; b) | gh`, `echo $(cat x) | gh`), script chamado pelo comando que
-//     roda `gh` por dentro, e `$'...'` em shell aninhado;
+// (3) script chamado pelo comando que roda `gh` por dentro, `$'...'` em shell
+//     aninhado, e `$(...)` sem aspas entre os argumentos do `gh`, que parte o
+//     comando antes do `--body-file -`;
 // (4) `-f query=@arquivo`/`$(cat)` de graphql: lido se der, nunca exigido;
 // (5) `$(cat a; cat b)` e `$(/bin/cat s)`;
-// (6) no pre-push, tag que aponta para blob ou árvore (só a mensagem é lida).
+// (6) no pre-push, tag que aponta para blob ou árvore (só a mensagem é lida);
+// (7) heredoc sem aspas (#16505) expandindo variável preenchida por `read`/
+//     `mapfile` de arquivo (`< arq`, `done < arq`), elemento de array depois do
+//     primeiro (`x=(a $V)`), here-string sem substituição (`<<<"$V"`), `set --`
+//     seguido de `$1`, e `${X:-$(...)}` ou crase escritos direto no corpo;
+// (8) PowerShell: `iex`, `pwsh -c`/`cmd /c` aninhado e corpo dinâmico (`--body $v`
+//     que não vem de `Get-Content`) só têm o texto do comando checado; numa aba
+//     reaproveitada do terminal, caminho relativo é resolvido no cwd da sessão;
+// (9) PowerShell: `Start-Process gh -ArgumentList ...` e splatting (`gh @args`)
+//     montam os argumentos em execução, que o hook não vê;
+// (10) PowerShell: variável indireta (`$a = Get-Content x; $b = $a; gh ...
+//     --body $b`) não conta como publicada: só um nível de atribuição é
+//     seguido, e `x` é lido se der, nunca exigido.
+//
+// Limites aceitos pelo editor em 27/12/2026, sem conserto: o guard existe contra
+// engano de sessão nossa, não contra evasão deliberada. Todos LIBERAM o comando.
+// (11) `--body "$(cat)"` ou `"$(cat /dev/stdin)"` no fim de um pipe (#17197);
+// (12) subcomando ou `-R` vindos de substituição: `gh pr $(echo comment) …`,
+//      `gh pr -R $(echo o/r) comment …`, `gh -R $(…) pr comment …` (#17197,
+//      #17201), inclusive com `--body-file -`;
+// (13) com `bash -c`/`eval` na linha, operando depois do redirecionamento do
+//      heredoc (`cat <<'E' > f $(echo s)`, `- $(…)`, crase, `<(cat s)`) (#17201);
+// (14) `--body-file` repetido dentro de substituição, com `--edit-last`:
+//      `--body-file a $(echo --body-file s) --edit-last` (#17201);
+// (15) entrada artificial grande custa tempo quadrático: cerca de 1 s com 60 KB
+//      de `echo $(true) ; ` e 30 s com 240 KB. Acima do teto do despachante
+//      (10 s no Bash) o comando não é barrado (#17201).
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
+import { logHookBlock } from "./lib/hook-block-log.mjs";
 import { SECRET_PATTERNS, findSecrets, redactSecrets } from "./lib/secret-patterns.mjs";
 import { loadEnvSecrets } from "./lib/env-secrets.mjs";
 import { normalizeMsysPath } from "./lib/msys-path.mjs";
+import { GH_PUBLISHING_SUBCOMMANDS } from "./lib/gh-publishing-subcommands.mjs";
 
 export { SECRET_PATTERNS, findSecrets, redactSecrets };
 
@@ -98,6 +133,9 @@ const GH_VALUE_FLAGS = new Set(["-R", "--repo"]);
 
 /** `--body-file` que é stdin, não arquivo: fora da checagem de nome. */
 const STDIN_BODY_FILES = new Set(["-", "/dev/stdin", "/dev/fd/0"]);
+
+/** Todas as grafias do stdin na checagem de segredos (#17190). */
+const isStdinPath = (v) => /^(?:-|\/+dev\/+(?:stdin|fd\/+0)|\/+proc\/+(?:thread-)?self\/+fd\/+0)$/.test(v);
 
 /**
  * Valores de `--body-file`/`-F` dos `gh issue|pr create|comment|edit` do
@@ -196,18 +234,26 @@ function normalizeGh(command) {
   return out;
 }
 
+/** `gh <grupo> <sub>` para todo subcomando da tabela única (#16623). */
+const publishes = (group, tail = "") =>
+  new RegExp(String.raw`\bgh\s+${group}\s+(?:${GH_PUBLISHING_SUBCOMMANDS[group].join("|")})\b${tail}`);
+
+const PUBLISH_COMMAND_RES = [
+  // inclui `pr merge` (#16227: o corpo do squash vira mensagem de commit pública)
+  publishes("pr"),
+  publishes("issue"),
+  publishes("release"),
+  publishes("gist"),
+  // descrição do repositório é texto público (atravessa aspas e `\` + quebra)
+  publishes("repo", /(?:"(?:\\.|[^"\\])*"|'[^']*'|\\\r?\n|[^\n;&|"'])*?\s(?:-d|--description)/.source),
+];
+
 /** O comando publica texto no GitHub via `gh`? */
 export function isGhPublishCommand(raw) {
   if (typeof raw !== "string") return false;
   const command = normalizeGh(raw);
   return (
-    /\bgh\s+(?:pr|issue)\s+(?:comment|create|new|edit|review|close|reopen|revert)\b/.test(command) ||
-    // #16227: o corpo do squash (`--body-file`) vira mensagem de commit pública.
-    /\bgh\s+pr\s+merge\b/.test(command) ||
-    /\bgh\s+release\s+(?:create|new|edit|upload)\b/.test(command) ||
-    /\bgh\s+gist\s+(?:create|new|edit)\b/.test(command) ||
-    // descrição do repositório é texto público (atravessa aspas e `\` + quebra)
-    /\bgh\s+repo\s+(?:create|new|edit)\b(?:"(?:\\.|[^"\\])*"|'[^']*'|\\\r?\n|[^\n;&|"'])*?\s(?:-d|--description)/.test(command) ||
+    PUBLISH_COMMAND_RES.some((re) => re.test(command)) ||
     // `gh api` só publica quando manda corpo (campo/arquivo) ou método de escrita.
     (/\bgh\s+api\b[\s\S]*(?:\/(?:comments|issues|pulls|reviews|releases|gists)\b|\bgraphql\b|\s["']?gists\b)/.test(command) &&
       // o valor pode vir colado à opção (`-fcampo=`, `--method=PATCH`, #16505)
@@ -376,7 +422,7 @@ function readerFiles(words) {
   const name = words[0]?.split(/[\\/]/).pop();
   if (!READERS.has(name)) return [];
   const valueFlags = name === "cat" ? new Set() : new Set(["-n", "-c", "--lines", "--bytes"]);
-  return positionals(words.slice(1), valueFlags).filter((f) => f !== "-");
+  return positionals(words.slice(1), valueFlags).filter((f) => !isStdinPath(f));
 }
 
 /** `$(cat A B)`, `$(head X)`, `$(< X)` e as formas com crase: `{ index, files }`. */
@@ -496,7 +542,7 @@ export function requiredBodyFiles(command) {
 function publishedInputs(command) {
   if (!isGhPublishCommand(command)) return { files: [], opaque: null };
   const out = substitutedFiles(command);
-  const found = { opaque: null };
+  const found = { opaque: null, echoed: new Map() };
   if (!shellLib) {
     // Sem tokenizer: toda flag longa de arquivo conta.
     for (const m of command.matchAll(/(?:--body-file|--notes-file)(?:=|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/g)) {
@@ -505,39 +551,97 @@ function publishedInputs(command) {
   } else {
     collectGhFiles(command, out, found, null, 0);
   }
-  return { files: out.filter((v) => v && !STDIN_BODY_FILES.has(v)), opaque: found.opaque };
+  return { files: out.filter((v) => v && !isStdinPath(v)), opaque: found.opaque };
 }
 
 const SHELLS = /(?:^|[\\/])(?:ba|z|da)?sh(?:\.exe)?$/i;
 
 /**
+ * #17190: `< /dev/stdin` e `<&N` trocam o stdin por algo que não dá para seguir.
+ * `<&0` e `<&-` não trazem conteúdo novo.
+ */
+const hidesStdin = (c) =>
+  c.redirects.some((r) => (r.op === "<" && isStdinPath(r.target)) || (r.op === "<&" && !/^(?:0|-)$/.test(r.target)));
+
+/**
+ * #17190: `<>` também alimenta o stdin. Os alvos só SOMAM à origem achada: o
+ * tokenizer descarta o número do descritor, e `3<>x` não substitui o pipe.
+ */
+function stdinSource(src, cmds, cmd, inherited, echoed) {
+  const source = pipeSource(src, cmds, cmd, inherited, echoed);
+  const both = cmds
+    .filter((c) => c.pipeline === cmd.pipeline)
+    .flatMap((c) => c.redirects.filter((r) => r.op === "<>").map((r) => r.target));
+  return both.length ? { ...source, files: [...(source?.files ?? []), ...both] } : source;
+}
+
+/**
  * De onde vem o stdin de `cmd`: `{ files, opaque }`, ou `inherited` quando nada
  * no pipe o alimenta. Heredoc e here-string não somam arquivo: o texto está no
  * próprio comando.
+ *
+ * #17170: subshell, grupo e bloco repassam o stdin a todos os comandos de
+ * dentro. Só um `|` direto encerra a busca; o que não dá para seguir é opaco.
  */
-function stdinSource(src, cmds, cmd, inherited) {
+function pipeSource(src, cmds, cmd, inherited, echoed) {
   const stages = cmds.filter((c) => c.pipeline === cmd.pipeline);
   const files = [];
   const redirected = (c) => c.redirects.filter((r) => r.op === "<").map((r) => r.target);
+  if (hidesStdin(cmd)) return { files: redirected(cmd), opaque: "redirecionamento de stdin" };
   if (cmd.stdin.length || redirected(cmd).length) return { files: redirected(cmd) };
+  const group = () => ({ files: [...files, ...(inherited?.files ?? [])], opaque: "grupo, subshell ou bloco" });
+  let down = cmd;
+  // `direct`: todo elo até aqui é `|`. Depois de um `;` num subshell alimentado
+  // por pipe, os comandos anteriores são vizinhos e o stdin vem de mais atrás.
+  let direct = true;
   for (let j = stages.indexOf(cmd) - 1; j >= 0; j--) {
+    if (down.fromGroup) return group();
+    direct &&= Boolean(down.piped);
     const c = stages[j];
+    down = c;
+    // resto de comando partido por substituição: nome e operandos não valem
+    if (c.fragment || hidesStdin(c)) return group();
     const words = shellLib.resolveCommandWords(c.words);
     const name = words[0]?.split(/[\\/]/).pop();
-    if (name === "echo" || name === "printf") return { files: [...files, ...echoedFiles(src)] };
+    if (direct && (name === "echo" || name === "printf")) {
+      // varre o comando inteiro: uma vez por `src`, não por `gh` alimentado
+      if (!echoed.has(src)) echoed.set(src, echoedFiles(src));
+      return { files: [...files, ...echoed.get(src)] };
+    }
     if (!READERS.has(name)) return { files, opaque: name ?? "?" };
     const operands = readerFiles(words);
     files.push(...operands, ...redirected(c));
     // sem operando, ou com `-`, o leitor repassa o próprio stdin
-    const usesStdin = operands.length === 0 || words.slice(1).includes("-");
-    if (!usesStdin || c.stdin.length || redirected(c).length) return { files };
+    const usesStdin = operands.length === 0 || words.slice(1).some(isStdinPath);
+    if (direct && (!usesStdin || c.stdin.length || redirected(c).length)) return { files };
   }
+  if (down.fromGroup) return group();
+  // Sem origem neste pipeline: outro pipe, `<` ou heredoc no comando (grupo,
+  // bloco, função, `exec`) ou `<(...)`/`>(...)` pode ser o stdin daqui.
+  const feedsElsewhere = (c) =>
+    c.pipeline !== cmd.pipeline &&
+    (c.piped || c.stdin.length > 0 || redirected(c).length > 0 || hidesStdin(c) || c.redirects.some((r) => r.op === "<>"));
+  if (cmds.some(feedsElsewhere) || /[<>]\(/.test(src)) return group();
   return files.length ? { files: [...files, ...(inherited?.files ?? [])], opaque: inherited?.opaque } : inherited;
 }
 
 /** Percorre os comandos de `src`, descendo em `bash -c`, `eval` e `bash <<EOF`. */
 function collectGhFiles(src, out, found, inherited, depth) {
-  const cmds = shellLib.tokenizeShell(src);
+  collectFrom(src, shellLib.tokenizeShell(src), out, found, inherited, depth);
+  // #17191: a substituição sem aspas parte o `gh` e separa dele o `--body-file -`
+  // e os redirecionamentos. A segunda leitura, com ele inteiro, só soma achados.
+  if (/[$<>]\(|`/.test(src)) {
+    const whole = [];
+    collectFrom(src, shellLib.tokenizeShell(src, { inlineSubst: true }), whole, found, inherited, depth);
+    for (const f of whole) {
+      // nome que só existe ao rodar (`< $(echo x)`): não há arquivo para ler
+      if (/[$<>]\(|`/.test(f)) found.opaque ??= "substituição de comando";
+      else out.push(f);
+    }
+  }
+}
+
+function collectFrom(src, cmds, out, found, inherited, depth) {
   for (const cmd of cmds) {
     const w = shellLib.resolveCommandWords(cmd.words);
     const isShell = SHELLS.test(w[0] ?? "");
@@ -548,7 +652,7 @@ function collectGhFiles(src, out, found, inherited, depth) {
         if (c !== -1) script = w.slice(c + 1).find((a) => !a.startsWith("-")) ?? null;
         else if (w.slice(1).every((a) => a.startsWith("-"))) script = cmd.stdin[0] ?? null;
       }
-      if (script) collectGhFiles(script, out, found, stdinSource(src, cmds, cmd, inherited), depth + 1);
+      if (script) collectGhFiles(script, out, found, stdinSource(src, cmds, cmd, inherited, found.echoed), depth + 1);
       continue;
     }
     if (!isGhWord(w[0])) continue;
@@ -571,9 +675,9 @@ function collectGhFiles(src, out, found, inherited, depth) {
         // `query=@arquivo` é a consulta, não corpo publicado
         if (at && !v.startsWith("query=")) files.push(at[1]);
       }
-    } else if (["issue", "pr"].includes(group) && ["create", "new", "comment", "edit", "review", "merge", "close", "revert"].includes(sub)) {
+    } else if (["issue", "pr"].includes(group) && GH_PUBLISHING_SUBCOMMANDS[group].includes(sub)) {
       files.push(...flagValues(rest, BODY_FLAGS));
-    } else if (group === "release" && ["create", "new", "edit", "upload"].includes(sub)) {
+    } else if (group === "release" && GH_PUBLISHING_SUBCOMMANDS.release.includes(sub)) {
       files.push(...flagValues(rest, ["--notes-file", "-F"]));
       // anexos: tudo depois da tag, sem o `#rótulo`
       if (sub !== "edit") {
@@ -586,8 +690,8 @@ function collectGhFiles(src, out, found, inherited, depth) {
       // o primeiro posicional é o id/URL do gist
       files.push(...positionals(rest, GIST_VALUE_FLAGS).slice(1), ...flagValues(rest, ["--add", "-a"]));
     }
-    if (gistWithoutFiles || files.some((f) => STDIN_BODY_FILES.has(f))) {
-      const source = stdinSource(src, cmds, cmd, inherited);
+    if (gistWithoutFiles || files.some(isStdinPath)) {
+      const source = stdinSource(src, cmds, cmd, inherited, found.echoed);
       if (source?.opaque) found.opaque = source.opaque;
       files.push(...(source?.files ?? []));
     }
@@ -661,18 +765,20 @@ function expandGlob(p, base, listDir) {
 
 /** Expande `~` e variáveis (atribuídas no comando ou do ambiente). `null` se sobrar expansão. */
 function expandPath(value, command, env) {
+  let out = value.replace(/^~(?=[\\/])/, () => env.HOME ?? env.USERPROFILE ?? "~");
+  // sem expansão, não varre o comando (custo por arquivo lido)
+  if (!/[$`]/.test(out)) return out;
   const assigned = {};
   for (const m of command.matchAll(/(?:^|[;&|\n(]\s*)([A-Za-z_]\w*)=(?:"([^"$`]*)"|'([^']*)'|([^\s;&|"'$`()]+))(?=[ \t]*(?:$|[;&|\n)]))/g)) {
     assigned[m[1]] = m[2] ?? m[3] ?? m[4];
   }
-  let out = value.replace(/^~(?=[\\/])/, () => env.HOME ?? env.USERPROFILE ?? "~");
-  out = out.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g, (m, a, b) => assigned[a ?? b] ?? env[a ?? b] ?? m);
+  out =out.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g, (m, a, b) => assigned[a ?? b] ?? env[a ?? b] ?? m);
   return /[$`]/.test(out) ? null : out;
 }
 
 /** Comandos de `src`, descendo em `bash -c`, `eval` e `bash <<EOF`. */
-function allCommands(src, depth = 0) {
-  return shellLib.tokenizeShell(src).flatMap((cmd, _, cmds) => {
+function allCommands(src, depth = 0, opts = {}) {
+  return shellLib.tokenizeShell(src, opts).flatMap((cmd, _, cmds) => {
     const w = shellLib.resolveCommandWords(cmd.words);
     const isShell = SHELLS.test(w[0] ?? "");
     if (depth >= 3 || (!isShell && w[0] !== "eval")) return [{ cmd, cmds }];
@@ -682,7 +788,7 @@ function allCommands(src, depth = 0) {
       if (c !== -1) script = w.slice(c + 1).find((a) => !a.startsWith("-")) ?? null;
       else if (w.slice(1).every((a) => a.startsWith("-"))) script = cmd.stdin[0] ?? null;
     }
-    return [{ cmd, cmds, nested: Boolean(script), script },...(script ? allCommands(script, depth + 1) : [])];
+    return [{ cmd, cmds, nested: Boolean(script), script },...(script ? allCommands(script, depth + 1, opts) : [])];
   });
 }
 
@@ -695,8 +801,13 @@ function fedByHeredoc(cmds, cmd) {
   if (name !== "cat" && name !== "tee") return false;
   // `cat outro - <<EOF` mistura no arquivo um conteúdo que não está no comando
   if (name === "cat" && readerFiles(w).length > 0) return false;
-  if (cmd.redirects.some((r) => r.op === "<")) return false;
+  // #17191: resto de comando partido por substituição: o nome pode ser operando
+  if (cmd.fragment) return false;
+  if (cmd.redirects.some((r) => r.op === "<" || r.op === "<>" || r.op === "<&")) return false;
   if (cmd.stdin.length > 0) return true;
+  // #17170: saída de subshell (`(cat s; cat <<E) | cat > f`) ou vizinho sem
+  // `|` não garante que só o heredoc chega ao arquivo.
+  if (!cmd.piped || cmd.fromGroup) return false;
   const stages = cmds.filter((c) => c.pipeline === cmd.pipeline);
   const previous = stages[stages.indexOf(cmd) - 1];
   return previous !== undefined && fedByHeredoc(cmds, previous);
@@ -737,6 +848,18 @@ const CANNOT_REWRITE = new Set(
   ["cat", "tee", "head", "tail", "wc", "grep", "ls", "test", "[", "[[", "echo", "printf", "true", "false", ":", "sleep", "date", "pwd", "cd", "mkdir", "rm", "fi", "done"],
 );
 
+/**
+ * `set` só com as opções usuais (#16505): `set -C` faz o `>` falhar e sobra o
+ * conteúdo antigo; sem argumento, imprime todas as variáveis.
+ */
+const isPlainSet = (args) => args.length > 0 && args.every((a) => /^(?:[-+][euxo]+|pipefail|errexit|nounset|xtrace)$/.test(a));
+
+/** `git fetch` de remoto por nome (#16505): `--upload-pack` e URL `ext::` rodam comando. */
+const isPlainFetch = (args, value) =>
+  args[0] === "fetch" &&
+  args.slice(1).every((a) => /^(?:-q|--quiet|-p|--prune|--tags|--no-tags|\w[\w./-]*)$/.test(a)) &&
+  !/(?:^|[\\/])(?:\.git[\\/]|FETCH_HEAD$)/i.test(value);
+
 const baseName = (p) => p.split(/[\\/]/).pop();
 const sameName = (a, b) => baseName(a).toLowerCase() === baseName(b).toLowerCase();
 
@@ -747,6 +870,20 @@ function writesElsewhere({ op, target }, value) {
   return target === value || (!/[$`*?[{~]/.test(target) && !sameName(target, value));
 }
 
+/** `git branch --show-current` só lê; é o `--head` usual do `gh pr create`. */
+const isShowCurrent = (words) => words.length === 3 && words.join(" ") === "git branch --show-current";
+
+/** Palavra cujo valor só existe ao rodar. */
+const isRuntimeWord = (a) => /\$|`|<\(/.test(a ?? "");
+
+/** `gh` que grava arquivo, ou cujo grupo/subcomando não está escrito no comando. */
+function ghMayRewrite(args) {
+  if (args.some((a) => ["download", "clone", "checkout"].includes(a))) return true;
+  const [group, sub] = positionals(args, new Set(["-R", "--repo", "--hostname"]));
+  // em `gh api` o 2º posicional é a rota, não um subcomando
+  return isRuntimeWord(group) || (group !== "api" && isRuntimeWord(sub));
+}
+
 /** O comando pode reescrever `value` (`cp`, `mv`, `sed -i`, redirecionamento sem heredoc...)? */
 function mayRewrite({ cmd, cmds, nested }, value) {
   if (!cmd.redirects.every((r) => writesElsewhere(r, value))) return true;
@@ -755,14 +892,33 @@ function mayRewrite({ cmd, cmds, nested }, value) {
   const [head, ...args] = shellLib.resolveCommandWords(cmd.words);
   if (head === undefined) return false;
   const name = baseName(head);
-  if (name === "gh") return args.some((a) => ["download", "clone", "checkout"].includes(a));
-  if (name === "git") return !/^(?:add|commit|push|status)$/.test(args[0] ?? "") || args.some((a) => a.startsWith("--output"));
+  if (name === "gh") return ghMayRewrite(args);
+  if (name === "set") return !isPlainSet(args);
+  if (name === "git") {
+    // só `git` como 1ª palavra crua: `GIT_SSH_COMMAND=... git fetch` roda o que quiser
+    if (cmd.words[0] === "git" && isPlainFetch(args, value)) return false;
+    if (isShowCurrent(cmd.words)) return false;
+    return !/^(?:add|commit|push|status)$/.test(args[0] ?? "") || args.some((a) => a.startsWith("--output"));
+  }
   if (name === "tee") {
     // `tee` no próprio `value` só com heredoc; destino com expansão pode cair nele
     if (args.includes(value)) return !fedByHeredoc(cmds, cmd);
     return args.some((a) => /[$`*?[{~]/.test(a) || (!a.startsWith("-") && sameName(a, value)));
   }
   return !CANNOT_REWRITE.has(name);
+}
+
+/**
+ * O comando atribui variável de shell? Se ela já é exportada
+ * (`GIT_SSH_COMMAND`, `HOME`, `PATH`), muda o que o `git fetch` executa.
+ */
+function setsVariable({ cmd }) {
+  const [head, ...args] = shellLib.resolveCommandWords(cmd.words);
+  return (
+    cmd.words.some((w) => /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=|\$\{\w+:?=/.test(w)) ||
+    // `-v` pode vir de expansão no 1º argumento
+    (baseName(head ?? "") === "printf" && /^-v|[$`]/.test(args[0] ?? ""))
+  );
 }
 
 /** `value` relativo e um `cd` depois do comando que o grava: o publicado pode ser outro arquivo. */
@@ -781,6 +937,17 @@ function cdAfterWrite(commands, value) {
 const hasSubstitution = (text) => /\$\(|`/.test(text.replace(/\\\\/g, "  ").replace(/\\[$`]/g, "  "));
 
 /**
+ * #17191: comandos para a checagem de reescrita. A leitura que parte o comando
+ * na substituição transforma o resto (`--body-file x`) num "comando"; esta o
+ * mantém inteiro e ainda lista os de dentro da substituição. Com `bash -c` ou
+ * `eval` no meio, vale a leitura partida, que é a mais estrita.
+ */
+function rewriteCandidates(command, split) {
+  if (split.some((c) => c.nested !== undefined)) return split;
+  return allCommands(command, 0, { inlineSubst: true });
+}
+
+/**
  * #16505: o comando grava `value` por heredoc, mas o que será publicado pode não
  * ser o texto do heredoc: outro comando da linha pode reescrever o arquivo, um
  * `cd` depois pode apontar para outro, ou um heredoc sem aspas substitui saída
@@ -791,7 +958,11 @@ function heredocContentUnverifiable(command, value) {
   const v = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!new RegExp(`(?:>\\s*|\\btee\\s+)["']?${v}["']?(?=$|[\\s;&|<)])`).test(command)) return false;
   const commands = allCommands(command);
-  if (commands.some((c) => mayRewrite(c, value)) || cdAfterWrite(commands, value)) return true;
+  const candidates = rewriteCandidates(command, commands);
+  if (candidates.some((c) => mayRewrite(c, value)) || cdAfterWrite(commands, value)) return true;
+  const fetches = commands.some(({ cmd }) => cmd.words[0] === "git" && cmd.words[1] === "fetch");
+  // as duas leituras: só a inteira vê o 1º argumento do `printf` vindo de substituição
+  if (fetches && [...commands, ...candidates].some(setsVariable)) return true;
   // linhas de corpo sem aspas pela posição (`shellSegments`): citar a linha de
   // abertura em outro heredoc não esconde o operador real
   const unquotedLines = [];
@@ -806,6 +977,107 @@ function heredocContentUnverifiable(command, value) {
   return commands.flatMap(({ cmd }) => cmd.stdin).some(hasSubstitution);
 }
 
+/** Nome de variável que costuma guardar segredo. `PWD`/`OLDPWD` não casam. */
+const SECRET_VAR_NAME = /TOKEN|SECRET|PASSW|SENHA|CREDENTIAL|API_?KEY|WEBHOOK|(?:^|_)(?:KEYS?|PAT|PASS|DSN)(?:_|$)/i;
+
+/**
+ * O valor de shell que começa em `from` tem substituição de comando? (`$((` é
+ * aritmética.) Com `truncated`, `src` é um recorte: chegar ao fim dele sem o
+ * valor terminar responde `true`.
+ */
+function valueHasSubstitution(src, from, truncated = false) {
+  // array `x=( $(...) )`: os parênteses e espaços não encerram o valor
+  if (src[from] === "(") {
+    const array = src.slice(from);
+    return /^\([^;]*?(?:\$\((?!\()|`)/.test(array) || (truncated && !array.includes(";"));
+  }
+  let dq = false;
+  for (let i = from; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === "\\") i++;
+    else if (ch === "'" && !dq) {
+      const j = src.indexOf("'", i + 1);
+      i = j === -1 ? src.length : j;
+    } else if (ch === '"') dq = !dq;
+    else if (ch === "`" || (ch === "$" && src[i + 1] === "(" && src[i + 2] !== "(")) return true;
+    else if (!dq && /[\s;&|<>()]/.test(ch)) return false;
+  }
+  return truncated;
+}
+
+/** `$VAR`/`${VAR...}` expandidos em `text` (`\$` é texto; `${#VAR}` é só o tamanho). */
+const expandedVars = (text) =>
+  [...text.replace(/\\\\/g, "  ").replace(/\\\$/g, "  ").matchAll(/\$(?:\{!?)?([A-Za-z_]\w*)/g)].map((m) => m[1]);
+
+/** Trecho máximo analisado por atribuição: sem teto, o custo é quadrático e passa do timeout do hook. */
+export const ASSIGN_VALUE_LIMIT = 4096;
+
+/**
+ * Variáveis que recebem saída de comando ou cópia de nome de segredo em algum dos
+ * `sources`, direto ou por outra variável. Varre o texto cru de propósito: marcar
+ * a mais só nega mais.
+ */
+function substitutionVars(sources) {
+  const tainted = new Set();
+  const copies = [];
+  for (const src of sources) {
+    for (const m of src.matchAll(/(?<![\w$.-])([A-Za-z_]\w*)(?:\[[^\]\n]*\])?[+:]?=/g)) {
+      if (tainted.has(m[1])) continue;
+      const from = m.index + m[0].length;
+      const chunk = src.slice(from, from + ASSIGN_VALUE_LIMIT + 1);
+      const truncated = chunk.length > ASSIGN_VALUE_LIMIT;
+      if (valueHasSubstitution(chunk, 0, truncated)) tainted.add(m[1]);
+      const value = /^(?:"[^"]*"|'[^']*'|[^\s;&|"']+)*/.exec(chunk)[0];
+      // valor que não termina dentro do teto: não dá para conferir, conta como contaminado
+      if (truncated && (value.length >= chunk.length || /["']/.test(chunk[value.length]))) tainted.add(m[1]);
+      for (const ref of expandedVars(value)) copies.push([m[1], ref]);
+    }
+    // `cmd | while read x`, `cmd | { read x; }` e laço alimentado por `done < <(...)`
+    const readNames = [...src.matchAll(/\|\s*(?:[{(]\s*)?(?:(?:while|until)\s+)?(?:IFS=(?:'[^'\n]*'|"[^"\n]*"|[^\s;|&'"]*)\s+)?(?:read|mapfile|readarray)\b([^;\n|&<>]*)/g)];
+    if (/(?:\bdone|\})\s*(?:\d*<\s*<\(|<<<\s*["']?(?:\$\(|`))/.test(src)) {
+      readNames.push(...src.matchAll(/\b(?:read|mapfile|readarray)\b([^;\n|&<>]*)/g));
+    }
+    for (const m of readNames) {
+      for (const name of m[1].match(/[A-Za-z_]\w*/g) ?? []) tainted.add(name);
+    }
+    // `for x in $(...)` e `printf -v x "$(...)"`
+    for (const m of src.matchAll(/\b(?:for\s+([A-Za-z_]\w*)\s+in|printf\s+-v\s+([A-Za-z_]\w*))\s([^;\n]*)/g)) {
+      if (/\$\((?!\()|`/.test(m[3])) tainted.add(m[1] ?? m[2]);
+    }
+    // `read x <<<"$(...)"`, `read x < <(...)`, `mapfile`
+    // o `<` é opcional na regex para ela não retroceder (quadrático com muitos `read`)
+    for (const m of src.matchAll(/\b(?:read|mapfile|readarray)\b([^;\n|&<]*)(<[^;\n]*)?/g)) {
+      if (!m[2] || !/\$\((?!\()|`|<\(/.test(m[1] + m[2])) continue;
+      for (const name of m[1].match(/[A-Za-z_]\w*/g) ?? []) tainted.add(name);
+    }
+  }
+  for (const [, from] of copies) if (SECRET_VAR_NAME.test(from)) tainted.add(from);
+  for (let size = -1; size !== tainted.size; ) {
+    size = tainted.size;
+    for (const [to, from] of copies) if (tainted.has(from)) tainted.add(to);
+  }
+  return tainted;
+}
+
+/**
+ * #16505: variáveis que um heredoc sem aspas do comando expande e que vêm de
+ * substituição de comando ou têm nome de segredo. O valor só existe ao rodar,
+ * então o texto publicado não dá para checar.
+ */
+function heredocSecretVars(command) {
+  if (!command.includes("<<")) return [];
+  const commands = shellLib ? allCommands(command) : [];
+  const sources = [command, ...commands.map((c) => c.script).filter(Boolean)];
+  const bodies = [];
+  for (const src of sources) shellSegments(src, bodies);
+  // delimitador que `shellSegments` não reconhece (`<<1`): os corpos vêm do tokenizer
+  if (/(?<!<)<<(?!<)-?[ \t]*[^\\"' \t\nA-Za-z_<-]/.test(command)) bodies.push(...commands.flatMap(({ cmd }) => cmd.stdin));
+  const refs = new Set(bodies.flatMap(expandedVars));
+  if (refs.size === 0) return [];
+  const tainted = substitutionVars(sources);
+  return [...refs].filter((name) => SECRET_VAR_NAME.test(name) || tainted.has(name));
+}
+
 /** Diretório dos `cd` literais do comando, para resolver caminho relativo. */
 function effectiveCwd(command, cwd) {
   let dir = cwd || process.cwd();
@@ -815,22 +1087,210 @@ function effectiveCwd(command, cwd) {
   return dir;
 }
 
+/** Ferramentas além do Bash que rodam `tool_input.command` num shell (#16505). */
+export const OTHER_SHELL_TOOLS = Object.freeze(["PowerShell", "Monitor", "mcp__terminal__run_in_terminal"]);
+
+/** `Monitor` roda no shell do Bash; o terminal do app abre PowerShell no Windows. */
+function isPowerShellTool(toolName, platform) {
+  return toolName === "PowerShell" || (toolName === "mcp__terminal__run_in_terminal" && platform === "win32");
+}
+
+/**
+ * Comando PowerShell na forma que o tokenizer de shell entende: `\` é separador
+ * de caminho, crase é escape, `$x = gh ...` roda o `gh` e `Set-Location` é `cd`.
+ */
+export function fromPowerShell(command) {
+  return command
+    .replace(/`\r?\n/g, " ")
+    .replace(/`["'$`]/g, "_")
+    .replace(/`/g, "")
+    .replace(/\\/g, "/")
+    // `[^\S\n]*`, não `\s*`: a quebra já é âncora, e `\s*` é quadrático em linhas em branco
+    .replace(/(^|[;|\n{(][^\S\n]*)\$[\w:]+\s*=\s*(?=(?:&\s*)?["']?[\w.:/-]*\bgh\b)/g, "$1")
+    .replace(/(^|[;&|\n{(][^\S\n]*)(?:Set-Location|Push-Location|chdir|pushd|sl)(?:\s+-(?:Literal)?Path)?(?=\s)/gi, "$1cd");
+}
+
+/** Comando e sintaxe de uma chamada de ferramenta de shell; `null` para as demais. */
+function shellCall(payload, platform = process.platform) {
+  const tool = payload.tool_name;
+  if (tool !== "Bash" && !OTHER_SHELL_TOOLS.includes(tool)) return null;
+  const raw = payload.tool_input?.command;
+  if (typeof raw !== "string") return null; // `Monitor` de WebSocket não tem comando
+  const powershell = isPowerShellTool(tool, platform);
+  // o terminal do app recebe o diretório da aba nova no próprio input
+  const dir = tool === "Bash" ? null : payload.tool_input?.cwd;
+  const cwd = typeof dir === "string" && dir ? resolvePath(payload.cwd || process.cwd(), dir) : payload.cwd;
+  return { command: powershell ? fromPowerShell(raw) : raw, raw, cwd, powershell };
+}
+
+const PS_READ =
+  /(?<![\w.$/-])(?:Get-Content|gc|cat|type)((?:(?:[ \t]*,[ \t]*|[ \t]+)(?:"[^"]*"|'[^']*'|[^\s,;|&()"'<>{}]+))+)/gi;
+const PS_VALUE_PARAM = /^-(?:Encoding|TotalCount|First|Head|Tail|Last|Delimiter|ReadCount|Filter|Include|Exclude|Stream)$/i;
+const PS_TEXT_FLAG = /(?<=\s)(?:--(?:body|title|notes|comment|desc|description|field|raw-field)|-[btncfF])(?:[ \t]*=[ \t]*|[ \t]+)/g;
+/** Script entre aspas entregue a outro shell: as aspas não o tornam texto. */
+const PS_NESTED_QUOTED = /((?:^|\s)(?:-c|-Command|\/c|iex)[ \t]+)(["'])((?:(?!\2)[\s\S])*)\2/gi;
+/** Aspas, here-string, comentário, abre e fecha: tudo que muda o nível de leitura. */
+const PS_CODE = 0;
+const PS_DQ = 1;
+const PS_LITERAL = 2;
+
+/**
+ * Uma passada pelo comando PowerShell. `kind[i]`: código, texto entre aspas
+ * duplas (expande `$x`) ou literal/comentário. `depth[i]`: nível de parênteses,
+ * chaves, colchetes e aspas duplas em volta de `i`.
+ */
+function lexPowerShell(command) {
+  const n = command.length;
+  const kind = new Uint8Array(n);
+  const depth = new Int32Array(n);
+  const stack = []; // `(`, `"` ou `@"`
+  let i = 0;
+  const mark = (to, k) => {
+    for (; i < to && i < n; i++) {
+      kind[i] = k;
+      depth[i] = stack.length;
+    }
+  };
+  /** Fim (exclusivo) de um trecho que começa em `i` e fecha em `close`. */
+  const through = (close, skip) => {
+    const j = command.indexOf(close, i + skip);
+    return j === -1 ? n : j + close.length;
+  };
+  while (i < n) {
+    const ch = command[i];
+    const top = stack[stack.length - 1];
+    if (top === '"' || top === '@"') {
+      if (ch === "$" && command[i + 1] === "(") {
+        mark(i + 2, PS_DQ);
+        stack.push("(");
+      } else if (top === '"' ? ch === '"' : command.startsWith('\n"@', i)) {
+        stack.pop();
+        mark(i + (top === '"' ? 1 : 3), PS_CODE);
+      } else mark(i + 1, PS_DQ);
+    } else if (ch === "@" && command[i + 1] === "'" && /^\r?\n/.test(command.slice(i + 2, i + 4))) {
+      mark(through("\n'@", 2), PS_LITERAL);
+    } else if (ch === "@" && command[i + 1] === '"' && /^\r?\n/.test(command.slice(i + 2, i + 4))) {
+      mark(i + 2, PS_CODE);
+      stack.push('@"');
+    } else if (ch === "'") {
+      mark(through("'", 1), PS_LITERAL);
+    } else if (ch === '"') {
+      mark(i + 1, PS_CODE);
+      stack.push('"');
+    } else if (ch === "<" && command[i + 1] === "#") {
+      mark(through("#>", 2), PS_LITERAL);
+    } else if (ch === "#" && (i === 0 || /[\s;|({]/.test(command[i - 1]))) {
+      const nl = command.indexOf("\n", i);
+      mark(nl === -1 ? n : nl, PS_LITERAL);
+    } else if (ch === "(" || ch === "{" || ch === "[") {
+      mark(i + 1, PS_CODE);
+      stack.push("(");
+    } else if ((ch === ")" || ch === "}" || ch === "]") && top === "(") {
+      stack.pop();
+      mark(i + 1, PS_CODE);
+    } else mark(i + 1, PS_CODE);
+  }
+  return { kind, depth };
+}
+
+/**
+ * Marca em `into` o valor que começa em `from`, até um `end` no mesmo nível ou o
+ * fechamento do nível. Parar no que já está marcado mantém o custo linear.
+ */
+function markValue(command, { kind, depth }, from, end, into) {
+  const base = depth[from];
+  for (let j = from; j < command.length && !into[j]; j++) {
+    if (depth[j] < base || (depth[j] === base && kind[j] === PS_CODE && end.test(command[j]))) break;
+    into[j] = 1;
+  }
+}
+
+/** Posições do comando cujo conteúdo vai para uma flag de texto do `gh`, direto ou por variável. */
+function powershellPublished(command) {
+  const src = command.replace(PS_NESTED_QUOTED, "$1 $3 ");
+  const lex = lexPowerShell(src);
+  const n = src.length;
+  // só flag de um comando que chama o `gh` (`-f` de formatação num vizinho não conta)
+  const inGh = new Uint8Array(n);
+  for (let start = 0, i = 0; i <= n; i++) {
+    if (i < n && !(lex.depth[i] === 0 && lex.kind[i] === PS_CODE && /[;|\n]/.test(src[i]))) continue;
+    if (/(?<![\w-])gh(?:\.exe)?(?![\w-])/i.test(src.slice(start, i))) inGh.fill(1, start, i);
+    start = i + 1;
+  }
+  const values = new Uint8Array(n);
+  for (const m of src.matchAll(PS_TEXT_FLAG)) {
+    const from = m.index + m[0].length;
+    if (from < n && inGh[m.index] && lex.kind[m.index] === PS_CODE) markValue(src, lex, from, /[\s;|]/, values);
+  }
+  const used = new Set();
+  for (const m of src.matchAll(/\$\{?([A-Za-z_]\w*)/g)) {
+    if (values[m.index] && lex.kind[m.index] !== PS_LITERAL) used.add(m[1].toLowerCase());
+  }
+  const assigned = new Uint8Array(n);
+  for (const m of src.matchAll(/\$\{?([A-Za-z_]\w*)\}?[ \t]*\+?=[ \t]*/g)) {
+    const from = m.index + m[0].length;
+    if (from < n && used.has(m[1].toLowerCase()) && lex.kind[m.index] === PS_CODE) {
+      markValue(src, lex, from, /[;\n]/, assigned);
+    }
+  }
+  return (index) => lex.kind[index] === PS_CODE && Boolean(values[index] || assigned[index]);
+}
+
+/**
+ * Arquivos que um comando PowerShell lê por `Get-Content` (e apelidos) ou
+ * `[IO.File]::ReadAll*`, um por nome. `required`: o conteúdo vai direto ou por
+ * variável para uma flag de texto do `gh`, então não conseguir ler é motivo de
+ * negar.
+ */
+function powershellReads(command) {
+  const out = new Map();
+  const published = powershellPublished(command);
+  const add = (file, index) => out.set(file, out.get(file) || published(index));
+  for (const m of command.matchAll(PS_READ)) {
+    const tokens = m[1].match(/"[^"]*"|'[^']*'|[^\s,"']+/g) ?? [];
+    for (let i = 0; i < tokens.length; i++) {
+      if (PS_VALUE_PARAM.test(tokens[i])) i++;
+      else if (!tokens[i].startsWith("-")) add(tokens[i].replace(/^["']|["']$/g, ""), m.index);
+    }
+  }
+  for (const m of command.matchAll(/\[(?:System\.)?IO\.File\]::ReadAll\w+\(\s*(["'])(.*?)\1/gi)) add(m[2], m.index);
+  return [...out].map(([file, required]) => ({ file, required }));
+}
+
+// aspas e comentários são consumidos antes, para flag citada em texto não casar
+const PS_EXPR_FILE =
+  /"(?:`[\s\S]|[^"`])*"|'[^']*'|(?<!\S)#[^\n]*|(?<!\S)(--body-file|--notes-file|--input|-F)(?:[ \t]*=)?(?:[ \t]|`\r?\n)*(?:(?=[$@]?\()|"(?=\$\())/g;
+
+/** Flags de arquivo do `gh` cujo valor é expressão do PowerShell, que o hook não avalia. */
+function powershellExpressionFlags(raw) {
+  return [...raw.matchAll(PS_EXPR_FILE)].filter((m) => m[1]).map((m) => `${m[1]} (expressão)`);
+}
+
 /** Decide: string de motivo quando bloqueia, `null` quando deixa passar. */
 export function evaluate(
   command,
   cwd,
   readFile = (p) => readFileSync(p, "utf8"),
-  { envSecrets = [], env = process.env, listDir = (d) => readdirSync(d) } = {},
+  { envSecrets = [], env = process.env, listDir = (d) => readdirSync(d), powershellRaw = null } = {},
 ) {
   if (!isGhPublishCommand(command)) return null;
   const found = new Set(findSecrets(command, envSecrets));
+  // a normalização troca `\` e crase: o texto original também é checado
+  if (powershellRaw) for (const n of findSecrets(powershellRaw, envSecrets)) found.add(n);
   const inputs = publishedInputs(command);
   const required = new Set(inputs.files);
   const unreadable = [];
   const unverifiable = [];
-  const scan = (file) => {
-    for (const n of findSecrets(readFile(file), envSecrets)) found.add(n);
+  if (powershellRaw) unreadable.push(...powershellExpressionFlags(powershellRaw));
+  // arquivo que o comando lê sem que a guarda saiba se vai para o texto publicado
+  const foundInReads = new Map();
+  const scan = (file, published) => {
+    const hits = findSecrets(readFile(file), envSecrets);
+    if (published) for (const n of hits) found.add(n);
+    else if (hits.length > 0) foundInReads.set(file, hits);
   };
+  let dir = null;
+  const baseDir = () => (dir ??= effectiveCwd(command, cwd));
   for (const f of new Set([...bodyFileArgs(command), ...required])) {
     const fail = (name) => {
       if (required.has(f) && !writtenByHeredoc(command, f)) unreadable.push(name);
@@ -841,19 +1301,19 @@ export function evaluate(
       const expanded = expandPath(f, command, env);
       if (expanded === null) throw new Error("expansão não resolvida");
       const p = normalizeMsysPath(expanded);
-      const base = effectiveCwd(command, cwd);
+      const base = baseDir();
       // curinga só no que o gh publica: o resto é operando de outro comando.
       // O hook não sabe se há aspas, então lê o literal E os que casam (#16505).
       const matches = required.has(f) && /[*?[]/.test(p) ? expandGlob(p, base, listDir) : [];
       try {
         // o nome literal vem primeiro: `notes[1].md` pode existir como está
-        scan(isAbsolute(p) ? p : resolvePath(base, p));
+        scan(isAbsolute(p) ? p : resolvePath(base, p), required.has(f));
       } catch (err) {
         if (matches.length === 0) throw err;
       }
       for (const file of matches) {
         try {
-          scan(file);
+          scan(file, true);
         } catch {
           fail(file);
         }
@@ -862,12 +1322,38 @@ export function evaluate(
       fail(f);
     }
   }
+  for (const { file, required: must } of powershellRaw ? powershellReads(command) : []) {
+    try {
+      const expanded = expandPath(file, command, env);
+      if (expanded === null) throw new Error("expansão não resolvida");
+      const p = normalizeMsysPath(expanded);
+      scan(isAbsolute(p) ? p : resolvePath(baseDir(), p), must);
+    } catch {
+      if (must) unreadable.push(file);
+    }
+  }
   if (found.size > 0) {
     return (
       `Bloqueado (#8827): o texto que este comando publicaria no GitHub contém ` +
       `o que parece um segredo (${[...found].join(", ")}). O repositório é público ` +
       `e o provedor revoga a chave ao detectá-la. Remova o valor do corpo ` +
       `(cite só o nome da variável, ex. OPENROUTER_API_KEY) e rode de novo.`
+    );
+  }
+  if (foundInReads.size > 0) {
+    const list = [...foundInReads].map(([f, hits]) => `${f} (${hits.join(", ")})`).join("; ");
+    return (
+      `Bloqueado (#8827): este comando publica no GitHub e também lê ou cita a leitura de ${list}, com o que ` +
+      "parece um segredo. A guarda não sabe se esse conteúdo vai para o texto publicado e nega na dúvida. " +
+      "Faça a leitura (ou tire a citação) numa chamada separada e publique em outra."
+    );
+  }
+  const vars = heredocSecretVars(command);
+  if (vars.length > 0) {
+    return (
+      `Bloqueado (#16505): heredoc sem aspas expande ${vars.map((n) => `$${n}`).join(", ")}, variável vinda de ` +
+      "substituição de comando ou com nome de segredo, e o valor não pode ser checado antes de rodar. Use " +
+      "`<<'EOF'` e escreva o valor literal (obtido numa chamada anterior, se não for segredo)."
     );
   }
   if (unverifiable.length > 0) {
@@ -900,10 +1386,10 @@ export function evaluate(
  * `--body-file` de `gh issue|pr`). As duas leem arquivo só nesses casos.
  * Puro; o despachante só roda o hook, em processo próprio, quando dá `true`.
  */
-export function appliesTo(payload) {
-  if (payload.tool_name !== "Bash") return false;
-  const command = payload.tool_input?.command;
-  return isGhPublishCommand(command) || ghBodyFileValues(command).length > 0;
+export function appliesTo(payload, { platform } = {}) {
+  const call = shellCall(payload, platform);
+  if (!call) return false;
+  return isGhPublishCommand(call.command) || ghBodyFileValues(call.command).length > 0;
 }
 
 const _argv1 = process.argv[1]?.replaceAll("\\", "/") ?? "";
@@ -926,18 +1412,19 @@ if (isMain) {
  * CLI acima passa o `process.stdout.write` de sempre. O corpo mantém a
  * indentação de antes do #14045 para o diff ficar só nas bordas.
  */
-export function runHook(raw, write = (s) => process.stdout.write(s), { envFiles } = {}) {
+export function runHook(raw, write = (s) => process.stdout.write(s), { envFiles, platform } = {}) {
     try {
       const payload = JSON.parse(raw);
-      if (payload.tool_name !== "Bash") return;
-      const command = payload.tool_input?.command;
+      const call = shellCall(payload, platform);
+      if (!call) return;
+      const { command, cwd, powershell } = call;
       // Segredos (#8827) primeiro e independente: erro na checagem de nome
       // do #12746 nunca derruba esta (review da PR #12846).
       let reason = null;
       try {
         const unread = [];
         const envSecrets = loadEnvSecrets(envFiles, { onUnreadable: (f) => unread.push(f) });
-        reason = evaluate(command, payload.cwd, undefined, { envSecrets });
+        reason = evaluate(command, cwd, undefined, { envSecrets, powershellRaw: powershell ? call.raw : null });
         if (!reason && unread.length > 0 && isGhPublishCommand(command)) {
           reason =
             `Bloqueado (#16378): não li ${unread.join(", ")}, então o texto não foi checado contra os valores ` +
@@ -952,13 +1439,15 @@ export function runHook(raw, write = (s) => process.stdout.write(s), { envFiles 
       }
       let bodyFile = {};
       try {
-        bodyFile = evaluateBodyFileName(command, payload.cwd);
+        bodyFile = evaluateBodyFileName(command, cwd);
       } catch (err) {
         process.stderr.write(`block-gh-comment-secrets (#12746): erro na checagem de --body-file: ${err?.stack ?? err}\n`);
       }
       // #16378: "não li o arquivo" cede ao motivo do #12746 (nome genérico),
       // que é o conserto a fazer primeiro; segredo achado vem antes dos dois.
       reason = reason?.startsWith("Bloqueado (#16378): não consegui ler") ? (bodyFile.deny ?? reason) : (reason ?? bodyFile.deny);
+      // as mensagens citam heredoc, que o PowerShell não tem
+      if (reason && powershell) reason += " No PowerShell, grave o corpo num arquivo antes e passe o caminho literal em --body-file.";
       if (reason) {
         write(
           JSON.stringify({
@@ -969,6 +1458,8 @@ export function runHook(raw, write = (s) => process.stdout.write(s), { envFiles 
             },
           }),
         );
+        // No Bash quem registra é o despachante, que roda este arquivo como filho.
+        if (OTHER_SHELL_TOOLS.includes(payload.tool_name)) logHookBlock("block-gh-comment-secrets", reason);
       } else if (bodyFile.warn) {
         // #12746: aviso sem recusa — o comando segue o fluxo normal.
         write(

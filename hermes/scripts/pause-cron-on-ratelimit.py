@@ -48,6 +48,14 @@ watchdog também lê `last_error`/`failure_streak` do próprio job:
     `paused_last_run_at` do marcador (#10111) — senão re-pausava no tick
     seguinte, já sem marcador, lendo o 403 que o `resume` não zera.
 Marcador legado (texto `JOB_ID`, do ramo do pool) segue com a regra antiga.
+
+Pausa por `429 usage limit` do Codex (#17030): mesmo caminho do 403 acima, com
+marcador `reason=usage_limit`. O `last_error` do job não traz o horário do
+reset (`RuntimeError: HTTP 429: The usage limit has been reached`); ele vem do
+`resets_at` (epoch) da última linha do job em `errors.log`. Sem valor futuro
+plausível lá, a retomada é uma sonda daqui a `USAGE_LIMIT_PROBE_S`. O fallback
+do config não ajuda quando é da mesma conta: a cota é por conta. Trocou o
+provider do job antes do reset: `hermes cron resume` à mão.
 """
 
 import datetime
@@ -71,6 +79,17 @@ KEY_LIMIT_MIN_STREAK = 2
 KEY_LIMIT_RE = re.compile(r"\b403\b[\s\S]*key limit exceeded", re.IGNORECASE)
 # Folga depois da virada UTC — o reset da OpenRouter não é instantâneo.
 KEY_LIMIT_RESUME_MARGIN_S = 5 * 60
+
+# #17030: cota semanal do plano ChatGPT. Paridade com `QUOTA_STALL_PATTERNS`
+# (`scripts/check-continuo-auth-stall.ts`).
+USAGE_LIMIT_RE = re.compile(
+    r"\b429\b[\s\S]*(?:usage_limit_reached|usage limit has been reached)", re.IGNORECASE
+)
+RESETS_AT_RE = re.compile(r"'resets_at':\s*(\d+)")
+ERRORS_LOG_PATH = os.path.join(HERMES_HOME, "logs", "errors.log")
+ERRORS_LOG_TAIL_BYTES = 512 * 1024
+USAGE_LIMIT_PROBE_S = 6 * 3600
+USAGE_LIMIT_MAX_AHEAD_S = 8 * 24 * 3600
 
 
 def _load(path):
@@ -126,6 +145,31 @@ def next_key_limit_reset(now_ts):
     return midnight.timestamp() + KEY_LIMIT_RESUME_MARGIN_S
 
 
+def is_usage_limit_error(last_error):
+    """True se `last_error` do job é o 429 de cota do plano (#17030)."""
+    return isinstance(last_error, str) and bool(USAGE_LIMIT_RE.search(last_error))
+
+
+def usage_limit_resume_after(now_ts):
+    """Quando retomar depois do 429: o `resets_at` mais recente do job em
+    `errors.log` (+ margem), ou uma sonda em `USAGE_LIMIT_PROBE_S`."""
+    resets_at = None
+    try:
+        with open(ERRORS_LOG_PATH, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - ERRORS_LOG_TAIL_BYTES))
+            for line in f.read().decode("utf-8", errors="replace").splitlines():
+                if JOB_ID in line and "usage_limit_reached" in line:
+                    m = RESETS_AT_RE.search(line)
+                    if m:
+                        resets_at = int(m.group(1))
+    except OSError:
+        pass  # sem log legível: cai na sonda
+    if resets_at and now_ts < resets_at <= now_ts + USAGE_LIMIT_MAX_AHEAD_S:
+        return resets_at + KEY_LIMIT_RESUME_MARGIN_S
+    return now_ts + USAGE_LIMIT_PROBE_S
+
+
 def _read_marker():
     """Conteúdo do marcador: dict (marcador JSON do #10064) ou None (legado
     em texto, ou ilegível — trata como o marcador antigo do pool)."""
@@ -164,10 +208,10 @@ def _write_resumed_run(last_run_at, context):
 
 
 def _handle_key_limit(job, enabled, paused_by_us, now_ts):
-    """Ramo do #10064. Devolve True quando tratou o tick (o chamador não segue
+    """Ramo do #10064 (403 key limit) e do #17030 (429 usage limit). Devolve True quando tratou o tick (o chamador não segue
     pro ramo do pool), False quando não é com ele."""
     marker = _read_marker() if paused_by_us else None
-    if marker is not None and marker.get("reason") == "key_limit":
+    if marker is not None and marker.get("reason") in ("key_limit", "usage_limit"):
         if enabled:
             # editor (ou outra rotina) já retomou. O `hermes cron resume` não
             # zera `failure_streak` nem `last_error` (só mudam no próximo run),
@@ -188,14 +232,18 @@ def _handle_key_limit(job, enabled, paused_by_us, now_ts):
         if r.returncode == 0:
             os.remove(MARKER_PATH)
             _write_resumed_run(job.get("last_run_at"), f"o watchdog retomou {JOB_ID}")
+            why = (
+                "chegou o horário de retomada da cota do Codex (429 usage limit)"
+                if marker.get("reason") == "usage_limit"
+                else "passou a virada UTC do limite diário da key OpenRouter (403 Key limit exceeded)"
+            )
             print(
-                "▶️ **Diária Contínuo retomado** pelo watchdog: passou a virada UTC "
-                "do limite diário da key OpenRouter (403 Key limit exceeded). Se o "
+                f"▶️ **Diária Contínuo retomado** pelo watchdog: {why}. Se o "
                 "próximo tick falhar de novo com o mesmo erro, o watchdog pausa outra vez."
             )
         else:
             print(
-                f"⚠️ Watchdog tentou retomar {JOB_ID} (key limit) e falhou: "
+                f"⚠️ Watchdog tentou retomar {JOB_ID} ({marker.get('reason')}) e falhou: "
                 f"{(r.stderr or r.stdout).strip()[:200]}"
             )
         return True
@@ -205,7 +253,11 @@ def _handle_key_limit(job, enabled, paused_by_us, now_ts):
     streak = job.get("failure_streak")
     if not (enabled and isinstance(streak, int) and streak >= KEY_LIMIT_MIN_STREAK):
         return False
-    if not is_key_limit_error(job.get("last_error")):
+    if is_key_limit_error(job.get("last_error")):
+        reason, label = "key_limit", "403 Key limit exceeded"
+    elif is_usage_limit_error(job.get("last_error")):
+        reason, label = "usage_limit", "429 usage limit"
+    else:
         return False
     last_run = str(job.get("last_run_at") or "")
     if last_run and last_run == _read_resumed_run():
@@ -216,25 +268,35 @@ def _handle_key_limit(job, enabled, paused_by_us, now_ts):
         return True
     if r.returncode != 0:
         print(
-            f"⚠️ Watchdog detectou 403 Key limit exceeded (failure_streak={streak}) "
+            f"⚠️ Watchdog detectou {label} (failure_streak={streak}) "
             f"mas não conseguiu pausar {JOB_ID}: {(r.stderr or r.stdout).strip()[:200]}"
         )
         return True
-    resume_after = next_key_limit_reset(now_ts)
+    resume_after = (
+        next_key_limit_reset(now_ts) if reason == "key_limit" else usage_limit_resume_after(now_ts)
+    )
     dt = datetime.datetime.fromtimestamp(resume_after, tz=datetime.timezone.utc)
     try:
         with open(MARKER_PATH, "w") as f:
             json.dump(
-                {"job": JOB_ID, "reason": "key_limit", "resume_after": resume_after,
+                {"job": JOB_ID, "reason": reason, "resume_after": resume_after,
                  "paused_last_run_at": last_run},
                 f,
             )
     except OSError as e:
         print(
-            f"🚨 Watchdog PAUSOU {JOB_ID} (403 Key limit exceeded) mas FALHOU AO GRAVAR "
+            f"🚨 Watchdog PAUSOU {JOB_ID} ({label}) mas FALHOU AO GRAVAR "
             f"o marcador ({e}) — o job vai ficar pausado INDEFINIDAMENTE sem retomada "
             f"automática. Ação manual: 'hermes cron resume {JOB_ID}' após "
             f"{dt:%d/%m %H:%M} UTC, ou investigar {MARKER_PATH}."
+        )
+        return True
+    if reason == "usage_limit":
+        print(
+            f"⏸️ **Diária Contínuo pausado** pelo watchdog: a cota do Codex acabou "
+            f"(`429 usage limit`, failure_streak={streak}). Retomada automática após "
+            f"{dt:%d/%m %H:%M} UTC. Se trocar o provider do job antes disso, rode "
+            f"`hermes cron resume {JOB_ID}` (#17030)."
         )
         return True
     print(

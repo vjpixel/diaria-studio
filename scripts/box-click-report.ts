@@ -85,6 +85,7 @@ import { resolveEnrichmentState } from "./lib/shared/enrichment-state.ts";
 import {
   DEFAULT_BEEHIIV_POSTS_DIR,
   DEFAULT_KIT_BROADCASTS_DIR,
+  isTestSendPost,
   loadBeehiivCache,
   loadKitCache,
   mergeEditionsByDate,
@@ -135,6 +136,7 @@ export interface DuplicateSnippetUrl {
 export function findDuplicateSnippetUrls(snippets: readonly SnippetInfo[]): DuplicateSnippetUrl[] {
   const byUrl = new Map<string, Set<string>>();
   for (const s of snippets) {
+    if (s.runtimeExcluded) continue; // rascunho ou doc: não disputa clique (#16243)
     for (const u of s.fullUrls ?? []) {
       let set = byUrl.get(u);
       if (!set) byUrl.set(u, (set = new Set()));
@@ -312,7 +314,7 @@ export function findPostForEdition(
       sent(p) &&
       p.public !== false &&
       !/^\s*\[teste\]/i.test(p.subject ?? "") &&
-      !/^teste-/.test(p.slug ?? ""),
+      !isTestSendPost({ slug: p.slug, public: p.public, subject: p.subject }),
   );
   const bySubject = ref.subject ? matches.filter((p) => p.subject === ref.subject) : [];
   if (bySubject.length > 0) matches = bySubject;

@@ -337,7 +337,8 @@ describe("hook block-pr-create-preflight (#14216)", () => {
     const logs: Array<[string, string | undefined]> = [];
     const out = handlePayload(payload("gh pr create --title t"), baseDeps({ infra: true, output: "timeout" }, logs)) as { systemMessage: string };
     assert.match(out.systemMessage, /NÃO rodou: timeout/);
-    assert.match(out.systemMessage, /list-invariants\.ts --check/);
+    assert.match(out.systemMessage, /claim das issues por outra sessão \(#15122\)/);
+    assert.match(out.systemMessage, /npx tsx scripts\/check-pr-create-preflight\.ts --base origin\/master --body-file/);
     assert.deepEqual(logs, [["pr_create_preflight_infra_error", "warn"]]);
     assert.equal(handlePayload(payload("gh pr create --title t"), baseDeps({ infra: true, missing: true, output: "ausente" })), undefined);
   });

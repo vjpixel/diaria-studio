@@ -18,7 +18,7 @@
  * Só `import type` de `scheduled-tasks.ts`: um import de VALOR de lá fecharia
  * um ciclo de módulos (aquele arquivo importa este), e uma constante lida no
  * topo deste arquivo cairia na TDZ. Por isso as constantes que as entradas
- * usam (`GSC_URL_INSPECTION_DAILY_QUOTA`, `GOOGLE_ADS_CONFIRMATION_*`) moram
+ * usam (`GSC_URL_INSPECTION_DAILY_QUOTA`) moram
  * aqui. Trava: `test/scheduled-tasks-table-split-14121.test.ts`.
  */
 
@@ -31,38 +31,6 @@ import type { RegisteredScheduledTaskDefinition } from "./scheduled-tasks.ts";
  * soma real sem ninguém notar; ver teste em test/scheduled-tasks.test.ts
  * que soma os dois valores contra esta constante). */
 export const GSC_URL_INSPECTION_DAILY_QUOTA = 2000;
-
-/**
- * Ação de conversão de CONFIRMAÇÃO do Google Ads — destino do lote diário
- * `Diaria-Google-Ads-Confirmations-Upload` (#8555/#8573).
- *
- * `7762768203` = "Assinatura Confirmada (upload ECL - #7770)",
- * tipo `UPLOAD_CLICKS`, categoria `SIGNUP`, **`primary_for_goal = false`**.
- * Reativada de `REMOVED` pra `ENABLED` em 20/09/2026, confirmada por
- * releitura da API (`edicoes.jsonl`).
- *
- * **Secundária de propósito.** A ação de destino do lote precisa ser
- * distinta da de CADASTRO (`7418673798`, a única primária) — subir
- * confirmação na ação de cadastro contaria o mesmo assinante duas vezes,
- * que é a classe de erro que a #8572 acabou de pagar do lado da Meta.
- * Promovê-la a primária é decisão separada (#8387) e depende de 2-3 semanas
- * de dado desta ação.
- *
- * Constante em vez de env var: não é segredo (id de ação de conversão, não
- * credencial; está no registro em `docs/scheduled-tasks-registry.md`),
- * e `GOOGLE_ADS_CONFIRMATION_CONVERSION_ACTION_ID` nunca chegou a existir em
- * lugar nenhum — ver o comentário da task pro histórico.
- */
-export const GOOGLE_ADS_CONFIRMATION_ACTION_ID = "7762768203";
-
-/**
- * Conta do Google Ads dona da ação acima. Fixada JUNTO do id da ação porque o
- * par só faz sentido inteiro: `7762768203` só existe na conta `2369219639`, e
- * o script resolveria `customers/{GOOGLE_ADS_CUSTOMER_ID}/conversionActions/{id}`
- * — com a env apontando pra outra conta o resource name sairia consistente e
- * errado, e o único sinal seria um NOT_FOUND diário do Google.
- */
-export const GOOGLE_ADS_CONFIRMATION_CUSTOMER_ID = "2369219639";
 
 export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
   {
@@ -535,8 +503,9 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // registro, #5826; 08:10/20:10 são da Diaria-Aula-Inscritos, que também
     // lê o Kit dos cursos; 20:15 fica livre por test/scheduled-tasks.test.ts). Só leitura na Meta, na Hotmart e no Kit; grava
     // data/anuncios/snapshot.json, o mesmo arquivo do "Atualizar agora".
-    // Fonte que falha mantém o último dado bom; exit 1 só sem config ou com
-    // todas as fontes fora (scripts/anuncios-coleta-agendada.ts). Sem
+    // Fonte que falha mantém o último dado bom; exit 1 sem config, com todas
+    // as fontes fora ou com uma falhando há rodadas seguidas (#16948,
+    // scripts/anuncios-coleta-agendada.ts). Sem
     // retryOnTransientNetwork de propósito: o limite da Meta é compartilhado
     // com o /trafego-* e o conector, e a próxima rodada é 12h depois.
     description: "coleta do /painel/anuncios (Meta, Hotmart, Kit dos cursos; so leitura) -> data/anuncios/snapshot.json, 08:25 BRT (par da 20:25)",
@@ -1264,10 +1233,23 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#7660",
   },
   {
+    name: "Diaria-Signup-Spike-Alarm",
+    failover: "skip",
+    description:
+      "alarma quando um dia junta muitos cadastros do Kit ainda inactive ou já complained — robô inscrevendo e-mail de terceiros no formulário, que ficou 12 dias sem sinal (#16560)",
+    steps: [{ key: "check", script: "scripts/signup-spike-alarm.ts" }],
+    logPath: "signup-spike-alarm/.alarm-check.log",
+    // Interval 4h: cada hora de atraso é mais e-mail de confirmação para quem
+    // não pediu. Só lê o Kit; a issue é idempotente por dia e estado. Sem
+    // retry de rede: não vale para interval, e a próxima rodada já refaz.
+    schedule: { kind: "interval", hours: 4 },
+    issue: "#16560",
+  },
+  {
     name: "Diaria-Codex-Credential-Alarm",
     failover: "skip",
     description:
-      "avisa quando resta UMA conta OpenAI Codex viva no pool do Hermes — contas são OAuth (não há endpoint de saldo), então o único sinal é o resultado da última tentativa de uso, que o Hermes persiste em ~/.hermes/auth.json",
+      "avisa o editor quando o login do Codex CLI é recusado (chamada real com ~/.codex/auth.json) e registra quando resta UMA conta Codex viva no pool do Hermes",
     steps: [{ key: "check", script: "scripts/codex-credential-alarm.ts" }],
     logPath: "codex-credential-alarm/.alarm.log",
     // Diária 10:50 — fecha o cluster matinal de alarmes, depois de
@@ -1275,6 +1257,9 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // por Diaria-Npm-Version-Drift-Alarm (#6960) — conferido com
     // `scheduled-tasks.ts --list` (o CLI), não por leitura desta tabela, justamente
     // porque a lista ordenada é o que revela colisão.
+    //
+    // #17286: o mesmo passo faz a sonda do login do CLI (1 `codex exec` mínimo
+    // por dia). O texto abaixo sobre cadência trata só do pool do Hermes.
     //
     // **Por que DIÁRIA e não mais frequente (#7250, registro no #7316).** A
     // cadência aqui não é escolha de gosto — é limitada pelo desenho do
@@ -1609,18 +1594,18 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
   {
     name: "Diaria-Hub-Staleness-Check",
     failover: "skip",
-    description: "detecta edições publicadas que casam HUB_KEYWORD_PATTERNS mas não estão no dataset commitado do hub (persiste snapshot + alarma se >= 1 dia)",
-    steps: [{ key: "check", script: "scripts/hub-staleness-check.ts", args: ["--threshold-days", "1"] }],
+    description: "detecta edições publicadas que casam HUB_KEYWORD_PATTERNS mas não estão no dataset commitado do hub (persiste snapshot + alarma se >= 3 dias)",
+    steps: [{ key: "check", script: "scripts/hub-staleness-check.ts", args: ["--threshold-days", "3"] }],
     logPath: "hubs/.staleness-check.log",
     // #7147 (02/09/2026): mudou de diária pra SEMANAL — o achado muda na
     // cadência de PUBLICAÇÃO (uma edição/dia pode entrar em `stale`), não na
     // de checagem, então rodar diário virava e-mail + issue quase todo dia
     // pro mesmo tipo de pendência (evidência: #7101/#7102/#7103, 3 issues
-    // numa única manhã). `--threshold-days` baixado de 3 pra 1 JUNTO com a
-    // troca de cadência — sem isso "3+ dias" na prática viraria "8-13 dias"
-    // (a 1ª checagem que vê uma entrada só acontece no domingo seguinte ao
-    // dia em que ela ficou stale); com threshold=1, o intervalo semanal já É
-    // o amortecedor, e o assunto do e-mail ("N+ dias") continua correto.
+    // numa única manhã).
+    // #17195: a idade conta da publicação, então a cadência semanal não soma
+    // mais atraso ao limiar. 3 (e não 1) deixa de fora a edição de sexta, que
+    // no domingo tem 2 dias e saiu depois do Diaria-Hub-Weekly-Regen (sexta
+    // 02:30): o regen seguinte a inclui sozinho.
     // Horário: domingo 09:33, dentro da janela 09:30-10:20 de checks de
     // drift/hub (#5754) e depois de Diaria-Hub-Pages-Build (domingo 08:05,
     // hoje `enabled: false`) — sem colisão com nenhuma outra weekly do
@@ -2548,6 +2533,20 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#5563",
   },
   {
+    name: "Diaria-Studio-Tunnel-Access-Check",
+    failover: "skip",
+    description:
+      "confere que studio.diar.ia.br segue bloqueado pelo Cloudflare Access para pedido sem credencial (#16367)",
+    // Exit 1 (vazou) e 2 (nao deu para confirmar) deixam a unit `failed`; quem
+    // abre a issue P1 e manda o e-mail e o Diaria-Systemd-Failed-Units-Alarm.
+    // `--url` fixo: STUDIO_REMOTE_URL nao esta no .env do 300.
+    steps: [{ key: "verify", script: "scripts/studio/verify-remote-tunnel.ts", args: ["--url", "https://studio.diar.ia.br"] }],
+    logPath: "studio-tunnel-access/.check.log",
+    schedule: { kind: "daily", hour: 10, minute: 52 },
+    retryOnTransientNetwork: true, // #13017: um GET sem credencial, sem efeito
+    issue: "#16367",
+  },
+  {
     name: "Diaria-Studio-Liveness-Alarm",
     failover: "skip",
     description:
@@ -2734,117 +2733,6 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     logPath: "aquisicao/.meta-ads-ingest.log",
     schedule: { kind: "daily", hour: 9, minute: 54 },
     issue: "#8245",
-  },
-  {
-    // #8573 — o PR #8567 (REFS #8555) entregou
-    // `scripts/upload-google-ads-confirmations.ts` (detecta confirmações DOI
-    // novas no Kit contra o snapshot diário de `Diaria-Subscriber-State-Snapshot`
-    // acima, e sobe pro Google Ads como Enhanced Conversion for Leads numa
-    // ação de conversão de CONFIRMAÇÃO — `UPLOAD_CLICKS`, secundária) sem
-    // task registrada, então o lote nunca rodava sozinho.
-    //
-    // `--send` aqui (não `--dry-run`) é INTENCIONAL — é o que fecha o loop
-    // pedido pela issue (#8573 item 3: "é isso que fecha o loop"), não uma
-    // violação do guard de publicação do #738/dispatch-rules item 1: esta
-    // task não é `scripts/publish-*`/`clarice-schedule-sends`/`clarice-
-    // import-*`/`close-poll` nem toca Beehiiv/LinkedIn/Facebook/Brevo — o
-    // guard de publicação (item 1 de context/overnight-dispatch-rules.md)
-    // é escopado a esses canais editoriais; upload de conversão pro Google
-    // Ads é uma superfície de aquisição paga distinta, fora desse escopo.
-    //
-    // Pré-requisito RESOLVIDO em 20/09/2026, e por isso o id vem INLINE nos
-    // args em vez de `GOOGLE_ADS_CONFIRMATION_CONVERSION_ACTION_ID`: a ação
-    // `7762768203` "Assinatura Confirmada (upload ECL - #7770)"
-    // (`UPLOAD_CLICKS`, `SIGNUP`) foi reativada de `REMOVED` pra `ENABLED`
-    // com `primary_for_goal=false`, confirmada por releitura da API e
-    // registrada em `edicoes.jsonl` (#8555/#8387). **SECUNDÁRIA de
-    // propósito** — só observa, não entra no smart bidding; promovê-la a
-    // primária é decisão separada (#8387) e depende de 2-3 semanas de dado
-    // desta ação.
-    //
-    // A variável de Doppler **nunca chegou a existir** (medido em 20/09:
-    // ausente do `.env` E de `doppler secrets get`). Como `--send` sai com
-    // exit 1 sem o id — e NÃO é fail-soft como os `*-Spend-Ingest` acima,
-    // que toleram credencial ausente com exit 0 —, mantê-la como
-    // pré-requisito faria esta unit falhar às 07:20 todo dia até alguém
-    // notar. O id não é segredo (é identificador de ação de conversão, não credencial),
-    // então versioná-lo aqui troca uma pré-condição invisível por uma linha
-    // auditável em diff: mudar a ação de destino vira revisão de PR em vez
-    // de edição silenciosa de Doppler.
-    //
-    // Sem `guard` modelado: o próprio script já aborta com exit 1 e mensagem
-    // clara quando não há snapshot de `subscriber-state-snapshot.ts` dentro
-    // da janela de lookback (default 7 dias) — um `ScheduledTaskGuard`
-    // (`requiredFile` fixo) não serviria bem aqui porque o snapshot mais
-    // recente muda de nome por data a cada dia.
-    //
-    // Horário 07:20 BRT — fora do cluster de pico da pipeline editorial
-    // (09:00-12:45, ver comentário de `Diaria-Kv-Image-Binding-Smoke` e
-    // `Diaria-Social-Followers-Collect` acima pro mesmo raciocínio de
-    // "detectar/agir fora do horário de pico"). Slot livre entre
-    // `Diaria-Social-Followers-Collect` (07:10) e `Diaria-Clarice-Sync`
-    // (08:30) — ver grep de `hour: 7, minute:`/`hour: 8, minute:` neste
-    // arquivo antes de mexer no horário. Roda bem depois de
-    // `Diaria-Subscriber-State-Snapshot` (23:55 do dia anterior), então
-    // sempre encontra o snapshot mais recente já gravado.
-    //
-    // DECLARADA, NÃO ARMADA nesta unidade (worktree isolado de subagente
-    // overnight, mesma disciplina do resto do registro) — armar via
-    // `scripts/setup-systemd-timers.ts` na checkout compartilhada (300) é
-    // ação POSTERIOR do editor.
-    //
-    // #8555 (24/09/2026): o envio migrou de `ConversionUploadService.
-    // UploadClickConversions` pra Data Manager API (`events:ingest`) — a
-    // conta `2369219639` recebe `CUSTOMER_NOT_ALLOWLISTED_FOR_THIS_FEATURE`
-    // no caminho antigo desde 21/09/2026 (ver docstring de
-    // `scripts/lib/google-data-manager-sender.ts`). Args/env desta task não
-    // mudaram (mesmos `--conversion-action-id`/`--customer-id`/`--send`) —
-    // só `GOOGLE_ADS_DEVELOPER_TOKEN`/`GOOGLE_ADS_LOGIN_CUSTOMER_ID`
-    // deixaram de ser exigidos pelo caminho de envio.
-    name: "Diaria-Google-Ads-Confirmations-Upload",
-    failover: "catchup",
-    description: "lote diario que sobe confirmacoes DOI do Kit pro Google Ads como Enhanced Conversion for Leads (--send)",
-    steps: [
-      {
-        key: "upload",
-        script: "scripts/upload-google-ads-confirmations.ts",
-        args: [
-          "--conversion-action-id",
-          GOOGLE_ADS_CONFIRMATION_ACTION_ID,
-          "--customer-id",
-          GOOGLE_ADS_CONFIRMATION_CUSTOMER_ID,
-          "--send",
-        ],
-      },
-    ],
-    logPath: "google-ads/.confirmations-upload.log",
-    schedule: { kind: "daily", hour: 7, minute: 20 },
-    issue: "#8573, #8555, #8567",
-  },
-  {
-    // #8543 (lado Meta) — par do Google acima: sobe a confirmacao DOI do Kit pra
-    // Meta CAPI como evento SECUNDARIO `SubscriptionConfirmed` (nunca
-    // `CompleteRegistration`). #8978: Events Manager mostrava freshness
-    // "Diariamente" pra este evento (a Meta prefere hourly/real-time pra
-    // pontuar EMQ) — a cadência DIÁRIA (07:25 BRT) virou HORÁRIA. Isso é
-    // seguro sem tocar o script: `main()` em `meta-capi-confirmations-send.ts`
-    // busca o roster do Kit AO VIVO a cada execução (`listAllKitSubscribers`),
-    // só o snapshot BASE (`Diaria-Subscriber-State-Snapshot`, ainda diário,
-    // 23:55) fica parado — rodar a detecção de hora em hora contra essa
-    // mesma base já pega quem confirmou na última hora, e o índice de
-    // idempotência (`data/meta-capi/_confirmation-sent.json`) garante que
-    // quem já foi enviado numa rodada anterior do mesmo dia não reenvia.
-    // DECLARADA, NAO ARMADA -- armar via scripts/setup-systemd-timers.ts
-    // na checkout compartilhada (300) e acao POSTERIOR do editor. Sem
-    // META_CAPI_ACCESS_TOKEN o --send vira dry-run efetivo (nada enviado).
-    name: "Diaria-Meta-Capi-Confirmations-Send",
-    failover: "catchup",
-    description:
-      "lote horario que sobe confirmacoes DOI do Kit pra Meta Conversions API como evento secundario SubscriptionConfirmed (--send)",
-    steps: [{ key: "send", script: "scripts/meta-capi-confirmations-send.ts", args: ["--send"] }],
-    logPath: "meta-capi/.confirmations-send.log",
-    schedule: { kind: "interval", hours: 1 },
-    issue: "#8543, #8978",
   },
   {
     name: "Diaria-Hub-Pages-Build",
@@ -3668,6 +3556,30 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#13152",
   },
   {
+    name: "Diaria-Github-Settings-Drift-Alarm",
+    failover: "skip",
+    description:
+      "le pela API (so GET) secret scanning, push protection, Dependabot, relato privado, check `test` " +
+      "obrigatorio e permissao de Actions aprovar PR, e abre issue quando um deles volta atras (#16376)",
+    steps: [{ key: "alarm", script: "scripts/github-settings-drift-alarm.ts" }],
+    logPath: "github-settings/.alarm.log",
+    // Diaria 07:20 BRT -- slot livre.
+    schedule: { kind: "daily", hour: 7, minute: 20 },
+    issue: "#16376",
+  },
+  {
+    name: "Diaria-Pr-Queue-Metrics",
+    failover: "skip",
+    description:
+      "mede o criterio da fila de PRs na janela de 14 dias (idade, pico, sequencia com 8+, merges por dia) " +
+      "e acrescenta 1 linha em data/pr-queue-metrics/history.jsonl, #16838",
+    steps: [{ key: "measure", script: "scripts/measure-pr-queue.ts" }],
+    logPath: "pr-queue-metrics/.measure.log",
+    // Diaria 07:35 BRT -- slot livre.
+    schedule: { kind: "daily", hour: 7, minute: 35 },
+    issue: "#16838",
+  },
+  {
     name: "Diaria-Guard-Never-Invoked-Weekly-Check",
     failover: "skip",
     description:
@@ -3819,7 +3731,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
   {
     name: "Diaria-Social-Followers-Collect",
     failover: "catchup",
-    description: "grava followers_count diario do Instagram e do Facebook (data/metrics/social-followers.jsonl, #8260 Fase 1)",
+    description: "grava o total diario de seguidores de Instagram, Facebook, LinkedIn e Threads (data/metrics/social-followers.jsonl, #8260 Fase 1, #16966)",
     steps: [{ key: "collect", script: "scripts/social-followers-collect.ts" }],
     logPath: "metrics/.social-followers-collect.log",
     // Diaria 07:10 BRT -- slot livre (nada entre 06:45 e 08:30 no restante
@@ -4033,6 +3945,11 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       // tamanho acumulado no log semanal. Best-effort: falha aqui não
       // marca o GC como falho.
       { key: "beehiiv-report", script: "scripts/gc-data-dir.ts", args: [], bestEffort: true },
+      // #16887: retenção dos logs locais (LOG_RETENTION_DAYS), apaga sem
+      // cópia. Não é best-effort: falha na poda marca a task como falha.
+      // `description` fica como estava: ela vira o `Description=` da unit já
+      // instalada, e mudá-la acusaria unit defasada (#13152).
+      { key: "prune-logs", script: "scripts/prune-logs.ts", args: ["--apply"] },
     ],
     logPath: "gc-data-dir/.gc.log",
     schedule: { kind: "weekly", dayOfWeek: "Saturday", hour: 3, minute: 40 },
@@ -4047,5 +3964,25 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // `scripts/setup-systemd-timers.ts --task Diaria-Gc-Data-Dir-Weekly` na
     // checkout compartilhada (`300`) e acao POSTERIOR do editor/remediate.
     issue: "#9725",
+  },
+  {
+    name: "Diaria-Weekly-Cleanup",
+    failover: "skip",
+    description:
+      "limpeza semanal em rodizio (codigo morto, scripts, regras vencidas, worktrees): abre no maximo uma PR " +
+      "de remocao em draft, marcada pronta so dentro dos limites (claude -p sonnet/medium pela assinatura), #16655",
+    steps: [{ key: "cleanup", script: "scripts/weekly-cleanup.ts" }],
+    logPath: "weekly-cleanup/.cleanup.log",
+    // Sabado 05:45 BRT: depois das daily de 05:00-05:30, fora do horario de edicao.
+    schedule: { kind: "weekly", dayOfWeek: "Saturday", hour: 5, minute: 45 },
+    guard: {
+      requiredFile: "editions",
+      abortMessage: "data/editions ausente (junction data/ nao montada?) -- limpeza semanal abortada.",
+    },
+    // Sem retryOnTransientNetwork: abre PR e gasta quota; espera a semana seguinte.
+    // Desligada ate o ensaio no 300: quem liga e o editor (sem este campo o
+    // Diaria-Remediate-Never-Armed-Tasks armaria sozinho).
+    enabled: false,
+    issue: "#16655",
   },
 ];

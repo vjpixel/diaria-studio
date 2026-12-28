@@ -222,7 +222,8 @@ sempre — o valor nunca é impresso). Depois de rodar, confirmar no painel do
 Google Ads (`ads.google.com/aw/conversions`) que a "Ação afetada" —
 `Cadastro newsletter (recuperação #7770)` — sai do estado "Requer atenção".
 
-**Nota técnica**: o envio vivo de conversões com hash de e-mail é
+**Nota técnica**: o envio de conversões com hash de e-mail (task aposentada
+no #16571; nada o roda sozinho) é
 `scripts/upload-google-ads-confirmations.ts`, pela **Data Manager API**
 (`POST events:ingest`, `scripts/lib/google-data-manager-sender.ts`), que usa o
 escopo `datamanager`. O caminho antigo

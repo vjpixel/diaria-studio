@@ -706,7 +706,11 @@ export function fetchGhIssues(cwd: string, run: GhRunFn = defaultGhRun, limit = 
     "--limit", String(limit),
   ]) as GhIssueRaw[];
   if (issues.length === 0) return issues;
-  const res = fetchOpenItemAuthors(repo ?? DEFAULT_ISSUE_REPO, (a) => run(a, cwd));
+  // Sem teto maior nem nova tentativa: `run` bloqueia o event loop do server (#738).
+  const res = fetchOpenItemAuthors(repo ?? DEFAULT_ISSUE_REPO, (a) => run(a, cwd), {
+    timeoutMs: GH_SPAWN_TIMEOUT_MS,
+    attempts: 1,
+  });
   if ("error" in res) throw new Error(res.error);
   return issues.map((i) => ({ ...i, restAuthor: res.authors.get(i.number) ?? null }));
 }

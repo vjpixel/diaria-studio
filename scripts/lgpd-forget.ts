@@ -42,6 +42,7 @@ import {
 import {
   discoverSubject,
   findRetained,
+  removeClariceForget,
   runClariceStore,
   runDataFiles,
   runDiariaStore,
@@ -58,6 +59,7 @@ import {
   runKvForm,
   runKvKitEvents,
   runKvPoll,
+  runKvQuiz,
   runKvTokens,
   runMetaPublicos,
   safeError,
@@ -77,6 +79,9 @@ export interface LgpdDeps {
   /** Onde fica o comprovante do dry-run (fora de `data/`, sem PII). O do cancelamento no Kit fica em `data/lgpd/`. */
   receiptDir?: string;
 }
+
+/** Terceiros e registros por hash que o comando não lê. */
+const UNCHECKED_STORES = ["stripe", "apoia-se", "millionverifier", "hotmart-abandono", "anuncios", "vote-dedup", "painel-cupons", "quiz-nivel"];
 
 const DRY_RUN_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -164,7 +169,15 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
       return 1;
     }
     log(removed ? `${removed} pedido(s) retirado(s) do registro.` : "não há pedido registrado para o endereço.");
-    return removed ? 0 : 3;
+    let clarice = 0;
+    try {
+      clarice = removeClariceForget(dataDir, emails);
+    } catch (e) {
+      log(`[falhou] lista de esquecimento da Clarice (rodar de novo): ${redactEmails((e as Error).message)}`);
+      return 1;
+    }
+    if (clarice) log("retirado da lista de esquecimento da Clarice. A blacklist na Brevo continua: liberar no painel.");
+    return removed || clarice ? 0 : 3;
   }
 
   const subject: Subject = {
@@ -238,6 +251,8 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   const cancelReceipt = key ? receiptPath(join(dataDir, "lgpd"), "kitcancel", "", subject.keys, key) : undefined;
   const ctx: RemoteCtx = { subject, execute, env, pollFetch: deps.pollFetch, cancelReceipt, dataDir };
   const badBeforeRemote = bad;
+  // Antes dos passos do Kit: eles limpam a sessão e o código que levam ao resultado do quiz.
+  await run("quiz-nivel", () => runKvQuiz(ctx));
   const kit = await run("kit-diaria", () => runKit(ctx, "KIT_API_KEY"));
   await run("kit-cursos", () => runKit(ctx, "KIT_CURSOS_API_KEY"));
   const brevoClarice = await run("brevo-clarice", () => runBrevo(ctx, "BREVO_CLARICE_API_KEY"));
@@ -282,7 +297,10 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   }
   // Antes do `conferir`: arquivo fechado não prova que o endereço existe.
   if (!found) {
-    log("NENHUM store tem este endereço: conferir se foi digitado certo.");
+    log("NENHUM store consultado tem este endereço: conferir se foi digitado certo.");
+    // #16499: a pessoa pode existir só onde o comando não procura.
+    const unchecked = UNCHECKED_STORES.map((id) => storeSpec(id).where).join("; ");
+    log(`Não consultados, a pessoa pode estar só lá (conferir antes de responder que não há dados): ${unchecked}; Gmail; registros de venda no KV ainda não espelhados em data/hotmart.`);
     if (manual > 0) log("Há ainda o que abrir à mão nas linhas [conferir] acima.");
     return 3;
   }

@@ -16,6 +16,7 @@
  * causou a 2ª e a 3ª ocorrência do bug).
  */
 import { describe, it } from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { buildAssinarHtml } from "../scripts/lib/site-assinar-page.ts";
 import { WORDMARK_DISPLAY_SEGMENTS } from "../scripts/lib/shared/brand-wordmark.ts";
@@ -152,7 +153,7 @@ describe("buildAssinarHtml() — evento de conversão pro dataLayer (#7358/#7361
     assert.deepEqual(win.dataLayer, [
       // #8572: o event_id devolvido pelo handler viaja junto — é ele que a tag
       // do Meta usa pra deduplicar contra a CAPI.
-      { event: "signedUp", eventProps: { email: "leitor@example.com", event_id: "evt-8572" } },
+      { event: "signedUp", eventProps: { email: createHash("sha256").update("leitor@example.com").digest("hex"), event_id: "evt-8572" } },
     ]);
   });
 

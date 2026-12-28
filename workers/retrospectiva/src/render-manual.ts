@@ -87,15 +87,15 @@ export function shell(title: string, bodyHtml: string): string {
 </html>`;
 }
 
-/** Form "já apoia? entre com seu e-mail" (sem `?email=`). */
-export function renderManualEmailForm(aamm: string): string {
+/** Form "já apoia? entre com seu e-mail"; `enviaLink` como em `renderEmailForm` (#16508). */
+export function renderManualEmailForm(aamm: string, enviaLink = false): string {
   const action = `/manual-de-bolso/${encodeURIComponent(aamm)}`;
   const body = `
     <h1>Manual de Bolso ${escHtml(mesExtenso(aamm))}</h1>
-    <p>O Manual de Bolso é a recompensa de quem apoia a diar.ia.br no Conselho e no Núcleo, a partir de R$ 25/mês. Digite o e-mail que você usa para apoiar:</p>
-    <form method="GET" action="${escHtml(action)}">
+    <p>O Manual de Bolso é a recompensa de quem apoia a diar.ia.br no Conselho e no Núcleo, a partir de R$ 25/mês. Digite o e-mail que você usa para apoiar${enviaLink ? " e mandamos o link de acesso para ele" : ""}:</p>
+    <form method="${enviaLink ? "POST" : "GET"}" action="${escHtml(action)}">
       <input type="email" name="email" placeholder="seu@email.com" required />
-      <button class="button" type="submit">Abrir o guia</button>
+      <button class="button" type="submit">${enviaLink ? "Receber o link" : "Abrir o guia"}</button>
     </form>
     <p class="muted">Ainda não apoia? <a href="${APOIASE_URL}">Conheça o apoia.se da diar.ia.br</a>.</p>
   `;

@@ -17,6 +17,9 @@
  */
 import { parseClosesIssues } from "./merge-train.ts";
 import { isTrustedCommentAuthor } from "./trusted-comment-author.ts";
+import { DEFAULT_ISSUE_REPO, parseIssueRef } from "./issue-repos.ts";
+import { studioNumberOfPlanEntry } from "./plan-issue-ref.ts";
+import { prRepoOfPlanEntry, type PlanIssueWithPrLike } from "./pr-terminal-state.ts";
 
 export const RECONCILE_START = "<!-- overnight-reconcile:start -->";
 export const RECONCILE_END = "<!-- overnight-reconcile:end -->";
@@ -25,6 +28,8 @@ export type PrFinalState = "merged" | "merged-via-train" | "open" | "closed";
 
 export interface PrView {
   number: number;
+  /** Ver `ReconciledPr.repo`. */
+  repo?: string;
   title: string;
   url: string;
   /** `OPEN` | `CLOSED` | `MERGED` (gh pr view --json state). */
@@ -41,6 +46,8 @@ export interface PrView {
 
 export interface ReconciledPr {
   number: number;
+  /** `owner/repo`, só quando NÃO é o diaria-studio (#17309). */
+  repo?: string;
   title: string;
   url: string;
   state: PrFinalState;
@@ -97,34 +104,64 @@ export function extractTrainPr(comments: PrView["comments"]): number | null {
  * PR-trem citado estiver de fato MERGED (`trainStates`); senão é `closed`.
  */
 export function classifyPr(view: PrView, trainStates: ReadonlyMap<number, string>): ReconciledPr {
-  const base = { number: view.number, title: view.title, url: view.url };
+  const base = { number: view.number, title: view.title, url: view.url, ...(view.repo ? { repo: view.repo } : {}) };
   if (view.state === "MERGED") return { ...base, state: "merged", mergedAt: view.mergedAt };
   if (view.state === "OPEN") return isAwaitingAgentEval(view) ? { ...base, state: "open", awaitingAgentEval: true } : { ...base, state: "open" };
-  const train = extractTrainPr(view.comments);
+  // O trem é só do studio: `trainStates` é chaveado por número de lá (#17309).
+  const train = view.repo ? null : extractTrainPr(view.comments);
   if (train !== null && trainStates.get(train) === "MERGED") return { ...base, state: "merged-via-train", trainPr: train };
   return { ...base, state: "closed" };
 }
 
-/** PRs citadas no `plan.json` (`issues[].pr`, número ou "#N"). */
-export function prsFromPlan(plan: unknown): number[] {
-  const issues = (plan as { issues?: unknown })?.issues;
-  if (!Array.isArray(issues)) return [];
-  const out = new Set<number>();
-  for (const i of issues as Array<{ pr?: unknown }>) {
-    const raw = i?.pr;
-    const n = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw.replace(/^#/, "")) : NaN;
-    if (Number.isInteger(n) && n > 0) out.add(n);
-  }
-  return [...out].sort((a, b) => a - b);
+/** PR e o repo dela: o número colide entre os repos (#17309). */
+export interface PlanPr {
+  repo: string;
+  number: number;
 }
 
-/** Issues do plano que entraram na rodada (`in_round: true`). */
+/**
+ * PRs citadas no `plan.json` (`issues[].pr`: número, "#N" ou "owner/repo#N").
+ * Sem repo no próprio `pr`, vale o repo da issue (`ref`/`repo`). `onSkip`
+ * recebe a PR cuja entrada declara um repo ilegível.
+ */
+export function prsFromPlan(plan: unknown, onSkip: (msg: string) => void = () => {}): PlanPr[] {
+  const issues = (plan as { issues?: unknown })?.issues;
+  if (!Array.isArray(issues)) return [];
+  const out = new Map<string, PlanPr>();
+  for (const i of issues as PlanIssueWithPrLike[]) {
+    const raw: unknown = i?.pr;
+    if (typeof raw !== "number" && typeof raw !== "string") continue;
+    const own = typeof raw === "string" && raw.includes("/") ? parseIssueRef(raw) : null;
+    const number = own ? own.number : Number(String(raw).replace(/^#/, ""));
+    if (!Number.isInteger(number) || number <= 0) continue;
+    const repo = own ? own.repo : prRepoOfPlanEntry(i);
+    if (repo === null) {
+      onSkip(`PR #${number} fora do bloco: a entrada do plano não diz um repo legível`);
+      continue;
+    }
+    out.set(`${repo}#${number}`, { repo, number });
+  }
+  return [...out.values()].sort(comparePlanPrs);
+}
+
+/** Studio primeiro, depois por repo e número. */
+export function comparePlanPrs(a: PlanPr, b: PlanPr): number {
+  const rank = (r: string) => (r === DEFAULT_ISSUE_REPO ? "" : r);
+  return rank(a.repo).localeCompare(rank(b.repo)) || a.number - b.number;
+}
+
+/**
+ * Issues do STUDIO que entraram na rodada (`in_round: true`). A descoberta só
+ * lista PRs do studio: o número de uma issue de outro repo casaria com a
+ * homônima daqui (#17309).
+ */
 export function roundIssuesFromPlan(plan: unknown): Set<number> {
   const issues = (plan as { issues?: unknown })?.issues;
   const out = new Set<number>();
   if (!Array.isArray(issues)) return out;
-  for (const i of issues as Array<{ number?: unknown; in_round?: unknown }>) {
-    if (i?.in_round === true && typeof i.number === "number") out.add(i.number);
+  for (const i of issues as Array<{ in_round?: unknown }>) {
+    const n = i?.in_round === true ? studioNumberOfPlanEntry(i) : null;
+    if (n !== null) out.add(n);
   }
   return out;
 }
@@ -164,6 +201,8 @@ const STATE_LABEL: Record<PrFinalState, string> = {
 /** Frases que o relatório costuma gravar antes dos merges e que o bloco desmente. */
 const STALE_NO_MERGE_RE = /nenhuma unidade mergeada/i;
 
+const prLabel = (p: ReconciledPr): string => `${p.repo ?? ""}#${p.number}`;
+
 /** Corpo do bloco sem a linha de timestamp: é o que `--check` compara. */
 export function renderReconcileBody(prs: ReconciledPr[], reportProse: string): string {
   const lines: string[] = [];
@@ -184,14 +223,14 @@ export function renderReconcileBody(prs: ReconciledPr[], reportProse: string): s
           : p.awaitingAgentEval
             ? `${STATE_LABEL[p.state]}, aguarda agent-eval`
             : STATE_LABEL[p.state];
-      lines.push(`| [#${p.number}](${p.url}) | ${state} | ${p.title.replace(/\|/g, "\\|")} |`);
+      lines.push(`| [${prLabel(p)}](${p.url}) | ${state} | ${p.title.replace(/\|/g, "\\|")} |`);
     }
   }
   const awaitingEval = prs.filter((p) => p.awaitingAgentEval);
   if (awaitingEval.length > 0) {
     lines.push("");
     lines.push(
-      `Pendência: ${awaitingEval.map((p) => `#${p.number}`).join(", ")} retida(s) no agent-eval gate (#8144, #12678). ` +
+      `Pendência: ${awaitingEval.map(prLabel).join(", ")} retida(s) no agent-eval gate (#8144, #12678). ` +
         "O coordenador roda `npx tsx scripts/run-agent-eval-for-pr.ts --pr N --live` no worktree da PR (procedimento #11616); " +
         "a label `agent-eval:passed` sai do script. Sem o eval rodado, a PR fica para o editor.",
     );

@@ -79,7 +79,7 @@ async function quiet<T>(fn: () => Promise<T>): Promise<T> {
 describe("reativar-token — assinatura (#8194)", () => {
   it("token do próprio e-mail valida (normaliza caixa/espaços)", async () => {
     const t = await computeReativarToken(SECRET, "Fulano@X.com");
-    assert.match(t, /^[0-9a-f]{32}$/);
+    assert.match(t, /^\d+\.[0-9a-f]{32}$/);
     assert.equal(await verifyReativarToken(SECRET, " fulano@x.com ", t), true);
   });
 

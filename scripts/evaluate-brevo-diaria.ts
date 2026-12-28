@@ -149,6 +149,11 @@
  * crie, ative ou confirme no Kit. A #4630 segue valendo pra bloqueio
  * administrativo e bounce.
  *
+ * ### #16442 — kit-sem-abertura: o pedido vale mesmo anterior à movimentação
+ *
+ * Exceção: inscrição confirmada no Kit depois do pedido
+ * (`lib/reinscricao-apos-saida.ts`). Sem data, a saída prevalece.
+ *
  * ### #4633 — HTTP 404 na propagação pra Beehiiv é falha PERMANENTE
  *
  * Achado ao vivo (260804, `leitorficticio.rj@…`): quando não
@@ -386,11 +391,14 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
+import { loadForgetGuard, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts"; // #16499
 import { loadBeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { brevoGet, brevoPut } from "./lib/brevo-client.ts";
 import { syncTransactionalUnsubs, transactionalUnsubDeps } from "./sync-brevo-transactional-unsubs-to-kit.ts";
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, retidosMessage, retencaoStore, type RetencaoStore, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
+import { registrarEAvisarAmbiguo } from "./lib/reinscricao-ambigua-alarm.ts"; // #16998
 import { eventTimestampMs, latestEventTime } from "./lib/brevo-stats.ts";
 import {
   buildDuplicateWindowEntry,
@@ -429,6 +437,7 @@ import {
   applySelfConfirmed,
   applyNativeUnsubscribe,
   applyBrevoDiariaBounced,
+  applyBotWindowSuppression,
   applyConvertedToKit, // #7382 — contato já ativo no Kit no momento da promoção pra Beehiiv
   markAwaitingKitConfirmation, // #8753
   findStaleAwaitingKitConfirmation, // #8753
@@ -452,7 +461,8 @@ import { KIT_ORIGEM_CADASTRO_FIELD_NAME, KIT_SCORE_PROMOTION_SIGNUP_MARKER, KIT_
 import { buildAttributionFields, type BeehiivSubscriberRecord } from "./lib/kit-attribution.ts"; // #8060, #11225
 import { REATIVAR_CONFIRMOU_VIA_FIELD_NAME } from "./lib/shared/reativar-confirmou-via.ts"; // #8438
 import { EDITOR_SEED_EMAILS } from "./lib/editor-copy.ts";
-import { createOrUpdateSubscriber, getSubscriberById, getKitSubscriberByEmail, unsubscribeKitSubscriber } from "./lib/kit-subscribers.ts"; // #6339, #6340 item 4, #7382, #10437
+import { createOrUpdateSubscriber, getSubscriberById, getKitSubscriberByEmail, unsubscribeKitSubscriber, listAllKitSubscribers, type KitSubscriberSummary } from "./lib/kit-subscribers.ts"; // #6339, #6340 item 4, #7382, #10437
+import { BOT_SIGNUP_WINDOW, isBotWindowSignup, selectBotWindowQueueExits } from "./lib/kit-inactive-reativacao.ts"; // #16560
 import { KitApiError } from "./lib/kit-client.ts"; // #9291
 import { kitApiBase } from "./lib/kit-config.ts"; // #9835
 import { vincularKitDoiForm, verificarDoiForm, mensagemDoiFormInvalido } from "./lib/shared/kit-doi.ts"; // #9835 — reenvio do DOI
@@ -671,6 +681,11 @@ export interface BrevoContactState {
    * na lista, então nem descadastra no Kit nem desfaz a movimentação (#10557).
    * Opcional: ausente equivale a `false`. */
   blacklist_event_undated?: boolean;
+  /** #16442 — último pedido da PESSOA (descadastro ou spam); ausente se não houve ou se algum está sem data. */
+  opt_out_latest_at?: string;
+  /** #16442 — como `blacklist_event_latest_at`/`_undated`, só bloqueio técnico (admin e hard bounce). */
+  technical_block_latest_at?: string;
+  technical_block_undated?: boolean;
   /** #11226 — entrada do score SEMANAL; presente só quando o caller passa
    * `semanalDesdeMs` (regime semanal ligado). */
   semanal?: BrevoSemanalEvaluationInput;
@@ -703,6 +718,41 @@ export function hasUndatedBlacklistEvent(statistics: BrevoContactStatistics | un
     statistics?.complaints,
   ];
   return groups.some((g) => Array.isArray(g) && g.some((e) => eventTimestampMs(e) === null));
+}
+
+/**
+ * #16442 — Pura: separa o pedido da pessoa (descadastro/spam) do bloqueio
+ * técnico (admin/hard bounce), cada um com sua data. Só devolve o que existe.
+ */
+export function splitBlacklistEvents(
+  statistics: BrevoContactStatistics | undefined,
+): Pick<BrevoContactState, "opt_out_latest_at" | "technical_block_latest_at" | "technical_block_undated"> {
+  const optOut: BrevoContactStatistics = {
+    unsubscriptions: { userUnsubscription: statistics?.unsubscriptions?.userUnsubscription },
+    complaints: statistics?.complaints,
+  };
+  const technical: BrevoContactStatistics = {
+    unsubscriptions: { adminUnsubscription: statistics?.unsubscriptions?.adminUnsubscription },
+    hardBounces: statistics?.hardBounces,
+  };
+  const optOutAt = hasUndatedBlacklistEvent(optOut) ? null : latestBlacklistEventTime(optOut);
+  const technicalAt = latestBlacklistEventTime(technical);
+  return {
+    ...(optOutAt !== null ? { opt_out_latest_at: optOutAt } : {}),
+    ...(technicalAt !== null ? { technical_block_latest_at: technicalAt } : {}),
+    ...(hasUndatedBlacklistEvent(technical) ? { technical_block_undated: true } : {}),
+  };
+}
+
+/** #16442 — Pura: algum evento legível explica o blacklist? A Brevo só devolve ~90 dias. */
+export function blacklistHasExplanation(state: BrevoContactState): boolean {
+  return (
+    state.userUnsubscribed ||
+    state.spamComplained === true ||
+    state.hardBounced ||
+    state.technical_block_latest_at !== undefined ||
+    state.technical_block_undated === true
+  );
 }
 
 /**
@@ -784,6 +834,7 @@ export async function fetchBrevoContactState(
     ...(hasComplaint(res.body?.statistics) ? { spamComplained: true } : {}),
     ...(blacklistAt !== null ? { blacklist_event_latest_at: blacklistAt } : {}),
     ...(blacklistUndated ? { blacklist_event_undated: true } : {}),
+    ...splitBlacklistEvents(res.body?.statistics), // #16442
     ...(opts.semanalDesdeMs !== undefined
       ? { semanal: buildSemanalEvaluationInput(
             res.body?.statistics,
@@ -1941,6 +1992,18 @@ export interface RunEvaluationParams {
    * I/O de arquivo); `main()` injeta a de produção.
    */
   appendKitSemAberturaLog?: (line: string) => void;
+  /** #16442 — webhooks `activate` do Kit (default: store local). */
+  readKitActivations?: ReadKitActivations;
+  /** #16442 — cancelamentos vistos no Kit (default: store local e snapshots). */
+  readKitCancellations?: ReadKitCancellations;
+  /** #16442 — lista local de quem ficou sem decisão. Ausente ⇒ não registra. */
+  registrarKitAmbiguo?: RegistrarAmbiguo;
+  /** `--max-unsubs`: teto de pedidos de saída descadastrados no Kit por execução. */
+  maxUnsubs?: number;
+  /** `--only-ids-kit-sem-abertura`: só estes ids do Kit são descadastrados por pedido. */
+  onlyIdsKitSemAbertura?: ReadonlySet<number>;
+  /** #17284 — quem ficou fora de uma liberação por lista. Ausente ⇒ sem retenção. */
+  retencaoDescadastro?: RetencaoStore;
   /** #10437 — injetável em teste; default = POST unsubscribe + GET singular no Kit. */
   unsubscribeKitSemAberturaDeps?: UnsubscribeKitSemAberturaDeps;
   /**
@@ -2000,6 +2063,8 @@ export interface RunEvaluationParams {
   kitActivateFormId?: string;
   /** #11226 — vínculo ao form de ativação; injetável em teste (default: POST real). */
   activateKitViaForm?: (formId: string, subscriberId: number, apiKey: string) => Promise<void>;
+  /** #16499 — registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. Lança se ilegível. */
+  forgetGuard?: () => ForgetGuard;
   /**
    * #11221 — `parseKitFrio(...).fullyOn` (flags do frio + segmento da diária
    * confirmado). Só com `true` a supressão de um `kit-sem-abertura:` o devolve
@@ -2211,6 +2276,8 @@ export interface RunEvaluationResult {
    * volta a receber a diária pelo Kit.
    */
   kitSemAberturaBlacklistReverted: number;
+  /** #16442 — pulados sem escrita (ambíguos). */
+  kitSemAberturaOptOutAmbiguous: number;
   /**
    * #10568 — contatos `kit-sem-abertura:` `emailBlacklisted` com evento de
    * blacklist SEM data legível (e nenhum evento datado posterior à entrada).
@@ -2430,6 +2497,12 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
     kitDoiFormId,
     kitDoiResendFormId, // #9986
     appendKitSemAberturaLog,
+    readKitActivations = kitActivationsFromStore(),
+    readKitCancellations = kitCancellationsFromStore(),
+    registrarKitAmbiguo,
+    maxUnsubs = MAX_KIT_UNSUBSCRIBES_PER_RUN,
+    onlyIdsKitSemAbertura,
+    retencaoDescadastro,
     unsubscribeKitSemAberturaDeps,
     kitEnvioBrevoTagDeps,
     semanalDesdeMs, // #11226
@@ -2503,6 +2576,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
   let kitAutoConfirmSkipped = 0;
   let kitSemAberturaPreexistingBlacklist = 0; // #10536
   let kitSemAberturaBlacklistReverted = 0; // #10557
+  let kitSemAberturaOptOutAmbiguous = 0; // #16442
   let kitSemAberturaBlacklistUndated = 0; // #10568
   let awaitingKitConfirmation = 0; // #8728
   let beehiivSelfConfirmedAwaitingKit = 0; // #11225
@@ -2557,6 +2631,10 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
       },
       deps: kitEnvioBrevoTagDeps,
     });
+
+  const kitExits: { contact: BrevoDiariaContact; subscriberId: number; exitReason: ReturnType<typeof nativeBlacklistExitReason> }[] = [];
+  // Dry-run não enfileira em `kitExits`; a fila de `--only-ids-kit-sem-abertura` sai daqui.
+  const dryRunRequestIds: number[] = [];
 
   for (const contact of contacts) {
     try {
@@ -2628,15 +2706,46 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
         // vale só pra bloqueio administrativo e bounce.
         const optedOut = nativeState.userUnsubscribed || nativeState.spamComplained === true;
         const blocked = nativeState.emailBlacklisted || optedOut;
-        // #16421 — no kit-sem-abertura, pedido de saída sem `emailBlacklisted`
-        // só entra aqui se for posterior à movimentação (ou sem data): o
-        // anterior cairia no ramo do #10536, que tira a tag e devolve a pessoa
-        // aos envios do Kit.
-        const kitSemAberturaExit =
-          nativeState.emailBlacklisted ||
-          (optedOut &&
-            (nativeState.blacklist_event_undated === true ||
-              isKitSemAberturaBlacklistNew(nativeState.blacklist_event_latest_at, contact.added_at)));
+        // #16442 — no kit-sem-abertura o pedido de saída vale mesmo anterior à
+        // movimentação, salvo inscrição confirmada no Kit depois dele.
+        let reconfirmed = false;
+        // Pedido sem data, ou blacklist sem evento que o explique: nada é escrito.
+        const skipAmbiguous = (motivo: AmbiguidadeMotivo) => {
+          kitSemAberturaOptOutAmbiguous++;
+          if (push) registrarKitAmbiguo?.(kitSemAberturaId!, motivo);
+          log(`warn: ${contact.email} — kit-sem-abertura sem como decidir (${motivo}) — mantendo in_brevo (#16442).`);
+        };
+        if (isKitSemAberturaOrigin && optedOut && !nativeState.opt_out_latest_at) {
+          skipAmbiguous("pedido_sem_data");
+          continue;
+        }
+        if (isKitSemAberturaOrigin && nativeState.emailBlacklisted && !blacklistHasExplanation(nativeState)) {
+          skipAmbiguous("blacklist_sem_evento");
+          continue;
+        }
+        if (optedOut && isKitSemAberturaOrigin && kitApiKey) {
+          try {
+            const kitSubscriber = await getSubscriberById(kitSemAberturaId!, { apiKey: kitApiKey });
+            const conferencia = await conferirInscricaoAposSaida(
+              Date.parse(nativeState.opt_out_latest_at!),
+              kitSubscriber,
+              readKitActivations,
+              readKitCancellations,
+            );
+            if (conferencia === "ambigua") {
+              skipAmbiguous("automacao_pos_saida");
+              continue;
+            }
+            reconfirmed = conferencia === "confirmada";
+          } catch (e) {
+            log(`warn: ${contact.email} — não deu pra conferir inscrição posterior à saída (${(e as Error).message}) — mantendo in_brevo (#16442).`);
+            failed++;
+            failedContacts.push({ email: contact.email, reason: `falha ao conferir inscrição posterior à saída: ${(e as Error).message}`, kitRateLimited: isKitRateLimitError(e) });
+            continue;
+          }
+        }
+        const optOutStands = optedOut && !reconfirmed;
+        const kitSemAberturaExit = nativeState.emailBlacklisted || optOutStands;
         if (kitSemAberturaExit && isKitSemAberturaOrigin) {
           // #10437 — nunca toca a Beehiiv. A saída vale nas DUAS bases: o
           // contato segue `active` no Kit (só fora do segmento da diária pela
@@ -2644,10 +2753,10 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           // especial) ainda o alcançariam. Descadastra no Kit com releitura
           // ANTES de gravar a saída; sem confirmação, fica `in_brevo` e a
           // próxima rodada retenta.
-          if (
-            !isKitSemAberturaBlacklistNew(nativeState.blacklist_event_latest_at, contact.added_at) &&
-            nativeState.blacklist_event_undated === true
-          ) {
+          // #16442 — reconfirmado: o pedido antigo não conta, só o bloqueio técnico.
+          const blockAt = reconfirmed ? nativeState.technical_block_latest_at : nativeState.blacklist_event_latest_at;
+          const blockUndated = reconfirmed ? nativeState.technical_block_undated : nativeState.blacklist_event_undated;
+          if (!optOutStands && !isKitSemAberturaBlacklistNew(blockAt, contact.added_at) && blockUndated === true) {
             // #10568 — há evento de blacklist sem data legível: pode ser uma
             // saída (ou reclamação de spam) posterior à entrada. Desfazer a
             // movimentação devolveria a pessoa à diária pelo Kit; descadastrar
@@ -2660,7 +2769,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
             );
             continue;
           }
-          if (!isKitSemAberturaBlacklistNew(nativeState.blacklist_event_latest_at, contact.added_at)) {
+          if (!optOutStands && !isKitSemAberturaBlacklistNew(blockAt, contact.added_at)) {
             // #10536 — blacklist anterior à entrada na lista (ou sem evento
             // datado): o sync moveu alguém que a Brevo já bloqueava. Não é
             // saída pedida pela pessoa — nunca descadastra no Kit.
@@ -2674,7 +2783,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
             kitSemAberturaPreexistingBlacklist++;
             log(
               `warn: ${contact.email}: emailBlacklisted na Brevo, origem kit-sem-abertura, mas sem evento de blacklist ` +
-                `posterior à entrada (added_at=${contact.added_at}, último evento=${nativeState.blacklist_event_latest_at ?? "nenhum"}) — ` +
+                `posterior à entrada (added_at=${contact.added_at}, último evento=${blockAt ?? "nenhum"}) — ` +
                 `blacklist pré-existente: ${push ? "desfazendo a movimentação" : "a movimentação seria desfeita"} ` +
                 `(tag ${KIT_ENVIO_BREVO_TAG_NAME} removida no Kit, nunca descadastro) (#10536, #10557).`,
             );
@@ -2717,30 +2826,22 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
             }
             continue;
           }
-          const exitReason = nativeBlacklistExitReason(nativeState); // #10666
+          const exitReason = nativeBlacklistExitReason(
+            reconfirmed ? { ...nativeState, userUnsubscribed: false, spamComplained: false } : nativeState,
+          ); // #10666
           log(`${contact.email}: emailBlacklisted na Brevo (${exitReason}), origem kit-sem-abertura → saída nas duas bases (#10437).`);
           if (!push) {
+            if (exitReason === "native_unsubscribe" || exitReason === "native_complaint") {
+              dryRunRequestIds.push(kitSemAberturaId!);
+              if (onlyIdsKitSemAbertura && !onlyIdsKitSemAbertura.has(kitSemAberturaId!)) continue;
+            }
             if (exitReason === "native_unsubscribe") unsubscribedNative++;
             else if (exitReason === "native_complaint") complainedNative++;
             else bouncedNative++;
             continue;
           }
-          const kitExit = await propagateKitSemAberturaExit(contact.email, kitSemAberturaId!, exitReason);
-          if (!kitExit.ok) {
-            log(`warn: ${contact.email} — saída NÃO propagada pro Kit (${kitExit.reason}) — mantendo in_brevo, retenta na próxima rodada.`);
-            failed++;
-            failedContacts.push({ email: contact.email, reason: `descadastro no Kit não confirmado: ${kitExit.reason}` });
-            continue;
-          }
-          await unlinkFromBrevoList(brevoApiKey, listId, contact.email);
-          if (exitReason === "native_unsubscribe") {
-            unsubscribedNative++;
-            store = applyNativeUnsubscribe(store, contact.email, new Date().toISOString(), "native_unsubscribe_kit_sem_abertura");
-          } else {
-            if (exitReason === "native_complaint") complainedNative++;
-            else bouncedNative++;
-            store = applyBrevoDiariaBounced(store, contact.email, exitReason);
-          }
+          // Escrita adiada pro fim do loop: o teto vale sobre o total (#16442).
+          kitExits.push({ contact, subscriberId: kitSemAberturaId!, exitReason });
           continue;
         }
         if (blocked && isKitOrigin) {
@@ -3300,6 +3401,23 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           // form de sistema (mesmo efeito do clique com token no worker
           // `reativar`, #8194). Só `inactive` (nunca confirmou); quem
           // cancelou/bounced/complained no Kit nunca é reativado aqui.
+          // #16499: quem pediu exclusão também não, e isso não é falha da rodada.
+          // Registro ilegível não ativa nem derruba a rodada (o store dela se perderia).
+          let forgotten: boolean;
+          try {
+            forgotten = (params.forgetGuard ?? loadForgetGuard)().isForgotten(contact.email);
+          } catch (e) {
+            log(`warn: registro de exclusões ilegível (${(e as Error).message}) — ninguém ativado pelo clique.`);
+            failed++;
+            failedContacts.push({ email: contact.email, reason: "registro de exclusões (LGPD) ilegível" });
+            store = applyEvaluation(store, contact.email, { ...counts.instant, open_rate: evalResult.open_rate, action: "keep" });
+            continue;
+          }
+          if (forgotten) {
+            log("1 pulado por LGPD: clique na Brevo não ativa no Kit.");
+            store = applyEvaluation(store, contact.email, { ...counts.instant, open_rate: evalResult.open_rate, action: "keep" });
+            continue;
+          }
           let activated = false;
           try {
             await activateKitViaForm(kitActivateFormId, existingKitSubscriber!.id, kitApiKey);
@@ -3340,7 +3458,10 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           // pessoa clicando, e o Passo 1 converte na rodada seguinte.
           // Só roda em push (este ramo já está depois do `if (!push)`).
           const storedContact = findContact(store, contact.email) ?? contact;
+          // #16560: nem quando a retirada da fila acima não rodou.
+          const botSignup = isBotWindowSignup(existingKitSubscriber!);
           const resendAllowed =
+            !botSignup &&
             doiFormForResend !== undefined &&
             shouldResendKitDoi({
               qualifiesByOpenRate: evalResult.action === "promote_to_beehiiv",
@@ -3350,7 +3471,9 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           if (doiFormForResend !== undefined && !resendAllowed) {
             log(
               `${contact.email}: double opt-in NÃO reenviado (#9835) — ` +
-                (existingKitSubscriber!.state !== "inactive"
+                (botSignup
+                  ? "cadastro automático, não escrevemos (#16560)."
+                  : existingKitSubscriber!.state !== "inactive"
                   ? `estado '${existingKitSubscriber!.state}' no Kit nunca recebe reenvio.`
                   : storedContact.doi_resend_exhausted_at
                     ? `vinculado aos dois forms de DOI desde ${storedContact.doi_resend_exhausted_at}, reenvio encerrado (#9986).`
@@ -3358,6 +3481,21 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
             );
           }
           if (resendAllowed) {
+            // #16499: quem pediu exclusão não recebe o reenvio; registro
+            // ilegível não envia nada.
+            let forgotten: boolean;
+            try {
+              forgotten = (params.forgetGuard ?? loadForgetGuard)().isForgotten(contact.email);
+            } catch (e) {
+              log(`warn: registro de exclusões ilegível (${(e as Error).message}) — double opt-in não reenviado.`);
+              failed++;
+              failedContacts.push({ email: contact.email, reason: "registro de exclusões (LGPD) ilegível" });
+              continue;
+            }
+            if (forgotten) {
+              log("1 pulado por LGPD: double opt-in do Kit não reenviado.");
+              continue;
+            }
             const subscriberId = existingKitSubscriber!.id;
             // Uma tentativa num form de DOI; contabiliza e devolve o desfecho.
             const attempt = async (formId: string, target: DoiResendTarget): Promise<"sent" | "noop" | "failed"> => {
@@ -3563,6 +3701,55 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
     }
   }
 
+  // Só pedido da pessoa conta no teto: bounce e bloqueio administrativo seguem.
+  const isRequest = (x: (typeof kitExits)[number]) => x.exitReason === "native_unsubscribe" || x.exitReason === "native_complaint";
+  const requests = kitExits.filter(isRequest);
+  const retencao = { store: retencaoDescadastro, push };
+  const selection = selectExits(requests, (x) => x.subscriberId, maxUnsubs, onlyIdsKitSemAbertura, retencao);
+  if (onlyIdsKitSemAbertura) {
+    const queueIds = push ? requests.map((x) => x.subscriberId) : dryRunRequestIds;
+    log(`kit-sem-abertura: ${onlyIdsMessage(queueIds, onlyIdsKitSemAbertura, "only-ids-kit-sem-abertura", push)}`);
+  }
+  // Dry-run não enfileira em `requests`: a consulta da retenção usa a fila simulada.
+  const retidos = push || onlyIdsKitSemAbertura
+    ? selection.retidos
+    : selectExits(dryRunRequestIds, (id) => id, maxUnsubs, undefined, retencao).retidos;
+  if (retidos.length > 0) log(`warn (kit-sem-abertura): ${retidosMessage(retidos, "evaluate-brevo-diaria.ts", "only-ids-kit-sem-abertura")}`);
+  if (selection.erroRetencao || selection.capExceeded) {
+    log(`ERRO (kit-sem-abertura): ${selection.erroRetencao ?? capExceededMessage(selection.eligible.map((x) => x.subscriberId), maxUnsubs, "evaluate-brevo-diaria.ts", "only-ids-kit-sem-abertura")}`);
+    const reason = selection.erroRetencao ? "retenção de descadastros indisponível" : `teto de ${maxUnsubs} descadastros por execução excedido`;
+    for (const { contact } of selection.eligible) {
+      failed++;
+      failedContacts.push({ email: contact.email, reason });
+    }
+  }
+  const released = new Set(selection.release);
+  kitExits.splice(0, kitExits.length, ...kitExits.filter((x) => !isRequest(x) || released.has(x)));
+  for (const { contact, subscriberId, exitReason } of kitExits) {
+    try {
+      const kitExit = await propagateKitSemAberturaExit(contact.email, subscriberId, exitReason);
+      if (!kitExit.ok) {
+        log(`warn: ${contact.email} — saída NÃO propagada pro Kit (${kitExit.reason}) — mantendo in_brevo, retenta na próxima rodada.`);
+        failed++;
+        failedContacts.push({ email: contact.email, reason: `descadastro no Kit não confirmado: ${kitExit.reason}` });
+        continue;
+      }
+      await unlinkFromBrevoList(brevoApiKey!, listId, contact.email);
+      if (exitReason === "native_unsubscribe") {
+        unsubscribedNative++;
+        store = applyNativeUnsubscribe(store, contact.email, new Date().toISOString(), "native_unsubscribe_kit_sem_abertura");
+      } else {
+        if (exitReason === "native_complaint") complainedNative++;
+        else bouncedNative++;
+        store = applyBrevoDiariaBounced(store, contact.email, exitReason);
+      }
+    } catch (e) {
+      log(`warn: falha ao concluir a saída de ${contact.email}: ${(e as Error).message}`);
+      failed++;
+      failedContacts.push({ email: contact.email, reason: `saída kit-sem-abertura: ${(e as Error).message}` });
+    }
+  }
+
   // #10023 — aplica (ou descarta) o backoff das falhas permanentes do reenvio
   // DOI agora que a rodada inteira é conhecida.
   // #9986 — decidido POR FORM: com 2 forms de DOI, falha global de um
@@ -3623,6 +3810,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
     kitAutoConfirmSkipped,
     kitSemAberturaPreexistingBlacklist,
     kitSemAberturaBlacklistReverted,
+    kitSemAberturaOptOutAmbiguous,
     kitSemAberturaBlacklistUndated,
     awaitingKitConfirmation,
     beehiivSelfConfirmedAwaitingKit,
@@ -3641,6 +3829,106 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
   };
 }
 
+// ── cadastros automáticos (#16560) ───────────────────────────────────────
+
+/**
+ * Tira da lista Brevo os cadastros automáticos que nunca confirmaram
+ * (`selectBotWindowQueueExits`), antes da avaliação. Só desvincula: nada de
+ * blacklist (o Passo 0 a leria como pedido de saída) e nada escrito no Kit.
+ * `excluded` não vai pra avaliação nem quando a desvinculação falha; a falha
+ * fica `in_brevo` e é retentada. Listagem do Kit indisponível conta 1 falha e,
+ * se a retirada nunca rodou, liga `blockDispatch` (`botStopExitCode`).
+ */
+export async function stopBotWindowSends(params: {
+  store: BrevoDiariaStore;
+  push: boolean;
+  listKitSubscribers: () => Promise<KitSubscriberSummary[]>;
+  unlink: (email: string) => Promise<void>;
+  verifyUnlinked: (email: string) => Promise<boolean>;
+  log: (msg: string) => void;
+}): Promise<BotStopResult> {
+  let store = params.store;
+  const excluded = new Set<string>();
+  const failedContacts: BotStopResult["failedContacts"] = [];
+  let stopped = 0;
+  let failed = 0;
+  let blockDispatch = false;
+  const done = () => ({ store, excluded, stopped, failed, failedContacts, blockDispatch });
+  const inBrevo = store.contacts.filter((c) => c.status === "in_brevo");
+  if (!inBrevo.some((c) => parseKitSubscriberId(c.beehiiv_subscription_id).kind === "kit-valid")) {
+    return done();
+  }
+  let subs: KitSubscriberSummary[];
+  try {
+    subs = await params.listKitSubscribers();
+  } catch (e) {
+    params.log(`warn: listagem do Kit falhou (${(e as Error).message}) — cadastros automáticos NÃO retirados da fila nesta rodada (#16560).`);
+    failed = 1;
+    // O sync do Kit já barra a janela na entrada: feita a retirada uma vez, a
+    // fila não ganha gente nova da coorte e a falha não precisa segurar nada.
+    const retiredBefore = store.contacts.some((c) => c.resolution_reason === "bot_window_signup");
+    const fromMs = Date.parse(BOT_SIGNUP_WINDOW.fromIso);
+    blockDispatch =
+      params.push &&
+      !retiredBefore &&
+      inBrevo.some(
+        (c) => parseKitSubscriberId(c.beehiiv_subscription_id).kind === "kit-valid" && !(Date.parse(c.added_at) < fromMs),
+      );
+    return done();
+  }
+  for (const contact of selectBotWindowQueueExits(inBrevo, subs)) {
+    excluded.add(contact.email);
+    if (!params.push) continue;
+    // A releitura decide: o PUT pode falhar em quem já saiu da lista.
+    try {
+      await params.unlink(contact.email);
+    } catch (e) {
+      params.log(`warn: cadastro automático — desvincular da lista Brevo lançou (${(e as Error).message.replaceAll(contact.email, "<e-mail>")}).`);
+    }
+    let gone = false;
+    try {
+      gone = await params.verifyUnlinked(contact.email);
+    } catch (e) {
+      params.log(`warn: cadastro automático — releitura da lista Brevo falhou (${(e as Error).message.replaceAll(contact.email, "<e-mail>")}).`);
+    }
+    if (!gone) {
+      failed++;
+      failedContacts.push({ email: contact.email, reason: "cadastro automático: saída da lista Brevo não confirmada" });
+      continue;
+    }
+    store = applyBotWindowSuppression(store, contact.email);
+    stopped++;
+  }
+  if (excluded.size > 0) {
+    params.log(
+      params.push
+        ? `${stopped} cadastro(s) automático(s) fora da reativação (#16560), ${failed} não confirmado(s) (retentam na próxima rodada).`
+        : `${excluded.size} cadastro(s) automático(s) SAIRIA(M) da reativação (#16560, dry-run).`,
+    );
+  }
+  return done();
+}
+
+interface BotStopResult {
+  store: BrevoDiariaStore;
+  excluded: Set<string>;
+  stopped: number;
+  failed: number;
+  failedContacts: { email: string; reason: string }[];
+  blockDispatch: boolean;
+}
+
+/**
+ * `1` (fatal pro `brevo-diaria-run.ts`: a campanha do dia não sai) quando a
+ * retirada do #16560 nunca pôde ser conferida; senão o código normal. A
+ * mensagem do erro vai no log acima, onde o retry por rede a enxerga.
+ */
+export function botStopExitCode(blockDispatch: boolean, code: number, log: (msg: string) => void): number {
+  if (!blockDispatch) return code;
+  log("ERRO: retirada dos cadastros automáticos nunca conferida — campanha do dia segurada (#16560). Rode de novo com o Kit de volta.");
+  return 1;
+}
+
 // ── main ─────────────────────────────────────────────────────────────────
 
 export async function main(): Promise<number> {
@@ -3648,6 +3936,16 @@ export async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const push = hasFlag(argv, "push");
   const log = (msg: string) => process.stderr.write(`[evaluate-brevo-diaria] ${msg}\n`);
+  let maxUnsubs: number;
+  let onlyIds: Partial<Record<"only-ids-transacionais" | "only-ids-kit-sem-abertura", Set<number>>>;
+  try {
+    const onlyIdsFlags = ["only-ids-transacionais", "only-ids-kit-sem-abertura"] as const;
+    maxUnsubs = parseMaxUnsubs(argv, onlyIdsFlags);
+    onlyIds = parseOnlyIds(argv, onlyIdsFlags);
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message}`);
+    return 2;
+  }
 
   // #9911: toda saída de main() devolve o código e `runCli` grava
   // `process.exitCode`. Até aqui os guards pré-await (exit 2) usavam
@@ -3723,9 +4021,27 @@ export async function main(): Promise<number> {
   if (!apoiadores.ok) log(avisoApoiosIndisponiveis(apoiadores.reason));
   if (push) reconciliarAlarmeApoios(apoiadores, { rootDir: ROOT, log }); // #16268
 
+  // #16560: antes da avaliação, pra que ninguém da coorte receba reenvio de DOI.
+  const botStop =
+    brevoApiKey || !push
+      ? await stopBotWindowSends({
+          store,
+          push,
+          listKitSubscribers: async () => {
+            if (!kitApiKey) throw new Error("KIT_API_KEY ausente");
+            return listAllKitSubscribers({ apiKey: kitApiKey }, { status: "all" });
+          },
+          unlink: (email) => unlinkFromBrevoList(brevoApiKey!, brevoDiaria.list_id as number, email),
+          verifyUnlinked: (email) => verifyUnlinkedFromBrevoList(brevoApiKey!, brevoDiaria.list_id as number, email),
+          log,
+        })
+      : { store, excluded: new Set<string>(), stopped: 0, failed: 0, failedContacts: [], blockDispatch: false };
+  // Gravado já: a desvinculação é real mesmo se a avaliação abortar depois.
+  if (botStop.stopped > 0) writeStore(botStop.store, DEFAULT_STORE_PATH);
+
   const result = await runEvaluation({
-    contacts: inBrevo,
-    store,
+    contacts: inBrevo.filter((c) => !botStop.excluded.has(c.email)),
+    store: botStop.store,
     push,
     publicationId,
     beehiivApiKey,
@@ -3735,6 +4051,10 @@ export async function main(): Promise<number> {
     kitApiKey,
     appendDuplicateWindowLog: appendBrevoKitDuplicateWindowLog, // #6705
     appendKitSemAberturaLog: (line) => appendFileWithRetry(DEFAULT_KIT_SEM_ABERTURA_LOG_PATH, line), // #10437
+    registrarKitAmbiguo: (id, motivo) => registrarEAvisarAmbiguo("evaluate", id, motivo), // #16442
+    maxUnsubs,
+    onlyIdsKitSemAbertura: onlyIds["only-ids-kit-sem-abertura"],
+    retencaoDescadastro: retencaoStore(), // #17284
     kitDoiFormId: platformConfig.kit?.doiFormId, // #9835
     kitDoiResendFormId: platformConfig.kit?.doiResendFormId, // #9986
     semanalDesdeMs: evaluateSemanalDesdeMs(semanal, store.contacts, log), // #11226
@@ -3743,6 +4063,8 @@ export async function main(): Promise<number> {
     kitFrioFullyOn, // #11221
     apoiadores, // #16244
   });
+  result.failed += botStop.failed;
+  result.failedContacts.push(...botStop.failedContacts);
   if (result.keptApoiador > 0 || result.keptApoiosIndisponiveis > 0) {
     log(
       `supressão por score bloqueada (#16244): ${result.keptApoiador} por apoiador ativo, ` +
@@ -3754,6 +4076,9 @@ export async function main(): Promise<number> {
   }
   if (result.kitSemAberturaAwaitingFrio > 0) {
     log(`${result.kitSemAberturaAwaitingFrio} kit-sem-abertura suprimido(s) só na Brevo, aguardando o frio (restore-kit-sem-abertura-frio.ts, #11221).`);
+  }
+  if (result.kitSemAberturaOptOutAmbiguous > 0) {
+    log(`${result.kitSemAberturaOptOutAmbiguous} kit-sem-abertura sem como decidir — nada escrito, ver data/brevo-diaria/reinscricao-ambigua.jsonl (#16442).`);
   }
   if (result.kitSemAberturaReturnedToFrio > 0) {
     log(`${result.kitSemAberturaReturnedToFrio} kit-sem-abertura devolvido(s) ao Kit com a tag ${KIT_FRIO_TAG_NAME} (sem descadastro, #11221).`);
@@ -3856,6 +4181,8 @@ export async function main(): Promise<number> {
           .filter((sender): sender is string => typeof sender === "string" && sender.length > 0),
         log,
         deps: transactionalUnsubDeps(brevoApiKey, kitApiKey),
+        maxUnsubs,
+        onlyIds: onlyIds["only-ids-transacionais"],
       });
       result.failed += sync.failed;
     } catch {
@@ -3891,6 +4218,8 @@ export async function main(): Promise<number> {
   // aqui NUNCA significa "o push falhou" (o store já reflete o progresso
   // real desta rodada); `resolveEvaluateExitCode` sinaliza isso com
   // `PARTIAL_FAILURE_EXIT_CODE`, distinto do `exit(1)` fatal.
+  // Exceção (#16560): `botStopExitCode`.
+  if (botStop.blockDispatch) return botStopExitCode(true, resolveEvaluateExitCode(result), log);
   return resolveEvaluateExitCode(result);
 }
 

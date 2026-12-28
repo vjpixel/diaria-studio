@@ -176,6 +176,9 @@ before(() => {
       "",
     ].join("\n"),
   );
+  // #16927: a conferência da chave (GET /api/v1/key) não pode sair pra rede.
+  writeFileSync(join(fakeBin, "curl"), '#!/usr/bin/env bash\ncat >/dev/null\nprintf 200\n');
+  chmodSync(join(fakeBin, "curl"), 0o755);
   chmodSync(join(fakeBin, "claude"), 0o755);
   chmodSync(join(fakeBin, "codex"), 0o755);
   repo = join(tmp, "repo");

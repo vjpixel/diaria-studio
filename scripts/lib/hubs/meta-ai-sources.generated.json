@@ -240,6 +240,18 @@
     "editionTitle": "Assistente pessoal ataca sistema sem ser solicitado"
   },
   {
+    "date": "2026-09-10",
+    "editionSlug": "pesquisador-da-anthropic-teme-fim-da-humanidade",
+    "url": "https://diar.ia.br/p/pesquisador-da-anthropic-teme-fim-da-humanidade",
+    "matchedHeadlines": [
+      "Meta lança Muse, seu novo agente pessoal"
+    ],
+    "primarySourceUrls": [
+      "https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/"
+    ],
+    "editionTitle": "Pesquisador da Anthropic teme fim da humanidade"
+  },
+  {
     "date": "2026-10-07",
     "editionSlug": "meta-poe-o-muse-para-fichar-seus-amigos-e-familia",
     "url": "https://diar.ia.br/p/meta-poe-o-muse-para-fichar-seus-amigos-e-familia",
@@ -286,5 +298,17 @@
       "https://www.cnnbrasil.com.br/nacional/brasil/justica-proibe-meta-de-usar-conteudo-jornalistico-sem-autorizacao-2/"
     ],
     "editionTitle": "Justiça proíbe Meta de treinar IA com reportagens"
+  },
+  {
+    "date": "2026-12-04",
+    "editionSlug": "nsa-e-big-techs-alertam-a-criptografia-atual-esta-em-risco",
+    "url": "https://diar.ia.br/p/nsa-e-big-techs-alertam-a-criptografia-atual-esta-em-risco",
+    "matchedHeadlines": [
+      "Meta lança Muse no Brasil ligado a Magalu e Shopee"
+    ],
+    "primarySourceUrls": [
+      "https://about.fb.com/br/news/2026/12/muse-chega-ao-brasil-conectado-as-marcas-que-fazem-parte-do-dia-a-dia-dos-brasileiros/"
+    ],
+    "editionTitle": "NSA e big techs alertam: a criptografia atual está em risco"
   }
 ]

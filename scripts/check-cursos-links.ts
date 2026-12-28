@@ -23,6 +23,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+import { safeFetch } from "./lib/safe-fetch.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -77,9 +78,8 @@ export function loadCourses(root: string = ROOT): Course[] {
 
 async function probeOnce(url: string): Promise<CourseLinkProbe> {
   try {
-    const r = await fetch(url, {
+    const r = await safeFetch(url, {
       method: "GET",
-      redirect: "follow",
       signal: AbortSignal.timeout(15000),
       headers: {
         // alguns hosts bloqueiam UA vazio / bot — finge um browser.

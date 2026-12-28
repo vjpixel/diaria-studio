@@ -38,16 +38,16 @@ describe("#14421 review: data, exit code, alerta, marcador", () => {
     assert.equal(isMondayAAMMDD("261130"), true);
     assert.equal(isMondayAAMMDD("261128"), false);
     assert.throws(
-      () => buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261201", publishTime: "09:30" }),
+      () => buildPostPublishTaskSpec({ checkoutDir: "/repo", cycle: "26w48", publishMonday: "261201", publishTime: "09:30" }),
       /não é segunda-feira/,
     );
   });
   it("recusa disparo que já passou", () => {
     assert.throws(
-      () => buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261130", publishTime: "09:30", now: new Date("2026-11-30T13:00:00Z") }),
+      () => buildPostPublishTaskSpec({ checkoutDir: "/repo", cycle: "26w48", publishMonday: "261130", publishTime: "09:30", now: new Date("2026-11-30T13:00:00Z") }),
       /já passou/,
     );
-    const ok = buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261130", publishTime: "09:30", now: new Date("2026-11-28T18:00:00Z") });
+    const ok = buildPostPublishTaskSpec({ checkoutDir: "/repo", cycle: "26w48", publishMonday: "261130", publishTime: "09:30", now: new Date("2026-11-28T18:00:00Z") });
     assert.equal(ok.fireAt, "2026-11-30T09:50:00-03:00");
   });
   it("articleAuditExitCode: só ok/not-applicable aprovam", () => {
@@ -107,7 +107,7 @@ describe("#14421 review: data, exit code, alerta, marcador", () => {
   it("marcador de task criada grava cycle e fireAt", () => {
     const dir = mkdtempSync(join(tmpdir(), "ln-14421-exp-"));
     try {
-      const spec = buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261130", publishTime: "09:30" });
+      const spec = buildPostPublishTaskSpec({ checkoutDir: "/repo", cycle: "26w48", publishMonday: "261130", publishTime: "09:30" });
       writeExpectedMarker(dir, spec, new Date("2026-11-28T18:00:00Z"));
       const m = JSON.parse(readFileSync(join(dir, POSTPUBLISH_EXPECTED_REL), "utf8"));
       assert.equal(m.cycle, "26w48");
@@ -150,7 +150,7 @@ describe("brtFireAt", () => {
 
 describe("buildPostPublishTaskSpec", () => {
   it("monta taskId por ciclo, fireAt 20 min depois e prompt que aponta para o roteiro", () => {
-    const s = buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261130", publishTime: "09:30" });
+    const s = buildPostPublishTaskSpec({ checkoutDir: "C:\\repo", cycle: "26w48", publishMonday: "261130", publishTime: "09:30" });
     assert.equal(s.taskId, "diaria-ln-semanal-conferencia-26w48");
     assert.equal(s.taskId, postPublishTaskId("26w48"));
     assert.equal(s.fireAt, "2026-11-30T09:50:00-03:00");

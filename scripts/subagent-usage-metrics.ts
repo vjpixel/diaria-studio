@@ -93,6 +93,8 @@
  * retome depois). O script pula quem ainda não deu `end_turn` (ver
  * `TranscriptSummary.finished`), mas isso é rede, não convite a rodar por
  * unidade: um subagente retomado depois de emitido continua perdendo turnos.
+ * Quem foi pulado sai numa linha `sem dado: ...` com o motivo, que o
+ * relatório da rodada copia (#17024).
  *
  * Uso (comando standalone; idempotente):
  *   npx tsx scripts/subagent-usage-metrics.ts --edition 261018d --agent overnight
@@ -130,8 +132,20 @@ export type SubagentClassification =
   | { message: typeof REVIEW_METRICS_MESSAGE }
   | { message: typeof FLEET_REVIEW_METRICS_MESSAGE };
 
-/** Um PR específico no description (`Review PR #10474`, `review PR 10474`) = review por PR. */
-const PR_REF_RE = /\bPR\s*#?\d+/i;
+/** PR citada no description (`Review PR #10474`, `review PRs #1 #2`) = review por PR. */
+const PR_REF_RE = /\bPRs?\s*:?\s*#?\d+/i;
+/**
+ * `PR`/`PRs` seguido de uma lista (`#1 #2`, `#1, #2 e #3`, `#1 + #2`).
+ * Parêntese ou outra palavra encerra a lista: `PR 10474 (#10468)` cita issue.
+ * Número sem `#` só continua a lista com 4+ dígitos (`PRs 17216, 17218`) e
+ * sem unidade depois (`1500 linhas` é tamanho de diff, não PR).
+ */
+const PR_LIST_RE =
+  /\bPRs?\s*:?\s*#?\d{1,7}\b(?:(?:\s*[,;+/&]\s*(?:(?:e|and)\s+)?|\s+(?:(?:e|and)\s+)?)(?:#\d{1,7}|\d{4,7}(?!\d)(?!\s*(?:linhas?|lines|loc|tokens|arquivos|adi[çc](?:[ãa]o|[õo]es))(?![a-z])))\b)*/gi;
+/** Marcas de review consolidado pós-rodada (Fase 1.5): vencem `#N` e `PRs` sem número (#17279). */
+const CONSOLIDATED_RE = /consolidad|consolidated|p[óo]s[- ]rodada|\b1\.5[a-z]?\b/i;
+/** Review por PR sem `PR N`: `Review da #16595`, `Review das 3 PRs` (#17279). */
+const BARE_PR_REF_RE = /#\d|\bPRs\b/i;
 /** Fixer despachado pra CI vermelho conta como `ci-retry` (#9875), não `dev-fixer`. */
 const CI_RETRY_RE = /\bCI\b|ci-retry/i;
 
@@ -151,9 +165,11 @@ function isReviewer(meta: SubagentMeta): boolean {
 }
 
 /**
- * Pure: decide que evento um subagente vira. Revisor sem PR no description =
- * review consolidado pós-rodada (`review_metrics`, Fase 1.5); revisor com PR
- * = review de fleet pré-merge de uma unidade (`fleet_review_metrics`).
+ * Pure: decide que evento um subagente vira. Revisor com `PR N` no
+ * description = review de fleet pré-merge de uma unidade
+ * (`fleet_review_metrics`); idem quando cita `#N` ou `PRs` sem marca de
+ * consolidado (#17279). O resto = review consolidado pós-rodada
+ * (`review_metrics`, Fase 1.5).
  * Revisor = `pr-review-toolkit:*`, `dev-revisor`, ou o fallback
  * `adhoc-opus-medium` com review no description (#10547).
  * Todo o resto vira `subagent_metrics` com `papel` = `agentType` (ou
@@ -167,7 +183,8 @@ function isReviewer(meta: SubagentMeta): boolean {
  */
 export function classifySubagent(meta: SubagentMeta): SubagentClassification {
   if (isReviewer(meta)) {
-    return PR_REF_RE.test(meta.description)
+    const d = meta.description;
+    return PR_REF_RE.test(d) || (BARE_PR_REF_RE.test(d) && !CONSOLIDATED_RE.test(d))
       ? { message: FLEET_REVIEW_METRICS_MESSAGE }
       : { message: REVIEW_METRICS_MESSAGE };
   }
@@ -181,16 +198,21 @@ export function classifySubagent(meta: SubagentMeta): SubagentClassification {
  * Pure: referências citadas no description. `#N` solto é issue
  * (`#10443 + #10442` → issues [10443, 10442]); `PR #N`/`PR N` é PR
  * (`Fixer PR #10445 findings` → prs [10445]) — fixer e review por PR são
- * despachados pelo número do PR, que não é número de issue.
+ * despachados pelo número do PR, que não é número de issue. Lista depois de
+ * `PR`/`PRs` é toda de PRs (#17272).
  */
 export function extractRefs(description: string): { issues: number[]; prs: number[] } {
   const issues: number[] = [];
   const prs: number[] = [];
-  for (const m of description.matchAll(/(\bPR\s*#?|#)(\d{1,7})\b/gi)) {
-    const n = Number(m[2]);
-    const bucket = /^PR/i.test(m[1]) ? prs : issues;
+  const add = (bucket: number[], n: number) => {
     if (!bucket.includes(n)) bucket.push(n);
-  }
+  };
+  // Consome as listas de PR primeiro; o `#N` que sobra é issue.
+  const rest = description.replace(PR_LIST_RE, (list) => {
+    for (const m of list.matchAll(/\d+/g)) add(prs, Number(m[0]));
+    return " ";
+  });
+  for (const m of rest.matchAll(/#(\d{1,7})\b/g)) add(issues, Number(m[1]));
   return { issues, prs };
 }
 
@@ -214,11 +236,12 @@ export interface TranscriptSummary {
   firstTimestamp: string | null;
   lastTimestamp: string | null;
   /**
-   * O subagente terminou (#10483 finding 1): o último `stop_reason` não-nulo
-   * do transcript é `end_turn` e nenhuma linha `user` (tool_result, ou a
-   * mensagem de um `SendMessage` que o retomou) veio depois dele. Medido em
-   * 19/10/2026: subagente concluído termina em `end_turn`; um em voo, em
-   * `tool_use`. Subagente em voo NÃO é emitido — com a dedup por `agent_id`,
+   * O subagente terminou (#10483 finding 1). Duas formas: (a) o último
+   * `stop_reason` não-nulo é `end_turn` e nenhuma linha `user` veio depois;
+   * (b) entregou por `SubagentHandback` (#17024): o transcript para em
+   * `stop_reason: "tool_use"` seguido do `tool_result`, nunca em `end_turn`.
+   * Handback recusado (`is_error`), ou seguido de mensagem (`SendMessage`)
+   * ou de novo turno, não conta. Subagente em voo NÃO é emitido — com a dedup por `agent_id`,
    * emitir no meio congelaria os tokens parciais e perderia os turnos seguintes.
    */
   finished: boolean;
@@ -270,6 +293,9 @@ export function summarizeTranscript(content: string): TranscriptSummary {
   let lastStopReason: string | null = null;
   let userAfterStop = false;
   const models = new Set<string>();
+  let handbackId: string | null = null;
+  let handbackResponseId: unknown = null;
+  let handedBack = false;
   for (const line of content.split("\n")) {
     if (!line.trim()) continue;
     let obj: Record<string, unknown>;
@@ -284,7 +310,15 @@ export function summarizeTranscript(content: string): TranscriptSummary {
       if (first === null || ts < first) first = ts;
       if (last === null || ts > last) last = ts;
     }
-    if (obj.type === "user") userAfterStop = true;
+    if (obj.type === "user") {
+      userAfterStop = true;
+      const content = (obj.message as { content?: unknown } | undefined)?.content;
+      const blocks = Array.isArray(content) ? (content as Array<Record<string, unknown>>) : [];
+      const results = blocks.filter((b) => b?.type === "tool_result");
+      const own = results.find((b) => handbackId !== null && b.tool_use_id === handbackId);
+      if (own) handedBack = own.is_error !== true;
+      else if (results.length === 0) handedBack = false;
+    }
     if (obj.type !== "assistant") continue;
     const message = (obj.message ?? {}) as {
       id?: unknown;
@@ -296,6 +330,8 @@ export function summarizeTranscript(content: string): TranscriptSummary {
     if (typeof message.model === "string" && message.model && message.model !== SYNTHETIC_MODEL) {
       models.add(message.model);
     }
+    // Turno novo depois da entrega (linhas da MESMA resposta não contam).
+    if (handedBack && message.id !== handbackResponseId) handedBack = false;
     if (typeof message.stop_reason === "string" && message.stop_reason) {
       lastStopReason = message.stop_reason;
       userAfterStop = false;
@@ -316,6 +352,10 @@ export function summarizeTranscript(content: string): TranscriptSummary {
     if (Array.isArray(message.content)) {
       for (const block of message.content as Array<Record<string, unknown>>) {
         if (block?.type !== "tool_use") continue;
+        if (block.name === "SubagentHandback" && typeof block.id === "string") {
+          handbackId = block.id;
+          handbackResponseId = message.id;
+        }
         if (typeof block.id === "string" && block.id) toolUseIds.add(block.id);
         else anonymousToolUses += 1;
       }
@@ -340,7 +380,7 @@ export function summarizeTranscript(content: string): TranscriptSummary {
     models: [...models].sort(),
     firstTimestamp: first,
     lastTimestamp: last,
-    finished: lastStopReason === "end_turn" && !userAfterStop,
+    finished: handedBack || (lastStopReason === "end_turn" && !userAfterStop),
   };
 }
 
@@ -533,11 +573,20 @@ function sourceFields(summary: TranscriptSummary): Record<string, unknown> {
   return { source: SUBAGENT_TRANSCRIPT_SOURCE, ...breakdown };
 }
 
+export interface PendingSubagent {
+  agent_id: string;
+  unidade: string;
+  agent_type: string;
+  reason: string;
+}
+
 export interface PlanResult {
   events: PlannedEvent[];
   skipped: number;
-  /** Subagentes em voo (sem `end_turn`, atividade recente) — não emitidos, ficam pra próxima execução. */
+  /** Subagentes em voo (ver `TranscriptSummary.finished`) — não emitidos, ficam pra próxima execução. */
   inFlight: number;
+  /** Um por subagente em voo: de quem é e por que não há número (#17024). */
+  pending: PendingSubagent[];
   /** Marcadores `token_instrumentation_empty` a gravar (#10483 finding 5). */
   markers: PlannedEvent[];
 }
@@ -573,7 +622,7 @@ export function planEvents(
   });
   const events: PlannedEvent[] = [];
   let skipped = 0;
-  let inFlight = 0;
+  const pending: PendingSubagent[] = [];
   let reviewDepth = 0;
   const classesInWindow = new Set<string>();
   let manualReviewsToAbsorb = idx.manualReviewCount;
@@ -592,7 +641,15 @@ export function planEvents(
     if (!r.summary.finished) {
       const lastMs = r.summary.lastTimestamp ? Date.parse(r.summary.lastTimestamp) : NaN;
       if (!Number.isFinite(lastMs) || nowMs - lastMs < UNFINISHED_STALE_MS) {
-        inFlight++;
+        const idle = Number.isFinite(lastMs)
+          ? `última atividade há ${Math.max(0, Math.round((nowMs - lastMs) / 60_000))} min`
+          : "transcript sem atividade datada";
+        pending.push({
+          agent_id: r.agentId,
+          unidade: unidadeOf(issues, prs, r.meta.description),
+          agent_type: r.meta.agentType,
+          reason: `sem end_turn nem SubagentHandback; ${idle}`,
+        });
         continue;
       }
     }
@@ -646,11 +703,11 @@ export function planEvents(
     if (classesInWindow.has(tipo) || idx.presentInEdition.has(tipo)) continue;
     markers.push({ message: TOKEN_INSTRUMENTATION_EMPTY_MESSAGE, details: { tipo, reason: EMPTY_MARKER_REASON[tipo], ...sessionField } });
   }
-  return { events, skipped, inFlight, markers };
+  return { events, skipped, inFlight: pending.length, pending, markers };
 }
 
 export type CollectOutcome =
-  | { status: "ok"; events: PlannedEvent[]; skipped: number; inFlight: number; markers: PlannedEvent[]; subagents: number }
+  | ({ status: "ok"; subagents: number } & PlanResult)
   | { status: "unavailable"; reason: "no_session_id" | "session_transcript_not_found" };
 
 /** Orquestração com I/O (transcripts + run-log). Injetável pra teste. */
@@ -682,8 +739,8 @@ export function collectSubagentMetrics(opts: {
   } catch {
     lines = [];
   }
-  const { events, skipped, inFlight, markers } = planEvents(records, lines, opts.edition, opts.sinceIso, opts.nowMs, sessionId);
-  return { status: "ok", events, skipped, inFlight, markers, subagents: records.length };
+  const plan = planEvents(records, lines, opts.edition, opts.sinceIso, opts.nowMs, sessionId);
+  return { status: "ok", ...plan, subagents: records.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -731,6 +788,9 @@ function main(): void {
       `${outcome.skipped} já emitido(s); ${outcome.inFlight} em voo (não emitido(s), rodar de novo quando terminarem); ` +
       `${outcome.subagents} subagente(s) na sessão.`,
   );
+  for (const p of outcome.pending) {
+    console.log(`  sem dado: ${p.unidade} (${p.agent_type || "desconhecido"}, ${p.agent_id}) — ${p.reason}`);
+  }
   process.exit(0);
 }
 

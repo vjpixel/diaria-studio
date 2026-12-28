@@ -18,14 +18,37 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 | Google OAuth (`refresh_token`) | `~/.config/diaria/.credentials.json` | Raramente expira (revogação manual ou 6 meses sem uso) | `google-auth.ts` retorna `invalid_grant` |
 | Facebook Page token | `~/.config/diaria/.fb-credentials.json` (`page_access_token`) | 60 dias se short-lived; nunca se long-lived com renew | `publish-facebook.ts` retorna 190 (`OAuthException`) |
 | `INSTAGRAM_ACCESS_TOKEN` | Doppler + `.env` (Neo e 300) + secret do Worker `diaria-linkedin-cron` | Sem expiração (token de usuário do sistema) | Itens `channel="instagram"` vão pra DLQ no Worker; `publish-instagram.ts` retorna 190 (`OAuthException`) |
+| `BREVO_DIARIA_API_KEY` | Doppler + `.env`; copiada no secret `BREVO_API_KEY` do Worker `retrospectiva` (ao rotacionar, repetir `npx tsx scripts/sync-retrospectiva-worker-secret.ts --secret BREVO_API_KEY --push`) e no secret `BREVO_DIARIA_API_KEY` dos Workers `reativar` e `brevo-dashboard` (`wrangler secret put` em cada um). `diaria-site` e `poll` têm um `BREVO_API_KEY` cuja conta o repo não fixa: conferir | Sem expiração nativa (até revogação) | Brevo responde 401; no `retrospectiva`, log `envio recusado pela Brevo (HTTP 401)` |
 | `CLOUDFLARE_API_TOKEN` | env var (`.env`) | Sem expiração nativa (até revogação) | `cloudflare-image.js` retorna 401 / `Authentication error` |
-| `CLOUDFLARE_WORKERS_TOKEN` | Doppler + `.env` + **secret do GitHub** (deploy dos Workers no CI) | Sem expiração nativa (até revogação) | `wrangler deploy` no CI falha com `Authentication error [code: 10000]` |
+| `CLOUDFLARE_WORKERS_TOKEN` (dois tokens com o mesmo nome, ver a seção) | Doppler + `.env` (máquinas); **secret do GitHub** (só do CI) | Sem expiração nativa (até revogação) | `wrangler deploy` no CI falha com `Authentication error [code: 10000]` |
+| `BOT_APP_PRIVATE_KEY` (App `diaria-ci-pr`, #16376) | **secret do environment `bot-pr`** do GitHub | Sem expiração nativa (até revogação) | passo "Token do App" falha em `regen-home.yml`/`weekly-bug-heatmap.yml`; chave nova: Settings do App, depois `gh secret set BOT_APP_PRIVATE_KEY --env bot-pr` |
 | Beehiiv MCP OAuth | `claude.ai/settings/connectors` | Desconhecido (gerenciado pela claude.ai) | Subagentes que usam Beehiiv MCP retornam erro de auth |
 | Gmail MCP OAuth | `claude.ai/settings/connectors` | Desconhecido (gerenciado pela claude.ai) | `review-test-email` (Etapas 5/6) falha com erro de auth do Gmail MCP |
 
 ---
 
 ## Por credencial
+
+## Provar um token (#17292)
+
+Token recém-colado se prova com uma consulta de **leitura** à API, nunca com um
+publicador: `publish-instagram.ts` ignorava `--dry-run` e publicava de verdade, e
+exit 0 de um ensaio não prova que a API foi chamada. Esperado: status `200` com o
+`id` da conta. `401`, ou `400` com `code: 190`, é token inválido. Os comandos
+leem o `.env` sem imprimir o valor:
+
+```bash
+# Facebook Page (se o token estiver no .env; no arquivo, ver a seção do Facebook)
+node --env-file=.env -e 'fetch("https://graph.facebook.com/v25.0/me?fields=id,name&access_token="+process.env.FACEBOOK_PAGE_ACCESS_TOKEN).then(async r=>console.log(r.status, await r.text()))'
+# Instagram
+node --env-file=.env -e 'fetch("https://graph.facebook.com/v25.0/"+process.env.INSTAGRAM_BUSINESS_ACCOUNT_ID+"?fields=id,username&access_token="+process.env.INSTAGRAM_ACCESS_TOKEN).then(async r=>console.log(r.status, await r.text()))'
+# Threads
+node --env-file=.env -e 'fetch("https://graph.threads.net/v1.0/me?fields=id,username&access_token="+process.env.THREADS_ACCESS_TOKEN).then(async r=>console.log(r.status, await r.text()))'
+```
+
+Google e Cloudflare têm checagem própria: `npx tsx scripts/check-google-token.ts`
+e `npx tsx scripts/check-cloudflare-token.ts` (este sai 0 também em erro de
+rede transitório: ler a saída, não só o código).
 
 ### `CLARICE_API_KEY`
 
@@ -49,7 +72,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 
 ### `GEMINI_API_KEY`
 
-- **Para que serve:** texto apenas (tradução do É IA? e embeddings do topic-cluster). Nenhuma imagem sai por ela na pipeline (#16277); `gemini-image.js` só roda à mão, com `--allow-paid-api`.
+- **Para que serve:** texto apenas (tradução do É IA? e monitor GEO). Nenhuma imagem sai por ela na pipeline (#16277); `gemini-image.js` só roda à mão, com `--allow-paid-api`.
 - **Onde gerar:** [Google AI Studio → Get API key](https://aistudio.google.com/app/apikey).
 - **Onde atualizar:** `.env` local.
 - **Como testar:**
@@ -107,13 +130,12 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
      ```
      Depois `GET /me/accounts` retorna o `access_token` da Page.
 - **Onde atualizar:** `~/.config/diaria/.fb-credentials.json` (0600; `data/.fb-credentials.json` só é lido enquanto o novo não existir, #16377), no campo `page_access_token`. Manter `page_id` e `api_version` inalterados se ainda válidos.
-- **Como testar:**
+- **Como testar:** consulta de leitura (abaixo), nunca com um publicador (#17292).
   ```bash
-  npx tsx scripts/verify-facebook-posts.ts \
-    --post-id $(jq -r '.page_id' ~/.config/diaria/.fb-credentials.json)_TESTE \
-    --check-access-only
+  T=$(node -p 'JSON.parse(require("fs").readFileSync(require("os").homedir()+"/.config/diaria/.fb-credentials.json","utf8")).page_access_token')
+  curl -s -w "\n%{http_code}\n" "https://graph.facebook.com/v25.0/me?fields=id,name&access_token=$T"; unset T
   ```
-  ou simplesmente rodar `npx tsx scripts/publish-facebook.ts --dry-run` se houver flag.
+  esperado: `200` com o `id` e o nome da Página.
 - **Sinais de expiração:** Graph API retorna `code: 190 OAuthException — Error validating access token`. Aparece no `06-social-published.json` como `status: "failed"` com `reason` mencionando `OAuth`.
 - **Downtime esperado:** 5-10 minutos (Graph API Explorer + token exchange manual).
 - **Cadência sugerida:** mesmo com long-lived, rotacionar **a cada 90 dias** por higiene + verificar permissões da app.
@@ -166,20 +188,21 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 - **Downtime esperado:** ~30 segundos.
 - **Cadência sugerida:** a cada 6 meses ou após qualquer suspeita. Free tier não tem limite que mude com idade do token.
 
-### `CLOUDFLARE_WORKERS_TOKEN` (deploy dos Workers no CI) (#12119)
+### `CLOUDFLARE_WORKERS_TOKEN` (máquinas e CI) (#12119)
 
-- **Qual token é:** o token da Cloudflare chamado **"Edit Cloudflare Workers"**, ID começando com `2f71911b` (o valor nunca vai para o repo). Tem, entre outras, a permissão **Workers R2 Storage Write**, que o deploy de Worker com binding R2 exige (#11412).
-- **Onde mora:** em **dois** lugares, que precisam ter o **mesmo valor**:
+- **São dois tokens desde 27/12/2026 (#16375):** o das máquinas, **"Edit Cloudflare Workers"** (ID começando com `2f71911b`), e o do CI, **`diaria-github-actions-deploy`**. Vazou o do CI, revoga-se só ele, sem parar as máquinas. Os dois são tokens de usuário (My Profile > API Tokens). Os valores nunca vão para o repo.
+- **Permissões do token do CI:** na conta, Workers, Workers KV Storage e Workers R2 Storage (Edit; o KV é usado pelo `refresh-coupons-kv.yml`, e o R2 é exigido pelo deploy de Worker com binding R2, #11412); na zona `diar.ia.br`, Workers Routes (Edit) e Zone (Read). **Não cria nem apaga Worker:** o primeiro deploy de um Worker novo precisa sair de uma máquina, com o outro token.
+- **Onde mora cada um** (mesmo nome de variável, valores **diferentes**):
   1. Doppler/`.env` (`CLOUDFLARE_WORKERS_TOKEN`), lido por dezenas de scripts locais (escrita em KV, `worker-drift-check.ts`, `eia-compose.ts`, `publish-daily-brevo.ts` etc.; `grep -rl CLOUDFLARE_WORKERS_TOKEN scripts/` lista todos).
-  2. Secret do GitHub Actions `CLOUDFLARE_WORKERS_TOKEN` (de repo; no environment `production` depois da migração do #16375), que os workflows de deploy (`.github/workflows/deploy-worker.yml` e os `deploy-*.yml` standalone) passam ao `wrangler` como `CLOUDFLARE_API_TOKEN`.
-- **Por que isto está escrito:** a #11412 ficou bloqueada de 28/10 a 04/11/2026 com `Authentication error [code: 10000]` no R2, diagnosticada como "o token não tem permissão R2". O token do `.env`/Doppler já tinha a permissão; o secret do GitHub, gravado em 01/07, guardava **outro** token. Em 04/11 o secret foi trocado pelo valor do `.env`. Antes de concluir "falta permissão", conferir se os dois lugares têm o mesmo token.
+  2. Secret do GitHub Actions `CLOUDFLARE_WORKERS_TOKEN` (de repo; no environment `production` depois da migração do #16375), que os workflows de deploy (`.github/workflows/deploy-worker.yml` e os `deploy-*.yml` standalone) passam ao `wrangler` como `CLOUDFLARE_API_TOKEN`, e que o `refresh-coupons-kv.yml` usa para gravar no KV.
+- **Por que isto está escrito:** a #11412 ficou bloqueada de 28/10 a 04/11/2026 com `Authentication error [code: 10000]` no R2, diagnosticada como "o token não tem permissão R2". O token do `.env`/Doppler já tinha a permissão; o secret do GitHub, gravado em 01/07, guardava **outro** token. Em 04/11 o secret foi trocado pelo valor do `.env`. Antes de concluir "falta permissão", conferir qual token está em cada lugar.
 - **Como conferir qual token está em uso** (devolve o ID, nunca o valor):
   ```bash
   curl -s -H "Authorization: Bearer $CLOUDFLARE_WORKERS_TOKEN" \
     "https://api.cloudflare.com/client/v4/user/tokens/verify"
   ```
-  esperado: `"success": true` e `result.id` começando com `2f71911b`. O secret do GitHub não pode ser lido de volta: para conferir o do CI, rodar o mesmo `curl` num step temporário de workflow (imprime só o `result.id`) ou regravar o secret com o valor do `.env` (`gh secret set CLOUDFLARE_WORKERS_TOKEN`; com o segredo já no environment `production`, #16375, acrescentar `--env production`).
-- **Onde atualizar ao rotacionar:** Doppler (e `npm run sync-env` em cada máquina) **e** `gh secret set CLOUDFLARE_WORKERS_TOKEN` no repo (ou com `--env production`, depois da migração do #16375). Atualizar só um dos dois é a divergência do incidente acima.
+  esperado na máquina: `"success": true` e `result.id` começando com `2f71911b`. O secret do GitHub não pode ser lido de volta: para conferir o do CI, rodar o mesmo `curl` num step temporário de workflow (imprime só o `result.id`) e comparar com o ID do `diaria-github-actions-deploy` no painel.
+- **Onde atualizar ao rotacionar:** o das máquinas, no Doppler (e `npm run sync-env` em cada uma); o do CI, só no GitHub (`gh secret set CLOUDFLARE_WORKERS_TOKEN`, ou com `--env production` depois da migração do #16375). Nunca copiar um por cima do outro, salvo como contorno temporário se o do CI falhar.
 - **Não confundir com `CLOUDFLARE_API_TOKEN`** (seção acima): aquele é o token dos scripts manuais, outro token.
 
 ### Beehiiv MCP OAuth
@@ -223,7 +246,8 @@ Tabela de mapeamento erro → credencial:
 | `reason: "local_error"` (legado `gmail_mcp_error`) no inbox drain | Nenhuma — falha local (config, gravação de `data/inbox.md`/cursor) | Ler o campo `error` e corrigir a causa local |
 | Erro de auth em `mcp__claude_ai_Gmail__*` (`review-test-email`) | Gmail MCP | Re-conectar em claude.ai |
 | `codex-image.js` ou `antigravity-image.js` falha no Stage 3 | Login do Codex ou do `agy` | `codex login`, ou refazer o login do `agy` (`docs/codex-image-setup.md`, `docs/antigravity-image.md`) |
-| `Authentication error` em Cloudflare | `CLOUDFLARE_API_TOKEN` | Rotação seção CF |
+| `Authentication error` em Cloudflare, em script local | `CLOUDFLARE_WORKERS_TOKEN` do `.env` (scripts da pipeline) ou `CLOUDFLARE_API_TOKEN` (`redate-edition.ts`, `d1-locks-setup.ts`, `cloudflare-image.js`) | Rotação da seção de cada um |
+| `Authentication error` em Cloudflare, no CI (`wrangler deploy`) | `CLOUDFLARE_WORKERS_TOKEN` (secret do GitHub) | Rotação seção `CLOUDFLARE_WORKERS_TOKEN` |
 | Clarice retorna 401/403 | `CLARICE_API_KEY` | Rotação seção Clarice |
 | `/diaria-atualiza-audiencia` falha auth | Beehiiv MCP | Re-conectar em claude.ai |
 | `scripts/refresh-dedup.ts` falha auth | `BEEHIIV_API_KEY` (env var) | Gerar novo token no dashboard Beehiiv → atualizar `.env` |
@@ -236,7 +260,7 @@ Tabela de mapeamento erro → credencial:
 | Google OAuth | Drive sync para; revisão pelo celular não funciona; inbox editorial não drena (`auth_expired`) | Continuar a edição sem sync; revisar no terminal |
 | Login Codex expirado | Destaques 2:1 caem no `agy` (`codex.fallback`) e a legenda reflete o gerador efetivo (#9095); o card 4:5 não tem reserva e o Stage 3 para com erro | `codex login` na máquina e re-rodar o Stage 3 |
 | Login do `agy` expirado | É IA? cai no Codex (`antigravity.fallback`); o 2:1 fica sem reserva | Refazer o login do `agy` (`docs/antigravity-image.md`) |
-| Gemini API key | Tradução do É IA? e embeddings do topic-cluster falham; nenhuma imagem depende dela | Rotacionar |
+| Gemini API key | Tradução do É IA? e monitor GEO falham; nenhuma imagem depende dela | Rotacionar |
 | Cloudflare API token | Scripts manuais (`redate-edition.ts`, `d1-locks-setup.ts`) falham; nenhuma imagem depende dele | Rotacionar |
 | Clarice | Stage 2 trava no diff | Pular revisão Clarice e seguir com texto bruto do writer |
 | Beehiiv MCP | Dedup base não atualiza | Aceitar risco de repetir 1-2 links da última edição (ou aguardar) |
@@ -300,4 +324,5 @@ Se algum destes for commitado por acidente: `git rm --cached <arquivo>`, sanitiz
 - 2026-04-XX — FB Page token (long-lived) — gerado via Graph API Explorer
 - 2026-04-XX — Google OAuth — re-consent após install em nova máquina
 - 2026-11-04 — CLOUDFLARE_WORKERS_TOKEN (secret do GitHub) — trocado pelo valor do .env/Doppler ("Edit Cloudflare Workers", 2f71911b…), #12119
+- 2026-12-27 — CLOUDFLARE_WORKERS_TOKEN (secret do GitHub) — trocado por um token só do CI, `diaria-github-actions-deploy` (#16375); o do .env/Doppler não mudou
 ```

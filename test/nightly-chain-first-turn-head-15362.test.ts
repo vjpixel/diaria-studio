@@ -15,8 +15,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { OVERNIGHT_FIRST_TURN_CEILING, parseFirstTurnContext } from "../scripts/lib/headless-context-trim.ts";
 import {
@@ -27,6 +26,7 @@ import {
   spawnWithPersistentOutput,
   type NightlyChainDeps,
 } from "../scripts/overnight/run-nightly-chain.ts";
+import { tempDir } from "./_helpers/temp-dir.ts";
 
 const ev = (o: unknown) => JSON.stringify(o);
 const init = (mcp: string[]) =>
@@ -55,7 +55,7 @@ function longStream(): string {
 
 describe("#15362 — o guard do 1º turno lê a cabeça do stdout persistido", () => {
   it("spawn real: a cauda devolvida não tem o 1º turno, a cabeça do arquivo tem", () => {
-    const root = mkdtempSync(join(tmpdir(), "nightly-chain-15362-"));
+    const root = tempDir("nightly-chain-15362-");
     mkdirSync(join(root, "data"), { recursive: true });
     const payload = join(root, "stream.jsonl");
     writeFileSync(payload, longStream());
@@ -76,12 +76,12 @@ describe("#15362 — o guard do 1º turno lê a cabeça do stdout persistido", (
   });
 
   it("sem o arquivo persistido a cabeça vem vazia", () => {
-    const root = mkdtempSync(join(tmpdir(), "nightly-chain-15362-"));
+    const root = tempDir("nightly-chain-15362-");
     assert.equal(defaultReadOvernightStdoutHead(root), "");
   });
 
   function runChain(tailStdout: string, readHead?: NightlyChainDeps["readOvernightStdoutHead"]) {
-    const root = mkdtempSync(join(tmpdir(), "nightly-chain-15362-"));
+    const root = tempDir("nightly-chain-15362-");
     mkdirSync(join(root, "hermes", "scripts"), { recursive: true });
     writeFileSync(join(root, DAILY_REVIEW_SCRIPT), "#!/usr/bin/env bash\nexit 0\n");
     const logs: string[] = [];

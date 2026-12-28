@@ -682,6 +682,39 @@ aqui.
    consumir CI/worktrees durante a janela da edição, não é a única linha de
    defesa contra colisão.
 
+   **PR recusada pelo teto de PRs abertas (#16838):** o worker não usa o
+   escape hatch: confirma o push, comenta na issue a frase `PR pendente por
+   teto` com a branch e o motivo, e para. Antes de reivindicar issue nova,
+   listar `gh issue list --state open --search '"PR pendente por teto"
+   in:comments' --json number` e, para a que ainda não tem PR
+   (`check-continuo-coherence.ts --issue N` sai `4`), abrir a PR da branch
+   primeiro.
+
+   **Guard de memória antes de todo despacho (#16803):** rodar `npx tsx
+   scripts/check-memory-guard.ts --units-in-flight N --plan
+   data/continuo/{AAMMDD}{sufixo}/plan.json` (o `plan.json` que esta sessão criou
+   ou retomou; `{sufixo}` vazio se a pasta não tem, e o guard não grava em plano
+   de outra sessão, #17287) (standalone; N =
+   subagentes já despachados que ainda não retornaram) antes de unidade nova,
+   fixer, retomada e re-despacho. O `--plan` anexa a medição a
+   `memory_checks`: não copiar a linha à mão, salvo se o stderr avisar
+   `medição não gravada no plano`. Linha `source:
+   "record-overnight-wave"` (`vagas: null`) é a medição automática de onda,
+   não despacho separado nem sinal de limite por memória. Exit codes, espera
+   e teto de 6 medições: igual ao guard de memória do passo 2 da Fase 1 de
+   `.claude/skills/diaria-overnight/SKILL.md`. Em resumo: `exit 0` = despachar
+   no máximo `vagas` unidades; `exit 1` (ou 137) = não despachar agora, medir de
+   novo quando uma unidade retornar, ou, sem nenhuma em voo, após `sleep 600`
+   em `run_in_background: true` (`flag-invalida`: corrigir o comando);
+   `exit 2` (`unknown`, o normal no Windows e no macOS, sem `/proc/meminfo`) =
+   o guard não mede e não barra: avisar e seguir. Sem a linha JSON na saída,
+   `exit 1` ou outro código (menos 137) também conta como `exit 2`. Única
+   diferença da overnight: esta skill nunca encerra, então após 6 medições
+   baixas seguidas sem nada em voo não gravar `preempted_by`; dormir como no
+   passo 6, mas o corte de 4h do wake ocioso NÃO vale para esta espera: ao
+   acordar, checar a colisão editorial, medir de novo e, com `exit 0`, voltar
+   ao passo 1.
+
    **Preflight de duplicidade ANTES do dispatch (#7020), logo em seguida —
    mesmo desenho do overnight, item 21 de `context/overnight-dispatch-rules.md`.**
    Antes de reivindicar/dispatchar cada unidade (fan-out OU
@@ -964,7 +997,8 @@ aqui.
    vez de acontecer uma vez só no início. O hook
    `.claude/hooks/notify-continuo-askuserquestion.mjs` (#5293, achado do
    "Risco aceito" abaixo) dispara e-mail automaticamente nesta chamada (canal
-   definido em #5341) — não precisa de nenhuma ação extra do coordenador além do heartbeat já
+   definido em #5341; a parada conta como urgente, então o envio vale mesmo com
+   `notifications.email_policy: urgent_only`, #17021) — não precisa de nenhuma ação extra do coordenador além do heartbeat já
    estar gravado (o hook lê a sessão registrada, não o heartbeat em si, mas
    sem sessão registrada — passo omitido por engano — não há como o hook
    saber que é uma sessão `continuo`).

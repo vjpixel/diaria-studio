@@ -52,7 +52,7 @@ import {
   socialEntryKey,
   type ResolvedFacebookPage,
 } from "./lib/facebook-pages.ts";
-import { checkFacebookScheduledInfo, FB_MIN_LEAD_SEC, isMissingFacebookObjectError, resolveGraphPostId } from "./lib/facebook-publish-retry.ts"; // #16512
+import { checkFacebookScheduledInfo, FB_MIN_LEAD_SEC, isMissingFacebookObjectError, facebookGraphIdForEntry } from "./lib/facebook-publish-retry.ts"; // #16512
 import { META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts"; // #14124
 import {
   cancelWorkerQueueEntryConditional,
@@ -132,8 +132,11 @@ export async function retractFacebookScheduledPost(
   apiVersion: string,
   now: Date,
   fetchImpl: typeof fetch = fetch,
+  /** #16582: a entrada do registro diz se é vídeo (nó `video`, campo `published`). */
+  entry: object = {},
 ): Promise<FacebookRetractOutcome> {
-  const base = `https://graph.facebook.com/${apiVersion}/${encodeURIComponent(resolveGraphPostId(fbPostId, pageId))}`;
+  const isVideo = (entry as { media_format?: unknown }).media_format === "video";
+  const base = `https://graph.facebook.com/${apiVersion}/${encodeURIComponent(facebookGraphIdForEntry(entry, fbPostId, pageId))}`;
   const headers = { Authorization: `Bearer ${pageToken}` }; // nunca na query string (#7779)
   // #16512: só o erro de objeto inexistente; `#100 nonexisting field` não é ausência.
   const isGone = (body: string) => {
@@ -144,10 +147,11 @@ export async function retractFacebookScheduledPost(
     }
   };
   try {
-    const res = await fetchImpl(`${base}?fields=is_published,scheduled_publish_time`, { headers });
+    const res = await fetchImpl(`${base}?fields=${isVideo ? "published" : "is_published"},scheduled_publish_time`, { headers });
     const body = await res.text();
     if (!res.ok) return isGone(body) ? { outcome: "not_found" } : { outcome: "error", error: `GET HTTP ${res.status}: ${body.slice(0, 200)}` };
-    const check = checkFacebookScheduledInfo(JSON.parse(body) as { is_published?: unknown; scheduled_publish_time?: unknown }, now.getTime());
+    const info = JSON.parse(body) as { is_published?: unknown; published?: unknown; scheduled_publish_time?: unknown };
+    const check = checkFacebookScheduledInfo(isVideo ? { ...info, is_published: info.published } : info, now.getTime());
     if (!check.ok) return { outcome: "refused", reason: check.reason };
     const del = await fetchImpl(base, { method: "DELETE", headers });
     const delBody = await del.text();
@@ -282,7 +286,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     retractFacebook: async (entry, fbPostId) => {
       const page = resolveFacebookPageForEntry(entry, fb.pages);
       if (!page.ok) return { outcome: "error", error: page.reason };
-      return retractFacebookScheduledPost(fbPostId, page.page.pageId, page.page.token, fb.apiVersion, new Date());
+      return retractFacebookScheduledPost(fbPostId, page.page.pageId, page.page.token, fb.apiVersion, new Date(), fetch, entry);
     },
   });
 

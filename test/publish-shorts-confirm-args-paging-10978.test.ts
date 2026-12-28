@@ -152,7 +152,7 @@ describe("#10978 item 4: paginação do /media", () => {
     const media = await fetchInstagramRecentMedia(f.deps, "1784", "tok", "v25.0", { sinceIso: since });
     // Parou na 2ª: ela já chegou a mídias anteriores ao corte.
     assert.equal(f.urls.length, 2);
-    assert.equal(f.urls[1], NEXT(1));
+    assert.equal(f.urls[1], NEXT(1).replace("&access_token=tok", "")); // #16393: token no header
     assert.equal(media.pages, 2);
     assert.equal(media.data.length, 19);
     const d = decideInstagramConfirm({ published: empty, media, sinceIso: since, markers, nowIso: now });
@@ -203,9 +203,9 @@ describe("#10978 item 4: paginação do /media", () => {
     assert.equal(media.more, false);
   });
 
-  it("paging.next fora do Graph: recusa seguir (o token vai na URL)", async () => {
+  it("paging.next fora do Graph: recusa seguir", async () => {
     const f = fetchPages([{ data: filler("f", "2026-10-23T15:00:00Z", 2), paging: { next: "https://evil.example/x?access_token=tok" } }]);
-    await assert.rejects(fetchInstagramRecentMedia(f.deps, "1784", "tok", "v25.0", { sinceIso: "2026-10-01T00:00:00Z" }), /fora do Graph/);
+    await assert.rejects(fetchInstagramRecentMedia(f.deps, "1784", "tok", "v25.0", { sinceIso: "2026-10-01T00:00:00Z" }), /paging\.next fora de/);
     assert.equal(f.urls.length, 1);
   });
 
@@ -229,7 +229,7 @@ describe("#10978 item 4: paginação do /media", () => {
     ]);
     const media = await fetchInstagramRecentMedia(f.deps, "1784", "tok", "v25.0", { sinceIso: "2026-10-22T03:00:00Z" });
     assert.equal(f.urls.length, 2);
-    assert.equal(f.urls[1], other);
+    assert.equal(f.urls[1], other.replace("&access_token=tok", ""));
     assert.equal(media.windowCovered, true);
   });
 

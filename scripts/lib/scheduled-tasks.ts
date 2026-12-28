@@ -191,8 +191,7 @@ export interface ScheduledTaskDefinition {
    * recusa a combinação. Task que ENVIA (e-mail, conversão) só entra com a
    * idempotência comprovada no próprio script, registrada num comentário na
    * entrada (decisão do editor 15/11/2026): hoje só `Diaria-Clarice-Novos`
-   * e `-Tarde`. `Diaria-Onboarding-Welcome-Run` e
-   * `Diaria-Google-Ads-Confirmations-Upload` ficam fora: resposta perdida
+   * e `-Tarde`. `Diaria-Onboarding-Welcome-Run` fica fora: resposta perdida
    * num POST que saiu pode reenviar (motivo em
    * `test/transient-network-retry-13017.test.ts`). Default (ausente): sem
    * retry.
@@ -254,8 +253,6 @@ export function resolveFailoverTier(def: Pick<ScheduledTaskDefinition, "failover
 export {
   SCHEDULED_TASKS,
   GSC_URL_INSPECTION_DAILY_QUOTA,
-  GOOGLE_ADS_CONFIRMATION_ACTION_ID,
-  GOOGLE_ADS_CONFIRMATION_CUSTOMER_ID,
 } from "./scheduled-tasks-table.ts";
 
 /**
@@ -310,6 +307,14 @@ export {
  *   pelo `Diaria-GDrive-Sync-Alarm`, e o OneDrive saiu do `300` em
  *   22/12/2026 (units `diaria-onedrive-sync-alarm.{service,timer}` já
  *   removidas lá).
+ * - `"Diaria-Google-Ads-Confirmations-Upload"` e
+ *   `"Diaria-Meta-Capi-Confirmations-Send"` — removidas no #16571 (decisão do
+ *   editor, 24/12/2026): o evento de confirmação foi aposentado, porque o
+ *   cadastro do Brasil nasce `active` e a confirmação repete o cadastro; a
+ *   otimização passa a ser pelo cadastro. Os scripts ficam no repo. Desarmar
+ *   `diaria-google-ads-confirmations-upload.{service,timer}` e
+ *   `diaria-meta-capi-confirmations-send.{service,timer}` na `300` é ação
+ *   manual pós-merge; até lá, o disparo vira no-op aqui (nada é enviado).
  */
 export const RETIRED_TASK_NAMES: ReadonlySet<string> = new Set([
   "Diaria-Clarice-Novos-Abort-Alarm",
@@ -318,6 +323,8 @@ export const RETIRED_TASK_NAMES: ReadonlySet<string> = new Set([
   "Diaria-Kit-Subscriber-Sync",
   "Diaria-Video-Bruto-Archive",
   "Diaria-OneDrive-Sync-Alarm",
+  "Diaria-Google-Ads-Confirmations-Upload",
+  "Diaria-Meta-Capi-Confirmations-Send",
 ]);
 
 /** `true` quando `name` é uma task retirada conhecida (ver `RETIRED_TASK_NAMES`). */

@@ -1,0 +1,78 @@
+{
+  "_nota": "#16310 — tabela única: valor por clique (R$) = conversao x valor_liquido_brl. Venda real não entra na nota; serve para revisar a conversão de TODAS as linhas na mesma data. Valor recorrente (apoio, Clarice) usa 12 meses com permanência estimada. Caixa sem linha usa a mediana das outras e gera aviso no gate 4. Entrada por nome exato (arquivos) vence a por prefixo.",
+  "caixas": [
+    {
+      "chave": "produto-proprio-aula",
+      "arquivos": [
+        "conteudo-autentico-diaria.md"
+      ],
+      "conversao": 0.02,
+      "valor_liquido_brl": 45,
+      "fonte": "caixa do evento de outubro como referência (176 cliques, 2 a 5 vendas: 1,1% a 2,8%; cerca de R$ 45 líquidos); revisar com data/hotmart/vendas.jsonl",
+      "revisado_em": "2026-12-25"
+    },
+    {
+      "chave": "quiz-e-aula-gratuita",
+      "arquivos": [
+        "quiz-nivel-claude.md"
+      ],
+      "conversao": 0.005,
+      "valor_liquido_brl": 45,
+      "fonte": "estimativa declarada em 25/12/2026, sem venda medida; revisar com a conversão do quiz e da aula gratuita até a compra",
+      "revisado_em": "2026-12-25"
+    },
+    {
+      "chave": "apoio",
+      "arquivos": [
+        "retrospectiva-apoiadores.md",
+        "guia-prompt-engineering.md"
+      ],
+      "prefixos": [
+        "apoio-"
+      ],
+      "conversao": 0.004,
+      "valor_liquido_brl": 120,
+      "fonte": "estimativa declarada em 25/12/2026, sem venda medida; revisar com data/apoia-se/diaria/ (R$ 15/mês x 12 meses x 0,67 de permanência)",
+      "revisado_em": "2026-12-25"
+    },
+    {
+      "chave": "clarice",
+      "prefixos": [
+        "clarice-"
+      ],
+      "conversao": 0.008,
+      "valor_liquido_brl": 75,
+      "fonte": "estimativa declarada em 25/12/2026, sem venda medida; revisar com o painel de afiliados da Clarice, via=diaria (comissão recorrente, 12 meses)",
+      "revisado_em": "2026-12-25"
+    },
+    {
+      "chave": "amazon",
+      "arquivos": [
+        "amazon-loja-divulgacao.md",
+        "amazon-cupom-relampago.md",
+        "livros-divulgacao.md",
+        "inteligencia-artificial-do-zero-a-superpoderes.md",
+        "historia-ia-para-quem-tem-pressa-clarice.md",
+        "recomendacao-leitura-mensal.md"
+      ],
+      "prefixos": [
+        "livro-"
+      ],
+      "conversao": 0.04,
+      "valor_liquido_brl": 5,
+      "fonte": "estimativa declarada em 25/12/2026, sem venda medida; revisar com o painel de associados da Amazon (comissão total / cliques totais)",
+      "revisado_em": "2026-12-25"
+    },
+    {
+      "chave": "sem-venda-direta",
+      "arquivos": [
+        "youtube-comentario-destaque.md",
+        "indicacao-ferramenta.md"
+      ],
+      "conversao": 0.002,
+      "valor_liquido_brl": 25,
+      "fonte": "estimativa declarada em 25/12/2026, sem venda medida; revisar com a conversão até uma ação que já tenha valor nesta tabela (assinatura, apoio)",
+      "revisado_em": "2026-12-25"
+    }
+  ]
+}

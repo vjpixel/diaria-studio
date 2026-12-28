@@ -18,8 +18,8 @@ import {
 
 const DAY = 86_400;
 const T0 = Date.parse("2026-01-01T12:00:00Z") / 1000;
-const cfg = resolveFollowupConfig({ enabled: true });
-const due = (id: number): FollowupDue => ({ kit_subscriber_id: id, email: `${id}@x.com`, kind: "apoio30" });
+const cfg = resolveFollowupConfig({ enabled: true, form_first_days: 30 });
+const due = (id: number): FollowupDue => ({ kit_subscriber_id: id, email: `${id}@x.com`, kind: "form" });
 // Janela [T0+30d, T0+40d); "agora" no 1º dia: longe do último.
 const now = T0 + 30 * DAY + 3600;
 const fail = (id: number, transient = true): LookupFailure => ({ due: due(id), transient, anchorSec: T0 });

@@ -486,6 +486,15 @@ describe("mensagem de bloqueio: contorno para texto citado no código (#12780)",
     assert.equal(isInterpreterCodeFinding(f), false);
     assert.doesNotMatch(protectedPathWriteReason(f), /#12780/);
   });
+  it("rm e git rm: segue bloqueando, sem comando pronto na mensagem (#16799)", () => {
+    for (const cmd of [`rm ${SKILL}`, `git rm -r ${SKILL}`, "cd .claude/skills/x && rm *", "rm -r .claude/skills/$(cat nome)"]) {
+      const f = find(cmd);
+      assert.ok(f, cmd);
+      const msg = protectedPathWriteReason(f);
+      assert.match(msg, /A exclusão é do editor/, cmd);
+      assert.doesNotMatch(msg, /`(git )?rm( -r)? -- /, cmd);
+    }
+  });
   it("o contorno funciona: script no scratchpad que lê o texto de um arquivo de dados passa", () => {
     const SCRATCH = "/tmp/claude-1000/proj/sess/scratchpad";
     const files: Record<string, string> = {

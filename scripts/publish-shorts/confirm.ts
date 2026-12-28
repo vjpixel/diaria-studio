@@ -389,7 +389,7 @@ export async function confirmInstagram(
   }
   if (expectedCollabs.length) {
     try {
-      const collab = await graphGet(graph, `${entry.id}/collaborators`, { fields: "username,invite_status", access_token: reader.token }, igApiVersion);
+      const collab = await graphGet(graph, `${entry.id}/collaborators`, { fields: "username,invite_status" }, { bearer: reader.token }, igApiVersion);
       warnings.push(...collabInviteWarnings(collab?.data, expectedCollabs, { reportPending: true }));
     } catch (e) {
       warnings.push(`não deu pra conferir o collab (${(e as Error).message}) — confira no app`);

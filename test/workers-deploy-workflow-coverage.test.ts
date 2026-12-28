@@ -278,12 +278,8 @@ describe("cobertura de deploy workflow por worker (#5337)", () => {
       // A convenção "nome do arquivo = nome do worker" só se aplica aos
       // callers `deploy-{worker}.yml` — são eles que existem PARA deployar um
       // worker, e é neles que o copy-paste do #7118 erraria em silêncio. Um
-      // workflow com outra finalidade pode legitimamente deployar um worker
-      // como consequência: `regen-home.yml` (#7686) regenera a home às 06:00
-      // BRT e precisa publicar o worker `site` no mesmo run, porque push
-      // feito com `GITHUB_TOKEN` não dispara `deploy-site.yml` (proteção
-      // antirrecursão do Actions). Exigir dele o nome `deploy-site.yml`
-      // colidiria com o caller que já tem esse nome.
+      // workflow com outra finalidade pode deployar um worker como
+      // consequência, com nome que não segue a convenção.
       if (!name.startsWith("deploy-")) continue;
 
       const expectedWorker = name.replace(/^deploy-/, "").replace(/\.ya?ml$/, "");

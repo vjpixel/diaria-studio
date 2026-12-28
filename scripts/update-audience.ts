@@ -43,6 +43,7 @@ import { editionsRoot } from "./lib/edition-paths.ts";
 import { isAprofundeAnchor, isNonEditorialHost } from "./lib/ctr-utils.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { SURVEY_MATCHERS, isOnboardingFormResponse, type SurveyResponseRecord } from "./lib/audience-survey-questions.ts";
+import { FORM_OPTION_SINCE } from "./lib/onboarding-form-contract.ts";
 import {
   DEFAULT_DB_PATH,
   openDiariaSubscribersDbSafe,
@@ -231,6 +232,25 @@ function renderSupportDecisionCount(responses: BeehiivResponse[]): string[] {
 }
 
 /**
+ * #16308: temas de curso, com o peso de opção acrescentada depois
+ * (`FORM_OPTION_SINCE`) calculado só sobre as marcações de quem respondeu já
+ * com ela. A escala é a mesma das outras (fração das marcações). A nota sai
+ * mesmo sem voto: ausência da opção não é falta de demanda.
+ */
+function courseTopicEntries(responses: BeehiivResponse[]): { topics: CountEntry[]; note: string | undefined } {
+  const notes: string[] = [];
+  let topics: CountEntry[] = countAnswers(responses, SURVEY_MATCHERS.courseTopics);
+  for (const [option, version] of Object.entries(FORM_OPTION_SINCE.produto_tema ?? {})) {
+    const eligible = responses.filter((r) => (r.form_version ?? 0) >= version);
+    const marks = countAnswers(eligible, SURVEY_MATCHERS.courseTopics).reduce((s, e) => s + e.count, 0);
+    topics = topics.map((t) => (t.label === option ? { ...t, weight: marks ? +(t.count / marks).toFixed(3) : 0 } : t));
+    const n = questionRespondents(eligible, SURVEY_MATCHERS.courseTopics).total;
+    notes.push(`"${option}" entrou na v${version} do formulário: não existia para quem respondeu antes, e o peso dela considera só quem respondeu desde então (N = ${n}).`);
+  }
+  return { topics: topics.sort((a, b) => b.weight - a.weight), note: notes.join(" ") || undefined };
+}
+
+/**
  * #10605: seção 4 do perfil, sondagem de produto (só existe no formulário do
  * onboarding). Vazia quando ninguém respondeu essas perguntas. Só contagens:
  * texto livre nunca entra no perfil (o arquivo vai para prompts).
@@ -238,7 +258,7 @@ function renderSupportDecisionCount(responses: BeehiivResponse[]): string[] {
 export function renderProductInterestSection(responses: BeehiivResponse[]): string[] {
   const formats = countAnswers(responses, SURVEY_MATCHERS.productFormats);
   const choice = countAnswers(responses, SURVEY_MATCHERS.productChoice);
-  const topics = countAnswers(responses, SURVEY_MATCHERS.courseTopics);
+  const { topics, note: topicsNote } = courseTopicEntries(responses);
   if (formats.length === 0 && choice.length === 0 && topics.length === 0) return [];
   return [
     "",
@@ -247,7 +267,7 @@ export function renderProductInterestSection(responses: BeehiivResponse[]): stri
     `Fonte: formulário do onboarding (#10605). Sondagem para decidir que cursos ou outros produtos oferecer; não usar para pontuar notícias.`,
     ...surveyBlock("Formatos de interesse", formats, undefined, questionRespondents(responses, SURVEY_MATCHERS.productFormats)),
     ...surveyBlock("Formato escolhido se só um existisse", choice, undefined, questionRespondents(responses, SURVEY_MATCHERS.productChoice)),
-    ...surveyBlock("Temas para aprender", topics, undefined, questionRespondents(responses, SURVEY_MATCHERS.courseTopics)),
+    ...surveyBlock("Temas para aprender", topics, topicsNote, questionRespondents(responses, SURVEY_MATCHERS.courseTopics)),
   ];
 }
 

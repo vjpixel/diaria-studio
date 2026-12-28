@@ -1,13 +1,12 @@
 // Página de vendas do guia "Seu primeiro agente de IA em uma tarde, sem programar".
-// Mesma medição da página do evento (workers/site/public/evento/agente-ia/script.js):
-// os parâmetros da visita seguem para o checkout da Hotmart (src/sck mostram a
+// Os parâmetros da visita seguem para o checkout da Hotmart (src/sck mostram a
 // origem da venda; fbclid deixa o pixel do checkout reconhecer o clique no anúncio).
 
 const CHECKOUT_URL = "https://pay.hotmart.com/A107949130U?checkoutMode=10";
 
 // #10080: modo interno (?interno=1). O bootstrap inline do <head> define
 // window.__DIA_INTERNO__ antes do pixel e do GTM, que então nem carregam.
-// Aqui: sem beacon do clique e com um aviso discreto para a equipe.
+// Aqui: sem evento do clique e com um aviso discreto para a equipe.
 const internalMode = window.__DIA_INTERNO__ === true;
 if (internalMode) {
   const aviso = document.createElement("div");
@@ -45,8 +44,7 @@ function checkoutHref(base) {
 }
 
 // Origem da visita (#10079), calculada uma vez por carregamento da página e
-// enviada em todos os eventos. Mesma regra da página do evento: o utm_source,
-// se houver; "meta", se houver fbclid; senão "direto". O nome do evento não
+// enviada em todos os eventos: o utm_source, se houver; "meta", se houver fbclid; senão "direto". O nome do evento não
 // muda: a separação por origem é feita com conversões personalizadas na Meta.
 const ORIGIN_FIELD_MAX = 100;
 function visitOrigin(search) {
@@ -64,7 +62,7 @@ function visitOrigin(search) {
 // para os outros scripts da página (este arquivo não é módulo).
 const visitData = visitOrigin(window.location.search);
 
-// Eventos próprios do guia (prefixo Guia), separados dos eventos do evento ao vivo.
+// Eventos próprios do guia (prefixo Guia).
 // O try/catch garante que um erro no pixel nunca impeça a navegação para o checkout.
 function track(event, data) {
   if (internalMode || typeof window.fbq !== "function") return;
@@ -77,7 +75,7 @@ function track(event, data) {
 
 track("Visita");
 
-// Mesmo cuidado do #8982 na página do evento: se o navegador seguir o link no
+// #8982: se o navegador seguir o link no
 // mesmo instante do fbq(), a requisição do pixel é cancelada e o clique some.
 // O clique comum espera 300 ms antes de ir ao checkout; clique com modificador
 // (nova aba) segue como link normal, porque esta aba não navega.

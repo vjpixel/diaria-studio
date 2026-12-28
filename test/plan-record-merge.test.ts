@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFakeGh, fakeGhEnv, FAKE_GH_SKIP_WIN32 } from './_helpers/fake-gh.ts';
-import { recordDispatch, recordMerge, mergeFindings, entries, isTerminalUnit, recordWaveEnd, updatePlan } from '../scripts/plan-record-merge.ts';
+import { recordDispatch, recordMerge, mergeFindings, entries, isTerminalUnit, recordWaveEnd, updatePlan, isExpectedOpenPr } from '../scripts/plan-record-merge.ts';
 
 const started = '2026-11-26T09:00:00Z';
 const pull = { number: 90, headRefName: 'develop/fix-1-2', mergedAt: '2026-11-26T10:00:00Z' };
@@ -181,5 +181,44 @@ describe('#14584 concurrent plan.json edits survive slow commands', () => {
       assert.equal(saved.issues['1'].note, 'status gravado pelo coordenador');
       assert.equal(saved.issues['7']?.note, 're-varredura');
     });
+  });
+});
+
+describe('PR aberta gravada em unidade retida ou em draft (#17302)', () => {
+  const open = { number: 90, headRefName: 'develop/fix-1', mergedAt: null, state: 'OPEN' };
+  it('aceita só PR aberta em retida-para-editor e draft-ci-vermelho', () => {
+    for (const status of ['retida-para-editor', 'draft-ci-vermelho']) {
+      assert.equal(isExpectedOpenPr([{ number: 1, status, pr: 90 }], open), true, status);
+      assert.equal(isExpectedOpenPr([{ number: 1, status, pr: 90 }], { ...open, state: 'CLOSED' }), false, status);
+      assert.equal(isExpectedOpenPr([{ number: 1, status, pr: 90 }, { number: 2, status: 'mergeada', pr: 90 }], open), false);
+    }
+    assert.equal(isExpectedOpenPr([{ number: 1, status: 'pulada', motivo: 'pr-em-voo', orphan_action: 'editor', pr: 90 }], open), true);
+    assert.equal(isExpectedOpenPr([{ number: 1, status: 'pulada', motivo: 'pr-em-voo', orphan_action: 'despachar-fixer', pr: 90 }], open), false);
+    assert.equal(isExpectedOpenPr([{ number: 1, status: 'pulada', motivo: 'decisao-adiada', pr: 90 }], open), false);
+    for (const status of ['mergeada', 'pendente', undefined]) {
+      assert.equal(isExpectedOpenPr([{ number: 1, status, pr: 90 }], open), false, String(status));
+    }
+  });
+  it('CLI check e wave-end: retida passa, mergeada com PR aberta reprova', { skip: FAKE_GH_SKIP_WIN32 }, () => {
+    const dir = mkdtempSync(join(tmpdir(), 'plan-17302-'));
+    try {
+      const path = join(dir, 'plan.json');
+      writeFakeGh(dir, `#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.includes('list') ? [] : ${JSON.stringify(open)}));\n`);
+      const run = (status: string, ...args: string[]) => {
+        writeFileSync(path, JSON.stringify({ issues: { '1': { status, pr: 90, branch: open.headRefName, wave: '1', timeline: { started } } }, wave_checkpoints: { '1': started } }));
+        return spawnSync(process.execPath, ['--import', 'tsx', resolve('scripts/plan-record-merge.ts'), ...args, '--plan', path], { encoding: 'utf8', env: fakeGhEnv(dir) });
+      };
+      for (const status of ['retida-para-editor', 'draft-ci-vermelho']) {
+        const res = run(status, 'check');
+        assert.equal(res.status, 0, res.stderr);
+        // wave-end segue até a estimativa de tokens, que não tem transcript aqui: o que importa é não parar na PR.
+        assert.doesNotMatch(run(status, 'wave-end', '--wave', '1').stderr, /mas não mergeou/);
+      }
+      for (const args of [['check'], ['wave-end', '--wave', '1']]) {
+        const res = run('mergeada', ...args);
+        assert.equal(res.status, 1);
+        assert.match(res.stderr, /mas não mergeou/);
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

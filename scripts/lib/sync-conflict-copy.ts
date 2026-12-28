@@ -80,6 +80,26 @@ export function rcloneConflictOriginalName(name: string): string | null {
   return original.length > 0 ? original : null;
 }
 
+/** Pasta de arquivamento: `_conflitos-{qualquer coisa}`. Nunca varrida. */
+export const ARCHIVE_DIR_PREFIX = "_conflitos-";
+
+/**
+ * Nome do original de uma cópia `.conflictN`, removendo o sufixo em cadeia
+ * (`s.json.conflict1.conflict3` → `s.json`). `null` sem sufixo, ou se sobrar
+ * nome vazio.
+ */
+export function conflictChainOriginalName(name: string): string | null {
+  if (!RCLONE_CONFLICT_SUFFIX_RE.test(name)) return null;
+  let cur = name;
+  while (RCLONE_CONFLICT_SUFFIX_RE.test(cur)) cur = cur.replace(RCLONE_CONFLICT_SUFFIX_RE, "");
+  return cur.length > 0 ? cur : null;
+}
+
+/** AAMMDD em BRT (UTC-3, sem horário de verão desde 2019). */
+export function brtStampAAMMDD(nowMs: number): string {
+  return new Date(nowMs - 3 * 3600_000).toISOString().slice(2, 10).replace(/-/g, "");
+}
+
 /**
  * A cópia de conflito `copy` pertence ao arquivo real `{stem}{ext}`?
  *

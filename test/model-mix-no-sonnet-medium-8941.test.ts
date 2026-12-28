@@ -86,6 +86,10 @@ const SONNET_MEDIUM_DECIDED = new Set([
   // #16650 (decisão do editor, 23/12/2026): coordenador do contínuo, mesmo par
   // de overnight e develop.
   ".claude/skills/diaria-continuo/SKILL.md",
+  // #16653 (decisão do editor, 27/12/2026): mesmo par das atuais, para o piloto
+  // comparar só o texto.
+  ".claude/skills/diaria-overnight-v2/SKILL.md",
+  ".claude/skills/diaria-develop-v2/SKILL.md",
 ]);
 
 describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {
@@ -306,9 +310,9 @@ describe("#16650 — pares decididos", () => {
       (n): [string, string, string] => [agent(n), "claude-haiku-5-5", "medium"],
     ),
     [agent("carrossel-roteirista"), "claude-opus-5-6", "low"],
-    // Ficam em `medium` até a comparação low x medium numa edição passada.
-    [agent("writer-monthly"), "claude-opus-5-6", "medium"],
-    [agent("writer-anual"), "claude-opus-5-6", "medium"],
+    // `low` empatou com `medium` numa edição passada (26/12/2026).
+    [agent("writer-monthly"), "claude-opus-5-6", "low"],
+    [agent("writer-anual"), "claude-opus-5-6", "low"],
     [skill("diaria-continuo"), "claude-sonnet-5-6", "medium"],
     [skill("diaria-video-roteiro"), "claude-opus-5-6", "low"],
     [skill("diaria-desbloqueia"), "claude-opus-5-6", "low"],

@@ -113,7 +113,7 @@ import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tryStageRunInProcess } from "./lib/stage-run-inprocess.ts";
-import { enableSentinelInProcess, registerHaltBannerInProcess } from "./stage-run-inprocess-handlers.ts";
+import { enableSentinelInProcess, registerHaltBannerInProcess, registerStage2LocalClisInProcess } from "./stage-run-inprocess-handlers.ts";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { CLARICE_NORMAL_DEADLINE_MS, resolveClariceStage2DeadlineForEdition, type ClariceStage2Deadline } from "./lib/clarice-stage2-deadline.ts";
@@ -138,6 +138,7 @@ export interface StepResult {
 export type ExecFn = (scriptRelPath: string, args: string[], label?: string) => StepResult;
 
 registerHaltBannerInProcess(); // #14599: banner sem e-mail no mesmo processo
+registerStage2LocalClisInProcess(); // #14599
 export function realExec(rootDir: string): ExecFn {
   return (scriptRelPath, args) => {
     const inProcess = tryStageRunInProcess(scriptRelPath, args, rootDir); // #14525/#14599

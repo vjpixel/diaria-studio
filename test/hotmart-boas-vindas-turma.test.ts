@@ -29,6 +29,8 @@ import {
   ehCompraDaTurma,
   lerComprador,
   montarMensagem,
+  montarMensagemConteudoAutentico,
+  CONTEUDO_AUTENTICO_PRODUTO_ID,
   FICHA_PLANEJAMENTO_URL,
   AGENDA_CONVERSA_URL,
   ondaDaCompra,
@@ -74,6 +76,9 @@ function payload(opts: { event?: string; produto?: number; transacao?: string; a
 
 interface Chamada { url: string; body: Record<string, unknown> }
 let chamadas: Chamada[] = [];
+/** Resposta de GET /v3/account; não entra em `chamadas`, que conta só os envios. */
+let respostaConta: () => Response = () => new Response("{}", { status: 200 });
+const conta = (credits: number) => () => new Response(JSON.stringify({ plan: [{ type: "free", creditsType: "sendLimit", credits }] }), { status: 200 });
 let respostaBrevo: () => Response = () => new Response(JSON.stringify({ messageId: "<x@brevo>" }), { status: 201 });
 const fetchOriginal = globalThis.fetch;
 const consoleOriginal = { log: console.log, warn: console.warn, error: console.error };
@@ -82,8 +87,10 @@ let logs: string[] = [];
 beforeEach(() => {
   chamadas = [];
   logs = [];
+  respostaConta = conta(300);
   respostaBrevo = () => new Response(JSON.stringify({ messageId: "<x@brevo>" }), { status: 201 });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/v3/account")) return respostaConta();
     chamadas.push({ url: String(input), body: JSON.parse(String(init?.body ?? "{}")) });
     return respostaBrevo();
   }) as typeof fetch;
@@ -204,7 +211,7 @@ describe("boas-vindas da turma: webhook", () => {
 
   it("outro produto, reembolso e chargeback não mandam", async () => {
     const kv = makeTrackedKv({}, { listPageSize: 1 });
-    for (const p of [payload({ produto: 8596324 }), payload({ event: "PURCHASE_REFUNDED" }), payload({ event: "PURCHASE_CHARGEBACK" })]) {
+    for (const p of [payload({ produto: 8576469 }), payload({ event: "PURCHASE_REFUNDED" }), payload({ event: "PURCHASE_CHARGEBACK" })]) {
       assert.equal((await worker.fetch(webhook(p), envWith(kv))).status, 200);
     }
     assert.equal(chamadas.length, 0);
@@ -224,6 +231,61 @@ describe("boas-vindas da turma: webhook", () => {
     const texto = String(chamadas[0]!.body.textContent);
     assert.ok(texto.includes("Ficha de Planejamento"));
     assert.ok(!texto.includes("conversa individual"));
+  });
+
+  it("Conteúdo Autêntico: manda o texto próprio uma vez só, sem onda (fluxo-criativo#59)", async () => {
+    const kv = makeTrackedKv({}, { listPageSize: 1 });
+    const compra = () => webhook(payload({ produto: CONTEUDO_AUTENTICO_PRODUTO_ID }));
+    assert.equal((await worker.fetch(compra(), envWith(kv))).status, 200);
+    assert.equal((await worker.fetch(compra(), envWith(kv))).status, 200);
+    assert.equal(chamadas.length, 1);
+    assert.equal(chamadas[0].body.subject, "Seu acesso ao Conteúdo Autêntico com IA");
+    assert.deepEqual(chamadas[0].body.tags, ["boas-vindas-conteudo-autentico"]);
+    assert.doesNotMatch(String(chamadas[0].body.textContent), /turma|18\/01|WhatsApp/);
+    assert.equal(JSON.parse(String(kv._map.get(`${BOAS_VINDAS_KV_PREFIX}HP1`))).onda, null);
+    const reembolso = webhook(payload({ produto: CONTEUDO_AUTENTICO_PRODUTO_ID, event: "PURCHASE_REFUNDED", transacao: "HP2" }));
+    await worker.fetch(reembolso, envWith(kv));
+    assert.equal(chamadas.length, 1);
+    assert.match(montarMensagemConteudoAutentico(null).texto, /^Oi!/);
+  });
+
+  it("sem créditos na Brevo: não manda, grava pendência e devolve 502; com créditos, manda e limpa (fluxo-criativo#67)", async () => {
+    const kv = makeTrackedKv({}, { listPageSize: 1 });
+    const pendencia = "hotmart:boas-vindas-pendente:HP1";
+    respostaConta = conta(0);
+    assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 502);
+    assert.equal(chamadas.length, 0);
+    assert.deepEqual(marcas(kv), []);
+    assert.equal(JSON.parse(String(kv._map.get(pendencia))).motivo, "sem_creditos");
+    respostaConta = conta(1);
+    assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 200);
+    assert.equal(chamadas.length, 1);
+    assert.equal(marcas(kv).length, 1);
+    assert.ok(!kv._map.has(pendencia));
+  });
+
+  // Formato de `plan[]` do exemplo oficial: https://developers.brevo.com/reference/get-account
+  it("#17164: crédito de SMS não conta como crédito de e-mail", async () => {
+    const plan = (email: number) => () =>
+      new Response(JSON.stringify({ plan: [
+        { type: "free", creditsType: "sendLimit", credits: email },
+        { type: "sms", creditsType: "sendLimit", credits: 15 },
+      ] }), { status: 200 });
+    const kv = makeTrackedKv();
+    respostaConta = plan(0);
+    const res = await enviarBoasVindas(payload(), "HP1", envWith(kv), APROVADA_1A_ONDA);
+    assert.deepEqual(res, { status: "erro", motivo: "brevo_sem_creditos" });
+    assert.equal(chamadas.length, 0);
+    assert.deepEqual(marcas(kv), []);
+    respostaConta = plan(250);
+    assert.equal((await enviarBoasVindas(payload(), "HP1", envWith(kv), APROVADA_1A_ONDA)).status, "enviado");
+  });
+
+  it("consulta de créditos com erro não segura o e-mail", async () => {
+    const kv = makeTrackedKv();
+    respostaConta = () => new Response("{}", { status: 500 });
+    assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 200);
+    assert.equal(chamadas.length, 1);
   });
 
   it("falha da Brevo devolve 502 e não grava a marca; o reenvio manda", async () => {

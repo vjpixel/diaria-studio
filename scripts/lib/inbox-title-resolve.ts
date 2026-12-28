@@ -11,6 +11,8 @@
  */
 
 import { CONFIG } from "./config.ts";
+import { matchTextElement } from "./html-linear.ts";
+import { readTextCapped, safeFetch } from "./safe-fetch.ts";
 
 // ---------------------------------------------------------------------------
 // Inbox title resolution (#485)
@@ -35,17 +37,18 @@ export function needsTitleResolution(title: string | undefined | null): boolean 
  */
 export async function fetchTitle(url: string): Promise<string | null> {
   try {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       headers: {
         "User-Agent": "diar.ia.br/1.0 (https://diar.ia.br; diariaeditor@gmail.com)",
       },
       signal: AbortSignal.timeout(CONFIG.timeouts.fetch),
-      redirect: "follow",
     });
-    if (!res.ok) return null;
-    const html = await res.text();
-    const match = html.match(/<title[^>]*>([^<]+)<\/title>/i);
-    return match ? match[1].trim().replace(/\s+/g, " ") : null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+    const title = matchTextElement(await readTextCapped(res), /<title/gi, "</title>");
+    return title ? title.trim().replace(/\s+/g, " ") : null;
   } catch {
     return null;
   }

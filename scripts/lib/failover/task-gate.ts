@@ -13,10 +13,12 @@
  *
  * Papel da máquina: explícito pela flag `--failover-standby`, que só as
  * tasks `Diaria-Failover-*` geradas por `scripts/failover/neo-takeover.ts`
- * passam. Sem a flag, o papel é `300` (dono padrão). Hostname não decide nada:
- * renomear a máquina não pode inverter o fail-open/fail-closed. Defesa extra:
- * task `critical` no Windows SEM a flag é recusada (seria o Neo agindo como
- * dono padrão, fail-open).
+ * passam. Sem a flag, o papel é `300` (dono padrão), e task `critical` só segue
+ * se a máquina for mesmo o `300` (Linux com hostname `300`, `is300Machine`,
+ * #16987): Neo sem a flag, Mac ou outro Linux agiriam como dono padrão
+ * (fail-open) e duplicariam envio ou post. Renomear o `300` passa a recusar as
+ * tasks `critical` (exit 1, unit `failed`) até `SERVER_300_MACHINE_ID`
+ * acompanhar. Com a flag, o hostname não é conferido.
  *
  * Exit codes da run que não roda:
  *   - 0: cedeu ao lease ativo da outra máquina (comportamento correto). No
@@ -25,7 +27,7 @@
  *     lease conhecido do Neo), task fora do tier no Neo, Neo armado cedendo
  *     sem lease ativo do `300` (sem sinal de queda), `300` de pé cedendo a um
  *     lease do Neo que segue sendo renovado (o alarme de units `failed` pega),
- *     ou task `critical` no Windows sem `--failover-standby`.
+ *     ou task `critical` fora do `300` sem `--failover-standby`.
  *
  * Kill switch, só no `300`: `DIARIA_FAILOVER_LEASE=off` pula o lease (age
  * como antes do #12982). No Neo a variável é ignorada: sem lease ele não age.
@@ -35,6 +37,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hasFlag } from "../cli-args.ts";
 import type { KvOps } from "../cloudflare-kv-rest.ts";
+import { getMachineId, is300Machine } from "../machine-id.ts";
 import { resolveOpsStateKvConfig, type OpsStateKvConfig } from "../diaria/short-related-kv.ts";
 import { resolveFailoverTier, type ScheduledTaskDefinition } from "../scheduled-tasks.ts";
 import {
@@ -96,6 +99,8 @@ export interface FailoverGateDeps {
   memory?: LeaseMemory;
   /** Default `process.platform`. */
   platform?: NodeJS.Platform;
+  /** Default hostname da máquina (`getMachineId`). */
+  host?: string;
   /** Espera da retomada do lease expirado do Neo (#12993); injetável em teste. */
   sleep?: (ms: number) => Promise<void>;
   /** Aviso que não muda a decisão (memória local ilegível, #12993). Default `console.error`. */
@@ -132,15 +137,20 @@ export async function runFailoverGate(
     return { proceed: true, message: null, level: "info" };
   }
 
-  if (self === PRIMARY_HOST && (deps.platform ?? process.platform) === "win32") {
-    return {
-      proceed: false,
-      code: 1,
-      level: "error",
-      message:
-        `${tag}: task critical no Windows sem --failover-standby. No Neo, só as tarefas Diaria-Failover-* ` +
-        `(neo-takeover.ts --arm) rodam tasks critical; rodar como dono padrão (fail-open) duplicaria o 300.`,
-    };
+  if (self === PRIMARY_HOST) {
+    const platform = deps.platform ?? process.platform;
+    const host = deps.host ?? getMachineId();
+    if (platform !== "linux" || !is300Machine(host)) {
+      return {
+        proceed: false,
+        code: 1,
+        level: "error",
+        message:
+          `${tag}: task critical recusada nesta máquina (plataforma ${platform}, hostname "${host}"): ela roda no 300. ` +
+          `No Neo, só as tarefas Diaria-Failover-* (neo-takeover.ts --arm, com --failover-standby) rodam tasks critical; ` +
+          `rodar aqui como dono padrão (fail-open) duplicaria o 300.`,
+      };
+    }
   }
 
   if (self === PRIMARY_HOST && (deps.env.DIARIA_FAILOVER_LEASE ?? "").trim().toLowerCase() === "off") {

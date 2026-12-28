@@ -43,12 +43,17 @@ export function apoiarLegacyCounterKey(day: string): string {
  * mesmo se o KV estiver indisponível). `kv` pode ser `undefined` (binding
  * ausente em algum ambiente) — nesse caso é NO-OP silencioso.
  */
-export async function incrementApoiarCounter(kv: KVNamespace | undefined, key: string): Promise<void> {
+export async function incrementApoiarCounter(
+  kv: KVNamespace | undefined,
+  key: string,
+  /** Sem valor, a chave não expira. */
+  expirationTtl?: number,
+): Promise<void> {
   if (!kv) return;
   try {
     const raw = await kv.get(key);
     const current = raw ? parseInt(raw, 10) || 0 : 0;
-    await kv.put(key, String(current + 1));
+    await kv.put(key, String(current + 1), expirationTtl ? { expirationTtl } : undefined);
   } catch (err) {
     console.error(
       `[apoiar-counters] incrementApoiarCounter('${key}') falhou — contador pode ficar levemente desatualizado (fail-soft, #7915):`,

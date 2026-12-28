@@ -242,6 +242,7 @@ describe("#16470 destaque: sem confirmação não apaga nem perde o registro", (
     }) as unknown as typeof fetch;
     const deps = {
       fbMessage: async () => "legenda",
+      fbMedia: () => ({ format: "photo" }),
       fbPublish: async () => ({ kind: "created", id: "1_new-fb", url: "u" }),
       fbPresence: (_p: string, postId: string, at: string) =>
         lookupFacebookPostPresence({ pageId: "page1", pageToken: "tok", apiVersion: "v25.0", postId, scheduledUnix: Date.parse(at) / 1000, fetchImpl }),

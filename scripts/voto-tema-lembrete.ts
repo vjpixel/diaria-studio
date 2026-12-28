@@ -17,6 +17,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, isMainModule, getStringArg } from "./lib/cli-args.ts";
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { createTag, findTagIdByName, tagSubscriber } from "./lib/kit-broadcasts.ts";
 import { fetchTagMembers } from "./lib/kit-apoio-tag-sync.ts";
@@ -130,7 +131,7 @@ export async function run(options: RunOptions): Promise<void> {
   if (foraDoEleitorado.length > 0) {
     log(
       `AVISO: ${foraDoEleitorado.length} membro(s) da tag NÃO estão no eleitorado congelado da cédula do ciclo ` +
-        `${ciclo} (entraram na tag depois da abertura): ${foraDoEleitorado.join(", ")}. NÃO recebem lembrete — um ` +
+        `${ciclo} (entraram na tag depois da abertura): ${maskForLog(foraDoEleitorado.join(", "))}. NÃO recebem lembrete — um ` +
         "clique deles no link de voto daria 403. Para incluí-los, reabra o ciclo com " +
         "'npx tsx scripts/voto-tema-open.ts --ciclo " + ciclo + " --push --force' (recalcula tokens de TODOS, " +
         "invalidando os links já enviados).",
@@ -138,7 +139,7 @@ export async function run(options: RunOptions): Promise<void> {
   }
 
   if (dryRun) {
-    log(`[DRY RUN] tag "${VOTO_TEMA_PENDENTE_TAG}" seria aplicada a ${pendentes.length} apoiador(es): ${pendentes.join(", ") || "(nenhum)"}`);
+    log(`[DRY RUN] tag "${VOTO_TEMA_PENDENTE_TAG}" seria aplicada a ${pendentes.length} apoiador(es): ${maskForLog(pendentes.join(", ")) || "(nenhum)"}`);
     log("[DRY RUN] nenhuma mutação — rode com --push para gravar.");
     return;
   }

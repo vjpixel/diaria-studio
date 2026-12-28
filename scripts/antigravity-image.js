@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { buildResizeOptions } from './gemini-image.js';
-import { ALLOWED_ENV_VARS, createIsolatedHome, removeDirBestEffort, sanitizedEnv } from './lib/antigravity-env.js';
+import { ALLOWED_ENV_VARS, createIsolatedHome, sanitizedEnv, trackTempDir } from './lib/antigravity-env.js';
 import { checkAspect, parseCliArgs, runWithTreeKill } from './codex-image.js';
 
 export const DEFAULTS = { model: 'gemini-4-neon-low', timeout_seconds: 180 };
@@ -126,6 +126,7 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
   // silenciosamente uma imagem sem a referência exigida pelo caller.
   if (refs.length) throw new Error('ANTIGRAVITY_REFERENCE_UNVALIDATED: --ref/reference_images aguardam validação no Neo; use Codex');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-img-'));
+  const cleanupTmp = trackTempDir(tmp, cleanupOptions); // #16501: também em sinal e na saída
   let isolated;
   try {
     // #16382: o agy não recebe o HOME real, só a própria credencial.
@@ -168,7 +169,7 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
   } finally {
     // Nenhuma das duas lança: a falha de limpeza não troca o resultado.
     isolated?.cleanup();
-    removeDirBestEffort(tmp, cleanupOptions);
+    cleanupTmp();
   }
 }
 

@@ -978,10 +978,7 @@ export type MetaCapiSendResult =
 /**
  * #8982: forma MÍNIMA de um evento CAPI — `MetaCapiCompleteRegistrationEvent`
  * é estruturalmente compatível (todo campo dela satisfaz este shape), então
- * `sendMetaCapiEvent` aceita os dois sem overload. Existe pra eventos que
- * NÃO têm e-mail (ex.: `CliqueIngresso_{A|B}` do beacon de
- * `evento/agente-ia`, ver `buildMetaCapiCustomEvent`) — `em` deixa de ser
- * obrigatório porque não há cadastro nenhum associado ao clique.
+ * `sendMetaCapiEvent` aceita os dois sem overload. `em` não é obrigatório.
  */
 export interface MetaCapiGenericEvent {
   event_name: string;
@@ -1069,64 +1066,6 @@ export async function sendCompleteRegistrationEvent(
     // Qualquer exceção inesperada (ex: Web Crypto indisponível num runtime
     // atípico) também vira no-op fail-soft — telemetria de anúncio nunca
     // pode propagar uma exceção pro caller do cadastro.
-    return { ok: false, status: 502, reason: "network_error" };
-  }
-}
-
-/**
- * #8982: input de um evento CUSTOM genérico — sem e-mail, sem
- * `custom_data.value/currency` fixo (ao contrário de `CompleteRegistration`).
- * Nasceu do beacon de `CliqueIngresso_{A|B}` (`evento/agente-ia`), mas
- * qualquer evento custom futuro sem cadastro associado pode reusar.
- */
-export interface BuildMetaCapiCustomEventInput {
-  /** Precisa casar BYTE A BYTE com o `event_name` que o pixel client-side já
-   * mandou (`fbq('trackCustom', eventName, ...)`) — é essa igualdade que
-   * habilita a dedup por (`event_name`, `event_id`). */
-  eventName: string;
-  /** Mesmo `eventID` passado ao `fbq(...)` client-side — ver acima. */
-  eventId: string;
-  eventSourceUrl: string;
-  eventTimeSeconds?: number;
-  actionSource?: MetaCapiActionSource;
-  clientSignals?: MetaCapiClientSignals;
-  customData?: Record<string, unknown>;
-}
-
-/** Pure — monta o evento genérico, nunca lança. */
-export function buildMetaCapiCustomEvent(input: BuildMetaCapiCustomEventInput): MetaCapiGenericEvent {
-  const userData: Partial<MetaCapiUserData> = {};
-  const signals = input.clientSignals;
-  if (signals?.clientIpAddress) userData.client_ip_address = signals.clientIpAddress;
-  if (signals?.clientUserAgent) userData.client_user_agent = signals.clientUserAgent;
-  if (signals?.fbp) userData.fbp = signals.fbp;
-  if (signals?.fbc) userData.fbc = signals.fbc;
-  if (signals?.externalId) userData.external_id = [signals.externalId];
-  const event: MetaCapiGenericEvent = {
-    event_name: input.eventName,
-    event_time: input.eventTimeSeconds ?? Math.floor(Date.now() / 1000),
-    event_source_url: sanitizeEventSourceUrl(input.eventSourceUrl),
-    action_source: input.actionSource ?? "website",
-    event_id: input.eventId,
-    user_data: userData,
-  };
-  if (input.customData) event.custom_data = input.customData;
-  return event;
-}
-
-/** Wrapper de conveniência — mesmo contrato fail-soft de
- * `sendCompleteRegistrationEvent`: sem `accessToken`, `not_configured` SEM
- * montar o evento; qualquer exceção inesperada vira `network_error`, nunca
- * propaga pro caller (o beacon nunca pode falhar visivelmente). */
-export async function sendMetaCapiCustomEvent(
-  input: BuildMetaCapiCustomEventInput,
-  options: SendMetaCapiEventOptions,
-): Promise<MetaCapiSendResult> {
-  if (!options.accessToken) return { ok: false, status: 503, reason: "not_configured" };
-  try {
-    const event = buildMetaCapiCustomEvent(input);
-    return await sendMetaCapiEvent(event, options);
-  } catch {
     return { ok: false, status: 502, reason: "network_error" };
   }
 }

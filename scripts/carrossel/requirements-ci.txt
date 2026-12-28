@@ -1,0 +1,4 @@
+# Python do job de CI do carrossel (#16822). O OpenCV é o mesmo de
+# scripts/video/montagem-requirements.txt (o Python que roda o carrossel no 300).
+opencv-python-headless==4.11.0.86
+numpy==2.2.6

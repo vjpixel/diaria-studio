@@ -477,6 +477,16 @@ describe("anuncios-coleta por anúncio (#15349)", () => {
     assert.equal(r.dados.linhas[0].impressoesPrincipais, 100);
   });
 
+  it("#16949: 200 sem `data` é erro, nunca zero linhas; `data: []` segue válido", async () => {
+    // Fonte do formato: resposta real da Graph API (25/12/2026), lista vazia = `{"data":[]}`; `{}` é o caso hipotético sem `data`.
+    const fonte = (corpo: unknown) => ({ fetchImpl: async () => new Response(JSON.stringify(corpo)), accessToken: "T", contaId: "1", apiBase: "https://g.example" });
+    const periodo = { de: "2026-12-01", ate: "2026-12-12" };
+    const semData = await coletarAnunciosMeta(fonte({}), periodo);
+    assert.ok(!semData.ok && /sem `data`/.test(semData.erro));
+    const vazio = await coletarAnunciosMeta(fonte({ data: [] }), periodo);
+    assert.ok(vazio.ok && vazio.dados.linhas.length === 0);
+  });
+
   it("snapshot: seção por anúncio faz ida e volta; snapshot antigo sem ela vira seção vazia", () => {
     const s = snapshotCompleto();
     assert.deepEqual(parseSnapshot(JSON.parse(JSON.stringify(s))), s);

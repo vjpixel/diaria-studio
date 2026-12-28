@@ -28,6 +28,7 @@
  * (novo parâmetro `surface`, default "vote" = comportamento pré-#4562).
  */
 
+import { fetchFollowing } from "./_helpers/follow-identity-redirect.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import worker, { hmacSign, votePageHtml, handleSetName, type Env } from "../workers/poll/src/index.ts";
@@ -205,7 +206,7 @@ describe("§2c — rótulo de botão por superfície (#4562, sucessor do teste a
     const kv = makeTrackedKv({ [`clarice:score:${email}`]: JSON.stringify({ total: 1, nickname: null }) });
     const env = makePollEnv(kv);
     const url = new URL(`https://poll.test/leaderboard?brand=clarice&email=${encodeURIComponent(email)}&sig=${sig}`);
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await fetchFollowing(worker, new Request(url.toString()), env);
     const html = await res.text();
     assert.match(html, /<button type="submit" class="nick-save">Salvar<\/button>/);
     assert.doesNotMatch(html, />Salvar e ver o ranking<\/button>/);
@@ -450,7 +451,7 @@ describe("§2c — cadastro na Beehiiv é fail-soft: apelido persiste, tela repo
     assert.notEqual(score.optin, true);
 
     const bannerUrl = new URL(loc, "https://poll.test");
-    const bannerRes = await worker.fetch(new Request(bannerUrl.toString()), env, {} as ExecutionContext);
+    const bannerRes = await fetchFollowing(worker, new Request(bannerUrl.toString()), env);
     const bannerHtml = await bannerRes.text();
     assert.match(bannerHtml, /não completou/, "faixa deve reportar o erro do cadastro");
   });
@@ -487,7 +488,7 @@ describe("§2c — cadastro na Beehiiv é fail-soft: apelido persiste, tela repo
     assert.equal(score.optin, true);
 
     const bannerUrl = new URL(loc, "https://poll.test");
-    const bannerRes = await worker.fetch(new Request(bannerUrl.toString()), env, {} as ExecutionContext);
+    const bannerRes = await fetchFollowing(worker, new Request(bannerUrl.toString()), env);
     const bannerHtml = await bannerRes.text();
     // #4797: "diar.ia.br" nesta frase ganhou o wordmark da marca.
     assert.match(bannerHtml, /<strong>diar<span[^>]*>\.<\/span>ia<span[^>]*>\.br<\/span><\/strong> começa a chegar amanhã/);
@@ -626,7 +627,7 @@ describe("§3 — faixa de confirmação renderiza de fato no HTML do leaderboar
   it("opt-in OK: faixa aparece no topo", async () => {
     const env = makeEnv();
     const url = new URL("https://poll.test/leaderboard?brand=clarice&saved=1&name=Ana&signup=subscribed");
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await fetchFollowing(worker, new Request(url.toString()), env);
     const html = await res.text();
     assert.match(html, /class="confirm-banner"/);
     assert.match(html, /Pronto, Ana!/);
@@ -635,7 +636,7 @@ describe("§3 — faixa de confirmação renderiza de fato no HTML do leaderboar
   it("opt-in com falha de cadastro: faixa reporta o erro", async () => {
     const env = makeEnv();
     const url = new URL("https://poll.test/leaderboard?brand=clarice&saved=1&name=Ana&signup=failed");
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await fetchFollowing(worker, new Request(url.toString()), env);
     const html = await res.text();
     assert.match(html, /class="confirm-banner"/);
     assert.match(html, /não completou/);
@@ -644,7 +645,7 @@ describe("§3 — faixa de confirmação renderiza de fato no HTML do leaderboar
   it("sem opt-in: faixa com a frase original", async () => {
     const env = makeEnv();
     const url = new URL("https://poll.test/leaderboard?brand=clarice&saved=1&name=Ana");
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await fetchFollowing(worker, new Request(url.toString()), env);
     const html = await res.text();
     assert.match(html, /class="confirm-banner"/);
     assert.match(html, /Pronto, Ana! Você aparece assim no ranking\.</);
@@ -664,7 +665,7 @@ describe("§2c — self-highlight server-side no leaderboard da clarice (#4418)"
     });
     const env = makePollEnv(kv);
     const url = new URL(`https://poll.test/leaderboard?brand=clarice&email=${encodeURIComponent(email)}&sig=${sig}`);
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await fetchFollowing(worker, new Request(url.toString()), env);
     const html = await res.text();
     // #4418 self-review (achado do pr-test-analyzer): checar só "exatamente
     // 1 linha marcada" não prova que é a linha CERTA — uma inversão de
@@ -691,7 +692,7 @@ describe("§2c — self-highlight server-side no leaderboard da clarice (#4418)"
     });
     const env = makePollEnv(kv);
     const url = new URL("https://poll.test/leaderboard?brand=clarice");
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await fetchFollowing(worker, new Request(url.toString()), env);
     const html = await res.text();
     // #4418: CSS estático (`tr.self-row td { ... }`) sempre declara a regra —
     // checar o MARKUP (linha com a classe), não a string crua "self-row"
@@ -710,7 +711,7 @@ describe("§2c — self-highlight server-side no leaderboard da clarice (#4418)"
     });
     const env = makePollEnv(kv);
     const url = new URL(`https://poll.test/leaderboard?brand=clarice&email=${encodeURIComponent(email)}&sig=${sig}`);
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await fetchFollowing(worker, new Request(url.toString()), env);
     const html = await res.text();
     assert.doesNotMatch(html, /data-uid=/);
   });
@@ -792,7 +793,7 @@ describe("§2b — resolveLeaderboardSubscribeBox: resolver da Caixa B (#4418, R
       [`clarice:score:${email}`]: JSON.stringify({ total: 1, nickname: "Leo" }),
     });
     const env = makePollEnv(kv);
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await fetchFollowing(worker, new Request(url.toString()), env);
     const html = await res.text();
     assert.doesNotMatch(html, /<div class="nick-box nick-sub-box">/, "Caixa B nunca deve renderizar no leaderboard (#4562)");
     assert.doesNotMatch(html, /Assinar e ver o ranking/);
@@ -832,7 +833,7 @@ describe("#4438 — checkbox de opt-in chega no /leaderboard pra clarice, ausent
     });
     const env = makePollEnv(kv);
     const url = new URL(`https://poll.test/leaderboard?brand=clarice&email=${encodeURIComponent(email)}&sig=${sig}`);
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await fetchFollowing(worker, new Request(url.toString()), env);
     const html = await res.text();
     assert.match(html, /<div class="nick-box">/, "Caixa A (nickname form) deve renderizar");
     assert.match(html, /<input type="checkbox" name="optin" value="on">/, "checkbox de opt-in deve estar presente pra clarice");
@@ -846,7 +847,7 @@ describe("#4438 — checkbox de opt-in chega no /leaderboard pra clarice, ausent
     });
     const env = makePollEnv(kv);
     const url = new URL(`https://poll.test/leaderboard?email=${encodeURIComponent(email)}&sig=${sig}`);
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await fetchFollowing(worker, new Request(url.toString()), env);
     const html = await res.text();
     assert.match(html, /<div class="nick-box">/, "Caixa A (nickname form) deve renderizar");
     assert.doesNotMatch(html, /name="optin"/, "checkbox de opt-in NUNCA deve aparecer pra diaria");

@@ -134,8 +134,9 @@ export function validateIntentionalErrorJson(
 // CLI
 // ---------------------------------------------------------------------------
 
-function main(): void {
-  const args = parseArgs(process.argv.slice(2));
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runValidateFrontmatterYamlCli(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgs(argv);
   if (!args.md) {
     console.error(
       "Uso: validate-frontmatter-yaml.ts --md data/editions/AAMMDD/02-reviewed.md",
@@ -162,5 +163,5 @@ function main(): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  runValidateFrontmatterYamlCli();
 }

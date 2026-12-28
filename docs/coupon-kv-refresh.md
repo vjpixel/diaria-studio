@@ -26,10 +26,11 @@ runner Node não tem esse teto.
 Actions (2.000 min/mês em repo privado) — honra o "zero custo recorrente" do
 CLAUDE.md, sem justificativa adicional necessária.
 
-**PII nos logs:** o workflow passa `--no-pii` — o CLI mostra o `cus_id` (opaco)
-em vez do e-mail no stdout e **não grava o CSV local**, porque os logs do Actions
-são retidos (~90 dias) e visíveis a colaboradores. O KV `coupons:usage` segue
-com os e-mails (o dashboard é auth-gated, por design — ver #2748).
+**Dados nos logs:** o workflow passa `--no-pii`. O repositório é público, e os
+logs do Actions também (~90 dias): o CLI não imprime valores, contagens, códigos
+de cliente ou assinatura nem e-mail, e **não grava o CSV local**. O KV
+`coupons:usage` segue com os dados completos (o dashboard é auth-gated, por
+design, ver #2748).
 
 ## Setup (editor, 1×)
 
@@ -39,7 +40,7 @@ Em **Settings > Secrets and variables > Actions**, criar os secrets (depois da m
 |---|---|
 | `STRIPE_API_KEY` | chave restrita read-only — **Coupons, Promotion Codes, Customers, Subscriptions, Charges = Read** (Promotion Codes é permissão separada de Coupons na UI da Stripe; sem ela o 1º call já dá 403). Mesma do `.env.example` |
 | `CLOUDFLARE_ACCOUNT_ID` | account id do Cloudflare |
-| `CLOUDFLARE_WORKERS_TOKEN` | token com permissão de escrita no namespace KV do dashboard (id `2f87d65d735c499ab8f465774d0167e2`, binding `STATS_CACHE` no worker) |
+| `CLOUDFLARE_WORKERS_TOKEN` | token do CI, o mesmo dos deploys (permissões em [`secret-rotation.md`](secret-rotation.md); um token só de KV quebraria os deploys). Aqui ele grava no namespace KV do dashboard (id `2f87d65d735c499ab8f465774d0167e2`, binding `STATS_CACHE` no worker) |
 
 Sem os secrets, o run falha com mensagem clara (sinal visível no Actions) e
 **não corrompe o KV**: faltando a chave Stripe, aborta antes de qualquer call;

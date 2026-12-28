@@ -192,6 +192,7 @@ import { emitStepTimings, StepTimingRecorder } from "./lib/runner-step-timings.t
 import { isPaywall } from "./lib/paywalls.ts"; // #12537
 import { isPaidHighlightArticle, normalizeUrlForMatch } from "./lib/diaria/paywall-section-policy.ts"; // #12537
 import { DEFAULT_WINDOW_DAYS } from "./lib/research-window.ts"; // #16603
+import { topicDedupWarning } from "./topic-cluster.ts"; // #16604
 
 // Mesma disciplina do #4983 — carregar .env ANTES de qualquer outro código.
 loadProjectEnv();
@@ -933,6 +934,17 @@ function highlightSameFactNotes(deps: Stage1RunDeps, editionDir: string, approve
     console.error(`⚠️  #9595: aviso de MESMO FATO nos destaques não lido (${(err as Error).message}) — fail-soft.`);
     return [];
   }
+}
+
+/** #16604: aviso de modo fraco do topic-cluster, pelo método gravado no §1n. */
+function readTopicDedupWarning(deps: Stage1RunDeps, editionDir: string): string | null {
+  let method: unknown;
+  try {
+    method = JSON.parse(deps.readFile(resolve(deps.rootDir, internalPath(editionDir, "tmp-clustered.json")))).topic_method;
+  } catch (err) {
+    console.error(`⚠️  #16604: tmp-clustered.json não lido (${(err as Error).message}); assumindo modo fraco.`);
+  }
+  return topicDedupWarning(method);
 }
 
 // ---------------------------------------------------------------------------
@@ -1792,10 +1804,14 @@ async function runPostSelectRender(deps: Stage1RunDeps, opts: Stage1RunOptions, 
     internalPath(editionDir, "01-highlight-theme-check.json"),
   ]);
 
+  const dedupWarning = readTopicDedupWarning(deps, editionDir);
+  if (dedupWarning) report.note(dedupWarning);
+
   return baseResult("post-select-render", 0, report, {
     editionDir,
     categorizedPath,
     mdPath,
+    topicDedupWarning: dedupWarning,
     minSectionWarnings,
     lancamentosWarnings,
     validateOutput: validateOutputJson,

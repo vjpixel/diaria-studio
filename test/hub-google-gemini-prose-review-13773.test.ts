@@ -17,8 +17,6 @@ it("#13773: a síntese incorpora os arcos posteriores a julho, além da lista de
     assert.ok(hub.sourceEditions.some((s) => s.url.endsWith(`/p/${slug}`)), slug);
     assert.ok(prose.includes(`/p/${slug}`), `fonte ausente da síntese: ${slug}`);
   }
-  const launchFaq = hub.faq.find((f) => /Foram \d+ lançamentos/.test(f.answer));
-  assert.match(launchFaq?.answer ?? "", /fora dessa contagem histórica/);
   assert.doesNotMatch(prose, /terceiro e último surto/);
   assert.match(prose, /não equivale a uma rede de data centers já em operação/);
   assert.match(prose, /não de um uso médico do Gemini/);

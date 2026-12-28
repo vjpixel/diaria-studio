@@ -117,6 +117,7 @@ import {
   useMelhorDispatchIds,
   type UseMelhorReadyPlan,
 } from "./lib/use-melhor-dispatch.ts"; // #9568 — 4º post (USE MELHOR)
+import { resolveSocialCarousel } from "./lib/narrative-carousel.ts"; // #16582
 import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #6095 — carrossel diário reusado (Instagram já usa este helper)
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893 — capa do carrossel com o indicador
 import { resolveEditionDirArgOrExit } from "./lib/resolve-edition-dir-arg.ts"; // #9427
@@ -1049,9 +1050,10 @@ async function main(): Promise<number | void> {
       // resolveCarouselImageUrls (mesmo helper que o Instagram já usa).
       // #9568: 4º post — carrossel tipográfico de N slides (ou só texto).
       // #14893: o carrossel do Threads desliza — capa com o indicador quando o flag está ligado.
-      const carouselImageUrls = umReady
-        ? umReady.carouselUrls
-        : resolveCarouselImageUrls(publicImages.images, d, { swipeCover: isCarouselSwipeIndicatorEnabled() });
+      const carousel = umReady
+        ? { urls: umReady.carouselUrls, format: null }
+        : resolveSocialCarousel(editionDir, d, resolveCarouselImageUrls(publicImages.images, d, { swipeCover: isCarouselSwipeIndicatorEnabled() })); // #16582
+      const carouselImageUrls = carousel.urls;
 
       try {
         // #14010 — chave fixa por edição/canal/destaque (ver publish-instagram.ts).
@@ -1080,6 +1082,7 @@ async function main(): Promise<number | void> {
             status: "scheduled",
             scheduled_at: scheduledIso,
             worker_queue_key: response.key,
+            ...(carousel.format && { carousel_format: carousel.format }), // #16582
           };
           tagAndAppend(entry);
           results.push(entry);

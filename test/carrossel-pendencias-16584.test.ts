@@ -7,9 +7,11 @@ import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
-import { keepProductionAlive } from "../scripts/carrossel-narrativo.ts";
-import { plannedFormat, toMeasurement } from "../scripts/carrossel-rodizio.ts";
+import { cleanFramesDir, keepProductionAlive } from "../scripts/carrossel-narrativo.ts";
+import { dropCleanFrames, plannedFormat, produce, toMeasurement } from "../scripts/carrossel-rodizio.ts";
+import { assertBrandSerifAvailable } from "../scripts/lib/shared/assert-brand-font.ts";
 import { ROTATION_PLAN } from "../scripts/lib/carousel-rotation-edition.ts";
+import { parseNarrativeSpec } from "../scripts/lib/narrative-carousel.ts";
 import { resolveVideoPython } from "../scripts/lib/diaria/video-montage-env.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -72,6 +74,76 @@ describe("sinal de vida da produção (#16584)", () => {
       assert.equal(existsSync(join(dir, "estado.json")), false);
     });
   });
+});
+
+describe("sobras do carrossel (#16773)", () => {
+  const scene = { titulo: "T", texto: "X", elenco: "the MAN", cena: "a door" };
+  const spec = (cenas: object[]) => ({ source_url: "https://example.com/a", personagens: "a MAN", cenas });
+
+  it("capa sem texto de apoio vale e vira string vazia; nos cards segue obrigatório", () => {
+    const { texto: _t, ...capa } = scene;
+    for (const c of [capa, { ...scene, texto: "" }]) assert.equal(parseNarrativeSpec(spec([c, ...Array(4).fill(scene)])).cenas[0].texto, "");
+    assert.throws(() => parseNarrativeSpec(spec([scene, { ...scene, texto: "" }, scene, scene, scene])), /cenas\[2\]\.texto/);
+  });
+
+  it("produção que falhou apaga as pinturas temporárias", () => {
+    temp((dir) => {
+      mkdirSync(cleanFramesDir(dir), { recursive: true });
+      writeFileSync(join(cleanFramesDir(dir), "limpa-1.npy"), "x");
+      dropCleanFrames(dir);
+      assert.equal(existsSync(cleanFramesDir(dir)), false);
+      dropCleanFrames(dir); // sem a pasta não lança
+    });
+  });
+
+  it("o `produzir` que falha passa pela limpeza", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const ed = mkdtempSync(join(tmpdir(), "produzir-16773-"));
+    const dir = join(ed, "_internal/carrossel/video-x");
+    try {
+      mkdirSync(dirname(join(ed, ROTATION_PLAN)), { recursive: true });
+      const source_url = "https://example.com/a";
+      writeFileSync(join(ed, "_internal/01-approved.json"), JSON.stringify({ highlights: [{ url: source_url }] }));
+      writeFileSync(join(ed, ROTATION_PLAN), JSON.stringify({ itens: [{ id: "video-x", formato: "video", source_url }] }));
+      mkdirSync(cleanFramesDir(dir), { recursive: true });
+      // Sem o título aprovado a produção falha antes de chamar qualquer modelo.
+      assert.equal(await produce(ed, "video-x"), 1);
+      assert.equal(existsSync(cleanFramesDir(dir)), false);
+    } finally {
+      rmSync(cleanFramesDir(dir), { recursive: true, force: true });
+      rmSync(ed, { recursive: true, force: true });
+    }
+  });
+
+  // O `montar` de verdade, com um "python" que só anota o que recebeu; precisa da Georgia e de um shell.
+  const semFonte = async () => assertBrandSerifAvailable("teste").then(() => false, () => true);
+  for (const formato of ["video", "animado"] as const) {
+    it(`montar ${formato}: só o vídeo pede as pinturas sem texto`, async (t) => {
+      if (process.platform === "win32" || (await semFonte())) return t.skip("sem shell POSIX ou sem Georgia");
+      const dir = mkdtempSync(join(tmpdir(), "montar-16773-"));
+      try {
+        mkdirSync(join(dir, "pintura"));
+        writeFileSync(join(dir, "spec.json"), JSON.stringify({ ...spec(Array(5).fill(scene)), formato }));
+        for (let n = 1; n <= 5; n++) {
+          writeFileSync(join(dir, `roteiro-${n}.jpg`), "x");
+          for (let k = 0; k < 4; k++) writeFileSync(join(dir, "pintura", `tinta-${n}-${k}.jpg`), "x");
+        }
+        const fake = join(dir, "python-falso");
+        writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$CARROSSEL_LIMPA" >> "${join(dir, "recebido")}"\n`, { mode: 0o755 });
+        const r = spawnSync(process.execPath, ["--import", "tsx", join(ROOT, "scripts/carrossel-narrativo.ts"), "montar", "--dir", dir, "--python", fake], {
+          cwd: ROOT,
+          encoding: "utf8",
+          env: { ...process.env, CARROSSEL_LIMPA: "herdado" },
+        });
+        assert.equal(r.status, 0, r.stdout + r.stderr);
+        const recebido = readFileSync(join(dir, "recebido"), "utf8").split("\n").slice(0, -1);
+        assert.deepEqual(recebido, Array(5).fill(formato === "video" ? cleanFramesDir(dir) : ""));
+      } finally {
+        rmSync(cleanFramesDir(dir), { recursive: true, force: true });
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
 });
 
 const python = resolveVideoPython({ env: process.env.DIARIA_VIDEO_PYTHON, platform: process.platform, home: homedir(), exists: existsSync }).python;

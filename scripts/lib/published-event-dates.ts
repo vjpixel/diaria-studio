@@ -50,16 +50,6 @@ export interface EventDateException {
 
 export const EVENT_DATE_EXCEPTIONS: readonly EventDateException[] = [
   {
-    page: "/evento/agente-ia",
-    trecho: /de 13 de outubro, feitos/,
-    motivo: "legenda data os posts de exemplo, não anuncia evento",
-  },
-  {
-    page: "/evento/agente-ia",
-    trecho: /Segunda, 19\/10: \d+ e-mails/,
-    motivo: "tela de exemplo do que o agente entrega",
-  },
-  {
     page: "/produto/conteudo-autentico",
     trecho: /diar\.ia\.br em 13 de outubro/,
     motivo: "legenda data os posts de exemplo, não anuncia evento",

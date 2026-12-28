@@ -82,9 +82,10 @@
  *
  * ## `--track agendada` recusa razão que não é data (#7288 Parte A)
  *
- * `--reason` é validado contra 3 padrões de "isto não é uma data" (citação
- * de dependência, gatilho condicional, tamanho de escopo — ver
- * `scripts/lib/route-reason-guard.ts`); recusa nomeando o mecanismo certo.
+ * `--reason` é validado contra 4 padrões de "isto não é uma data" (citação
+ * de dependência, resposta pendente do editor (#17123), gatilho condicional,
+ * tamanho de escopo — ver `scripts/lib/route-reason-guard.ts`); recusa
+ * nomeando o mecanismo certo.
  * `--force` bypassa só essa checagem de padrão (nunca o motivo em branco).
  *
  * ## `--track develop` recusa resíduo de execução ao vivo (#15308)
@@ -242,7 +243,7 @@
  * de `classifyExecTrack`), e o SKILL.md que criou a issue deve deixar isso
  * "·sem sinal" explícito no comentário/corpo em vez de fingir que sabia.
  */
-import { spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
+import { isGhNoResponse, spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
 import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_ISSUE_REPO, isDefaultIssueRepo, loadIssueRepos, normalizeRepoSlug, parseIssueRef } from "./lib/issue-repos.ts";
@@ -371,6 +372,9 @@ export interface RouteIssueOptions {
   /** #16605 — sessão de origem, gravada no comentário. O scan do
    * `/diaria-desbloqueia` só trata como revisão a rota com origem própria. */
   origem?: RouteOrigem;
+  /** #16968 — marcador oculto no fim do comentário, para o chamador reconhecer
+   * a própria rota. Entra no dedup: trailer diferente gera comentário novo. */
+  commentTrailer?: string;
   /** #14557 — remover `decisao-registrada` ao rotear para `overnight`/
    * `develop`. Caso de origem: decisão do editor que fechou só parte do
    * trabalho, com o resto mecânico; a label de proveniência (#6223, nunca
@@ -432,7 +436,7 @@ export interface ClaimRegistryPort {
   unclaim(kind: string, sessionId: string, target: ClaimIssueTarget, tag: string): { ok: boolean; reason: string };
 }
 
-function defaultClaimRegistry(cwd: string): ClaimRegistryPort {
+export function defaultClaimRegistry(cwd: string): ClaimRegistryPort {
   return {
     localTag: machineTag(),
     holders: (target) =>
@@ -621,7 +625,9 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
   // #15308 — resíduo "falta rodar ao vivo" (código mergeado, espera o
   // próximo episódio/publicação/envio) não é fila de sessão develop: vai
   // para `agendada --until`. Mesmo escape hatch de padrão (`--force`).
-  if (track === "develop" && !options.force) {
+  // #17135: quem espera o editor responder vai pra develop mesmo citando um
+  // evento ao vivo (`agendada` recusa essa razão: a pergunta vem primeiro).
+  if (track === "develop" && !options.force && detectNonDateReason(reasonTrimmed)?.category !== "resposta-do-editor") {
     const residue = detectLiveExecutionResidue(reasonTrimmed);
     if (residue) return failResult(`--track develop recusado: ${residue}.`);
   }
@@ -857,7 +863,24 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
     if (toRemove.length > 0) args.push("--remove-label", toRemove.join(","));
     const res = ghRun(args, cwd);
     if (res.status !== 0) {
-      return failResult(`falha ao editar labels da issue ${issueLabel}: ${res.stderr.trim() || "gh issue edit falhou"}`);
+      const cause = res.stderr.trim() || "gh issue edit falhou";
+      if (!isGhNoResponse(res)) return failResult(`falha ao editar labels da issue ${issueLabel}: ${cause}`);
+      // #17074 — sem resposta do `gh`, a edição pode ter entrado: quem decide
+      // é a releitura. Não repete a escrita.
+      const reread = fetchIssueState(issue, cwd, ghRun);
+      if (!reread.ok) {
+        return failResult(
+          `gh sem resposta ao editar labels da issue ${issueLabel} (${cause}) e a releitura falhou (${reread.error}): ` +
+            "as labels podem ou não ter mudado; confira a issue ou rode de novo.",
+        );
+      }
+      const pending = diffRouteLabelPlan(reread.data.labels, plan);
+      if (pending.toAdd.length > 0 || pending.toRemove.length > 0) {
+        return failResult(
+          `falha ao editar labels da issue ${issueLabel}: ${cause}; a releitura mostra pendentes ` +
+            `adicionar=[${pending.toAdd.join(", ")}] remover=[${pending.toRemove.join(", ")}].`,
+        );
+      }
     }
   }
 
@@ -930,7 +953,8 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
     (options.clearDecisionLabel && toRemove.includes(DECISION_PROVENIENCE_LABEL)
       ? `\n\nLabel \`${DECISION_PROVENIENCE_LABEL}\` removida (--clear-decision-label, #14557): a decisão registrada ` +
         "fechou só parte do trabalho; o restante volta à fila."
-      : "");
+      : "") +
+    (options.commentTrailer ? `\n\n${options.commentTrailer}` : "");
   let commentAction: CommentAction;
   // #16204 — dedup só contra o ÚLTIMO roteamento confiável da thread: rota A,
   // B, A precisa regravar A, senão o marcador mais recente fica em B.

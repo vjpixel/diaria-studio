@@ -112,7 +112,12 @@ export async function revogar(email: string, push: boolean, deps: RevogarDeps): 
   log(`época atual ${epoca} → ${epoca + 1}. Entradas no KV que deixam de abrir: ${achadas}.`);
   for (const [tipo, n] of porTipo) log(`  ${tipo} ${n}`);
   if (achadas === 0 && epoca === 0) {
-    log("nenhum link encontrado para esse endereço (conferir a grafia e o e-mail do Kit); nada foi feito.");
+    // #16791: o registro pode já estar na listagem com a leitura ainda sem o valor.
+    if ((await deps.kv.list(APOIADOR_EPOCA_KV_PREFIX)).includes(epocaKey)) {
+      log("há uma revogação gravada para esse endereço, mas o KV ainda não mostra o valor. Nada a mais foi gravado agora: aguardar alguns minutos e repetir, sem rodar geradores antes.");
+      return 1;
+    }
+    log("nenhum link encontrado para esse endereço (conferir a grafia e o e-mail do Kit); nada foi gravado nem apagado nesta execução.");
     log("Se você acabou de revogar, o KV ainda não mostra a época: aguardar alguns minutos e repetir, sem rodar geradores antes.");
     return 2;
   }

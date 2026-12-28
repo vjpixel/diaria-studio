@@ -235,7 +235,7 @@ async function main(): Promise<number> {
       const now = new Date();
       const build = () => {
         const publishTime = time ?? configArticleTime(JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")), date);
-        return buildPostPublishTaskSpec({ cycle, publishMonday: date, publishTime, now });
+        return buildPostPublishTaskSpec({ cycle, publishMonday: date, publishTime, now, checkoutDir: ROOT });
       };
       if (hasFlag(argv, "mark-expected")) {
         const savedPath = resolve(cycleDir, POSTPUBLISH_TASK_SPEC_REL);

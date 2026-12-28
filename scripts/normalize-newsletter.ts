@@ -662,9 +662,10 @@ export function resolveEiaFrontmatterBlock(editionDir: string): string | null {
   return extractEiaFrontmatter(eiaPath);
 }
 
-function main(): void {
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runNormalizeNewsletterCli(argv: string[] = process.argv.slice(2)): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseArgs(argv);
   if (!args.in || !args.out) {
     console.error("Uso: normalize-newsletter.ts --in <md-path> --out <md-path>");
     process.exit(1);
@@ -697,5 +698,5 @@ function main(): void {
 // em runtime aqui.
 
 if (isMainModule(import.meta.url)) {
-  main();
+  runNormalizeNewsletterCli();
 }

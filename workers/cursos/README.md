@@ -92,6 +92,21 @@ o seed mudar sem regenerar.
 3. Commitar seed + os dois HTMLs juntos.
 4. Deploy: `cd workers/cursos && npx wrangler deploy`.
 
+### Curso novo fechado (KV, #16884)
+
+O repo é público (#16394): o seed só recebe curso novo **aberto**. Curso novo
+fechado vai em `data/cursos/cursos-fechados.json` (fora do git, mesmo formato
+do seed, sem `teaser`/`featured`) e é gravado no KV, sem deploy:
+
+```
+npx tsx scripts/sync-cursos-fechados-kv.ts          # só valida
+npx tsx scripts/sync-cursos-fechados-kv.ts --push   # grava (chave cursos:fechados)
+```
+
+O arquivo é a lista inteira: cada `--push` substitui o valor, e lista vazia
+tira todos. O curso aparece só na página completa, depois do gate. As contagens
+do banner, do texto de abertura e do FAQ continuam contando só o seed.
+
 ## Filtros
 
 Idioma · Nível · Custo · Formato · Duração · Plataforma · Certificado · Tema.

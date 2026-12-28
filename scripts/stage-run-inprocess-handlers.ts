@@ -16,12 +16,32 @@
  *   import), então o runner só o carrega, com `enableSentinelInProcess()`, nas
  *   fases que o chamam; `refresh-hashes` e `--wait-seconds` (dorme de verdade)
  *   ficam no spawn.
+ * - CLIs locais da Etapa 2 (`STAGE2_LOCAL_CLIS`): `main` síncrono, só disco,
+ *   chamado com o mesmo argv do spawn. Só quando o `cwd` e o root do runner são
+ *   o root deste checkout (os scripts resolvem path relativo por um ou outro).
+ *   Cada entrada tem um teste de equivalência em
+ *   `test/stage-run-inprocess-stage2-cli-14599.test.ts`.
  */
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runCliInProcess } from "./lib/cli-in-process.ts";
+import { recordScriptUsage } from "./lib/script-usage.ts";
 import { registerInProcessHandler } from "./lib/stage-run-inprocess.ts";
 import { runFindLastEditionWithFbCli } from "./find-last-edition-with-fb.ts";
 import { runHaltBannerSync } from "./render-halt-banner.ts";
+import { runInsertTituloSubtituloCli } from "./insert-titulo-subtitulo.ts";
+import { runMeasureHighlightsCli } from "./measure-highlights.ts";
+import { runNormalizeNewsletterCli } from "./normalize-newsletter.ts";
+import { runResolveClariceInputCli } from "./resolve-clarice-input.ts";
+import { runSingularizeMdSectionsCli } from "./singularize-md-sections.ts";
+import { runStripEmdashesReviewedCli } from "./strip-emdashes-reviewed.ts";
+import { runSyncEiaBlockCli } from "./sync-eia-block.ts";
+import { runValidateFrontmatterYamlCli } from "./validate-frontmatter-yaml.ts";
+import { runValidateSectionStructureCli } from "./validate-section-structure.ts";
+import { runValidateStage2OutputsCli } from "./validate-stage-2-outputs.ts";
+import { runVerifyAgentOutputsCli } from "./verify-agent-outputs.ts";
+import { runVerifyClariceCouponsCli } from "./verify-clarice-coupons.ts";
+import { runVerifyClariceUrlStabilityCli } from "./verify-clarice-url-stability.ts";
 
 export const HALT_BANNER_SCRIPT = "scripts/render-halt-banner.ts";
 export const SENTINEL_SCRIPT = "scripts/pipeline-sentinel.ts";
@@ -68,4 +88,34 @@ export function registerFbLookupInProcess(): void {
     if (argv.length !== 2 || argv[0] !== "--current" || !/^\d{6}$/.test(argv[1])) return undefined;
     return runFindLastEditionWithFbCli(argv, rootDir);
   });
+}
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+export const STAGE2_LOCAL_CLIS: Record<string, (argv: string[]) => void> = {
+  "scripts/insert-titulo-subtitulo.ts": runInsertTituloSubtituloCli,
+  "scripts/measure-highlights.ts": runMeasureHighlightsCli,
+  "scripts/normalize-newsletter.ts": runNormalizeNewsletterCli,
+  "scripts/resolve-clarice-input.ts": runResolveClariceInputCli,
+  "scripts/singularize-md-sections.ts": runSingularizeMdSectionsCli,
+  "scripts/strip-emdashes-reviewed.ts": runStripEmdashesReviewedCli,
+  "scripts/sync-eia-block.ts": runSyncEiaBlockCli,
+  "scripts/validate-frontmatter-yaml.ts": runValidateFrontmatterYamlCli,
+  "scripts/validate-section-structure.ts": runValidateSectionStructureCli,
+  "scripts/validate-stage-2-outputs.ts": runValidateStage2OutputsCli,
+  "scripts/verify-agent-outputs.ts": runVerifyAgentOutputsCli,
+  "scripts/verify-clarice-coupons.ts": runVerifyClariceCouponsCli,
+  "scripts/verify-clarice-url-stability.ts": runVerifyClariceUrlStabilityCli,
+};
+
+/** `record`: a execução in-process não passa por `isMainModule`, que é quem
+ * anota o uso do script (#16535). */
+export function registerStage2LocalClisInProcess(record: (moduleUrl: string) => void = recordScriptUsage): void {
+  for (const [script, cli] of Object.entries(STAGE2_LOCAL_CLIS)) {
+    registerInProcessHandler(script, (argv, rootDir) => {
+      if (resolve(rootDir) !== REPO_ROOT || resolve(process.cwd()) !== REPO_ROOT) return undefined;
+      record(pathToFileURL(resolve(REPO_ROOT, script)).href);
+      return runCliInProcess(() => cli(argv));
+    });
+  }
 }

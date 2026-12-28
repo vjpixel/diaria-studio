@@ -38,6 +38,8 @@
  * IA?" e o pedido de apoio), não boas-vindas.
  */
 
+import { maskForLog } from "./shared/email-mask.ts";
+
 /** Uma pessoa sob observação, como o arquivo de watchlist a guarda. */
 export interface WatchedReturning {
   email: string;
@@ -187,8 +189,13 @@ export function markWatchResolved(
   };
 }
 
-/** Linha de log por decisão — o que o operador lê no `.log` da task. */
-export function renderWatchDecision(d: WatchDecision): string {
+/** Linha de log por decisão — o que o operador lê no `.log` da task. Endereço
+ *  mascarado, salvo `--show-emails` (#17274). */
+export function renderWatchDecision(d: WatchDecision, argv?: readonly string[]): string {
+  return maskForLog(watchDecisionLine(d), argv);
+}
+
+function watchDecisionLine(d: WatchDecision): string {
   switch (d.kind) {
     case "aguardando":
       return `  aguardando · ${d.email} — ainda não se recadastrou`;

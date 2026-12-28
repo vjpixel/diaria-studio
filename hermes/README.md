@@ -133,8 +133,9 @@ done
 ## Wrapper de `gh` contra vazamento de segredo (#8884, resíduo da #8827)
 
 `hermes/scripts/gh-wrapper.mjs` intercepta toda chamada a `gh` que PUBLICA
-texto (`pr`/`issue` `comment`/`create`/`edit`/`review`, `release`
-`create`/`edit`, `gist create`, o apelido `new` de `create`, `api` de escrita) e recusa (saída ≠ 0, sem
+texto (`pr`/`issue` `comment`/`create`/`edit`/`review`, `pr revert`, `release`
+`create`/`edit`, `gist create`, a descrição de `repo create`/`edit`, o apelido `new` de `create`, `api` de escrita;
+a lista completa de subcomandos é `.claude/hooks/lib/gh-publishing-subcommands.mjs`) e recusa (saída ≠ 0, sem
 chamar o `gh` real) quando o corpo FINAL — já expandido pelo shell, incluindo
 `--body-file`/`-f`/`-F campo=@arquivo`/`--input` e stdin — contém algo com
 formato de segredo de provedor. Padrões vêm de
@@ -220,7 +221,8 @@ o alvo no repo) sem atualizar os jobs em paralelo
 `pause-cron-on-ratelimit.py` não estavam mais no `jobs.json` do `300`; por
 isso, desde o #10064, o `watch-continuo-health.sh` roda o watchdog no ramo
 de parada por cota (pausa no `403 Key limit exceeded`, retoma depois da
-virada UTC). Desde o #10070 a cadência menor fica com o timer systemd
+virada UTC; desde o #17030 também no `429` de cota do Codex, retoma no
+`resets_at` do `errors.log`). Desde o #10070 a cadência menor fica com o timer systemd
 versionado `Diaria-Continuo-Ratelimit-Watchdog` (de hora em hora,
 `scripts/run-continuo-ratelimit-watchdog.ts`, registrado em
 `scripts/lib/scheduled-tasks.ts`), então a retomada não depende mais de

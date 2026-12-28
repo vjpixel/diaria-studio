@@ -35,10 +35,16 @@
  * (não existe "saldo 0 inventado" pra um dia que a task não rodou).
  */
 
-export type SocialPlatform = "instagram" | "facebook";
+/**
+ * #16966: `linkedin`/`threads` têm coleta por API; `tiktok`/`x` só registro
+ * manual (`scripts/social-followers-record.ts`). A série diária do YouTube mora
+ * em `data/youtube-analytics/channel.jsonl`; aqui só entra leitura manual dele.
+ */
+export const SOCIAL_PLATFORMS = ["linkedin", "instagram", "tiktok", "youtube", "facebook", "threads", "x"] as const;
+export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
 
 /** 1 linha do JSONL — 1 leitura de `followers_count` de 1 plataforma em 1
- *  dia. `date` é `YYYY-MM-DD` (dia UTC da coleta, não o instante —
+ *  dia. `date` é `YYYY-MM-DD` (dia BRT da coleta, não o instante —
  *  a task roda 1×/dia, então a granularidade é dia, igual ao resto da
  *  `/ads`). */
 export interface SocialFollowerSample {
@@ -52,6 +58,10 @@ export interface SocialFollowerSample {
    * na mesma linha. Só o Facebook grava; o coletor omite o campo na `diaria`.
    */
   page?: string;
+  /** #16966 — só no registro à mão; ausente = lido pela API. */
+  source?: "manual";
+  /** #16966 — de onde saiu o número manual (obrigatório com `source`). */
+  origin?: string;
 }
 
 /** #10458: página default de uma amostra (sem `page` = `diaria`). @pure */
@@ -69,8 +79,8 @@ export interface SocialFollowersParseResult {
   errors: Array<{ line: number; reason: string }>;
 }
 
-function isValidPlatform(v: unknown): v is SocialPlatform {
-  return v === "instagram" || v === "facebook";
+export function isValidPlatform(v: unknown): v is SocialPlatform {
+  return (SOCIAL_PLATFORMS as readonly unknown[]).includes(v);
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -118,7 +128,12 @@ export function parseSocialFollowersJsonl(content: string): SocialFollowersParse
       errors.push({ line: lineNo, reason: "page presente mas não é string não vazia" });
       continue;
     }
+    if (obj.source !== undefined && (obj.source !== "manual" || typeof obj.origin !== "string" || !obj.origin.trim())) {
+      errors.push({ line: lineNo, reason: 'source só aceita "manual", com origin não vazio' });
+      continue;
+    }
     samples.push({
+      ...(obj.source === "manual" ? { source: "manual" as const, origin: obj.origin as string } : {}),
       date: obj.date,
       platform: obj.platform,
       followersCount: obj.followersCount,

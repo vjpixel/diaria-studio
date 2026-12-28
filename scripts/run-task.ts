@@ -215,6 +215,7 @@ export async function main(argv: string[], repoRootAbs: string, deps: RunTaskDep
       now: deps.gate?.now,
       memory: deps.gate?.memory ?? fileLeaseMemory(defaultLeaseMemoryPath(processEnv)),
       platform: deps.gate?.platform,
+      host: deps.gate?.host,
     });
     const print = gate.level === "info" ? console.log : console.error;
     if (!gate.proceed) {

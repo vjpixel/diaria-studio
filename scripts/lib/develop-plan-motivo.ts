@@ -73,6 +73,7 @@
 
 import { readFileSync } from "node:fs";
 import { normalizeIssues, type IssuesBearing } from "./plan-issues-normalize.ts";
+import { parseIssueRef } from "./issue-repos.ts";
 import { compareIssueKeys, issueKeyLabel, issueKeyOfPlanEntry, isStudioIssueKey } from "./issue-key.ts";
 
 /**
@@ -95,6 +96,10 @@ import { compareIssueKeys, issueKeyLabel, issueKeyOfPlanEntry, isStudioIssueKey 
  * (08-10/09/2026) — alias PERMANENTE aceito na leitura, nunca mais
  * escrito. Sem gatilho de remoção: rodadas antigas em `data/` não são
  * migradas (ver CLAUDE.md).
+ *
+ * `pr-em-voo` (#17294): PR de lane autônoma já aberta para a issue. Exige o
+ * campo `pr`: sem ele o `check-block-staleness.ts` não consegue reabrir a
+ * issue quando a PR anda.
  */
 export const DEVELOP_PULADA_MOTIVOS = [
   "nao-destravavel-na-sessao",
@@ -104,6 +109,7 @@ export const DEVELOP_PULADA_MOTIVOS = [
   "fechada-durante-a-sessao",
   "deixado-para-o-300",
   "deixado-para-o-helios",
+  "pr-em-voo",
 ] as const;
 
 type DevelopPuladaMotivo = (typeof DEVELOP_PULADA_MOTIVOS)[number];
@@ -116,6 +122,7 @@ type DevelopPuladaMotivo = (typeof DEVELOP_PULADA_MOTIVOS)[number];
 export const DEVELOP_MOTIVO_EVIDENCE_FIELD: Readonly<Partial<Record<DevelopPuladaMotivo, string>>> = {
   "ja-resolvida-antes-da-sessao": "ja_resolvida_evidencia",
   "fechada-durante-a-sessao": "fechada_evidencia",
+  "pr-em-voo": "pr",
 };
 
 const VALID_SET: ReadonlySet<string> = new Set(DEVELOP_PULADA_MOTIVOS);
@@ -139,6 +146,8 @@ export interface DevelopPlanIssueLike {
   /** Obrigatório (string não-vazia) quando `motivo ===
    * "fechada-durante-a-sessao"` (#12105). */
   fechada_evidencia?: unknown;
+  /** Obrigatório quando `motivo === "pr-em-voo"` (#17294). */
+  pr?: unknown;
   [key: string]: unknown;
 }
 
@@ -179,6 +188,12 @@ export function planEntryLabel(entry: unknown): string {
 
 function hasEvidencia(issue: DevelopPlanIssueLike, field: string): boolean {
   const evidencia = issue[field];
+  // `pr` segue as formas que o `check-block-staleness.ts` lê: número, `owner/repo#N` ou URL.
+  if (field === "pr") {
+    return typeof evidencia === "number"
+      ? Number.isSafeInteger(evidencia) && evidencia > 0
+      : typeof evidencia === "string" && parseIssueRef(evidencia.trim()) !== null;
+  }
   return typeof evidencia === "string" && evidencia.trim().length > 0;
 }
 

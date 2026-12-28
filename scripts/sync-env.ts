@@ -102,11 +102,18 @@ export interface SyncEnvOptions {
  *   `video-montagem` (#12365), um subdiretório do HD montado na máquina;
  *   lido por `scripts/video-montagem.ts`, `scripts/check-video-env.ts` e
  *   `scripts/prune-video-montage-cache.ts` (#12430).
+ * - `STUDIO_ACCESS_TEAM_DOMAIN` e `STUDIO_ACCESS_AUD`: validação do JWT do
+ *   Cloudflare Access no host público do Studio, que só o `300` expõe pelo
+ *   tunnel (`scripts/studio-ui/request-guard.ts`, #17094). Sem elas o Studio
+ *   aceita o host público sem validar o JWT; se o tunnel mudar de máquina,
+ *   copiar as duas à mão.
  */
 export const MACHINE_LOCAL_ENV_KEYS: readonly string[] = [
   "GOOGLE_APPLICATION_CREDENTIALS",
   "DOPPLER_MCP_TOKEN",
   "DIARIA_VIDEO_CACHE_DIR",
+  "STUDIO_ACCESS_TEAM_DOMAIN",
+  "STUDIO_ACCESS_AUD",
 ];
 
 /** #16377: `.env` e backup só para o dono. O `rm` antes garante que um temp

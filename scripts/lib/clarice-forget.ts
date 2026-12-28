@@ -24,6 +24,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { canonicalizeGmail, extractEmail } from "./canonicalize-gmail.ts";
+import { writeFileAtomic } from "./atomic-write.ts";
 import {
   listForgetRequests,
   minimizeForgottenRows,
@@ -228,6 +229,47 @@ export function forgetInStore(
   const newRequest = recordForgetRequest(db, req);
   const m = minimizeForgottenRows(db);
   return { email, new_request: newRequest, ledger_written: ledgerWritten, ...m };
+}
+
+// ---------------------------------------------------------------------------
+// Retirada da lista (#16499): a própria pessoa voltou a pedir cadastro
+// ---------------------------------------------------------------------------
+
+const mailboxOf = (email: string) => canonicalizeGmail(extractEmail(email.trim().toLowerCase()));
+
+/**
+ * Tira o pedido da tabela do store e apaga a linha mínima suprimida, para o
+ * próximo rebuild reimportar a pessoa do zero. Linha com bounce ou reclamação
+ * fica: não veio do pedido. A blacklist na Brevo é à parte.
+ */
+export function removeForgetFromStore(db: DatabaseSync, email: string): number {
+  const key = mailboxOf(email);
+  const mine = (table: string) =>
+    (db.prepare(`SELECT email FROM ${table}`).all() as Array<{ email: string }>).map((r) => r.email).filter((e) => mailboxOf(e) === key);
+  const requests = mine("forget_requests");
+  if (requests.length === 0) return 0;
+  const dropRequest = db.prepare("DELETE FROM forget_requests WHERE email = ?");
+  for (const e of requests) dropRequest.run(e);
+  const dropRow = db.prepare(
+    "DELETE FROM clarice_users WHERE email = ? AND name IS NULL AND stripe_ids IS NULL AND COALESCE(hard_bounced, 0) = 0 AND COALESCE(complained, 0) = 0",
+  );
+  for (const e of mine("clarice_users")) dropRow.run(e);
+  return requests.length;
+}
+
+/** Tira as linhas da pessoa do ledger e das cópias de conflito. Rodar DEPOIS do store. */
+export function removeForgetFromLedger(path: string, email: string): number {
+  const key = mailboxOf(email);
+  let removed = 0;
+  for (const file of [path, ...conflictCopiesOf(path).map((c) => c.path)]) {
+    if (!existsSync(file)) continue;
+    const entries = readLedgerFile(file); // linha inválida lança antes de regravar
+    const kept = entries.filter((e) => mailboxOf(e.email) !== key);
+    if (kept.length === entries.length) continue;
+    removed += entries.length - kept.length;
+    writeFileAtomic(file, kept.map((e) => JSON.stringify(e) + "\n").join(""));
+  }
+  return removed;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 ---
 name: hermes-diaria-continuo
 description: Mantém continuamente a fila técnica da Diária delegando execução ao harness do Claude Code (modelos OpenRouter) e classificação ao código real do repo.
-version: 0.5.23
+version: 0.5.25
 author: Pixel, Hermes Agent
 license: MIT
 platforms: [linux]
@@ -201,10 +201,8 @@ registrar no relatório, não trabalhar.
 
 #### Regra dura: NUNCA parsear saída do `gh` com Python ad-hoc
 
-Observado no 1º tick da v0.5.0 (28/08, 01:44–01:47): 3 tracebacks seguidos
-(`'list' object has no attribute 'get'`, `KeyError: 'filename'`) de one-liners
-Python adivinhando o schema do `gh` — cada palpite errado queima um turno e
-uma chamada da cota free. O `gh` já embute `--jq`; usar SEMPRE as receitas:
+Palpite de schema em Python queima turno e cota
+(`references/rationale-extraido-16972.md` §1). O `gh` já embute `--jq`; usar SEMPRE as receitas:
 
 ```bash
 gh pr list --author @me --state open --json number,title,headRefName \
@@ -237,11 +235,7 @@ ordem:
    <ref>"`. Nunca mergear por inércia.
 
    **PR com label `continuo-rejeitado` (#7567) tem dono declarado — decidir,
-   não ignorar.** Desde #7567, `gate=reject` de `continuo-pr-review.sh`
-   labela a PR na 1ª vez que ela é rejeitada (mesmo mecanismo de
-   `continuo-escalado`, #7446 item 2) — antes disso `reject` não tinha
-   NENHUM sinal persistente além de um comentário que se deduplica sozinho a
-   partir da 2ª vez. Ao
+   não ignorar.** Histórico: `references/rationale-extraido-16972.md` §2. Ao
    achar uma PR com esse label neste passo, decidir e agir, nunca só contar
    no relatório: (a) branch `continuo/*` com causa consertável (mesma
    disciplina do §3b — CI vermelho, achado pontual, diff pequeno) → push do
@@ -293,6 +287,13 @@ ordem:
    como fallback atrás de 8 portões fail-closed
    (`scripts/check-continuo-merge-gate.ts`, #6926), escalando em caminho
    sensível ou diff grande; `opus-daily-diff-review.sh` nunca mergeia.
+
+### 3a. Antes de delegar qualquer trabalho: memória (#16803)
+
+`npx tsx scripts/check-memory-guard.ts --units-in-flight 0`, antes do §3b e do
+claim do §4. `exit 1` com a linha JSON, ou `137` → não marcar, não reivindicar
+nem delegar neste tick (registrar em `### Parada`). `exit 2`, ou `1` sem a linha
+JSON (não mediu) → seguir.
 
 ### 3b. Antes de reivindicar issue nova: candidata de conserto de CI (#7446 item 3)
 
@@ -372,14 +373,14 @@ Para cada issue elegível (após claim):
    também (fail-closed, mesma disciplina do guard de caminho sensível do
    §3 passo 2: não sabe responder ⇒ não arrisca). Ver
    `scripts/lib/continuo-coherence-gate.ts` pro que o gate mede.
+   `exit 4` (#16972, branch enviada sem PR) → reivindicar e, no passo 2,
+   **não reimplementar**: no prompt, trocar "Implemente a issue #N" por
+   "Retome a branch {nome} do origin e abra a PR", e o `git switch -c …` por
+   `git switch {nome}` (ou o worktree que já a tem); mantenha o resto.
+   Teto: ver `references/pr-teto.md`.
 1. **Claim é LEASE de trabalho imediato, nunca reserva de fila** (regra dura,
-   28/08 — incidente recorrente antes do #6443: o contínuo acumulava claims
-   sem PR nenhum e travava as issues para o develop indefinidamente, porque
-   o session-id do cron era por JOB (fixo entre ticks) e o heartbeat renovava
-   a MESMA entrada a cada tick — a sessão nunca ficava stale, então claim
-   órfão nunca expirava sozinho. Corrigido pelo session-id por TICK do passo
-   1.3 — usar sempre `$SESSION_ID` (a variável gerada naquele passo), nunca
-   mais o literal fixo):
+   #6443; porquê em `references/rationale-extraido-16805.md` §1). Usar sempre
+   `$SESSION_ID` (passo 1.3), nunca um literal fixo:
    - Reivindicar **UMA issue por vez**, e somente no instante em que a
      implementação dela vai começar NESTE tick. Nunca reivindicar "as
      elegíveis" em lote no início do ciclo. Comando: `session-registry.ts
@@ -405,13 +406,9 @@ Para cada issue elegível (após claim):
    - `claim-issue` com `exit 1` = outra sessão segura a issue → pular só ela.
      Sessões stale (heartbeat > 90min) não bloqueiam.
 2. **Delegar a implementação ao harness — com renovador de heartbeat em
-   background (#6885).** A delegação abaixo é uma chamada ÚNICA e
-   BLOQUEANTE de até `--timeout 2400` (40min) — durante esse tempo inteiro,
-   `session-registry.ts heartbeat` (passo 1.3) não roda de novo, porque
-   esta sessão está travada esperando o subprocesso. Um tick vivo rodando
-   há 30min fica com o MESMO heartbeat "velho" que um tick morto há 30min —
-   indistinguíveis pro guard de merge (#5716), que só sabe ler idade de
-   heartbeat.
+   background (#6885).** A delegação é BLOQUEANTE (até 40min) e sem renovador
+   um tick vivo parece morto ao guard de merge (#5716); porquê em
+   `references/rationale-extraido-16805.md` §3.
    
    Renovador em background, nunca instrução em prosa; teto de 15
    iterações (~45min) — porquê: `references/rationale-extraido-10900.md` §4.
@@ -433,7 +430,7 @@ teste de regressão se for bugfix (#633), rode os testes afetados + \`npx tsx sc
 com gh pr create referenciando a issue, sem --draft; draft (--draft --label bloqueio-execucao) só com bloqueio de execução real descrito no corpo (#12460, #12950). Inclua no corpo da PR, em linha própria, o marcador <!-- continuo-owner-session: $SESSION_ID --> com o ID deste tick já expandido (preserve-o nos re-pushes; nunca use o ID do review). NÃO mergeie — desde o #6864, nem
 o coordenador deste tick mergeia mais: o merge acontece exclusivamente no
 pickup (#6823) ou no review consolidado. Se a issue for inviável/ambígua
-além do trivial, comente nela o bloqueio via gh issue comment e pare." | \
+além do trivial, comente nela o bloqueio via gh issue comment e pare. Memória (#16805): este worker tem teto de 4 GB e um tsc solto o estoura. Todo tsc roda como env NODE_OPTIONS=--max-old-space-size=4608 npx tsx scripts/run-heavy.ts --max 6G -- npx tsc ... (no ratchet, o comando depois do -- é npx tsx scripts/typecheck-ratchet.ts), com timeout de Bash de 600000; sem o NODE_OPTIONS o tsc aborta com 134. O hook do gh pr create também roda tsc: depois do último commit e antes dele, rode o mesmo prefixo com -- npx tsx scripts/check-pr-create-typecheck.ts e só abra a PR com exit 0 (1 = erro de tipo, corrija). Com exit 69, 75 ou timeout não rode o tsc fora do run-heavy: no tsc comum deixe para a CI; nessa conferência tente mais uma vez e, persistindo (ou outro exit), faça o push, comente o bloqueio na issue e não abra a PR. Teto de PRs: push, comente PR pendente por teto na issue e pare." | \
   CLAUDE_DELEGATE_CODEX_LANE=1 ~/.hermes/scripts/claude-delegate.sh \
     --tools "Read,Grep,Glob,Bash,Edit,Write" \
     --budget 20.0 --timeout 2400
@@ -505,15 +502,8 @@ delegação no meio. Com `Exceeded USD budget`, o valor a mexer é para CIMA
    revisa e mergeia).
 4. **Falha do wrapper (exit ≠ 0, todos os modelos) — verificar ANTES de
    desfazer o claim (#6712, achado 29/08/2026, 2 ocorrências no mesmo dia):**
-   o wrapper pode estourar `--max-budget-usd` (ou outro erro classificado
-   como falha) **DEPOIS** de já ter commitado e aberto PR — o relatório do
-   tick então lê "nada foi feito" quando na real o trabalho existe,
-   `unclaim-issue` libera a issue de volta pra fila, e o próximo tick (ou o
-   overnight/develop) refaz trabalho que já tem PR aberto. 1ª ocorrência:
-   #6702 desfeito por engano (PR #6713 já existia). 2ª forma, mais sutil,
-   no mesmo dia: um WORKTREE criado durante o próprio tick (`.claude/worktrees/`,
-   não commitado) foi relatado como "trabalho de OUTRA sessão em curso" —
-   verificado que o worktree nascera dentro da janela do tick.
+   o wrapper pode falhar **DEPOIS** de já ter commitado e aberto PR, ou criado
+   o worktree da unidade (casos: `references/rationale-extraido-16805.md` §2).
 
    Exit 95 (#10560) = o elo codex deixou branch/PR e falhou: sempre isto.
    Antes de rodar `unclaim-issue` por causa de erro de delegação, checar

@@ -71,5 +71,13 @@ export function logRequestWithoutIdentity(event: string, request: Request): void
     utm[key] = redactEmails(raw).slice(0, 200);
     safe.searchParams.set(key, utm[key]);
   }
-  console.log(JSON.stringify({ message: `${request.method} ${safe.href}`, event, ...utm }));
+  // Só o host: substitui o `Referer` que o log de invocação trazia (#5920).
+  let referrerHost: string | undefined;
+  try {
+    const referrer = request.headers.get("Referer");
+    if (referrer) referrerHost = new URL(referrer).hostname;
+  } catch {
+    // Referer malformado não entra no log.
+  }
+  console.log(JSON.stringify({ message: `${request.method} ${safe.href}`, event, ...utm, referrer_host: referrerHost }));
 }

@@ -45,10 +45,43 @@
  */
 
 import { matchFixtureEmail } from "./kit-fixture-patterns.ts";
+import { DIARIA_APEX_SOURCE } from "./shared/utm-registry.ts";
 import type { KitSubscriberSummary } from "./kit-subscribers.ts";
+import { buildOrigin } from "./shared/brevo-diaria-origin.ts";
 
 /** Janela entre o envio do DOI e a entrada no canal Brevo (decisão do editor, #8192). */
 export const KIT_DOI_WAIT_HOURS = 72;
+
+/** #16560: cadastros automáticos no formulário de assinatura, da 1ª leva
+ * (11/12/2026) até o bloqueio entrar no ar (#16563). O Kit não guarda o país,
+ * então todo `inactive` de origem `diaria-apex` criado nesse intervalo fica de
+ * fora: quase todos são endereço de quem não pediu nada. */
+export const BOT_SIGNUP_WINDOW = {
+  utmSource: DIARIA_APEX_SOURCE,
+  fromIso: "2026-12-11T00:00:00-03:00",
+  untilIso: "2026-12-23T16:25:00Z",
+} as const;
+
+export function isBotWindowSignup(sub: KitSubscriberSummary): boolean {
+  if (sub.fields?.utm_source !== BOT_SIGNUP_WINDOW.utmSource) return false;
+  const created = Date.parse(sub.created_at ?? "");
+  return created >= Date.parse(BOT_SIGNUP_WINDOW.fromIso) && created < Date.parse(BOT_SIGNUP_WINDOW.untilIso);
+}
+
+/**
+ * #16560 (decisão do editor, 25/12): quem é da janela, nunca confirmou e já
+ * está na fila da Brevo. `active` fica: confirmou, sai pelo caminho normal.
+ * Casa pelo id do Kit da origem `kit:{id}`, não pelo e-mail.
+ */
+export function selectBotWindowQueueExits<T extends { status: string; beehiiv_subscription_id: string }>(
+  contacts: readonly T[],
+  subs: readonly KitSubscriberSummary[],
+): T[] {
+  const cohort = new Set(
+    subs.filter((s) => s.state !== "active" && isBotWindowSignup(s)).map((s) => buildOrigin("kit", String(s.id))),
+  );
+  return contacts.filter((c) => c.status === "in_brevo" && cohort.has(c.beehiiv_subscription_id));
+}
 
 export interface KitInactiveSelection {
   /** Passaram do corte (created_at ≤ now − 72h), não são fixture. */
@@ -60,6 +93,8 @@ export interface KitInactiveSelection {
   invalidCreatedAt: number;
   /** Endereços de sonda/teste (`kit-fixture-patterns.ts`). */
   fixtures: number;
+  /** Cadastros automáticos do #16560 (`isBotWindowSignup`), nunca reativados. */
+  botWindow: number;
 }
 
 /**
@@ -76,9 +111,14 @@ export function selectKitInactivePastDoiWindow(
   let tooRecent = 0;
   let invalidCreatedAt = 0;
   let fixtures = 0;
+  let botWindow = 0;
   for (const s of subs) {
     if (matchFixtureEmail(s.email_address) !== null) {
       fixtures++;
+      continue;
+    }
+    if (isBotWindowSignup(s)) {
+      botWindow++;
       continue;
     }
     const createdMs = Date.parse(s.created_at ?? "");
@@ -92,14 +132,15 @@ export function selectKitInactivePastDoiWindow(
     }
     eligible.push(s);
   }
-  return { eligible, tooRecent, invalidCreatedAt, fixtures };
+  return { eligible, tooRecent, invalidCreatedAt, fixtures, botWindow };
 }
 
 export function formatKitInactiveSelection(sel: KitInactiveSelection, waitHours = KIT_DOI_WAIT_HOURS): string {
-  // Total derivado das 4 partes — nunca um argumento separado que possa divergir.
-  const total = sel.eligible.length + sel.tooRecent + sel.fixtures + sel.invalidCreatedAt;
+  // Total derivado das partes — nunca um argumento separado que possa divergir.
+  const total = sel.eligible.length + sel.tooRecent + sel.fixtures + sel.invalidCreatedAt + sel.botWindow;
   return (
     `${total} inactive no Kit → ${sel.eligible.length} elegível(is) (DOI há ≥${waitHours}h); ` +
-    `fora: ${sel.tooRecent} dentro da janela, ${sel.fixtures} fixture(s), ${sel.invalidCreatedAt} sem created_at válido.`
+    `fora: ${sel.tooRecent} dentro da janela, ${sel.fixtures} fixture(s), ${sel.invalidCreatedAt} sem created_at válido, ` +
+    `${sel.botWindow} cadastro(s) automático(s) (#16560).`
   );
 }

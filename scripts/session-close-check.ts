@@ -5,6 +5,8 @@ import { relative, resolve } from "node:path";
 import { listActiveSessions, resolveRepoRoot, type SessionRecord } from "./lib/session-registry.ts";
 import { beaconPathsOverlap, normalizeBeaconPath } from "./lib/sessions/conflicts.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { checkBackgroundProcesses, type BackgroundCheck } from "./check-session-background-processes.ts";
+import { sleepSync } from "./lib/mergeable-reread.ts";
 import { assessGithubClaims } from "./lib/github-claim-marker.ts";
 import {
   hashPath, isUnchangedSinceSnapshot, normalizeCheckoutPath, readSnapshot, snapshotFilePath, type DirtySnapshot,
@@ -34,6 +36,25 @@ export interface CloseReport {
   attribution: string[];
   /** Worth reporting, never affects canClose (#13991): e.g. a branch behind its upstream. */
   warnings: string[];
+}
+
+/** Waits before each new attempt of a `git fetch` that lost a ref lock race (#17311). */
+const FETCH_LOCK_RETRY_MS = [500, 1500];
+
+/**
+ * Another session fetching the same remote at the same instant makes git exit with `cannot lock ref` (#17311).
+ * Only that message is retried; any other failure, or this one after the last attempt, is thrown to the caller.
+ */
+function runRetryingRefLock(run: Run, command: string, args: string[], cwd: string,
+  sleep: (ms: number) => void = sleepSync): string {
+  for (let attempt = 0; ; attempt++) {
+    try { return run(command, args, cwd); }
+    catch (error) {
+      const isFetch = command === "git" && args[0] === "fetch";
+      if (!isFetch || attempt >= FETCH_LOCK_RETRY_MS.length || !String(error).includes("cannot lock ref")) throw error;
+      sleep(FETCH_LOCK_RETRY_MS[attempt]);
+    }
+  }
 }
 
 /** Loads the start-of-session dirty snapshot (`.claude/hooks/session-start-dirty-snapshot.mjs`) of a checkout. */
@@ -225,7 +246,7 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
   const record: SessionRecord = session
     ?? { sessionId, kind: "interactive", machineTag: "", startedAt: "", lastHeartbeat: "" };
   const query = (command: string, args: string[], cwd = root): string | undefined => {
-    try { return run(command, args, cwd); }
+    try { return runRetryingRefLock(run, command, args, cwd); }
     catch (error) { report.errors.push(`${command} ${args.join(" ")} (${cwd}): ${String(error)}`); return undefined; }
   };
   for (const issue of record.claimed_issues ?? []) report.pending.push(`claim: #${issue}`);
@@ -370,6 +391,15 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
   return report;
 }
 
+/** #16795: comando da ferramenta Bash vivo há mais de 10 min sob o `claude` da sessão bloqueia o encerramento. */
+export function applyBackgroundCheck(report: CloseReport, check: BackgroundCheck): CloseReport {
+  for (const line of check.stale) report.pending.push(`processo em segundo plano: ${line}`);
+  if (check.error) report.errors.push(check.error);
+  if (check.unverified) report.warnings.push(check.unverified);
+  report.canClose = report.pending.length === 0 && report.errors.length === 0;
+  return report;
+}
+
 if (isMainModule(import.meta.url)) {
   try {
     const { values } = parseArgs(process.argv.slice(2));
@@ -382,6 +412,7 @@ if (isMainModule(import.meta.url)) {
     const peers = active.filter(s => s.sessionId !== sessionId && s.machineTag === session?.machineTag);
     const report = checkSessionClose(root, session, worktreeArgs(process.argv.slice(2)),
       undefined, undefined, undefined, undefined, peers, sessionId);
+    applyBackgroundCheck(report, checkBackgroundProcesses());
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.canClose ? 0 : 1;
   } catch (error) { console.error(String(error)); process.exitCode = 1; }

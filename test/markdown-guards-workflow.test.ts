@@ -79,6 +79,11 @@ describe("markdown-guards.yml (#6935) — nunca pode ter paths-ignore/paths (é 
     }
   });
 
+  it("o guard dos SKILL.md (paridade dos gates, #16653) está na lista", () => {
+    const src = readWorkflow();
+    assert.match(src, /^\s+test\/check-round-closing-gates-parity-16653\.test\.ts$/m);
+  });
+
   it("usa 'node --experimental-strip-types --test' direto (não 'npm test', que descobre a suíte inteira)", () => {
     const src = readWorkflow();
     assert.match(src, /node --experimental-strip-types --test/);

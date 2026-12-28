@@ -101,6 +101,29 @@
       </div>
     </section>
 
+    <section class="panel" id="scoreboard-panel" hidden>
+      <div class="panel-header-row">
+        <h2>Placar do mês</h2>
+        <select id="scoreboard-month" aria-label="Mês do placar"></select>
+      </div>
+      <p class="hint" id="scoreboard-hint"></p>
+      <div class="table-scroll">
+        <table class="triage-table">
+          <thead>
+            <tr>
+              <th>Canal</th>
+              <th>Base</th>
+              <th id="scoreboard-current-head">Total</th>
+              <th>Crescimento</th>
+              <th>Meta</th>
+              <th>Piso</th>
+            </tr>
+          </thead>
+          <tbody id="scoreboard-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="panel" id="followers-panel" hidden>
       <h2>Seguidores ganhos por dia</h2>
       <p class="hint">

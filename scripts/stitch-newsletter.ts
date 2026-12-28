@@ -40,7 +40,7 @@ import {
 import { applyImageToolToCredits } from "./lib/shared/image-tool-name.ts"; // #10783
 import { resolveImageGenerator } from "./lib/image-backends.ts"; // #16125
 import { readSnippetFile, readSnippetFileRaw } from "./lib/shared/snippet-loader.ts"; // #3219 leitura crua compartilhada com loadEncerramentoSocialApoioTemplate
-import { hasMisplacedHeaderComment, misplacedHeaderWarning } from "./lib/shared/snippet-header.ts"; // #10178
+import { hasMisplacedHeaderComment, isRuntimeExcluded, misplacedHeaderWarning } from "./lib/shared/snippet-header.ts"; // #10178
 import { extractBoxDivulgacao0, extractBoxDivulgacao1, BOX0_SENTINEL } from "./lib/newsletter-parse.ts"; // #3232 idempotência marcador-agnóstica (ver boxAlreadyPresentInGap); extractBoxDivulgacao0 #4274; BOX0_SENTINEL #4338; extractBoxDivulgacao3 removido do stitch pelo #6748 (slot 3 eliminado) — a função continua existindo em newsletter-parse.ts pros lints que ainda leem edições antigas
 import {
   resolveUsedSnippets,
@@ -56,6 +56,7 @@ import { removeAprofundeBlocksCounted } from "./lib/aprofunde-removal.ts"; // #1
 import { isPaywall } from "./lib/paywalls.ts"; // #12537
 import { destaqueTitleUrl, ensurePaidLinkMarker, isPaidHighlightArticle, isPaidUrl, normalizeUrlForMatch } from "./lib/diaria/paywall-section-policy.ts"; // #12537
 import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts"; // #12537
+import { readTextCapped, safeFetch } from "./lib/safe-fetch.ts";
 
 // #14529/#14607: remoção do bloco "Aprofunde:" aposentado — lógica em lib/
 // para o `swap-destaque.ts --restore` reusar. Só nos drafts, nunca no reviewed.
@@ -318,7 +319,11 @@ export function buildParaEncerrar(
  * `rootDir` (opcional) — override de teste repassado pra `readSnippetFile`
  * (#5227); produção nunca passa (sempre resolve a raiz real do repo).
  */
-export function loadDivulgacaoSnippet(file: string | null | undefined, rootDir?: string): string | null {
+export function loadDivulgacaoSnippet(
+  file: string | null | undefined,
+  rootDir?: string,
+  opts: { allowRuntimeExcluded?: boolean } = {},
+): string | null {
   if (!file) return null;
   const raw = readSnippetFile(file, rootDir);
   if (!raw) {
@@ -330,6 +335,11 @@ export function loadDivulgacaoSnippet(file: string | null | undefined, rootDir?:
   // titulo:…) são ignorados e o que vem antes (ex.: `---`) vaza pra edição.
   // Só aviso: o conteúdo segue (o box existe e foi configurado).
   const rawWithHeader = readSnippetFileRaw(file, rootDir);
+  if (!opts.allowRuntimeExcluded && rawWithHeader !== null && isRuntimeExcluded(rawWithHeader)) {
+    throw new Error(
+      `loadDivulgacaoSnippet: "data/snippets/${file}" declara \`runtime: false\` (rascunho ou documentação) e não sai como box — tirar a linha do header para aprovar, ou apontar o slot para outro snippet.`,
+    );
+  }
   if (rawWithHeader !== null && hasMisplacedHeaderComment(rawWithHeader)) {
     console.warn(`[stitch-newsletter] warn — ${misplacedHeaderWarning(file)}`);
   }
@@ -539,9 +549,9 @@ export function renderUseMelhorSection(items: ArticleLike[]): string {
  * `saveCachedBody` pra que execuções seguintes reutilizem o body (evita
  * refetch repetido entre `stitch` e `verify-dates`).
  *
- * Escopo: GET simples, sem browser, sem redirect-following. O Stage 1 já
- * verificou acessibilidade — aqui o único objetivo é obter o body pra
- * contagem de palavras, não re-avaliar verdict.
+ * Escopo: GET sem browser, por `safeFetch` (#16379) e com teto de corpo. O
+ * Stage 1 já verificou acessibilidade — aqui o único objetivo é obter o body,
+ * não re-avaliar verdict.
  */
 export async function fetchBodyForCache(
   bodiesDir: string,
@@ -552,7 +562,7 @@ export async function fetchBodyForCache(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       method: "GET",
       signal: controller.signal,
       headers: { "user-agent": "Mozilla/5.0 (compatible; DiariaBot/1.0)" },
@@ -562,7 +572,7 @@ export async function fetchBodyForCache(
       await res.body?.cancel().catch(() => {});
       return null;
     }
-    const body = await res.text();
+    const body = await readTextCapped(res);
     if (body.length < 500) return null;
     if (persist) saveCachedBody(bodiesDir, url, body);
     return body;

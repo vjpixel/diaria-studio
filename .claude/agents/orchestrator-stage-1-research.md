@@ -238,6 +238,7 @@ Chamada idempotente — reapresentações (após "rejeitar e re-rodar") não sob
 
 1. **Instrução de revisão** — Apresentar ao editor o resumo consolidado do Stage 1:
    - `01-categorized.md` (visual)
+   - `topicDedupWarning` (do runner, #16604), se não for `null`: mostrar no topo do resumo que o dedup por tópico está no modo mais fraco. No caminho manual, vale o mesmo aviso se `_internal/tmp-clustered.json` não tiver `topic_method: "agy"`.
    - `minSectionWarnings` (do 1t)
    - `lancamentosWarnings` (do enrich-primary-source)
    - `validateOutput.assertions` (do 1w-bis, status=warn)

@@ -232,13 +232,11 @@ def letras(pagina, papel, cima=MARCA, fim=600, alt=12):
 
 
 class Batida:
-    """Texto batido letra por letra, com leve desalinho e falha de tinta que se acertam no fim."""
+    """Texto escuro batido letra por letra sobre o papel; no fim passa para a página limpa."""
 
-    def __init__(self, rng, pagina, papel, **faixa):
+    def __init__(self, pagina, papel, **faixa):
         self.pagina, self.papel = f32(pagina), papel
         self.caixas = letras(pagina, papel, **faixa)
-        self.dy = np.zeros(len(self.caixas), int)
-        self.falha = np.zeros(len(self.caixas))
 
     def compor(self, x, t, assenta):
         """`t`: fração batida. `assenta`: 0 a 1, passa para a página limpa."""
@@ -246,22 +244,18 @@ class Batida:
         for i, (a, b, c, d) in enumerate(self.caixas):
             if i > m:
                 break
-            dy, f = (0, 0) if assenta > 0 else (self.dy[i], self.falha[i])
-            letra = np.clip(self.papel + (self.pagina[a:b, c:d] - self.papel) * (1 - f), 0, 255)
-            alvo = x[a + dy : b + dy, c:d]
-            alvo[:] = np.minimum(alvo, letra)
+            alvo = x[a:b, c:d]
+            alvo[:] = np.minimum(alvo, self.pagina[a:b, c:d])
         return x * (1 - assenta) + self.pagina * assenta if assenta > 0 else x
 
 
 class BatidaSobre:
     """O texto claro batido letra por letra sobre a pintura; a marca não se move."""
 
-    def __init__(self, rng, texto):
+    def __init__(self, texto):
         self.texto = texto
         papel = np.float32([255, 255, 255])
         self.caixas = letras(np.repeat(255 * (1 - texto[0]), 3, 2), papel)
-        self.dy = np.zeros(len(self.caixas), int)
-        self.falha = np.zeros(len(self.caixas))
 
     def compor(self, x, t, assenta):
         cheia = self.texto[0]
@@ -271,8 +265,7 @@ class BatidaSobre:
         for i, (a, b, c, d) in enumerate(self.caixas):
             if i > t * len(self.caixas):
                 break
-            z = alfa[a + self.dy[i] : b + self.dy[i], c:d]
-            z[:] = np.maximum(z, cheia[a:b, c:d] * (1 - self.falha[i]))
+            alfa[a:b, c:d] = np.maximum(alfa[a:b, c:d], cheia[a:b, c:d])
         alfa = alfa * (1 - assenta) + cheia * assenta
         alfa[:MARCA] = cheia[:MARCA]
         cor = np.broadcast_to(self.texto[1].max((0, 1)), self.texto[1].shape)
@@ -296,7 +289,7 @@ class Fecho:
                 x = 120 + j * 420 if ida else W - 120 - j * 420
                 ang = (0 if ida else np.pi) + rng.normal(0, 0.035)
                 self.fila.append((r * 0.052 + j * 0.05, x, 40 + r * 98 + rng.uniform(-7, 7), ang, int(rng.integers(8))))
-        self.batida = Batida(rng, convite, self.papel, cima=0, fim=H, alt=2)
+        self.batida = Batida(convite, self.papel, cima=0, fim=H, alt=2)
 
     def compor(self, velha, t):
         a, brilho = np.zeros((H, W, 1), np.float32), np.zeros((H, W, 1), np.float32)
@@ -346,7 +339,7 @@ def quadros(pasta, cenas, ini, fim):
             return
         texto, pinturas = ler(k)
         if k:
-            batida = BatidaSobre(rng, texto)
+            batida = BatidaSobre(texto)
             repintura = Repintura(rng, pinceis, k, pinturas[0])
         for n in range(round(dura(k) * FPS)):
             t = n / FPS

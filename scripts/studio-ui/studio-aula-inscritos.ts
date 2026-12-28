@@ -1,7 +1,8 @@
 /**
  * studio-aula-inscritos.ts (#15438, #15447)
  *
- * Página de inscritos da aula de 17/12 (Delegue ao Claude) no Studio:
+ * Página de inscritos das aulas do Delegue ao Claude no Studio, uma aula por
+ * vez (`?turma=`, default a próxima; #16346):
  * `/painel/anuncios/inscritos`, no grupo "📊 Negócio" do menu e linkada do
  * `/painel/anuncios`. Decisão do editor (12/12/2026, comentário da #15438):
  * a lista, com nome, e-mail e WhatsApp, pode ficar no Studio, atrás do
@@ -33,17 +34,25 @@ import { toContatos, type Contato } from "../lib/aula-delegue.ts";
 import {
   FRESH_MIN_INTERVAL_MS,
   atualizarInscritos,
+  aulaAtual,
+  aulaEncerrada,
+  aulasDoForm,
+  caminhosDaTurma,
   carregarGrupo,
   deOutrasTurmas,
   textoOutrasTurmas,
   lerInscritosSnapshot,
   lerInscritosStatus,
   marcarNoGrupo,
+  hojeBrt,
+  rotuloDaTurma,
   type AtualizarInscritosOpts,
   type InscritosStatus,
   type ResultadoAtualizacao,
 } from "../lib/aula-inscritos-atualizacao.ts";
-import type { InscritosPayload } from "../lib/kit-cursos-inscritos.ts";
+import { pickForm, type InscritosPayload } from "../lib/kit-cursos-inscritos.ts";
+import { TURMA_SEM_CAMPO, ehTurmaValida, loadKitCursosConfig } from "../lib/kit-cursos-utm.ts";
+import { loadAnunciosConfig } from "../lib/anuncios-produtos-config.ts";
 import { readRequestBody, sendJson } from "./http-utils.ts";
 
 const ROTA_AULA_INSCRITOS = "/painel/anuncios/inscritos";
@@ -51,11 +60,11 @@ const ROTA_API_GRUPO = "/api/aula-inscritos/grupo";
 
 // ── atualização com espera compartilhada ─────────────────────────────────
 
-let emCurso: Promise<ResultadoAtualizacao> | null = null;
+const emCurso = new Map<string, Promise<ResultadoAtualizacao>>();
 
 /** Só para teste: zera a atualização em curso entre casos. */
 export function _resetAulaInscritosAtualizacao(): void {
-  emCurso = null;
+  emCurso.clear();
 }
 
 /** Texto que a página mostra sobre o resultado de uma atualização. @pure */
@@ -75,19 +84,22 @@ export function notaDoResultado(r: ResultadoAtualizacao): string {
  */
 export async function atualizarPeloStudio(
   rootDir: string,
-  extra: Pick<AtualizarInscritosOpts, "buscar" | "registrar" | "agora"> = {},
+  extra: Pick<AtualizarInscritosOpts, "buscar" | "registrar" | "agora" | "turma"> = {},
 ): Promise<string> {
-  if (emCurso) {
-    await emCurso.catch(() => undefined);
+  const chave = extra.turma ?? "";
+  const andamento = emCurso.get(chave);
+  if (andamento) {
+    await andamento.catch(() => undefined);
     return "Outra atualização já estava em andamento; a página mostra o resultado dela.";
   }
-  emCurso = atualizarInscritos({ root: rootDir, origem: "studio", intervaloMinimoMs: FRESH_MIN_INTERVAL_MS, ...extra });
+  const nova = atualizarInscritos({ root: rootDir, origem: "studio", intervaloMinimoMs: FRESH_MIN_INTERVAL_MS, ...extra });
+  emCurso.set(chave, nova);
   try {
-    return notaDoResultado(await emCurso);
+    return notaDoResultado(await nova);
   } catch (e) {
     return `A atualização falhou: ${e instanceof Error ? e.message : String(e)}. A página mostra o último dado gravado.`;
   } finally {
-    emCurso = null;
+    emCurso.delete(chave);
   }
 }
 
@@ -107,6 +119,12 @@ export interface AulaInscritosView {
   status: InscritosStatus;
   avisos: string[];
   nota: string | null;
+  /** Aula mostrada (`sem-campo` ou `AAAA-MM-DD`). */
+  turma: string;
+  /** Aulas que o seletor oferece. */
+  turmas: string[];
+  /** A aula já passou: a lista não é mais buscada no Kit. */
+  encerrada: boolean;
 }
 
 /** JSON seguro para `<script type="application/json">`. @pure */
@@ -127,7 +145,11 @@ export function renderAulaInscritosHtml(v: AulaInscritosView): string {
         ? `dados do Kit de ${fmtBrtCurto(v.snapshot.fetched_at)}`
         : "nenhuma atualização gravada ainda";
     blocos.push(
-      `<div class="panel an-banner" role="status">Mostrando a última lista salva: ${escHtml(frescor)}. Nenhuma chamada ao Kit nesta abertura. <a href="?fresh=1" class="aula-fresh">Atualizar agora</a> busca ao vivo.</div>`,
+      `<div class="panel an-banner" role="status">Mostrando a última lista salva: ${escHtml(frescor)}. Nenhuma chamada ao Kit nesta abertura. ${
+        v.encerrada && v.snapshot
+          ? "A aula já passou: a lista fica como estava."
+          : `<a href="?fresh=1&amp;turma=${escHtml(v.turma)}" class="aula-fresh">Atualizar agora</a> busca ao vivo.`
+      }</div>`,
     );
     if (v.nota) blocos.push(`<div class="panel an-nota" role="status">${escHtml(v.nota)}</div>`);
     const avisos = [...v.avisos];
@@ -140,7 +162,7 @@ export function renderAulaInscritosHtml(v: AulaInscritosView): string {
       blocos.push(`<div class="panel alert-banner an-avisos-topo" role="alert"><ul>${avisos.map((a) => `<li>${escHtml(a)}</li>`).join("")}</ul></div>`);
     }
     if (!v.snapshot) {
-      blocos.push(`<section class="panel"><p class="hint">Sem dados ainda: clique em "Atualizar agora" para a primeira busca, ou rode <code>npm run inscritos</code>.</p></section>`);
+      blocos.push(`<section class="panel"><p class="hint">Sem dados ainda: clique em "Atualizar agora" para a primeira busca, ou rode <code>npm run inscritos -- --turma ${escHtml(v.turma)}</code>.</p></section>`);
     } else {
       contatos = toContatos(v.snapshot);
       const fora = textoOutrasTurmas(deOutrasTurmas(v.snapshot));
@@ -154,11 +176,18 @@ export function renderAulaInscritosHtml(v: AulaInscritosView): string {
         <input type="search" id="aula-busca" placeholder="Buscar nome, e-mail ou WhatsApp" aria-label="Buscar" />
       </div>
       <p class="hint" id="aula-st" role="status"></p>
-      <div class="an-tabela"><table><thead><tr><th>Nome</th><th>Inscrição</th><th>Origem</th><th>E-mail</th><th>WhatsApp</th><th>Situação no Kit</th><th>No grupo</th></tr></thead><tbody id="aula-tb"></tbody></table></div>
-      <p class="hint">"Situação no Kit" só muda quando a lista é atualizada. "No grupo" é marcado aqui (grava <code>data/aula-delegue/grupo-whatsapp.json</code>) ou no arquivo; não há fonte automática para a entrada no grupo. A lista tem dados pessoais: fica só no Studio.</p>
+      <div class="an-tabela"><table><thead><tr><th>Nome</th><th>Inscrição</th><th>Origem</th><th>E-mail</th><th>WhatsApp</th><th>Situação no Kit</th><th>No grupo</th></tr></thead><tbody id="aula-tb" data-turma="${escHtml(v.turma)}"></tbody></table></div>
+      <p class="hint">"Situação no Kit" só muda quando a lista é atualizada. "No grupo" é marcado aqui (grava <code>${escHtml(caminhosDaTurma(v.turma).grupo)}</code>) ou no arquivo; não há fonte automática para a entrada no grupo. A lista tem dados pessoais: fica só no Studio.</p>
     </section>`);
     }
   }
+
+  const aula = escHtml(rotuloDaTurma(v.turma));
+  const seletor = v.turmas
+    .map((t) =>
+      t === v.turma ? `<strong>${escHtml(rotuloDaTurma(t))}</strong>` : `<a href="?turma=${escHtml(t)}">${escHtml(rotuloDaTurma(t))}</a>`,
+    )
+    .join(" · ");
 
   return `<!doctype html>
 <html lang="pt-BR">
@@ -196,13 +225,13 @@ export function renderAulaInscritosHtml(v: AulaInscritosView): string {
     <nav id="app-nav" class="app-nav" aria-label="Navegação do Studio" data-studio-page="aula-inscritos"></nav>
     <div class="statusbar-item">
       <span class="label">Inscritos</span>
-      <span class="value">aula 17/12</span>
+      <span class="value">aula ${aula}</span>
     </div>
   </header>
   <main>
     <section class="panel">
-      <h1>Inscritos da aula de 17/12</h1>
-      <p class="hint">Delegue ao Claude · formulário da aula no Kit dos cursos. Atualiza sozinho às 8h e às 20h até o dia da aula; no terminal, <code>npm run inscritos</code>. Anúncios da aula em <a href="/painel/anuncios">Anúncios</a>.</p>
+      <h1>Inscritos da aula de ${aula}</h1>
+      <p class="hint">Delegue ao Claude · formulário da aula no Kit dos cursos. Aula: ${seletor}. A próxima atualiza sozinha às 8h e às 20h até o dia dela; no terminal, <code>npm run inscritos</code>. Anúncios da aula em <a href="/painel/anuncios">Anúncios</a>.</p>
     </section>
     ${blocos.join("\n    ")}
   </main>
@@ -240,7 +269,7 @@ tb.addEventListener('change',async e=>{
   const cb=e.target.closest('input[type=checkbox][data-id]');if(!cb)return;
   const id=cb.dataset.id,noGrupo=cb.checked;cb.disabled=true;st.textContent='Gravando…';
   try{
-    const r=await fetch('${ROTA_API_GRUPO}',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Request':'1'},body:JSON.stringify({id,noGrupo})});
+    const r=await fetch('${ROTA_API_GRUPO}',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Request':'1'},body:JSON.stringify({id,noGrupo,turma:tb.dataset.turma})});
     const j=await r.json().catch(()=>({}));
     if(!r.ok||!j.ok)throw new Error(j.error||('HTTP '+r.status));
     G=j.grupo||G;st.textContent='Gravado.';render();
@@ -254,12 +283,35 @@ render();
 export interface AulaInscritosPageOptions {
   rootDir: string;
   fresh?: boolean;
+  /** `?turma=` cru; ausente ou inválido = a aula atual. */
+  turma?: string | null;
   /** Injetável para teste; o default chama a API do Kit dos cursos. */
   atualizacao?: Pick<AtualizarInscritosOpts, "buscar" | "registrar" | "agora">;
 }
 
+/** Aula pedida (ou a atual) e as que o seletor oferece. Nunca lança. */
+function escolherAula(
+  rootDir: string,
+  pedida: string | null | undefined,
+  agora: Date,
+): { turma: string; turmas: string[]; encerrada: boolean; aviso: string | null } {
+  const valida = pedida && ehTurmaValida(pedida) ? pedida : null;
+  try {
+    const formId = pickForm(loadKitCursosConfig()).id;
+    const config = loadAnunciosConfig(rootDir).config;
+    const hoje = hojeBrt(agora);
+    const turma = valida ?? aulaAtual(config, formId, hoje).turma;
+    const turmas = [...new Set([TURMA_SEM_CAMPO, ...aulasDoForm(config, formId).map((a) => a.turma), turma])];
+    return { turma, turmas, encerrada: aulaEncerrada(config, formId, turma, hoje), aviso: null };
+  } catch (e) {
+    const turma = valida ?? TURMA_SEM_CAMPO;
+    return { turma, turmas: [turma], encerrada: false, aviso: `Aulas do form: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
 /** Monta a página (lendo o snapshot; com `fresh`, atualiza antes). Nunca lança por fonte externa. */
 export async function buildAulaInscritosPage(opts: AulaInscritosPageOptions): Promise<string> {
+  const { turma, turmas, encerrada, aviso } = escolherAula(opts.rootDir, opts.turma, opts.atualizacao?.agora ?? new Date());
   const vazio: AulaInscritosView = {
     semData: true,
     snapshot: null,
@@ -267,23 +319,27 @@ export async function buildAulaInscritosPage(opts: AulaInscritosPageOptions): Pr
     status: { tentativaEm: null, coletadoEm: null, erro: null, origem: null },
     avisos: [],
     nota: null,
+    turma,
+    turmas,
+    encerrada,
   };
   if (!existsSync(resolve(opts.rootDir, "data"))) return renderAulaInscritosHtml(vazio);
-  const nota = opts.fresh ? await atualizarPeloStudio(opts.rootDir, opts.atualizacao) : null;
-  const avisos: string[] = [];
-  const lido = lerInscritosSnapshot(opts.rootDir);
+  const nota = opts.fresh ? await atualizarPeloStudio(opts.rootDir, { ...opts.atualizacao, turma }) : null;
+  const avisos: string[] = aviso ? [aviso] : [];
+  const lido = lerInscritosSnapshot(opts.rootDir, turma);
   if (lido.aviso) avisos.push(lido.aviso);
   let grupo: Record<string, boolean> = {};
   try {
-    grupo = carregarGrupo(opts.rootDir);
+    grupo = carregarGrupo(opts.rootDir, { turma });
   } catch (e) {
     avisos.push(`Mapa do grupo do WhatsApp: ${e instanceof Error ? e.message : String(e)}`);
   }
   return renderAulaInscritosHtml({
+    ...vazio,
     semData: false,
     snapshot: lido.snapshot,
     grupo,
-    status: lerInscritosStatus(opts.rootDir),
+    status: lerInscritosStatus(opts.rootDir, turma),
     avisos,
     nota,
   });
@@ -294,15 +350,18 @@ function sendPage(res: ServerResponse, status: number, html: string): void {
   res.end(html);
 }
 
-/** `GET /painel/anuncios/inscritos[?fresh=1]`. */
+/** `GET /painel/anuncios/inscritos[?turma=T][&fresh=1]`. */
 export function handlePainelAulaInscritos(req: IncomingMessage, res: ServerResponse, rootDir: string): void {
   let fresh = false;
+  let turma: string | null = null;
   try {
-    fresh = new URL(req.url ?? ROTA_AULA_INSCRITOS, "http://localhost").searchParams.get("fresh") === "1";
+    const params = new URL(req.url ?? ROTA_AULA_INSCRITOS, "http://localhost").searchParams;
+    fresh = params.get("fresh") === "1";
+    turma = params.get("turma");
   } catch {
     // URL malformada: abre sem atualizar.
   }
-  buildAulaInscritosPage({ rootDir, fresh })
+  buildAulaInscritosPage({ rootDir, fresh, turma })
     .then((html) => sendPage(res, 200, html))
     .catch((e) => {
       sendPage(res, 500, `<!doctype html><html><body><h1>Inscritos da aula — erro</h1><p>${escHtml(e instanceof Error ? e.message : String(e))}</p></body></html>`);
@@ -311,7 +370,8 @@ export function handlePainelAulaInscritos(req: IncomingMessage, res: ServerRespo
 
 /**
  * Aplica um pedido de marcação do grupo. Corpo `{ "id": "<id do Kit>",
- * "noGrupo": true|false }`; o id precisa estar no último snapshot.
+ * "noGrupo": true|false, "turma"?: "..." }`; o id precisa estar no último
+ * snapshot da turma (ausente = `sem-campo`).
  */
 export function aplicarMarcacaoGrupo(
   rootDir: string,
@@ -321,14 +381,18 @@ export function aplicarMarcacaoGrupo(
   if (corpo == null || typeof corpo !== "object" || Array.isArray(corpo)) {
     return { status: 400, body: { ok: false, error: "corpo precisa ser { id, noGrupo }" } };
   }
-  const { id, noGrupo } = corpo as Record<string, unknown>;
+  const { id, noGrupo, turma = TURMA_SEM_CAMPO } = corpo as Record<string, unknown>;
+  // A turma vira nome de arquivo: só o formato validado passa.
+  if (typeof turma !== "string" || !ehTurmaValida(turma)) {
+    return { status: 400, body: { ok: false, error: "turma precisa ser AAAA-MM-DD ou sem-campo" } };
+  }
   if (typeof id !== "string" || typeof noGrupo !== "boolean") {
     return { status: 400, body: { ok: false, error: "corpo precisa ser { id: string, noGrupo: boolean }" } };
   }
-  const { snapshot } = lerInscritosSnapshot(rootDir);
+  const { snapshot } = lerInscritosSnapshot(rootDir, turma);
   if (!snapshot) return { status: 409, body: { ok: false, error: "sem snapshot de inscritos: atualize a lista antes de marcar" } };
   const ids = new Set(snapshot.inscritos.map((i) => (i.kit_id == null ? "" : String(i.kit_id))).filter(Boolean));
-  const r = marcarNoGrupo(rootDir, id, noGrupo, ids);
+  const r = marcarNoGrupo(rootDir, id, noGrupo, ids, turma);
   return r.ok ? { status: 200, body: { ok: true, grupo: r.grupo } } : { status: r.status, body: { ok: false, error: r.erro } };
 }
 

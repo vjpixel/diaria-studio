@@ -226,6 +226,7 @@ describe("runMergeTrain — PR-trem recebe a label antes do polling de CI (cená
         order.push(`ci:${a[2]}`);
         return ok(ciPass);
       })
+      .on("gh", (a) => a[0] === "api" && /\/pulls\/\d+\/files$/.test(a[1] ?? ""), () => ok("README.md\n"))
       .on("gh", (a) => a[0] === "api" && a[1] === "graphql", () => ok(JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } } })))
       .on("gh", (a) => a[1] === "view" && a.includes("state,mergedAt"), () => ok(JSON.stringify({ state: "OPEN", mergedAt: null })))
       .on("gh", (a) => a[1] === "view" && a.includes("labels,body,isCrossRepository,author"), () => ok(JSON.stringify({ labels: [], body: "", isCrossRepository: false, author: { login: "vjpixel", is_bot: false } })))

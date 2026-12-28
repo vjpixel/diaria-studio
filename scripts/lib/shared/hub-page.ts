@@ -464,7 +464,7 @@ export function defaultMethodologyNote(
 ): string {
   const { between } = hubCoverageWindow(sources);
   const { totalEditions } = hubTotals(sources);
-  return `O levantamento vem de ${totalEditions} edições publicadas entre ${between}; os números saem do arquivo da diar.ia.br, não de verificação independente junto às empresas.`;
+  return `O levantamento vem de ${totalEditions} edições publicadas entre ${between}; os números saem do arquivo da diar.ia.br, não de verificação independente junto às empresas. As datas que acompanham cada fato são, salvo indicação em contrário, as das edições que o noticiaram, não necessariamente as do fato.`;
 }
 
 /**
@@ -487,23 +487,15 @@ export function defaultTableMethodologyNote(
 }
 
 /**
- * Cadência média de menção de um hub, em dias corridos, arredondada (#4922
- * item 1) — `Math.round(calendarDaysBetween(firstDate, lastDate) /
- * totalMentions)`. Cobre tanto a prosa que diz "dias corridos"
- * (`google-gemini`, `meta-ai`) quanto a que diz "dias úteis"
- * (`anthropic-claude`) — a fórmula manuscrita original de todo hub sempre
- * foi dias corridos / total de manchetes (conferido ao vivo contra os 3
- * hubs que citam um número único de cadência antes deste commit: o rótulo
- * "dias úteis" da prosa da Anthropic é só o nome que o texto dá ao intervalo
- * típico entre edições — a diar.ia.br só publica em dias úteis —, não uma
- * fórmula de contagem de dias úteis à parte). `openai-chatgpt` cita uma
- * FAIXA ("3-4 dias"), não um número único — não usa este helper, permanece
- * literal (#4922 item 4: faixa não é um fato único derivável).
+ * Intervalo médio entre edições que mencionam o tema, em dias corridos,
+ * arredondado (#4922 item 1). Divide pelo total de EDIÇÕES, não de manchetes:
+ * a prosa dos hubs diz "uma edição a cada N dias", e uma edição com duas
+ * manchetes encurtava o intervalo (#17069).
  */
 export function hubMentionCadenceDays(sources: readonly { date: string; matchedHeadlines: readonly string[] }[]): number {
   const { firstDate, lastDate } = hubCoverageWindow(sources);
-  const { totalMentions } = hubTotals(sources);
-  return Math.round(calendarDaysBetween(firstDate, lastDate) / totalMentions);
+  const { totalEditions } = hubTotals(sources);
+  return Math.round(calendarDaysBetween(firstDate, lastDate) / totalEditions);
 }
 
 /**
@@ -633,7 +625,7 @@ export function buildLaunchChronologyTable(
   return {
     caption: opts.caption,
     methodology: defaultTableMethodologyNote(sources),
-    headers: [opts.firstColumnHeader, "Data", "Dias desde o anterior", "Edição"],
+    headers: [opts.firstColumnHeader, "Data da edição", "Dias desde o anterior", "Edição"],
     rows,
   };
 }

@@ -13,7 +13,7 @@
  * proposta versionada + `META_CAPI_COMPLETE_REGISTRATION_VALUE`/`_CURRENCY`
  * (`scripts/lib/shared/meta-capi.ts`). Desde #9612 checa também que nenhuma
  * tag Meta PageView do container dispara nas páginas que já têm o pixel
- * inline (`findInlinePixelPageUrls`, hoje `evento/agente-ia/*`) — senão o
+ * inline (as que `findInlinePixelPageUrls` achar no repo) — senão o
  * PageView conta 2x. Divergência dispara alarme por
  * e-mail + issue GitHub — mesmo molde de `home-meta-check.ts`/
  * `subscribe-redirect-drift-check.ts`.
@@ -194,7 +194,7 @@ export function hasInlinePixelAndGtm(html: string): boolean {
   return INLINE_PAGEVIEW_RE.test(html) && html.includes(GTM_CONTAINER_ID);
 }
 
-/** `evento/agente-ia/a/index.html` → `https://diar.ia.br/evento/agente-ia/a/`. @pure */
+/** `guia/agente-ia/index.html` → `https://diar.ia.br/guia/agente-ia/`. @pure */
 export function sitePublicPathToUrl(relPath: string): string {
   const posix = relPath.split(sep).join("/");
   const path = posix === "index.html" ? "" : posix.endsWith("/index.html") ? posix.slice(0, -"index.html".length) : posix;
@@ -203,7 +203,7 @@ export function sitePublicPathToUrl(relPath: string): string {
 
 /**
  * Varre `workers/site/public/**.html` e devolve as URLs das páginas com pixel
- * inline + GTM (hoje as 4 variantes de `evento/agente-ia/`). Derivado do repo
+ * inline + GTM. Derivado do repo
  * em vez de lista fixa: página nova com o mesmo padrão entra no eixo sozinha.
  * Só cobre o Worker `site` — outros Workers não têm pixel inline hoje
  * (conferido em 05/10/2026). Diretório ausente → lista vazia (o eixo então

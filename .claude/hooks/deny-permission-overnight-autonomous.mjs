@@ -13,12 +13,17 @@
 // subagente, com o mesmo `session_id`. A doc também diz que ele não roda para
 // pedido de rede de comando em sandbox.
 //
-// Só NEGA: nunca emite `allow`, e as listas allow/ask/deny não mudam. Fora da
-// rodada desta sessão, ou em qualquer falha, não emite nada (comportamento
-// atual: o pedido abre).
+// Nega, com uma única exceção (#17018): `git -C <próprio worktree> status|diff`
+// somente-leitura é aprovado (`lib/safe-worktree-git-read.mjs`). Sessão
+// retomada pode voltar em modo mais restrito (em 24/12, `bypassPermissions`
+// virou `acceptEdits`) e essa forma passa a pedir permissão. As listas
+// allow/ask/deny não mudam. Fora da rodada desta sessão, ou em qualquer falha,
+// não emite nada (comportamento atual: o pedido abre).
 
 import { pathToFileURL } from "node:url";
-import { isOwnAutonomousRound } from "./lib/overnight-autonomous-session.mjs";
+import { logHookBlock } from "./lib/hook-block-log.mjs";
+import { isOwnAutonomousRound, studioRootFromHook } from "./lib/overnight-autonomous-session.mjs";
+import { isOwnWorktreeGitRead } from "./lib/safe-worktree-git-read.mjs";
 
 const PREFIX =
   "Pedido de permissão negado: rodada overnight em fase autônoma, ninguém vai aprovar (#16639). ";
@@ -61,6 +66,10 @@ export function buildDenyMessage(toolName, toolInput, agentId) {
 /** Saída do hook para o payload, ou `null` (comportamento atual). */
 export function decide(payload, options) {
   if (!isOwnAutonomousRound(payload?.session_id, options)) return null;
+  const repoRoot = options?.repoRoot ?? studioRootFromHook();
+  if (payload.tool_name === "Bash" && isOwnWorktreeGitRead(payload.tool_input?.command, payload.cwd, repoRoot)) {
+    return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } };
+  }
   return {
     hookSpecificOutput: {
       hookEventName: "PermissionRequest",
@@ -79,7 +88,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   process.stdin.on("end", () => {
     try {
       const output = decide(JSON.parse(data || "{}"));
-      if (output) process.stdout.write(JSON.stringify(output));
+      if (output) {
+        process.stdout.write(JSON.stringify(output));
+        const decision = output.hookSpecificOutput.decision;
+        if (decision.behavior === "deny") logHookBlock("deny-permission-overnight-autonomous", decision.message);
+      }
     } catch {
       // Falha do hook = comportamento atual.
     }

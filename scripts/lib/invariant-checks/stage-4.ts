@@ -38,6 +38,8 @@ import {
   checkBoxDivulgacaoRawHtml,
   checkBoxDivulgacaoRuntimeExcluded,
   checkBoxLivroSemBox,
+  checkBoxApoioNivelDefasado,
+  checkBoxSemValorPorClique,
   checkBoxRepeatedFromPreviousEdition,
   checkBoxRetrospectivaAfterDay15,
   checkBoxSelectionConfigDrift,
@@ -113,6 +115,7 @@ import {
   checkStoryTwiceInEdition,
   checkStudySourceRecurrence,
   checkThemeCrossSourceRepeat,
+  checkTopicDedupWeak,
 } from "./stage-4/repeticao.ts";
 import {
   checkCurtoXWeightInvariant,
@@ -183,6 +186,7 @@ export {
   formatRepeatedDestaqueMessage,
   checkDestaqueRepeatedPastEdition,
   checkDedupRecurrence,
+  checkTopicDedupWeak,
 } from "./stage-4/repeticao.ts";
 export {
   checkBoxDivulgacaoPrivateClaudeLink,
@@ -193,6 +197,8 @@ export {
   checkBoxDivulgacaoExpiry,
   checkBoxRetrospectivaAfterDay15,
   checkBoxLivroSemBox,
+  checkBoxApoioNivelDefasado,
+  checkBoxSemValorPorClique,
   checkBoxRepeatedFromPreviousEdition,
 } from "./stage-4/boxes.ts";
 export {
@@ -511,6 +517,11 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#11763", stage: 4, run: (dir: string) => checkStudySourceRecurrence(dir),
   },
   {
+    id: "topic-dedup-weak",
+    description: "Dedup por tópico do Stage 1 rodou sem o agy (ou sem registro do método): conferir assunto repetido (warning-only)",
+    source_issue: "#16604", stage: 4, run: checkTopicDedupWeak,
+  },
+  {
     id: "story-continuation",
     description: "Destaque que continua história publicada nos últimos 30 dias (produto+versão no lead ou URL que continua a anterior; informativo, warning-only)",
     source_issue: "#11897", stage: 4, run: (dir: string) => checkStoryContinuation(dir),
@@ -619,10 +630,24 @@ export const STAGE_4_RULES: InvariantRule[] = [
   },
   {
     id: "box-livro-sem-box",
-    description: "livro da curadoria (seed/books/livros-ia.json) sem box válido em data/snippets/, ou box quebrado — o rodízio do slot 2 fica defasado ou inativo (#16243, warning-only)",
+    description: "livro da curadoria (seed/books/livros-ia.json) sem box válido em data/snippets/, ou box quebrado — o rodízio de livros fica defasado ou inativo (#16243, warning-only)",
     source_issue: "#16243",
     stage: 4,
     run: (editionDir: string) => checkBoxLivroSemBox(editionDir),
+  },
+  {
+    id: "box-apoio-nivel-defasado",
+    description: "box de nível de apoio (header nivel_apoio:) não bate com o que o nível acrescenta em apoiador-beneficios.ts (#16281, warning-only)",
+    source_issue: "#16281",
+    stage: 4,
+    run: (editionDir: string) => checkBoxApoioNivelDefasado(editionDir),
+  },
+  {
+    id: "box-sem-valor-por-clique",
+    description: "caixa da seleção automática sem linha em seed/boxes/valor-por-clique.json, nota calculada pela mediana (#16310, warning-only)",
+    source_issue: "#16310",
+    stage: 4,
+    run: (editionDir: string) => checkBoxSemValorPorClique(editionDir),
   },
   {
     id: "card-4x5-upload-missing",

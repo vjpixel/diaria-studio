@@ -18,6 +18,8 @@
  * Puro: sem I/O.
  */
 
+import { CARRY_OVER_COMMENT_PREFIX } from "./pr-review-authenticity.ts";
+
 export type ReviewStalenessVerdict = "fresh" | "stale" | "unknown";
 
 export interface ReviewStalenessResult {
@@ -123,7 +125,7 @@ export function buildCarryOverCommentBody(input: {
 }): string {
   const { currentHeadSha, reviewedHeadSha, patchId, runId, at } = input;
   return [
-    `Review transportado (#14667): o HEAD \`${currentHeadSha.slice(0, 12)}\` só traz a base mergeada sobre \`${reviewedHeadSha.slice(0, 12)}\`, que já tinha review approve. O diff da PR contra a base é o mesmo (patch-id \`${patchId.slice(0, 12)}\`), então não houve sessão de review nova.`,
+    `${CARRY_OVER_COMMENT_PREFIX} o HEAD \`${currentHeadSha.slice(0, 12)}\` só traz a base mergeada sobre \`${reviewedHeadSha.slice(0, 12)}\`, que já tinha review approve. O diff da PR contra a base é o mesmo (patch-id \`${patchId.slice(0, 12)}\`), então não houve sessão de review nova.`,
     "",
     `<!-- continuo-review: run=${runId} at=${at} verdict=approve head=${currentHeadSha} -->`,
   ].join("\n");

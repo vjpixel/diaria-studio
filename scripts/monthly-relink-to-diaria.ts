@@ -51,9 +51,11 @@
  */
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts"; // #16183
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { describeHtmlDivergence, normalizeHtmlForVerify } from "./lib/brevo-html-verify.ts"; // #16856
 import { readClariceAbTest } from "./lib/clarice-ab-test.ts";
 
 /** Hosts que nunca são reescritos para edição diária. */
@@ -434,6 +436,174 @@ export function relinkPreviewInUse(monthlyDir: string, root: string): string | n
     }
   }
   return lines.length ? lines.join(" ") : null;
+}
+
+/**
+ * #16289: `relinkPreviewInUse` nos caminhos manuais (`clarice-schedule-sends`/
+ * `-ramp`). Devolve `true` quando o `cloudflare-preview.html` mudou nesta
+ * chamada. Quais rascunhos regravar quem decide é `pushRelinkedHtmlToDrafts`.
+ */
+export function relinkPreviewBeforeManualSend(monthlyDir: string, root: string, log: (m: string) => void): boolean {
+  const path = resolve(monthlyDir, "_internal", "cloudflare-preview.html");
+  const read = () => (existsSync(path) ? readFileSync(path, "utf8") : null);
+  const before = read();
+  const note = relinkPreviewInUse(monthlyDir, root);
+  if (note) log(note);
+  return read() !== before;
+}
+
+/** Campanha vista pela sincronização de HTML (#16289). */
+export interface DraftHtmlCampaign {
+  key: string;
+  campaignId?: number;
+  status: string;
+  /** #10211: PUT `scheduledAt` aceito — na fila da Brevo mesmo com status local `draft`. */
+  scheduleAcceptedAt?: string;
+  /** Hash do último HTML que este repo gravou na campanha; ausente = desconhecido. */
+  htmlHash?: string;
+  /** #16856: hash do mesmo HTML já normalizado, comparável com o que a Brevo devolve no GET. */
+  htmlCompareHash?: string;
+  /** ISO do último e-mail de teste desta campanha e o hash que ela tinha então. */
+  testSentAt?: string;
+  testHtmlHash?: string;
+}
+
+export function campaignHtmlHash(html: string): string {
+  return createHash("sha256").update(html).digest("hex");
+}
+
+/** A Brevo regrava o HTML ao salvar (`&amp;`, utm_*, fim de linha): não conta como ajuste. */
+const BREVO_REWRITES = { ignoreUtmValues: true };
+const lf = (html: string) => html.replace(/\r\n?/g, "\n").trim();
+
+export function campaignHtmlCompareHash(html: string): string {
+  return campaignHtmlHash(normalizeHtmlForVerify(lf(html), BREVO_REWRITES));
+}
+
+/** Registra no objeto que o HTML gravado na campanha passou a ser este. */
+export function markHtmlWritten(c: DraftHtmlCampaign, html: string): void {
+  c.htmlHash = campaignHtmlHash(html);
+  c.htmlCompareHash = campaignHtmlCompareHash(html);
+}
+
+/** Registra no objeto que o e-mail de teste saiu com o HTML atual da campanha. */
+export function markTestSent(c: DraftHtmlCampaign, now: () => Date = () => new Date()): void {
+  c.testSentAt = now().toISOString();
+  c.testHtmlHash = c.htmlHash;
+}
+
+/** Status remotos em que a campanha já está na fila ou já saiu: só aviso. */
+const QUEUED_OR_GONE = new Set(["queued", "scheduled", "in_process", "sent", "archive"]);
+
+/**
+ * #16289: regrava o HTML em uso nos rascunhos cujo `htmlHash` difere (ou falta),
+ * não importa quem relinkou o arquivo. Quem decide se o PUT sai é o status
+ * REMOTO, também em campanha com marcador local de agendamento (#16856: suspensa
+ * e devolvida a rascunho no painel): na fila ou enviada só avisa, porque mexer em
+ * envio na fila é decisão do operador (#4935).
+ *
+ * Sem `force`, rascunho ajustado no painel não é regravado (#16856): o HTML
+ * remoto é comparado com o último gravado (`htmlCompareHash`) ou, sem registro,
+ * com o local. Registro só com `htmlHash` não tem como ser conferido e é regravado.
+ *
+ * Falha de uma campanha não para as outras; no fim lança listando as pendentes.
+ * Campanha com status local `scheduled` nunca fica pendente (o `--schedule` a
+ * pula, então não bloqueia as demais): só avisa.
+ */
+export async function pushRelinkedHtmlToDrafts(
+  campaigns: readonly DraftHtmlCampaign[],
+  html: string,
+  deps: {
+    /** GET da campanha: status remoto e HTML gravado, numa chamada só. */
+    getCampaign: (campaignId: number) => Promise<{ status: string; htmlContent?: string }>;
+    putHtml: (campaignId: number) => Promise<unknown>;
+    persist: () => void;
+    log: (m: string) => void;
+  },
+  opts: {
+    force?: boolean;
+    /** Esta execução manda o e-mail de teste depois: não pedir `--send-test`. */
+    willSendTest?: boolean;
+  } = {},
+): Promise<void> {
+  const hash = campaignHtmlHash(html);
+  const pending: string[] = [];
+  let rewritten = 0;
+  for (const c of campaigns) {
+    if (c.campaignId === undefined) continue;
+    if (!opts.force && c.htmlHash === hash) continue;
+    const id = `${c.key} (campanha #${c.campaignId})`;
+    const locallyScheduled = c.status === "scheduled";
+    const problem = (msg: string) => {
+      if (locallyScheduled) deps.log(`ATENCAO: ${id} marcada como agendada, html NÃO regravado: ${msg} (#16856).`);
+      else pending.push(`${id}: ${msg}`);
+    };
+    try {
+      const remote = await deps.getCampaign(c.campaignId);
+      if (QUEUED_OR_GONE.has(remote.status)) {
+        deps.log(
+          `ATENCAO: ${id} já agendada ou enviada, html NÃO regravado e pode estar com o anterior ao relink; ` +
+            `se ainda não saiu, suspenda e reaplique o HTML (#16289).`,
+        );
+        continue;
+      }
+      if (remote.status !== "draft") {
+        problem(`status "${remote.status}" na Brevo, volte para rascunho`);
+        continue;
+      }
+      if (!opts.force && (c.htmlHash === undefined || c.htmlCompareHash !== undefined)) {
+        if (remote.htmlContent === undefined) {
+          problem("a Brevo não devolveu o htmlContent para conferir ajuste do painel; use --update-html para sobrescrever");
+          continue;
+        }
+        const remoteHash = campaignHtmlCompareHash(remote.htmlContent);
+        // Remoto já igual ao local: nada a gravar. Diferença só de utm_* segue para o PUT.
+        if (describeHtmlDivergence(lf(html), lf(remote.htmlContent)) === null) {
+          markHtmlWritten(c, html);
+          deps.persist();
+          continue;
+        }
+        if (remoteHash !== (c.htmlCompareHash ?? campaignHtmlCompareHash(html))) {
+          problem(
+            "o HTML na Brevo não é o que este repo gravou (pode ser ajuste feito no painel); " +
+              "confira no painel e use --update-html para sobrescrever",
+          );
+          continue;
+        }
+      }
+      await deps.putHtml(c.campaignId);
+      markHtmlWritten(c, html);
+      deps.persist();
+      rewritten++;
+      deps.log(`✓ ${c.key} html regravado (campanha #${c.campaignId})`);
+      if (locallyScheduled) {
+        deps.log(
+          `ATENCAO: ${id} voltou a rascunho na Brevo mas segue marcada como agendada no registro local; ` +
+            `--schedule a pula, reagende à mão (#16856).`,
+        );
+      }
+    } catch (e) {
+      problem((e as Error).message);
+    }
+  }
+
+  const lastTest = campaigns
+    .filter((c) => c.testSentAt)
+    .sort((a, b) => a.testSentAt!.localeCompare(b.testSentAt!))
+    .at(-1);
+  if (!opts.willSendTest) {
+    if (lastTest && lastTest.testHtmlHash !== hash) {
+      deps.log(`ATENCAO: o HTML mudou depois do último e-mail de teste (${lastTest.testSentAt}); rode --send-test antes de agendar (#16289).`);
+    } else if (!lastTest && rewritten > 0) {
+      deps.log(`ATENCAO: sem registro de e-mail de teste com o HTML regravado; confira com --send-test (#16289).`);
+    }
+  }
+
+  if (pending.length) {
+    throw new Error(
+      `${pending.length} rascunho(s) sem o HTML atual; nada foi enviado nem agendado nesta execução (#16289):\n  ${pending.join("\n  ")}`,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------

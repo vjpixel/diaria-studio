@@ -125,15 +125,19 @@ function shell(title: string, bodyHtml: string): string {
 </html>`;
 }
 
-/** Página exibida quando NENHUM e-mail foi informado ainda (`?email=` ausente/vazio). */
-export function renderEmailForm(cycle: string): string {
+/**
+ * Form "já apoia? entre com seu e-mail". `enviaLink` (#16508): o form faz
+ * `POST` e o link pessoal vai por e-mail (`entrada.ts`); sem ele, o `GET
+ * ?email=` da transição.
+ */
+export function renderEmailForm(cycle: string, enviaLink = false): string {
   const action = `/${encodeURIComponent(cycle)}`;
   const body = `
     <h1>Artigo exclusivo para apoiadores</h1>
-    <p>A Retrospectiva do Mês faz parte dos benefícios de quem apoia a diar.ia.br a partir do Clube, de R$10/mês. Digite o e-mail que você usa para apoiar:</p>
-    <form method="GET" action="${escHtml(action)}">
+    <p>A Retrospectiva do Mês faz parte dos benefícios de quem apoia a diar.ia.br a partir do Clube, de R$10/mês. Digite o e-mail que você usa para apoiar${enviaLink ? " e mandamos o link de acesso para ele" : ""}:</p>
+    <form method="${enviaLink ? "POST" : "GET"}" action="${escHtml(action)}">
       <input type="email" name="email" placeholder="seu@email.com" required />
-      <button class="button" type="submit">Acessar artigo</button>
+      <button class="button" type="submit">${enviaLink ? "Receber o link" : "Acessar artigo"}</button>
     </form>
     <p class="muted">Ainda não apoia? <a href="${escHtml(apoiaseUrlComUtm(cycle))}">Conheça o Apoia.se da diar.ia.br</a>.</p>
   `;

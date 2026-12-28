@@ -7,7 +7,9 @@
 // - `$'...'` (ANSI-C) aceita `\'` como escape interno (#9214/#9318);
 // - aspa simples sem escape; aspa dupla respeita `\"`;
 // - aspa não fechada trata o resto da string como dentro do span.
-export function stripQuotedSpans(command) {
+// `placeholder` (#16808) entra no lugar de cada span, para quem precisa saber que
+// havia um argumento ali (ex.: valor de flag). Padrão "": o span some.
+export function stripQuotedSpans(command, placeholder = "") {
   let result = "";
   let i = 0;
   const n = command.length;
@@ -24,12 +26,14 @@ export function stripQuotedSpans(command) {
         if (command[j] === "\\") j++;
         j++;
       }
+      result += placeholder;
       i = j + 1;
       continue;
     }
     if (ch === "'") {
       let j = i + 1;
       while (j < n && command[j] !== "'") j++;
+      result += placeholder;
       i = j + 1;
       continue;
     }
@@ -39,6 +43,7 @@ export function stripQuotedSpans(command) {
         if (command[j] === "\\") j++;
         j++;
       }
+      result += placeholder;
       i = j + 1;
       continue;
     }

@@ -111,3 +111,14 @@ export function buildSanitizedArtifactWarning(artifact) {
     "a tag para preservá-lo."
   );
 }
+
+/** #16367: `sandbox` do iframe de prévia quando ele mostra o HTML da edição
+ * como está no disco ou no textarea. Sem `allow-scripts` nem
+ * `allow-same-origin`. Os previews renderizados pelo server ficam sem o
+ * atributo (a edição inline lê o `contentDocument` deles; a CSP já barra
+ * script), por isso o retorno é `null`. */
+export function previewSandboxFor(slug) {
+  return slug === "html-final" || slug === "html-final-patronos"
+    ? "allow-popups allow-popups-to-escape-sandbox"
+    : null;
+}

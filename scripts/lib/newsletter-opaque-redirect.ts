@@ -24,6 +24,8 @@
  * o caminho antigo (filtrado), nunca derruba a captura.
  */
 
+import { readTextCapped, safeFetch } from "./safe-fetch.ts";
+
 /** Padrões de tracker opaco conhecidos. Path exato, nunca substring de slug. */
 const OPAQUE_TRACKER_RULES: Array<{ name: "alphasignal" | "hubspot"; test: (u: URL) => boolean }> = [
   {
@@ -85,12 +87,17 @@ export type FetchLike = (url: string, init: { method: string; redirect: "manual"
 const USER_AGENT = "Mozilla/5.0 (compatible; diaria-newsletter-intake/1.0)";
 
 async function requestOnce(fetchImpl: FetchLike, url: string, timeoutMs: number) {
-  return fetchImpl(url, {
-    method: "GET",
-    redirect: "manual",
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: { "user-agent": USER_AGENT },
-  });
+  // #16379: o host do tracker vem de e-mail de terceiro.
+  return safeFetch(
+    url,
+    {
+      method: "GET",
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { "user-agent": USER_AGENT },
+    },
+    { fetchImpl: fetchImpl as unknown as typeof fetch },
+  );
 }
 
 /** `Location` http(s) absoluto de uma resposta 3xx, ou null. */
@@ -123,7 +130,7 @@ export async function resolveOpaqueTracker(
     const direct = locationOf(first, rawUrl);
     if (direct) return direct;
     if (rule !== "hubspot" || first.status !== 200) return null;
-    const href = extractHubspotRedirectHref(await first.text(), rawUrl);
+    const href = extractHubspotRedirectHref(await readTextCapped(first), rawUrl);
     if (!href) return null;
     return locationOf(await requestOnce(fetchImpl, href, timeoutMs), href);
   } catch {

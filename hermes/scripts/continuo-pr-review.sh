@@ -263,7 +263,7 @@ MERGE_LOCK_RETRY_DELAY_S=20
 # #8767: antes de revisar, dá estado terminal às PRs `continuo/*` travadas
 # (issue já fechada pelo master, teto de rejects, conflito parado, CI
 # vermelho depois do CI-fix) — sem isto elas ficavam escaladas pra ninguém.
-# #12907: PR aprovada e verde parada há 6h+ e atrás do master recebe o
+# #12907: PR aprovada e verde parada há 2h+ (#16838) e atrás do master recebe o
 # master (`refresh_branch`) antes de conflitar.
 # Lógica em `scripts/lib/continuo-stuck-pr.ts`. Fail-soft: falha do
 # resolvedor nunca impede o review.
@@ -398,6 +398,8 @@ log_infra_error() {
     # espírito do `|| true` anterior) — só torna a falha VISÍVEL em stderr.
     echo "[continuo-pr-review] log_infra_error: falha ao escrever em $INFRA_ERROR_LOG: $jq_err" >&2
   fi
+  # #17138: 4º arg "so-log" = aviso, não erro; fica fora do resumo do Telegram.
+  [ "${4:-}" = "so-log" ] && return 0
   local truncated="${reason:0:200}"
   INFRA_ERROR_SUMMARY="${INFRA_ERROR_SUMMARY}PR ${TARGET_REPO:+$TARGET_REPO}#$pr ($code): $truncated"$'\n'
 }
@@ -658,7 +660,16 @@ retry_merge_after_base_refresh() {
   BASE_REFRESH_WAITED_S=$(( ${BASE_REFRESH_WAITED_S:-0} + now - start ))
   if [ "$checks_rc" -ne 0 ]; then
     echo "[continuo-pr-review] PR #$pr: CI do HEAD novo não ficou verde no mesmo tick (check-pr-checks-gate rc=$checks_rc, #14773) — merge fica pro próximo tick: ${checks_out:0:300}" >&2
-    log_infra_error "$pr" "base_refresh_ci_rc=$checks_rc" "volta no mesmo tick sem merge: CI do HEAD novo ${new_head:0:12} não ficou verde: ${checks_out:0:300}"
+    # #17162: 1 (CI vermelho), 2 (ainda rodando) e 4 (conflito) são estado da
+    # PR; 3/5/6 são falha do `gh`/ambiente e seguem como causa.
+    # #17210: 1 também é o exit de exceção não tratada do Node; só é recusa
+    # quando o checker imprimiu a linha de veredito.
+    local ci_so_log=""
+    case "$checks_rc" in
+      1) grep -Eq '^\[check-pr-checks-gate\] .*: verdict=fail( |$)' <<<"$checks_out" && ci_so_log="so-log" ;;
+      2|4) ci_so_log="so-log" ;;
+    esac
+    log_infra_error "$pr" "base_refresh_ci_rc=$checks_rc" "volta no mesmo tick sem merge: CI do HEAD novo ${new_head:0:12} não ficou verde: ${checks_out:0:300}" "$ci_so_log"
     return 0
   fi
   # O HEAD novo nasceu no GitHub depois do `git fetch` do início do tick: sem
@@ -679,7 +690,11 @@ retry_merge_after_base_refresh() {
   set -e
   if [ "$stale_rc" -ne 11 ]; then
     echo "[continuo-pr-review] PR #$pr: HEAD novo sem transporte de review (rc=$stale_rc, #14773) — fica pro fluxo normal do próximo tick: ${stale_out:0:300}" >&2
-    log_infra_error "$pr" "base_refresh_no_carry_rc=$stale_rc" "volta no mesmo tick sem merge: ${stale_out:0:300}"
+    # #17162: com `--carry-over-only`, rc 0 = sem transporte (diff mudou);
+    # outro rc é o checker falhando.
+    local carry_so_log=""
+    [ "$stale_rc" -eq 0 ] && carry_so_log="so-log"
+    log_infra_error "$pr" "base_refresh_no_carry_rc=$stale_rc" "volta no mesmo tick sem merge: ${stale_out:0:300}" "$carry_so_log"
     return 0
   fi
   if ! post_review_carry_over "$pr" "$stale_out"; then
@@ -770,7 +785,12 @@ try_merge_gate() {
         # rastro fica no log append-only pra quem for investigar um padrão
         # suspeito; `LOCK_BLOCKED` no resumo final segue sendo o sinal
         # agregado de "isto aconteceu N vezes".
-        log_infra_error "$pr" "lock_blocked" "${LOCK_ACQUIRE_LAST_OUTPUT:-motivo desconhecido — saída do merge-lock-acquire não capturada}"
+        # #17162: só a negativa de verdade fica fora do resumo; `erro —`,
+        # registro não verificável ou `npx` quebrado seguem como causa. O lock
+        # da própria sessão também (#17203): é release que falhou neste tick.
+        local lock_so_log=""
+        [[ "${LOCK_ACQUIRE_LAST_OUTPUT:-}" == *"merge-lock-acquire denied (held by another session)"* ]] && lock_so_log="so-log"
+        log_infra_error "$pr" "lock_blocked" "${LOCK_ACQUIRE_LAST_OUTPUT:-motivo desconhecido — saída do merge-lock-acquire não capturada}" "$lock_so_log"
         # `return`, não `break`: estamos dentro de `try_merge_gate()` (uma
         # função), não num loop — `break` aqui não teria o que interromper.
         # Retornar sai da função (equivalente a "acabou o `case`", já que a
@@ -828,7 +848,10 @@ try_merge_gate() {
       fi
       if [ -n "$FRESH_REASON" ]; then
         echo "[continuo-pr-review] PR #$pr: sem merge (#13470) — $FRESH_REASON; tenta de novo no próximo tick" >&2
-        log_infra_error "$pr" "base_not_fresh" "$FRESH_REASON"
+        # #17162: base que andou é rotina; base/compare ilegível é falha.
+        local fresh_so_log=""
+        [ "$FRESH_BEHIND" -eq 1 ] && fresh_so_log="so-log"
+        log_infra_error "$pr" "base_not_fresh" "$FRESH_REASON" "$fresh_so_log"
         release_merge_lock
         trap - EXIT
         # #13641: recusar e só "tentar de novo no próximo tick" não mudava
@@ -978,6 +1001,15 @@ try_merge_gate() {
       # script) — mesma ordem de `mergeSoloPr`.
       release_merge_lock
       trap - EXIT
+
+      # #17134: com rc=0 o stderr do gate é descartado; os `.avisos` de uma PR
+      # mergeada vão pro log persistente. Não contam como erro de infra.
+      local gate_avisos
+      gate_avisos=$(printf '%s' "$GATE_JSON" | jq -r '(.avisos // []) | join("; ")' 2>/dev/null) || gate_avisos=""
+      if [ "$MERGE_CONFIRMED" -eq 1 ] && [ -n "$gate_avisos" ]; then
+        echo "[continuo-pr-review] PR #$pr: AVISO (não bloqueia, #17126): $gate_avisos" >&2
+        log_infra_error "$pr" "hub_source_warning" "$gate_avisos" so-log
+      fi
 
       # #12034: fora da janela do lock, só no studio (o design não tem data/).
       if [ "$MERGE_CONFIRMED" -eq 1 ] && [ -z "${TARGET_REPO:-}" ]; then
@@ -1432,11 +1464,13 @@ Procure, nesta ordem de prioridade:
 
 Reporte TODOS os achados, incluindo baixa confiança — a filtragem por confiança/severidade é um passo separado, não seu trabalho aqui (mesma regra do #5304 já aplicada ao review automatizado deste repo). Tag cada achado com confiança (alta/média/baixa) e severidade (P0-P3).
 
-VEREDITO (#6926, novo): decida \`approve\` ou \`reject\`. \`reject\` = há pelo menos 1 achado de confiança alta OU média com severidade P0/P1 — algo que você não deixaria passar num PR seu. \`approve\` = nenhum achado nesse patamar (achados de baixa confiança ou P2/P3 não impedem approve; reporte-os mesmo assim, só não bloqueiam).
+VEREDITO (#6926, #17079): decida \`approve\` ou \`reject\`. \`reject\` = há pelo menos 1 achado de confiança ALTA, de qualquer severidade (P0 a P3), OU 1 achado de confiança média com severidade P0/P1. \`approve\` = nenhum achado nesses patamares (média P2/P3 e baixa não impedem approve; reporte-os mesmo assim). Achado de confiança alta já apontado em comentário ou thread e ainda válido no código conta como pendente. Informe em \`high_confidence_pending\` quantos achados de confiança alta seguem pendentes (0 se nenhum).
 
-RESULTADO: responda pelo schema, com \`verdict\` (\`approve\` ou \`reject\`) e \`comment\` (o texto do review em markdown). O SCRIPT publica o comentário na PR e acrescenta o marcador de identidade; não escreva comentário HTML. A primeira linha do \`comment\` segue o formato \`Review automatizado (1 agente, effort low): <resumo de 1 frase>\`.
+Escreva a tag de cada achado PENDENTE como \`[alta, P2]\` (confiança, severidade). Achado já corrigido ou respondido não leva essa tag.
 
-Se não encontrar NENHUM achado de confiança alta ou média (P0/P1), devolva \`approve\` com o comentário \`Review automatizado (1 agente, effort low): sem findings de confiança alta/média — approve.\`
+RESULTADO: responda pelo schema, com \`verdict\` (\`approve\` ou \`reject\`), \`high_confidence_pending\` e \`comment\` (o texto do review em markdown). O SCRIPT publica o comentário na PR e acrescenta o marcador de identidade; não escreva comentário HTML. A primeira linha do \`comment\` segue o formato \`Review automatizado (1 agente, effort low): <resumo de 1 frase>\`.
+
+Se não encontrar NENHUM achado de confiança alta nem de confiança média P0/P1, devolva \`approve\` com o comentário \`Review automatizado (1 agente, effort low): sem findings de confiança alta/média — approve.\`
 
 VOCÊ NUNCA MERGEIA NADA. Decidir e mergear (\`gh pr merge\`) é responsabilidade do SCRIPT BASH que te invocou, depois que você sair — não sua. Seu único trabalho é revisar e devolver o veredito."
 

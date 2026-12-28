@@ -16,8 +16,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -42,6 +41,7 @@ import {
   main,
   type NightlyChainDeps,
 } from "../scripts/overnight/run-nightly-chain.ts";
+import { tempDir } from "./_helpers/temp-dir.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -115,7 +115,7 @@ const assistant = (tokens: number) =>
 const result = ev({ type: "result", subtype: "success", is_error: false, num_turns: 3, duration_ms: 1000, result: "Fila vazia." });
 
 function runChain(overnightStdout: string, opts: { status?: number; reconcileThrows?: boolean } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "nightly-chain-14950-"));
+  const root = tempDir("nightly-chain-14950-");
   mkdirSync(join(root, "hermes", "scripts"), { recursive: true });
   writeFileSync(join(root, DAILY_REVIEW_SCRIPT), "#!/usr/bin/env bash\nexit 0\n");
   const logs: string[] = [];
@@ -224,7 +224,7 @@ function fakeGh(): { run: GhRunFn; calls: string[][] } {
 
 describe("#14950 — defaultReconcileFirstTurnAlarm (alarm-issues.ts)", () => {
   it("cria a issue, grava o estado em data/, e ausência não medida não comenta nem fecha", () => {
-    const root = mkdtempSync(join(tmpdir(), "first-turn-alarm-14950-"));
+    const root = tempDir("first-turn-alarm-14950-");
     const gh = fakeGh();
     const finding = firstTurnAlarmFindings(ctx({ mcpServers: ["claude.ai Gmail"] }), ok);
     const lines = defaultReconcileFirstTurnAlarm(root, finding, [], gh.run);

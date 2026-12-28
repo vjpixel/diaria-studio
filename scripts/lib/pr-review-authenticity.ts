@@ -303,6 +303,70 @@ export function extractIndependentReviewHeadSha(comments: unknown): string | nul
   return findMostRecentIndependentReviewMarker(comments)?.headSha ?? null;
 }
 
+/** #17079: início do comentário de review transportado (#14667), que não traz achados. */
+export const CARRY_OVER_COMMENT_PREFIX = "Review transportado (#14667):";
+
+/**
+ * #17079: tag de finding com confiança alta, em qualquer severidade: `[alta, P2]`,
+ * `[P2 | alta]`, `Confiança alta, P3`, `P2 de confiança alta`. Exige "alta" colada
+ * à tag P0-P3, para o comentário padrão "sem findings de confiança alta/média"
+ * não casar. A forma com "de" ignora a negação ("nenhum P1 de confiança alta").
+ */
+const HIGH_CONFIDENCE_FINDING_RE = (() => {
+  const sep = "[^\\p{L}\\p{N}\\n]{0,6}";
+  const label = `(?:(?:confian[cç]a|confidence)${sep})?`;
+  const sev = "(?<![\\p{L}\\p{N}])P[0-3](?![\\p{L}\\p{N}])";
+  const high = "(?<![\\p{L}\\p{N}])(?:alta|high)(?![\\p{L}\\p{N}])";
+  // #17139: "0" nega em qualquer posição ("há 0 P1", "2 P2 e 0 P1"), menos como valor de código de saída,
+  // linha, índice ou timeout ("exit: 0 P1 …", "linha 0 P1 …" são achado). "#0", "$0" e "1.0" não são o número zero.
+  // Limite: a lista de palavras é fechada. Outra redação ("terminou em 0 P1 …", "Resultado: 0 P1 … quebra")
+  // ainda é lida como negação e esconde o achado; a tag padrão "[alta, P2]" não passa por aqui.
+  // Na dúvida, incluir a palavra: o erro seguro é contar o finding.
+  const exitWord =
+    "(?<![\\p{L}\\p{N}])(?:exit(?:[ _-]?(?:code|status))?|c[oó]digo(?: de (?:sa[ií]da|retorno))?|code|status|rc|errno" +
+    "|sa(?:i|iu|[ií]da) com|sa[ií]da|retorn(?:a|ou|o)|returns?|returned|linha|line|[ií]ndice|index|item|timeout)";
+  const exitSep = "[ \\t]*(?:(?:={1,3}|[:(\\[]|is|was|é|foi)[ \\t]*)?";
+  const zero = `(?<![\\p{L}\\p{N}#$]|\\p{N}[.,])(?<!${exitWord}${exitSep})0`;
+  const negator = `(?:nenhum|sem|zero|n[aã]o (?:há|encontrei)|${zero})`;
+  // #17117: vírgula só conta em lista fechada por "ou/e/nem": em "sem P2, P1 de confiança alta", o P1 é achado.
+  // #17120: hífen/travessão só colados ("P0-P3"); solto ("Sem P0 — P1 …") separa oração. Espaço, só na barra.
+  const list = "(?:(?:P[0-3], ?)*P[0-3] (?:ou|e|nem) |P[0-3](?:[-–—]| ?/ ?))*";
+  const negated = `(?<!${negator} (?:(?:achado|finding)s? )?${list})`;
+  return new RegExp(
+    `${sev}${sep}(?:(?:severidade|severity)${sep})?${label}${high}|${high}${sep}(?:(?:confian[cç]a|confidence)${sep})?(?:(?:severidade|severity)${sep})?${sev}` +
+      `|${negated}${sev} (?:de|com) ${label}${high}`,
+    "imu",
+  );
+})();
+
+/** Linha de tabela com uma célula "alta" e outra P0-P3: `| alta | bug | P2 |`. */
+function hasHighConfidenceTableRow(text: string): boolean {
+  return text.split("\n").some((line) => {
+    if (!line.trimStart().startsWith("|")) return false;
+    const cells = line.split("|").map((c) => c.trim());
+    return cells.some((c) => /^(?:(?:confian[cç]a|confidence):? )?(?:alta|high)$/i.test(c)) && cells.some((c) => /^P[0-3]$/i.test(c));
+  });
+}
+
+/**
+ * #17079: o review independente mais recente que de fato leu o código (pula os
+ * transportados) lista finding de confiança alta? `null` = esse review não foi
+ * encontrado (fail-closed no chamador).
+ */
+export function hasPendingHighConfidenceFinding(comments: unknown): boolean | null {
+  if (!Array.isArray(comments)) return null;
+  for (let i = comments.length - 1; i >= 0; i--) {
+    const node = comments[i] as PrCommentNode;
+    if (!isTrustedCommentAuthor(node)) continue;
+    const body = typeof node?.body === "string" ? node.body : "";
+    if (classifyReviewComment(body) !== "independent-review") continue;
+    if (body.trimStart().startsWith(CARRY_OVER_COMMENT_PREFIX)) continue;
+    const text = body.replace(/[*`_~]/g, "");
+    return HIGH_CONFIDENCE_FINDING_RE.test(text) || hasHighConfidenceTableRow(text);
+  }
+  return null;
+}
+
 export type PrReviewAuthenticityVerdict = "pass" | "self_review" | "no_review" | "error";
 
 export interface PrReviewAuthenticityResult {

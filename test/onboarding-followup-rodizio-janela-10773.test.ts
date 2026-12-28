@@ -10,28 +10,22 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   capWindowOverflows,
   isCapDemoted,
-  parseFollowupSnippet,
   resolveFollowupConfig,
   type FollowupDue,
-  type FollowupSnippets,
 } from "../scripts/lib/onboarding-followup.ts";
-import { runFollowupRound, type FollowupRoundDeps } from "../scripts/onboarding-followup-run.ts";
-import { emptyStore, readStore, writeStore } from "../scripts/lib/onboarding-store.ts";
+import { runFollowupRound } from "../scripts/onboarding-followup-run.ts";
+import { FORM_CFG, FORM_SECRET, FORM_SNIPPETS, formCohortDeps, formCohortStore } from "./_helpers/followup-form-cohort.ts";
+import { readStore } from "../scripts/lib/onboarding-store.ts";
 
 const DAY = 86_400;
 const T0 = Date.parse("2026-01-01T12:00:00Z") / 1000;
-const snip = parseFollowupSnippet(`<!--\nassunto: "A"\npreview_text: "P"\n-->\nCorpo`);
-const snippets: FollowupSnippets = { apoio30: snip, apoio90: snip, apoio180: snip, apoio360: snip, form: null, form_lembrete: null };
 
 describe("#10773 rebaixamento do rodízio cede no fim da janela", () => {
-  const cfg = resolveFollowupConfig({ enabled: true, grace_days: 3 });
-  const due = (id: number): FollowupDue => ({ kit_subscriber_id: id, email: `${id}@x.com`, kind: "apoio30" });
+  const cfg = resolveFollowupConfig({ enabled: true, grace_days: 3, form_first_days: 30 });
+  const due = (id: number): FollowupDue => ({ kit_subscriber_id: id, email: `${id}@x.com`, kind: "form" });
 
   it("isCapDemoted: rebaixa com janela sobrando, cede na última rodada, sem janela rebaixa sempre", () => {
     // janela [T0+30d, T0+33d)
@@ -66,51 +60,31 @@ describe("#10773 rebaixamento do rodízio cede no fim da janela", () => {
   });
 });
 
-/** Kit fingido para várias rodadas: `failOn(id, dia)` decide se a leitura falha. */
+/** Várias rodadas: `failOn(id, dia)` decide se a leitura falha. id 1 é a âncora mais antiga. */
 function setup(n: number, failOn: (id: number, day: number) => boolean) {
-  const storePath = join(mkdtempSync(join(tmpdir(), "followup-10773-")), "store.json");
-  writeStore(emptyStore(), storePath);
-  const lots: string[][] = [];
-  let seq = 0;
   let day = 0;
-  const d: FollowupRoundDeps = {
-    async listActiveSubscribers() {
-      // id 1 é o cadastro mais antigo; todos na mesma janela de apoio30
-      return Array.from({ length: n }, (_, i) => ({
-        kit_subscriber_id: i + 1,
-        email: `${i + 1}@x.com`,
-        cadastro_at: new Date((T0 + i * 60) * 1000).toISOString(),
-      }));
-    },
+  const d = formCohortDeps({
     async getSubscriber(id) {
       if (failOn(id, day)) throw new Error("HTTP 429");
       return { state: "active", apoioNivel: "" };
     },
-    async listEnvioBrevoEmails() { return []; },
-    async fetchFormResponses() { return []; },
-    async runLot(lot) {
-      lots.push([...lot.recipient_subscription_ids]);
-      lot.broadcast_id = 9000 + ++seq;
-      lot.tag_id = 5;
-      lot.status = "scheduled";
-      lot.send_at = lot.created_at;
-    },
     async sleep() {},
     isTransientLookupError: () => true,
-  };
-  return { storePath, d, lots, setDay: (x: number) => { day = x; } };
+  });
+  const storePath = formCohortStore(Array.from({ length: n }, (_, i) => T0 + i * 60));
+  return { storePath, d, lots: d.lots, setDay: (x: number) => { day = x; } };
 }
 
 describe("#10773 teto excedido por vários dias seguidos (regressão)", () => {
   it("quem falhou uma vez é lido e recebe no último dia da janela, em vez de vencer calado", async () => {
     // cap 1, janela de 3 rodadas, 3 pessoas. Dia 0: pessoa 1 falha (429).
     // Antes do fix: dia 1 sai 2, dia 2 sai 3 e a pessoa 1 vence sem ser lida.
-    const cfg = resolveFollowupConfig({ enabled: true, max_recipients_per_lot: 1, grace_days: 3 });
+    const cfg = resolveFollowupConfig({ ...FORM_CFG, max_recipients_per_lot: 1, grace_days: 3 });
     const k = setup(3, (id, day) => id === 1 && day === 0);
-    const base = T0 + 30 * DAY + 3600;
+    const base = T0 + 6 * DAY + 3600;
     for (let day = 0; day < 3; day++) {
       k.setDay(day);
-      await runFollowupRound({ storePath: k.storePath, send: true, cfg, snippets, nowMs: (base + day * DAY) * 1000 }, k.d);
+      await runFollowupRound({ storePath: k.storePath, send: true, cfg, snippets: FORM_SNIPPETS, formLinkSecret: FORM_SECRET, nowMs: (base + day * DAY) * 1000 }, k.d);
     }
     const sent = k.lots.flat();
     assert.deepEqual(sent, ["2", "1"], "dia 1 sai a saudável; dia 2 a rebaixada cede e recebe");
@@ -122,10 +96,10 @@ describe("#10773 teto excedido por vários dias seguidos (regressão)", () => {
   it("a projeção da rodada acusa a perda quando nem cedendo o rebaixado cabe", async () => {
     // cap 1, janela de 3 rodadas, 4 pessoas na mesma janela: 1 vai vencer de
     // qualquer jeito, e o alarme precisa disparar já no dia 0.
-    const cfg = resolveFollowupConfig({ enabled: true, max_recipients_per_lot: 1, grace_days: 3 });
+    const cfg = resolveFollowupConfig({ ...FORM_CFG, max_recipients_per_lot: 1, grace_days: 3 });
     const k = setup(4, (id, day) => id === 1 && day === 0);
-    const r = await runFollowupRound({ storePath: k.storePath, send: true, cfg, snippets, nowMs: (T0 + 30 * DAY + 3600) * 1000 }, k.d);
+    const r = await runFollowupRound({ storePath: k.storePath, send: true, cfg, snippets: FORM_SNIPPETS, formLinkSecret: FORM_SECRET, nowMs: (T0 + 6 * DAY + 3600) * 1000 }, k.d);
     assert.equal(r.run.cap_window_overflow, 1);
-    assert.equal(r.run.counts.apoio30?.excede_janela, 1);
+    assert.equal(r.run.counts.form?.excede_janela, 1);
   });
 });

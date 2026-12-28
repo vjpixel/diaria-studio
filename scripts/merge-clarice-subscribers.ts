@@ -34,6 +34,7 @@ import { resolve } from "node:path";
 import Papa from "papaparse";
 import { deriveLeadCohort } from "./lib/clarice-segment.ts";
 import { isMainModule } from "./lib/cli-args.ts";
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import {
   COHORT_ASSINANTES_ATIVOS,
   COHORT_EX_ASSINANTES,
@@ -850,7 +851,7 @@ export function main(dataDir: string = DATA_DIR, now: Date = new Date()): void {
   for (let i = 0; i < Math.min(10, payerSample.length); i++) {
     const t = payerSample[i];
     console.error(
-      `   ${(i + 1).toString().padStart(2)}. ${t.email.padEnd(40)} ` +
+      `   ${(i + 1).toString().padStart(2)}. ${maskForLog(t.email).padEnd(40)} ` +
         `score=${t.score.toFixed(2)} ` +
         `spend=${t.total_spend.toFixed(0)} ` +
         `pmt=${t.payment_count} ` +

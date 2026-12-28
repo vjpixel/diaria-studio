@@ -16,8 +16,8 @@ import { OPEN_PR_LIST_LIMIT, readOpenPrCap } from "./check-open-pr-cap.ts";
 function ghList(): { ok: boolean; prs: OpenPrLike[]; reason?: string } {
   const res = spawnSync(
     "gh",
-    ["pr", "list", "--repo", "vjpixel/diaria-studio", "--state", "open", "--json", "number,headRefName,author,isCrossRepository", "--limit", String(OPEN_PR_LIST_LIMIT)],
-    { encoding: "utf8", timeout: 15000 }
+    ["pr", "list", "--repo", "vjpixel/diaria-studio", "--state", "open", "--json", "number,headRefName,author,isCrossRepository,labels,body", "--limit", String(OPEN_PR_LIST_LIMIT)],
+    { encoding: "utf8", timeout: 15000, maxBuffer: 16 * 1024 * 1024 }
   );
   if (res.error || res.status !== 0) {
     return { ok: false, prs: [], reason: res.stderr?.trim() || res.error?.message || "gh falhou" };

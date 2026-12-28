@@ -81,3 +81,31 @@ export function spawnGhSync(
   }
   return { status: result.status, stdout, stderr, ...(errorCode ? { errorCode } : {}) };
 }
+
+/** #17019 — teto de uma leitura paginada ou em lote: ela faz várias requisições
+ * e, com a rede lenta, passa fácil dos 10 s de uma chamada simples. */
+export const GH_PAGINATED_TIMEOUT_MS = 60_000;
+
+/** O `gh` não respondeu (morto pelo teto ou por sinal). Aceita o resultado do
+ * `spawnGhSync` (`errorCode`) e o do `spawnSync` cru (`error.code`). `ENOBUFS`
+ * e `ENOENT` ficam fora: repetir não muda nada. */
+export function isGhNoResponse(r: { status: number | null; errorCode?: string; error?: Error }): boolean {
+  if (r.status !== null) return false;
+  const code = r.errorCode ?? (r.error as NodeJS.ErrnoException | undefined)?.code;
+  return code !== "ENOBUFS" && code !== "ENOENT";
+}
+
+/** Nova tentativa quando o `gh` não responde. Só para LEITURA: repetir uma
+ * escrita que estourou o teto pode publicar duas vezes. `failure` é a frase de
+ * timeout quando a última tentativa também não respondeu. */
+export function readGhRetryingTimeout<R extends { status: number | null; errorCode?: string; error?: Error }>(
+  read: (timeoutMs: number) => R,
+  timeoutMs: number = GH_PAGINATED_TIMEOUT_MS,
+  attempts: number = 2,
+): { result: R; failure?: string } {
+  let result = read(timeoutMs);
+  let done = 1;
+  for (; done < attempts && isGhNoResponse(result); done++) result = read(timeoutMs);
+  if (!isGhNoResponse(result)) return { result };
+  return { result, failure: `timeout após ${timeoutMs / 1000} s (${done} tentativa(s))` };
+}

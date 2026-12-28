@@ -24,7 +24,7 @@
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { brevoGet, brevoPost, brevoPut } from "./lib/brevo-client.ts";
-import { computeReativarToken, REATIVAR_TOKEN_ATTR } from "./lib/shared/reativar-token.ts";
+import { computeReativarToken, isReusableReativarToken, REATIVAR_TOKEN_ATTR } from "./lib/shared/reativar-token.ts";
 import { iterateListContacts, processBatch, type ApiOpts } from "./inject-poll-token-brevo.ts";
 
 const CONCURRENCY = 3;
@@ -77,11 +77,11 @@ export async function runInjectReativarToken(args: {
     const todo: Array<{ email: string; token: string }> = [];
     for (const c of page) {
       if (!c.email?.trim()) continue;
-      const token = await computeReativarToken(args.secret, c.email);
-      if (c.attributes?.[REATIVAR_TOKEN_ATTR] === token) {
+      if (await isReusableReativarToken(args.secret, c.email, c.attributes?.[REATIVAR_TOKEN_ATTR])) {
         result.skipped_already_correct++;
         continue;
       }
+      const token = await computeReativarToken(args.secret, c.email);
       todo.push({ email: c.email, token });
     }
     if (args.dryRun) {

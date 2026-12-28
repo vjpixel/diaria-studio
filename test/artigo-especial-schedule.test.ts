@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   toAammdd,
   validateExplicitAt,
-  resolveArtigoEspecialScheduledAt,
   resolveArtigoEspecialScheduledAts,
 } from "../scripts/lib/artigo-especial-schedule.ts";
 
@@ -61,32 +60,32 @@ describe("validateExplicitAt (#5979)", () => {
   });
 });
 
-describe("resolveArtigoEspecialScheduledAt (#5979)", () => {
+describe("resolveArtigoEspecialScheduledAts — pagina (#5979)", () => {
   it("--at explicito tem precedencia, sem tocar em computeScheduledAt", () => {
     const now = Date.parse("2026-08-23T12:00:00-03:00");
-    const iso = resolveArtigoEspecialScheduledAt(CONFIG, { at: "2026-09-02T17:30:00-03:00", now });
+    const iso = resolveArtigoEspecialScheduledAts(CONFIG, { at: "2026-09-02T17:30:00-03:00", now }).pagina;
     assert.equal(iso, "2026-09-02T17:30:00-03:00");
   });
 
   it("default: D+1 09:30 BRT (pagina) a partir de 'now' (#6014 item 1)", () => {
     // 23/ago/2026 (domingo) 10:00 BRT -> D+1 = 24/ago 09:30 BRT.
     const now = Date.parse("2026-08-23T10:00:00-03:00");
-    const iso = resolveArtigoEspecialScheduledAt(CONFIG, { now });
+    const iso = resolveArtigoEspecialScheduledAts(CONFIG, { now }).pagina;
     assert.equal(iso, "2026-08-24T09:30:00-03:00");
   });
 
   it("default respeita virada de mes/ano (D+1 de 31/dez)", () => {
     const now = Date.parse("2026-12-31T10:00:00-03:00");
-    const iso = resolveArtigoEspecialScheduledAt(CONFIG, { now });
+    const iso = resolveArtigoEspecialScheduledAts(CONFIG, { now }).pagina;
     assert.equal(iso, "2027-01-01T09:30:00-03:00");
   });
 
   it("#6014: NAO lanca sem fallback_schedule.d3_time — horarios default sao fixos (09:30/09:30)", () => {
     const now = Date.parse("2026-08-23T10:00:00-03:00");
-    const iso = resolveArtigoEspecialScheduledAt(
+    const iso = resolveArtigoEspecialScheduledAts(
       { publishing: { social: { timezone: "America/Sao_Paulo" } } },
       { now },
-    );
+    ).pagina;
     assert.equal(iso, "2026-08-24T09:30:00-03:00");
   });
 });
@@ -115,12 +114,5 @@ describe("resolveArtigoEspecialScheduledAts (#6014 item 1)", () => {
     );
     assert.equal(r.pagina, "2026-08-24T09:30:00-03:00");
     assert.equal(r.perfil, "2026-08-25T09:30:00-03:00");
-  });
-
-  it("singular e compativel: devolve o horario da PAGINA", () => {
-    const now = Date.parse("2026-08-23T10:00:00-03:00");
-    const par = resolveArtigoEspecialScheduledAts(CONFIG, { now });
-    const so = resolveArtigoEspecialScheduledAt(CONFIG, { now });
-    assert.equal(so, par.pagina);
   });
 });

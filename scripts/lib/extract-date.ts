@@ -59,12 +59,6 @@ function isInsideAnchorCard(body: string, index: number): boolean {
   return lastAnchorOpen > lastAnchorClose;
 }
 
-/**
- * Pure: extracts the best possible date from an HTML body using 7 strategies
- * in order of confidence. Sem I/O, sem state.
- *
- * Returns `{ date: null, note: "no-date-found" }` when nothing matches.
- */
 const metaContent = (body: string, key: RegExp) =>
   matchTagAttrEitherOrder(body, { tag: /<meta/gi, key, value: /content=["']/gi });
 
@@ -156,6 +150,12 @@ function* bylineTagEnds(body: string): Generator<number> {
   }
 }
 
+/**
+ * Pure: extracts the best possible date from an HTML body using 7 strategies
+ * in order of confidence. Sem I/O, sem state.
+ *
+ * Returns `{ date: null, note: "no-date-found" }` when nothing matches.
+ */
 export function extractDateFromBody(body: string): { date: string | null; note: string } {
   try {
     // 1. JSON-LD datePublished (maior confiança — estruturado e intencionalmente exposto)

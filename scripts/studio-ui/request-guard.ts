@@ -20,6 +20,7 @@
 
 import { createPublicKey, verify as verifySignature, type JsonWebKey } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
+import { LOOPBACK_HOSTS, parseAuthority } from "../lib/shared/loopback-host.ts";
 
 /** Header que o front manda em toda escrita (força preflight entre origens). */
 export const STUDIO_REQUEST_HEADER = "x-studio-request";
@@ -27,7 +28,6 @@ export const STUDIO_REQUEST_HEADER = "x-studio-request";
 export const ACCESS_JWT_HEADER = "cf-access-jwt-assertion";
 
 const DEFAULT_PUBLIC_HOST = "studio.diar.ia.br";
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 /** Parâmetros de GET que forçam coleta ao vivo (cota de API, escrita em `data/`). */
 const EFFECT_PARAMS = ["fresh", "refresh"];
 
@@ -46,17 +46,6 @@ export interface GuardConfig {
   /** `null` = Access não configurado (nada de JWT, só aviso no log);
    * `"incomplete"` = só uma das duas variáveis: recusa o host público. */
   access: AccessConfig | "incomplete" | null;
-}
-
-/** `host[:porta]` -> `{ host: "host[:porta]" normalizado, hostname }`, ou `null`. */
-function parseAuthority(value: string): { host: string; hostname: string } | null {
-  if (!value || /[\s/\\?#@,]/.test(value)) return null;
-  try {
-    const url = new URL(`http://${value}`);
-    return { host: url.host, hostname: url.hostname.replace(/\.$/, "") };
-  } catch {
-    return null;
-  }
 }
 
 function hostnameOf(value: string | undefined): string | null {

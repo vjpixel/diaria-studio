@@ -56,6 +56,7 @@
 // sinal indireto e não desfaça a correção do #4604 uma camada depois. Ver
 // rationale completo no header de `isLinkDeadFalsePositive`.
 import { isPostWebRedirectTarget } from "../lint-test-email-link-tracking.ts";
+import { safeFetch } from "./safe-fetch.ts";
 
 export interface FilterResult {
   kept: string[];
@@ -702,9 +703,8 @@ const HEAD_FALLBACK_STATUSES: ReadonlySet<number> = new Set([404, 405, 501]);
  * Faz HEAD, com fallback GET quando o HEAD devolve um status que sinaliza
  * "método/rota não suportado" (`HEAD_FALLBACK_STATUSES` — 404, 405 ou 501).
  * Retorna o status final (null em caso de timeout/erro) e a URL final após
- * seguir redirects (`redirect: "follow"` — nativo do fetch, `Response.url`
- * já reflete o destino pós-redirect sem precisar reimplementar o loop manual
- * que `lint-test-email-link-tracking.ts` usa).
+ * seguir redirects (`safeFetch`, que valida cada salto; `Response.url` reflete
+ * o destino pós-redirect).
  *
  * Interno — não exportado.
  *
@@ -745,12 +745,13 @@ async function headOrGet(url: string, fetchFn: FetchFn): Promise<{ status: numbe
   const controller = new AbortController();
   const t = setTimeout(() => controller.abort(), REVERIFY_TIMEOUT_MS);
   try {
-    const res = await fetchFn(url, {
+    // #16379: a URL vem do e-mail de teste; `fetchFn` só faz a requisição.
+    const opts = { fetchImpl: fetchFn as typeof fetch };
+    const res = await safeFetch(url, {
       method: "HEAD",
       headers,
-      redirect: "follow",
       signal: controller.signal,
-    });
+    }, opts);
     const shouldFallbackToGet = HEAD_FALLBACK_STATUSES.has(res.status);
     if (shouldFallbackToGet) {
       // #4628/#4647: HEAD sinalizou "método/rota não suportado" (404, 405 ou
@@ -760,12 +761,12 @@ async function headOrGet(url: string, fetchFn: FetchFn): Promise<{ status: numbe
       const controller2 = new AbortController();
       const t2 = setTimeout(() => controller2.abort(), REVERIFY_TIMEOUT_MS);
       try {
-        const res2 = await fetchFn(url, {
+        const res2 = await safeFetch(url, {
           method: "GET",
           headers,
-          redirect: "follow",
           signal: controller2.signal,
-        });
+        }, opts);
+        await res2.body?.cancel().catch(() => {});
         return { status: res2.status, finalUrl: res2.url || null };
       } catch {
         return { status: null, finalUrl: null };

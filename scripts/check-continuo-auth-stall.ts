@@ -61,7 +61,9 @@ export const AUTH_STALL_CODES: readonly number[] = [401, 403];
  *  de rate limit transitório não casam, porque o conserto deles é outro. */
 export const QUOTA_STALL_PATTERNS: readonly { code: number; pattern: RegExp; label: string }[] = [
   { code: 403, pattern: /\b403\b[\s\S]*key limit exceeded/i, label: "OpenRouter key limit exceeded" },
-  { code: 429, pattern: /\b429\b[\s\S]*usage_limit_reached/i, label: "Codex usage_limit_reached" },
+  // #17030: o `last_error` do cron pode trazer só a frase
+  // (`RuntimeError: HTTP 429: The usage limit has been reached`), sem o tipo.
+  { code: 429, pattern: /\b429\b[\s\S]*(?:usage_limit_reached|usage limit has been reached)/i, label: "Codex usage_limit_reached" },
 ];
 
 /** Classifica o texto de `last_error` como parada por cota, ou `null`. */

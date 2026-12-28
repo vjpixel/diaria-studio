@@ -109,6 +109,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { hostname, tmpdir } from "node:os";
 import { breakStaleLock, tryAcquireOwnedLock } from "./lib/registry-lock.mjs";
 import { appendHookRunLog } from "./lib/hook-run-log.mjs";
+import { isEndedSessionRecord, isRecordEndedBy, latestEndMs, readEndedEvents } from "./lib/session-ended.mjs";
 
 /** Kind das sessões registradas por este hook. Nunca coordenador — ver blast radius 2. */
 export const BEACON_KIND = "interactive";
@@ -615,7 +616,9 @@ function reconcileOrphanCoordinatorBackup(sessionsDir, sessionId, names, fs) {
       // overnight pode rodar chamadas de ferramenta DEPOIS do `end`, e é
       // exatamente aí que o beacon dispararia esta reconciliação sobre um
       // backup que não deveria voltar).
-      if (record.endedAt) continue;
+      // #16786: cópia sem carimbo, mas de sessão com `end` no log de ciclo de vida.
+      const events = readEndedEvents(dirname(dirname(sessionsDir)), fs);
+      if (isRecordEndedBy(record, latestEndMs([record], events))) continue;
       const ms = Date.parse(record.lastHeartbeat ?? record.startedAt ?? "");
       const rank = Number.isFinite(ms) ? ms : -Infinity;
       if (rank > bestMs) {
@@ -634,7 +637,23 @@ function reconcileOrphanCoordinatorBackup(sessionsDir, sessionId, names, fs) {
   }
 }
 
-export function findExistingSessionFile(sessionsDir, sessionId, fs = { existsSync, readdirSync, readFileSync, renameSync }) {
+/**
+ * #16786 — `true` quando o arquivo coordenador `name` é de sessão que já chamou
+ * `end`: carimbo nele ou numa cópia de conflito, ou evento de ciclo de vida, e o
+ * registro não nasceu depois. Arquivo ilegível/ausente conta como não encerrado.
+ */
+export function isEndedCoordinatorFile(sessionsDir, name, names, fs = { readdirSync, readFileSync, statSync }) {
+  if (!COORDINATOR_KIND_PREFIXES.some((k) => name.startsWith(`${k}-`)) || name.startsWith("continuo-review-")) return false;
+  let record;
+  try {
+    record = JSON.parse(fs.readFileSync(join(sessionsDir, name), "utf8"));
+  } catch {
+    return false;
+  }
+  return Boolean(record) && isEndedSessionRecord(sessionsDir, record, names, fs);
+}
+
+export function findExistingSessionFile(sessionsDir, sessionId, fs = { existsSync, readdirSync, readFileSync, renameSync, statSync }) {
   try {
     if (!fs.existsSync(sessionsDir)) return null;
     const suffix = `-${sessionId}.json`;
@@ -644,7 +663,9 @@ export function findExistingSessionFile(sessionsDir, sessionId, fs = { existsSyn
         n.endsWith(suffix) &&
         !n.startsWith(".") &&
         !n.includes("-safeBackup-") &&
-        !n.startsWith("continuo-review-"),
+        !n.startsWith("continuo-review-") &&
+        // #16786: coordenador encerrado que voltou pelo sync não recebe heartbeat.
+        !isEndedCoordinatorFile(sessionsDir, n, names, fs),
     );
     if (matches.length === 0) {
       const reconciled = reconcileOrphanCoordinatorBackup(sessionsDir, sessionId, names, fs);
@@ -713,7 +734,7 @@ export function findExistingSessionFile(sessionsDir, sessionId, fs = { existsSyn
  * fail-open do hook inteiro — qualquer erro aqui cai no catch externo do
  * entrypoint).
  */
-export function resolveWritePathAtWriteTime(sessionsDir, sessionId, resolvedPath, fs = { existsSync, readdirSync, readFileSync, renameSync }) {
+export function resolveWritePathAtWriteTime(sessionsDir, sessionId, resolvedPath, fs = { existsSync, readdirSync, readFileSync, renameSync, statSync }) {
   if (fs.existsSync(resolvedPath)) return resolvedPath;
   const reresolved = findExistingSessionFile(sessionsDir, sessionId, fs);
   if (reresolved) return join(sessionsDir, reresolved);
@@ -990,6 +1011,19 @@ if (
       } catch {
         previous = null; // ilegível/parcial — trata como novo, nunca lança
       }
+      // #16786: registro `interactive` de sessão encerrada que voltou pelo sync
+      // é ignorado pelos leitores; renovar o heartbeat dele deixaria esta sessão
+      // invisível. Recomeça do zero (`startedAt` novo, sem reservas antigas).
+      const endedInteractive = (r) => {
+        if (r?.kind !== BEACON_KIND) return false;
+        try {
+          return isEndedSessionRecord(sessionsDir, r, readdirSync(sessionsDir));
+        } catch {
+          return false;
+        }
+      };
+      const previousEnded = endedInteractive(previous);
+      if (previousEnded) previous = null;
 
       const nowIso = new Date().toISOString();
       const event = {
@@ -1032,7 +1066,13 @@ if (
         // heartbeat chegou ao disco.
         writeJsonAtomicWithCas(
           writePath,
-          (current) => buildBeaconRecord(current, event),
+          (current) => {
+            const stale = endedInteractive(current);
+            // #16786: carimbo que apareceu entre a resolução e este write é um
+            // `end` em curso, não escrever.
+            if (current?.endedAt && !(stale && previousEnded)) return null;
+            return buildBeaconRecord(stale ? null : current, event);
+          },
           (onDisk) => onDisk?.lastHeartbeat === nowIso,
         );
       }

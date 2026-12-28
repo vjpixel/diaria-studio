@@ -38,8 +38,9 @@
  * local; 1 = exceção não tratada.
  */
 
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isAbsoluteRootPath, normalizeRootPath, parsePremiereBrutoRoot } from "../lib/diaria/premiere-bruto-root.ts";
 
@@ -638,7 +639,38 @@ function realpathNearest(p: string): string {
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
-export async function main(argv: readonly string[], deps: { now?: () => Date } = {}): Promise<number> {
+/** Raiz sob a qual a pasta local do config pode ser um symlink para a pasta antiga no home (#16565). */
+const SHARED_ROOT = "/Users/Shared";
+
+/**
+ * #16565: o config aponta a pasta local para `/Users/Shared/…` (sem nome de
+ * conta), mas o Mac já tinha a pasta em `~/Projects/{mesmo nome}`. Sem nada no
+ * caminho novo e com a antiga presente, cria o symlink: nada é movido e os
+ * projetos do Premiere já abertos continuam valendo. Falha = só aviso (a cópia
+ * segue numa pasta nova).
+ */
+export function linkLegacyLocalRoot(localRoot: string, home: string, sharedRoot: string = SHARED_ROOT): boolean {
+  if (!isInsidePath(localRoot, sharedRoot)) return false;
+  const legacy = join(home, "Projects", basename(localRoot));
+  try {
+    lstatSync(localRoot);
+    return false;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return false;
+  }
+  if (!existsSync(legacy) || !statSync(legacy).isDirectory()) return false;
+  try {
+    mkdirSync(dirname(localRoot), { recursive: true });
+    symlinkSync(legacy, localRoot, "junction"); // "junction" só vale no Windows (teste); no Mac é symlink comum
+    console.log(`[pasta] ${localRoot} criado como atalho para ${legacy}`);
+    return true;
+  } catch (e) {
+    console.error(`[aviso] não criei o atalho ${localRoot} para ${legacy} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}): a cópia vai para uma pasta nova`);
+    return false;
+  }
+}
+
+export async function main(argv: readonly string[], deps: { now?: () => Date; home?: string; sharedRoot?: string } = {}): Promise<number> {
   const parsed = parseArgs(argv);
   if ("error" in parsed) {
     console.error(`prepara-bruto-mac: ${parsed.error}\n${USAGE}`);
@@ -676,6 +708,8 @@ export async function main(argv: readonly string[], deps: { now?: () => Date } =
     console.error(`prepara-bruto-mac: falta ${!driveRoot ? "a pasta do Drive (--drive-root ou publishing.video.premiere_root)" : "a pasta local (--local-root ou publishing.video.premiere_bruto_root)"}. No Mac o config lido é o do checkout de lá: git pull, ou passe --local-root`);
     return 2;
   }
+  // antes da checagem abaixo: o realpath precisa enxergar para onde o atalho aponta (#16565)
+  if (!opt.localRoot) linkLegacyLocalRoot(localRoot, deps.home ?? homedir(), deps.sharedRoot);
   if (isInsidePath(localRoot, driveRoot) || isInsidePath(realpathNearest(localRoot), realpathNearest(driveRoot))) {
     console.error(`prepara-bruto-mac: a pasta local (${localRoot}) não pode ficar dentro da do Drive (${driveRoot}), nem por symlink`);
     return 2;

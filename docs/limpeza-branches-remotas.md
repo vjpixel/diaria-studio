@@ -110,8 +110,9 @@ workflows). Nada depende da branch existir depois que a PR foi mergeada:
   limpa).
 - **Workflows** (`.github/workflows/*`): só `regen-home.yml` e
   `weekly-bug-heatmap.yml` criam branch e já mergeiam com `--delete-branch`;
-  o deploy faz checkout de `master`, nunca da branch (`ref: master`).
-  `deploy-site.yml` usa `github.ref_name` do push em master.
+  o `regen-home.yml` não tem job de deploy, e ao fechar PR antiga da home
+  também apaga a branch dela. O merge é um push em master, que dispara o
+  `deploy-site.yml` (`github.ref_name`).
 - **Scripts de estado de PR** (`check-pr-terminal-state`, `plan-record-merge`,
   `session-close-check`, `bot-pr`): usam `headRefName`/`--head` vindos da API
   de PRs, não leem a ref remota.

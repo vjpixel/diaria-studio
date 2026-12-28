@@ -88,7 +88,7 @@ import { withFileLock } from "./lib/file-lock.ts";
 import { buildOnboardingBroadcastInput } from "./lib/onboarding-kit-transport.ts";
 import { assertPilotTagAudience, rereadPilotFilter, redactEmails, type PilotKitDeps } from "./lib/onboarding-kit-pilot.ts";
 import { fetchAllFormResponses } from "./lib/onboarding-form-contract.ts";
-import { checkLinkSecret, FORM_SIG_KIT_FIELD, ONBOARDING_FORM_LINK_SECRET_ENV, signFormEmail } from "./lib/onboarding-form-link-sig.ts";
+import { checkLinkSecret, FORM_SIG_KIT_FIELD, ONBOARDING_FORM_LINK_SECRET_ENV, isReusableFormSig, signFormEmail } from "./lib/onboarding-form-link-sig.ts";
 import {
   baseInviteContentGate,
   baseInviteMayExist,
@@ -236,7 +236,7 @@ export async function splitBySig(
   const ok: ActiveSubscriberRow[] = [];
   const pending: ActiveSubscriberRow[] = [];
   for (const r of recipients) {
-    if (r.formSig === (await signFormEmail(r.email, secret))) ok.push(r);
+    if (await isReusableFormSig(r.formSig, r.email, secret)) ok.push(r);
     else pending.push(r);
   }
   return { ok, pending };
@@ -384,7 +384,7 @@ export async function recheckPendingSigs(
       if (normalizeEmail(email) !== normalizeEmail(r.email)) {
         // E-mail mudou depois da listagem: a tag do lote é conferida pelo e-mail listado.
         missing.push({ kit_subscriber_id: r.kit_subscriber_id, motivo: "email_mudou" });
-      } else if (live.formSig != null && live.formSig === (await signFormEmail(email, secret))) {
+      } else if (live.formSig != null && (await isReusableFormSig(live.formSig, email, secret))) {
         signed.push({ ...r, formSig: live.formSig });
       } else {
         missing.push({ kit_subscriber_id: r.kit_subscriber_id, motivo: live.formSig ? "assinatura_diferente" : "sem_assinatura" });

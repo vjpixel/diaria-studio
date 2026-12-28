@@ -9,7 +9,10 @@
  * com o esperado (`claude-sonnet-5-6`/`medium` desde a #9530, na versão 5.6 desde a #16181; era
  * `claude-opus-5-5`/`low`, #8941) e pro relatório contar o par efetivo em vez do configurado.
  *
- * CLI: `--transcript <path> | --session-id <id> | --newest` `[--expect-model M] [--expect-effort E] [--since-line N] [--allow-invocation-turn]`
+ * CLI: `--transcript <path> | --session-id <id> | --newest` `[--expect-model M] [--expect-effort E] [--since-line N] [--allow-invocation-turn] [--midround]`
+ * Sonda com `--session-id` grava o veredito da sessão, que
+ * `overnight-session-marker.ts --phase autonomous` exige (#16787). `--midround`
+ * (refeita durante a rodada): divergência vai ao run-log como aviso e sai 0.
  * `--session-id` é injetado por `.claude/hooks/inject-session-id.mjs` (não existe env
  * `CLAUDE_SESSION_ID`). `--newest` (o .jsonl mais recente do projeto) é opt-in: no `300`
  * outras sessões escrevem no mesmo diretório, então nunca é o caminho padrão.
@@ -31,6 +34,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { getIntArg, getStringArg, isMainModule } from "./cli-args.ts";
+import { logEvent } from "./run-log.ts";
+import { recordModelProbe } from "./overnight-model-probe-record.ts";
 
 /** Par-alvo do coordenador do /diaria-overnight (#9530, decisão do editor 03/10/2026). */
 export const EXPECTED_MODEL = "claude-sonnet-5-6";
@@ -168,6 +173,28 @@ export function resolveTranscriptPath(
   return null;
 }
 
+/** #16787 — no meio da rodada a divergência é só registrada e avisada: nada para nem pergunta. */
+export function reportMidroundDivergence(effective: TurnPair, expected: TurnPair, rootDir = process.cwd()): void {
+  const message =
+    `coordinator_model_divergence: coordenador em ${effective.model}/${effective.effort}, ` +
+    `esperado ${expected.model}/${expected.effort}`;
+  logEvent({ edition: null, stage: null, agent: "overnight-coordinator", level: "warn", message, details: { effective, expected } }, rootDir);
+  console.error(`[effective-model-probe] AVISO — ${message}. A rodada segue.`);
+}
+
+/**
+ * #16787 — grava o veredito desta sessão. Só a sonda do par
+ * do overnight, resolvida por `--session-id`, vale: `--transcript` é a contagem do
+ * relatório (arquivos de subagente) e `--expect-*` diferente é sonda de outra skill.
+ */
+export function recordSessionProbe(argv: string[], r: ProbeResult, rootDir = process.cwd()): boolean {
+  const sessionId = getStringArg(argv, "session-id");
+  if (!sessionId || argv.includes("--transcript") || !r.effective || r.reason) return false;
+  if (r.expected.model !== EXPECTED_MODEL || r.expected.effort !== EXPECTED_EFFORT) return false;
+  recordModelProbe(rootDir, sessionId, { ok: r.ok, at: new Date().toISOString(), ...r.effective });
+  return true;
+}
+
 function main(): void {
   const a = process.argv.slice(2);
   let path: string | null;
@@ -190,10 +217,16 @@ function main(): void {
     );
     process.exit(1);
   }
+  const midround = a.includes("--midround");
   const r = probe(readFileSync(path, "utf8"), expect, sinceLine, {
-    allowInvocationTurn: a.includes("--allow-invocation-turn"),
+    allowInvocationTurn: midround || a.includes("--allow-invocation-turn"),
   });
   console.log(JSON.stringify(r));
+  if (midround && r.effective) {
+    if (!r.ok) reportMidroundDivergence(r.effective, r.expected);
+    process.exit(0);
+  }
+  recordSessionProbe(a, r);
   process.exit(!r.effective ? 1 : r.reason ? 3 : r.ok ? 0 : 2);
 }
 

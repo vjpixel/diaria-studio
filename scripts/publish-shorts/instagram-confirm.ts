@@ -17,7 +17,8 @@ import {
 import { stripInlineMarkdown } from "../lib/diaria/youtube-video.ts";
 import { GRAPH } from "./_shared.ts";
 import { type InstagramAuthor, resolveInstagramAuthor, checkInstagramCollaborators } from "./instagram.ts";
-import { type GraphDeps, defaultGraphDeps, readJson, graphGet } from "./facebook.ts";
+import { type GraphDeps, defaultGraphDeps, readJson, graphGet, GRAPH_REQUEST_TIMEOUT_MS } from "./facebook.ts";
+import { safeNextPageUrl } from "../lib/shared/meta-graph.ts"; // #16393
 
 /** Normaliza o `timestamp` do Instagram (`2026-10-22T15:22:00+0000`) pra ISO que o Date.parse aceita. */
 function parseIgTimestamp(ts: unknown): number {
@@ -644,7 +645,8 @@ export async function fetchInstagramRecentMedia(
   let page: any = await graphGet(
     deps as GraphDeps,
     `${igUserId}/media`,
-    { fields: "id,permalink,timestamp,media_product_type,media_type,caption", limit: String(INSTAGRAM_CONFIRM_MEDIA_LIMIT), access_token: token },
+    { fields: "id,permalink,timestamp,media_product_type,media_type,caption", limit: String(INSTAGRAM_CONFIRM_MEDIA_LIMIT) },
+    { bearer: token },
     apiVersion,
   );
   const all: unknown[] = [];
@@ -660,9 +662,11 @@ export async function fetchInstagramRecentMedia(
     }
     // Bateu o teto sem chegar ao corte: a janela pode ter mais Reels não lidos.
     if (pages >= maxPages) return { data: all, pages, more: true, windowCovered: false };
-    // O `next` já traz o access_token: só segue se for o próprio Graph.
-    if (new URL(next).origin !== GRAPH) throw new Error(`GET ${igUserId}/media: paging.next fora do Graph (${new URL(next).origin})`);
-    const res = await deps.fetch(next);
+    // #16393: só a origem do Graph, sem o token que o `next` repete (vai no header).
+    const res = await deps.fetch(safeNextPageUrl(next, GRAPH), {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(GRAPH_REQUEST_TIMEOUT_MS),
+    });
     page = await readJson(res);
     if (!res.ok || page?.error) throw new Error(`GET ${igUserId}/media (página ${pages + 1}): ${res.status} ${JSON.stringify(page?.error ?? page)}`);
   }

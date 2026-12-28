@@ -478,6 +478,7 @@ cada issue com `severity`. Mapear respeitando o severity:
 - `link_dead` (blocker) → `"email:link_dead: {url} → {details}"` (usar sempre `details`, nunca "HTTP {status}" fixo)
 - `link_redirect_chain_long` (blocker) → `"email:link_redirect_chain_long: {url} → {hops} hops"`
 - `link_timeout` (warning) → `"info:link_timeout: {url} (>5s, transiente)"`
+- `link_unchecked` (warning, #16818: erro de rede, link não conferido) → `"info:link_unchecked: {url} → {details}"`
 
 `skipped[]` (`auth_required`, `non_http`, `bot_blocked`, `rate_limited`,
 `amazon_bot_block`, `font_degradation`) fica no JSON para debug e **não vira

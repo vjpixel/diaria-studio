@@ -144,8 +144,9 @@ function parseArgs(argv: string[]): CliArgs | null {
   return { md };
 }
 
-function main(): void {
-  const args = parseArgs(process.argv.slice(2));
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runSingularizeMdSectionsCli(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgs(argv);
   if (!args) {
     console.error("Uso: singularize-md-sections.ts --md <path>");
     process.exit(1);
@@ -159,5 +160,5 @@ function main(): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  runSingularizeMdSectionsCli();
 }

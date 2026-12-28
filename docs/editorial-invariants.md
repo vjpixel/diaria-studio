@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 167 invariants.
+**Total**: 170 invariants.
 
 ## Static (estrutura do repo)
 
@@ -82,15 +82,17 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | id | descrição | issue |
 |---|---|---|
 | `approved-item-removed` | item removido de 01-approved.json no Stage 4 (comparado ao snapshot pós-Stage 1) em vez de só desreferenciado — corrompe o sinal de analyze-bucket-overrides.ts (#8121, warning-only) | #8121 |
+| `box-apoio-nivel-defasado` | box de nível de apoio (header nivel_apoio:) não bate com o que o nível acrescenta em apoiador-beneficios.ts (#16281, warning-only) | #16281 |
 | `box-divulgacao-alt-missing` | slot de box de divulgação com imagem mas sem alt: descritivo no snippet (#4086, warning-only) | #4086 |
 | `box-divulgacao-expiry` | caixa de boxes_divulgacao (slot 0/1/2) com expires: vencido, perto de vencer (≤3 dias) ou malformado, pela data da edição; e caixa vencida PRESENTE no box do slot 1/2 do 02-reviewed.md (#10174, #10214, warning-only) | #10174 |
 | `box-divulgacao-private-claude-link` | box de divulgação (slot 0-3) do 02-reviewed.md com link do claude.ai que só abre logado (conversa, projeto, artefato não publicado) — o leitor cai numa tela de login (#14825) | #14825 |
 | `box-divulgacao-raw-html` | box de divulgação (slot 0-3) do 02-reviewed.md com tag HTML crua (<p>, <a …) — o render escapa e o leitor vê as tags como texto (#12202) | #12202 |
 | `box-divulgacao-runtime-excluded` | slot de boxes_divulgacao aponta pra snippet runtime:false — injetaria conteúdo de doc/referência verbatim (#4504) | #4504 |
-| `box-livro-sem-box` | livro da curadoria (seed/books/livros-ia.json) sem box válido em data/snippets/, ou box quebrado — o rodízio do slot 2 fica defasado ou inativo (#16243, warning-only) | #16243 |
+| `box-livro-sem-box` | livro da curadoria (seed/books/livros-ia.json) sem box válido em data/snippets/, ou box quebrado — o rodízio de livros fica defasado ou inativo (#16243, warning-only) | #16243 |
 | `box-repetida-da-edicao-anterior` | caixa presente num slot do 02-reviewed.md que já saiu na edição anterior — pega a troca manual no gate (#16293, warning-only) | #16293 |
 | `box-retrospectiva-apos-dia-15` | caixa da Retrospectiva (retrospectiva-apoiadores.md) presente nos slots 0/1/2 de uma edição com dia > 15 — a Retrospectiva só sai até o dia 15 do mês (#16106, warning-only) | #16106 |
 | `box-selection-config-drift` | boxes_divulgacao.slotN trocado no config depois do stitch, sem efeito no render (#9253, warning-only) | #9253 |
+| `box-sem-valor-por-clique` | caixa da seleção automática sem linha em seed/boxes/valor-por-clique.json, nota calculada pela mediana (#16310, warning-only) | #16310 |
 | `capture-failed-submission-count` | captura de newsletters (0b-bis) falhou — coverage line não pode afirmar '0 submissões' (#2878); só aviso quando a edição não tem a linha (#15721) | #2878 |
 | `card-4x5-upload-missing` | card 4:5 existe no disco mas 06-public-images.json não tem a entry d{N}_4x5 (#4090, warning-only) | #4090 |
 | `card-title-stale` | card 4:5 / capa do carrossel gerados com título diferente do atual em 02-reviewed.md — o título está rasterizado na imagem (#15705; warning sem carimbo) | #15705 |
@@ -162,6 +164,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `title-trailing-period` | título de destaque/item sem ponto final único (#2672) | #2672 |
 | `titulo-subtitulo-not-provisional` | TÍTULO/SUBTÍTULO não carrega o título provisório (da fonte) deixado pelo swap-destaque depois que o D{N} ganhou título final (#9601) | #9601 |
 | `top3-merit-warning` | item fora do top-3 com score ≥ maior do trio (warning-only) | #10792 |
+| `topic-dedup-weak` | Dedup por tópico do Stage 1 rodou sem o agy (ou sem registro do método): conferir assunto repetido (warning-only) | #16604 |
 | `truncated-secondary-item-summary` | descrição de item secundário não termina em reticências de truncamento (#2596) | #2596 |
 | `use-melhor-carousel-stale` | carrossel do 4º post (USE MELHOR) defasado em relação ao '## um' no gate — '## um' editado no gate sem regerar os cards (#15556) ou regeração do pré-render falhou (ex.: Georgia ausente); o Stage 5 pularia o 4º post (#10879, warning-only) | #10879 |
 | `use-melhor-cover-title-en` | capa do carrossel do 4º post (USE MELHOR) com título em inglês — sai sempre em português (#14720, warning-only) | #14720 |

@@ -20,6 +20,7 @@
  * Nunca duplicar a lógica de match aqui — só o padrão; a leitura do corpus
  * (`collectHubSources`/`loadPosts`) é reusada de `generate-hub-sources.ts`.
  */
+import { PL_2338_VARIANTS_RE } from "./pl-2338.ts";
 
 /** slug (chave de `ENTITY_LOADERS`) -> regex de match contra
  * título+subtítulo, mesma convenção de `HUB_KEYWORD_PATTERNS`. */
@@ -46,14 +47,12 @@ export const ENTITY_KEYWORD_PATTERNS: Record<string, RegExp> = {
   //     `regenerate-entity-pages.ts` imprime a cobertura das duas leituras;
   //   - Maritaca acrescenta `sabiazinho`, que a regex de contagem não tinha
   //     (ver docstring de `maritaca-ai.ts`);
-  //   - PL 2338 monitora só a família ESTREITA (número do PL e "marco legal
-  //     da IA"), não a regex ampla do docstring (`2\.?338|Aguinaldo
-  //     Ribeiro|PL da IA`), que casaria notícia de outro assunto. Aceita as
-  //     grafias "PL 2338", "PL 2.338", "PL nº 2338", "PL n. 2.338" e
-  //     "Projeto de Lei 2338" (já sem acento, "nº" vira "no"/"n"+"º").
+  //   - PL 2338 usa `PL_2338_VARIANTS_RE` (`pl-2338.ts`, #16636), não um
+  //     padrão próprio: o estreito não casava "Marco da IA" (#17180). Não é
+  //     a regex ampla de contagem do docstring (`2\.?338|Aguinaldo Ribeiro|
+  //     PL da IA`), que casaria notícia de outro assunto.
   tse: /\btse\b|tribunal superior eleitoral/i,
-  "pl-2338":
-    /\bpl\s*(n[o.º°]?\.?\s*)?2\.?338\b|\bprojeto de lei\s*(n[o.º°]?\.?\s*)?2\.?338\b|marco legal da (ia|inteligencia artificial)\b/i,
+  "pl-2338": PL_2338_VARIANTS_RE,
   nubank: /\bnubank\b/i,
   "maritaca-ai": /\bmaritaca\b|\bsabia[- ]?\d|\bsabiazinho\b/i,
 };
@@ -69,8 +68,9 @@ export const ENTITY_KEYWORD_PATTERNS: Record<string, RegExp> = {
  * tramitando" de passagem, 14/05/2026) virariam alarme falso permanente.
  * Medido em 13/11/2026 sobre as 307 páginas do site: sem corte, o scanner
  * devolve só essas 2 edições fora do `mentions`, então o corte não esconde
- * nenhuma menção posterior a 14/05/2026. Entidade nova que entrar aqui leva a
- * data em que a contagem dela foi feita.
+ * nenhuma menção posterior a 14/05/2026. O padrão amplo do PL (#17180) acha
+ * mais 4 citações de passagem sem corte (15/05 a 12/07/2026). Entidade nova que
+ * entrar aqui leva a data em que a contagem dela foi feita.
  */
 export const ENTITY_FULLTEXT_SCAN_SINCE: Readonly<Record<string, string>> = {
   tse: "2026-11-12",

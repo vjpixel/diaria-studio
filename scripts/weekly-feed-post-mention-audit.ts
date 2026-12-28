@@ -32,6 +32,8 @@
  * editor tem de fazer). #16099: o JSON gravado leva `origin` (`dialog` do
  * `--snippet`, `published` do `--post-snippet`), que a trava do `--record` lê;
  * `incomplete` (diálogo, texto ainda incompleto) é exit 2 de "siga lendo".
+ * #17223: `empty-field` (diálogo, editor do post sem texto) é exit 2; a partir
+ * da 3ª leitura seguida a mensagem vira `AVISO:`.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -45,6 +47,8 @@ import { FEED_POST_MENTION_REL } from "./lib/linkedin-article-mention-gate.ts";
 import {
   auditFeedPostMention,
   buildPublishedPostSnippet,
+  emptyFieldMessage,
+  FEED_EMPTY_READS_WINDOW_MS,
   FEED_MENTION_DOM_SNIPPET,
   type FeedMentionAudit,
   type FeedMentionDom,
@@ -94,6 +98,20 @@ export function publishedPostSnippetFor(cycleDir: string, target: FeedMentionTar
   return buildPublishedPostSnippet(readFileSync(textPath, "utf8"), target);
 }
 
+/** #17223: leituras vazias já gravadas e ainda recentes (0 se a última não foi vazia ou não dá para ler). */
+function previousEmptyReads(path: string, now: Date): number {
+  if (!existsSync(path)) return 0;
+  try {
+    const prev = JSON.parse(readFileSync(path, "utf8")) as { status?: unknown; em?: unknown; emptyReads?: unknown };
+    const age = now.getTime() - Date.parse(String(prev.em));
+    if (prev.status !== "empty-field" || !(age >= 0 && age <= FEED_EMPTY_READS_WINDOW_MS)) return 0;
+    return typeof prev.emptyReads === "number" ? prev.emptyReads : 0;
+  } catch (e) {
+    process.stderr.write(`${LOG_PREFIX} ${path} ilegível, contagem de campo vazio reiniciada: ${(e as Error).message.split("\n")[0]}\n`);
+    return 0;
+  }
+}
+
 export function runMentionAudit(opts: {
   cycleDir: string;
   domJsonPath: string;
@@ -105,8 +123,13 @@ export function runMentionAudit(opts: {
   if (!existsSync(opts.domJsonPath)) throw new MentionAuditInputError(`--dom-json ${opts.domJsonPath} não existe.`);
   const dom = parseDomJson(readFileSync(opts.domJsonPath, "utf8"));
   const audit = auditFeedPostMention({ sourceText: readFileSync(textPath, "utf8"), dom, target: opts.target });
+  const resultPath = resolve(opts.cycleDir, FEED_POST_MENTION_REL);
+  if (audit.status === "empty-field") {
+    audit.emptyReads = previousEmptyReads(resultPath, opts.now) + 1;
+    audit.message = emptyFieldMessage(audit.emptyReads);
+  }
   writeFileAtomic(
-    resolve(opts.cycleDir, FEED_POST_MENTION_REL),
+    resultPath,
     JSON.stringify({ em: opts.now.toISOString(), ...audit }, null, 2) + "\n",
   );
   return audit;
