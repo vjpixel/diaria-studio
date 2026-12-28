@@ -40,7 +40,6 @@ import type { IngestManifest } from "../lib/diaria-subscribers-ingest-manifest.t
 import type { DatabaseSync } from "node:sqlite";
 import {
   openDiariaSubscribersDbSafe,
-  DEFAULT_DB_PATH,
   PLATFORMS,
   findSubscriberIdsByEmail,
   getSubscriberTimeline,
@@ -756,7 +755,3 @@ export function buildApoiadorCohortData(
     db.close();
   }
 }
-
-// Reexport pra conveniência do caller (server.ts) — evita 2 imports do
-// mesmo módulo de schema só pra pegar o default path num log/debug.
-export { DEFAULT_DB_PATH };

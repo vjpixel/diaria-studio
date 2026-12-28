@@ -12,7 +12,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
-import { AGY_CREDENTIAL_FILES, createIsolatedHome, removeDirBestEffort } from "../scripts/lib/antigravity-env.js";
+import { AGY_CREDENTIAL_FILES, AGY_SESSION_MARKER, createIsolatedHome, removeDirBestEffort } from "../scripts/lib/antigravity-env.js";
 import { runAgyUsageStatus } from "../scripts/lib/preflight-external-locks.ts";
 // @ts-expect-error script .js sem declaração de tipos
 import { buildAntigravityArgs, buildAntigravityPrompt, closestRatio, generateWithAntigravity } from "../scripts/antigravity-image.js";
@@ -49,6 +49,19 @@ describe("#16382 — HOME isolado para o agy", () => {
       iso.cleanup();
       assert.equal(fs.existsSync(iso.home), false);
       assert.equal(fs.readFileSync(real.credential, "utf8"), "isca-credencial");
+    } finally {
+      fs.rmSync(real.home, { recursive: true, force: true });
+    }
+  });
+
+  it("#16604: o marcador de sessão entra vazio, sem copiar conteúdo do perfil", () => {
+    const real = fakeHome();
+    try {
+      fs.writeFileSync(path.join(real.home, AGY_SESSION_MARKER), "conteúdo que não pode vazar");
+      const iso = createIsolatedHome({ HOME: real.home });
+      assert.deepEqual(listFiles(iso.home).sort(), [AGY_CREDENTIAL_FILES[0], AGY_SESSION_MARKER].sort());
+      assert.equal(fs.readFileSync(path.join(iso.home, AGY_SESSION_MARKER), "utf8"), "");
+      iso.cleanup();
     } finally {
       fs.rmSync(real.home, { recursive: true, force: true });
     }

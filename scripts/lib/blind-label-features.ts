@@ -9,7 +9,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { categorizeWithRule, categoryToBucket, isFallbackCategorizationRule, type Bucket } from "./launch-heuristics.ts";
+import { categorizeWithRule, categoryToBucket, type Bucket } from "./launch-heuristics.ts";
 import { enumerateEditionDirs } from "./find-current-edition.ts";
 import { tokenizeForJaccard, jaccardSimilarity, thresholdForPair } from "./title-similarity.ts";
 import type { FeatureDef, PoolItem } from "./blind-label-core.ts";
@@ -82,9 +82,6 @@ export const BUCKET_TIEBREAKER_8211_FEATURE: FeatureDef = {
     return { pool, skipped };
   },
 };
-
-/** Só entradas mecânicas usadas por `--tiebreaker-source` (para filtrar por regra fallback, ver `jev-eval.ts`). */
-export { isFallbackCategorizationRule };
 
 const NEGATIVE_IMPACT_LABELS = ["dano_real", "nao_dano"] as const;
 

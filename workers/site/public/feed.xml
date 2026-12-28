@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Thu, 24 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Mon, 28 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Quem manda nos agentes da Anthropic? Outros agentes</title>
+      <link>https://diar.ia.br/p/quem-manda-nos-agentes-da-anthropic-outros-agentes</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/quem-manda-nos-agentes-da-anthropic-outros-agentes</guid>
+      <pubDate>Mon, 28 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Usa o Claude com dados? Ele pode apagar sem avisar | Seu chatbot citou um estudo? Ele pode não existir</description>
+    </item>
     <item>
       <title>Agentes da Anthropic poderiam sabotá-la sem ser pegos</title>
       <link>https://diar.ia.br/p/agentes-da-anthropic-poderiam-sabota-la-sem-ser-pegos</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/oab-sp-vai-a-justica-contra-a-startup-enter</guid>
       <pubDate>Wed, 14 Oct 2026 09:00:00 GMT</pubDate>
       <description>Anthropic roda modelo em 15 TV boxes de US$ 55 | Assina o Gemini Pro? O Argon já chegou para você</description>
-    </item>
-    <item>
-      <title>Gemini vira colega com e-mail e agenda próprios</title>
-      <link>https://diar.ia.br/p/gemini-vira-colega-com-e-mail-e-agenda-proprios</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/gemini-vira-colega-com-e-mail-e-agenda-proprios</guid>
-      <pubDate>Tue, 13 Oct 2026 09:00:00 GMT</pubDate>
-      <description>Claude agora monta o painel que você pedia ao BI | GPT-6 Astra achou duas falhas que ninguém conhecia</description>
     </item>
   </channel>
 </rss>

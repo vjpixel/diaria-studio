@@ -17,17 +17,22 @@
  *
  * Parser próprio mais permissivo: após cada DESTAQUE header, coleta toda
  * linha não-vazia, não-URL, que não termine com ponto único (= body óbvio),
- * até a primeira URL ou próximo header. Não impõe limite superior — quanto
+ * até a primeira URL, próximo header ou corpo (ver #17387 abaixo). Não impõe limite superior — quanto
  * maior o título errado, mais importante é pegar.
+ *
+ * #17387: depois do primeiro título com link inline, a primeira linha sem link
+ * é corpo e encerra a coleta (parágrafo pode terminar em "?", "!", aspas ou
+ * parêntese). O formato antigo só vale enquanto nenhum link apareceu.
  */
 
-import { parseInlineLink } from "../inline-link.ts"; // #599
+import { parseInlineLink, parseInlineLinkWithTrailing } from "../inline-link.ts"; // #599
 import {
   HIGHLIGHT_HEADER_RE,
   URL_LINE_RE,
   SECTION_BREAK_LINE_RE,
   SECTION_HEADER_LINE_RE,
   WHY_MATTERS_LINE_RE,
+  startsLikeLinkOption,
 } from "./highlight-parsing.ts";
 
 export interface TitleLengthError {
@@ -83,16 +88,20 @@ export function collectDestaqueTitleCandidates(md: string): DestaqueTitleCandida
     const destaqueNum = parseInt(m[1], 10);
     const category = m[2].trim();
     let j = i + 1;
+    let hasInlineTitle = false;
     while (j < lines.length) {
       const t = lines[j].trim();
       if (t === "") { j++; continue; }
       // #599 — formato inline: extrai título do link e mede só o texto.
-      const inline = parseInlineLink(t);
+      const inline = parseInlineLink(t) ?? parseInlineLinkWithTrailing(t); // #6743
       if (inline) {
         out.push({ destaque: destaqueNum, category, title: inline.title });
+        hasInlineTitle = true;
         j++;
         continue;
       }
+      // #17387: corpo. Linha começando em "[" é opção com link malformado: mede.
+      if (hasInlineTitle && !startsLikeLinkOption(t)) break;
       if (URL_LINE_RE.test(t)) break;
       if (HIGHLIGHT_HEADER_RE.test(t)) break;
       if (SECTION_BREAK_LINE_RE.test(t)) break;

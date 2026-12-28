@@ -149,7 +149,7 @@ import {
 import { WORKER_DESTAQUE_RE } from "./lib/shared/linkedin-worker-destaque.ts";
 import { TWITTER_IMAGE_LIMIT } from "./prep-twitter-posts.ts";
 import { decideChannelAction, buildDoneChannelState, buildFailedChannelState, withChannelState } from "./lib/artigo-especial-state.ts";
-import { parseArgs, isMainModule, getStringArg } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue, getStringArg } from "./lib/cli-args.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
 import { monthlyDir, requireMonthlyCycleArg } from "./lib/mensal/monthly-paths.ts";
 import { uploadMonthlyImage } from "./lib/mensal/monthly-image-upload.ts";
@@ -1441,6 +1441,7 @@ export function planRetrospectivaPostSchedule(
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "publish-retrospectiva-social")) { process.exitCode = 1; return; }
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const cycle = requireMonthlyCycleArg(argv);

@@ -11,7 +11,7 @@
 
   "orchestrator-stage-1-research.md": { "hash": "dd6cbd1277aff258", "lines": 304 },
 
-  "orchestrator-stage-1-fallback.md": { "hash": "ac42ba721de35111", "lines": 505 },
+  "orchestrator-stage-1-fallback.md": { "hash": "6d7c27e08f28d1ee", "lines": 507 },
 
   "orchestrator-stage-2.md": { "hash": "efa52eb8a6a9d274", "lines": 156 },
 
@@ -27,7 +27,7 @@
 
   "orchestrator-stage-5.md": { "hash": "fd50dcf6b1003bb6", "lines": 563 },
 
-  "orchestrator-stage-6.md": { "hash": "797e7ac37f5a9d77", "lines": 616 },
+  "orchestrator-stage-6.md": { "hash": "17b04a395e50b487", "lines": 600 },
 
   "_regenerar": "npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts"
 }

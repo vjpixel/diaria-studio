@@ -92,7 +92,7 @@ export function shortInstagramVideoFileName(aammdd: string): string {
  * #11265: quem publica o Reels do Instagram com horário futuro.
  *   - `timer-300` (default, decisão do editor 27/10/2026): o timer do 300
  *     (`Diaria-Shorts-Instagram`) roda `publish-shorts.ts --only instagram
- *     --publish --instagram-timer` no horário do vertical; na @diar.ia.br o
+ *     --publish --instagram-timer` no horário do vertical; nas contas de `video_url` o
  *     vídeo vai ao R2 e o container sai por `video_url` (#11355). A rodada do `/diaria-shorts`
  *     devolve `skip_delegated`, como o `linkedin_profile` (#10982).
  *   - `worker-r2` (#10823, opção antiga): sobe o vertical pro R2 e põe o
@@ -1566,15 +1566,19 @@ export function instagramAuthorUsername(authorPage: string | null): string | nul
 /** #11355: como o vídeo do Reels chega à Meta. */
 export type InstagramReelUploadRoute = "video_url" | "rupload";
 
+/** Contas medidas na rota `video_url` (#11355, #15224). */
+const INSTAGRAM_VIDEO_URL_ACCOUNTS: ReadonlySet<InstagramAccountKey> = new Set<WorkerInstagramAccount>(["diaria", "vjpixel"]);
+
 /**
  * Pure (#11355): rota do Reels pela autora. Na @diar.ia.br é `video_url`: o
  * rupload processa de forma síncrona e a Meta encerra a requisição em ~32,5 s
  * (23 casos em 01/11/2026), enquanto a `video_url` deu 6/6 FINISHED de 45 a 75 s.
- * A @vjpixel, sem medição nova na `video_url` (2207076 com 113,9 s, #10893),
- * segue no rupload.
+ * A @vjpixel entrou depois de medida (#15224, 28/12/2026: 3/3 FINISHED com 45,
+ * 60 e 75 s), com teto de 75 s no config: 113,9 s deu 2207076 (#10893). Conta
+ * não medida segue no rupload.
  */
 export function instagramReelUploadRoute(authorPage: string | null): InstagramReelUploadRoute {
-  return instagramAccountKey(authorPage) === INSTAGRAM_ENV_ACCOUNT_KEY ? "video_url" : "rupload";
+  return INSTAGRAM_VIDEO_URL_ACCOUNTS.has(instagramAccountKey(authorPage)) ? "video_url" : "rupload";
 }
 
 function validMaxSeconds(v: unknown, field: string): number | null {
@@ -1587,7 +1591,7 @@ function validMaxSeconds(v: unknown, field: string): number | null {
 
 /**
  * Teto de duração do Reels pela API para a conta que publica (#10916). O teto
- * é POR CONTA: a @vjpixel aceita 40 s e recusa 42 s (#10893, 22/10/2026). Na
+ * é POR CONTA: a @vjpixel vai até 75 s, o maior medido na `video_url` (#15224). Na
  * @diar.ia.br o config usa `null`, sem teto: o limite medido era o tempo do
  * rupload, e a conta publica por `video_url` (#11355,
  * `instagramReelUploadRoute`). Os valores vivem no config, não aqui. Ordem:
@@ -1691,8 +1695,8 @@ export function instagramReelsApiFit(
   return {
     fits: false,
     reason:
-      `o vertical tem ${durationSeconds.toFixed(1)} s e a API do Instagram recusa Reels acima de ~${maxSeconds} s ${accountLabel ? `na conta ${accountLabel}` : "nesta conta"} ` +
-      `(rupload 400 ProcessingFailedError / 2207076, #10893; teto por conta em publishing.shorts.instagram_api_max_seconds_by_account, #10916)`,
+      `o vertical tem ${durationSeconds.toFixed(1)} s e a API do Instagram pode recusar Reels acima de ~${maxSeconds} s ${accountLabel ? `na conta ${accountLabel}` : "nesta conta"} ` +
+      `(ProcessingFailedError / 2207076, #10893; teto por conta em publishing.shorts.instagram_api_max_seconds_by_account, #10916)`,
   };
 }
 

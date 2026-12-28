@@ -10,7 +10,7 @@ import {
   isAprofundeAnchor,
   isNonEditorialHost,
   decayWeight,
-  DECAY_HALF_LIFE_DAYS,
+  DECAY_TIME_CONSTANT_DAYS,
   parseCtrFromCsv,
 } from "../scripts/update-audience.ts";
 
@@ -140,7 +140,7 @@ describe("decayWeight", () => {
   });
 
   it("retorna ~0.368 (1/e) pra row de 90 dias atrás (time constant)", () => {
-    // DECAY_HALF_LIFE_DAYS na verdade é o time constant da exp decay:
+    // DECAY_TIME_CONSTANT_DAYS na verdade é o time constant da exp decay:
     // exp(-90/90) = 1/e ≈ 0.368. Half-life real é ~62 dias (90 × ln(2)).
     const w = decayWeight("2026-02-27", today); // 90 days ago
     assert.ok(Math.abs(w - 0.368) < 0.01, `expected ~0.368, got ${w}`);
@@ -152,7 +152,7 @@ describe("decayWeight", () => {
   });
 
   it("half-life real é ~62 dias (90 × ln(2))", () => {
-    const halfLifeDays = Math.round(DECAY_HALF_LIFE_DAYS * Math.log(2));
+    const halfLifeDays = Math.round(DECAY_TIME_CONSTANT_DAYS * Math.log(2));
     const ms = halfLifeDays * 86400000;
     const past = new Date(today.getTime() - ms);
     const w = decayWeight(past.toISOString().slice(0, 10), today);
@@ -180,8 +180,8 @@ describe("decayWeight", () => {
     assert.ok(Math.abs(w - 1.0) < 0.001, `future date should clamp to 1.0, got ${w}`);
   });
 
-  it("DECAY_HALF_LIFE_DAYS é 90 (sweet spot validado)", () => {
-    assert.equal(DECAY_HALF_LIFE_DAYS, 90);
+  it("DECAY_TIME_CONSTANT_DAYS é 90 (sweet spot validado)", () => {
+    assert.equal(DECAY_TIME_CONSTANT_DAYS, 90);
   });
 });
 

@@ -9,7 +9,7 @@
  * `_internal/*.json` (+ companions) relevantes de uma EDIÇÃO DE REFERÊNCIA
  * real já publicada para um diretório de EDIÇÃO DE TESTE isolado, sob
  * `data/editions/replay-{label}/` por padrão, ou `outputRootDir` quando fornecido
- * (o eval de PR usa uma raiz temporária, #11632). O prefixo `replay-` é estrutural (sempre
+ * (as CLIs de eval usam uma raiz temporária, #11632/#17420). O prefixo `replay-` é estrutural (sempre
  * prepended por `buildReplayDirName`) — nenhum nome de diretório de teste
  * bate nos regexes `^\d{6}$` (flat) / `^\d{4}$` (nested top-level) que
  * `enumerateEditionDirs`/`findEditionsInProgress` (`scripts/lib/find-current-edition.ts`)
@@ -27,11 +27,12 @@
  * Funções puras (sem I/O): `slugifyLabel`, `buildReplayDirName`,
  * `isKnownStagePreset`, `resolveStagePreset`, `planFileList`,
  * `isSafeRelPath`, `buildFixtureManifest`. Wrappers de I/O (thin):
- * `copyReferenceFile`, `createReplayFixture` (orquestra tudo, escreve
+ * `withTemporaryEvalFixtures`, `copyReferenceFile`, `createReplayFixture` (orquestra tudo, escreve
  * `_internal/replay-manifest.json` no diretório de teste).
  */
 
-import { existsSync, mkdirSync, copyFileSync, writeFileSync, statSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, copyFileSync, writeFileSync, statSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, dirname, relative, isAbsolute } from "node:path";
 import { resolveEditionDir } from "./find-current-edition.ts";
 
@@ -182,6 +183,21 @@ export function buildFixtureManifest(params: {
 
 function toPosix(p: string): string {
   return p.replaceAll("\\", "/");
+}
+
+/**
+ * Raiz temporária para os fixtures de um eval (#11632, #17420): fixtures de
+ * replay nunca entram no `data/` sincronizado, inclusive em falhas. A pasta é
+ * apagada no fim, salvo `keep` (inspeção manual). `process.exit` dentro de
+ * `run` pula o `finally` e deixa a pasta para trás.
+ */
+export function withTemporaryEvalFixtures<T>(run: (dir: string) => T, opts: { keep?: boolean } = {}): T {
+  const dir = mkdtempSync(join(tmpdir(), "agent-eval-"));
+  try {
+    return run(dir);
+  } finally {
+    if (!opts.keep) rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /**

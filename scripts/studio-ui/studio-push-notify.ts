@@ -86,12 +86,6 @@ import { resolve } from "node:path";
 import { resolveEmailPolicy, type EmailPolicy } from "../lib/editor-notify.ts";
 import { buildStudioState, type StudioState } from "./studio-state.ts";
 
-// Re-exportado por conveniência — `formatHaltNotifyMessage` mora em
-// `scripts/lib/push-notify.ts` (não é Studio-específico, ver doc-comment
-// lá), mas quem já importa deste módulo pra outras mensagens do Studio pode
-// querer as 3 juntas sem um 2º import.
-export { formatHaltNotifyMessage } from "../lib/push-notify.ts";
-
 const DEFAULT_STUDIO_PUBLIC_BASE_URL = "http://127.0.0.1:4174";
 
 /**

@@ -464,7 +464,7 @@ export async function runPreflight(
   let stats: DiffLineStats | null = null;
   let statsError: string | null = null;
   try {
-    stats = getDiffLineStats(base, "HEAD", { cwd: root, mergeBase: true });
+    stats = getDiffLineStats(base, "HEAD", { cwd: root, mergeBase: true, excludeLockfiles: true });
   } catch (e) {
     statsError = (e as Error).message.slice(0, 300);
   }

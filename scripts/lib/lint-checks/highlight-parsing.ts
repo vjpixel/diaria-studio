@@ -30,3 +30,12 @@ export const SECTION_BREAK_LINE_RE = /^---\s*$/;
 export const SECTION_HEADER_LINE_RE =
   /^(?:\p{Extended_Pictographic}️?\s*)?[A-ZÇÃÕÁÉÍÓÚÊÔ ]{5,}$/u;
 export const WHY_MATTERS_LINE_RE = /^Por que isso importa:/i;
+
+/**
+ * #17387/#17398: depois de uma opção de título com link, só linha iniciada em
+ * "[" (com ou sem negrito) ainda é opção (link malformado); o resto é corpo,
+ * mesmo curto ou terminado em "?". Recebe a linha já sem espaços nas pontas.
+ */
+export function startsLikeLinkOption(line: string): boolean {
+  return /^\*{0,2}\[/.test(line);
+}

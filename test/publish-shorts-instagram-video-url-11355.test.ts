@@ -104,9 +104,10 @@ describe("#11355 plano", () => {
     assert.equal(ig.mode, "api");
   });
 
-  it("config real: @diar.ia.br sem teto e @vjpixel com os 40 s de sempre, e a nota registra a medição", () => {
+  it("config real: @diar.ia.br sem teto e @vjpixel com os 75 s medidos (#15224), e a nota registra a medição", () => {
     assert.equal(loadInstagramApiMaxSeconds(realConfig, null), null);
-    assert.equal(loadInstagramApiMaxSeconds(realConfig, "vjpixel"), 40);
+    assert.equal(loadInstagramApiMaxSeconds(realConfig, "vjpixel"), 75);
+    assert.match(realShorts.instagram_api_max_seconds_note, /#15224/);
     assert.match(realShorts.instagram_api_max_seconds_note, /#11355/);
     assert.match(realShorts.instagram_api_max_seconds_note, /01\/11\/2026/);
   });
@@ -138,15 +139,17 @@ describe("#11355 plano", () => {
     assert.equal(p.items.find((i) => i.destination === "instagram")!.action, "pending_schedule");
   });
 
-  it("a @vjpixel segue com teto (acima dele, guiado) e no rupload, mesmo sem R2", () => {
-    assert.equal(instagramReelUploadRoute("vjpixel"), "rupload");
+  it("#15224: a @vjpixel sobe por video_url até o teto do config; acima, guiado; conta não medida fica no rupload", () => {
+    assert.equal(instagramReelUploadRoute("vjpixel"), "video_url");
+    assert.equal(instagramReelUploadRoute("outra"), "rupload");
     assert.equal(instagramReelUploadRoute(null), "video_url");
     assert.equal(instagramReelUploadRoute("diaria"), "video_url");
     const pages = [{ slug: "vjpixel", enabled: true, pageId: "1", token: "t", missing: [], utmContent: null }];
-    const over = planDiaria({ pages }, "vjpixel");
-    assert.equal(over.items.find((i) => i.destination === "instagram")!.action, "guided");
-    const within = planDiaria({ pages, videoDurationSeconds: 35, publicVideo: { ready: false, reason: "x" } }, "vjpixel");
-    assert.equal(within.items.find((i) => i.destination === "instagram")!.action, "publish");
+    const action = (extra: object) => planDiaria({ pages, ...extra }, "vjpixel").items.find((i) => i.destination === "instagram")!.action;
+    assert.equal(action({ videoDurationSeconds: 71.2 }), "publish", "o episódio 4 da série (71 s) não é mais guiado");
+    assert.equal(action({ videoDurationSeconds: 75 }), "publish");
+    assert.equal(action({ videoDurationSeconds: 75.1 }), "guided");
+    assert.equal(action({ videoDurationSeconds: 71.2, publicVideo: { ready: false, reason: "x" } }), "skip_missing_credentials", "sem R2 não há video_url");
   });
 });
 
@@ -248,11 +251,11 @@ const entry = (extra: Partial<ShortPublishedEntry> = {}): ShortPublishedEntry =>
 describe("#11355 null só na rota video_url", () => {
   const cfg = (shorts: object) => ({ publishing: { shorts } });
 
-  it("null por conta: vale na diaria, vira o teto padrão com premissa na vjpixel", () => {
-    const c = cfg({ instagram_api_max_seconds_by_account: { diaria: null, vjpixel: null } });
+  it("null por conta: vale na diaria, vira o teto padrão com premissa na conta do rupload", () => {
+    const c = cfg({ instagram_api_max_seconds_by_account: { diaria: null, outra: null } });
     assert.equal(loadInstagramApiMaxSeconds(c, null), null);
     assert.equal(loadInstagramApiMaxSeconds(c, "diaria"), null);
-    const r = resolveInstagramApiMaxSeconds(c, "vjpixel");
+    const r = resolveInstagramApiMaxSeconds(c, "outra");
     assert.equal(r.maxSeconds, 40);
     assert.match(instagramApiMaxSecondsPremise(r)!, /rupload.*#11355/);
     assert.equal(instagramApiMaxSecondsPremise(resolveInstagramApiMaxSeconds(c, null)), null);
@@ -260,18 +263,18 @@ describe("#11355 null só na rota video_url", () => {
 
   it("null legado global também não libera a conta do rupload", () => {
     const c = cfg({ instagram_api_max_seconds: null });
-    assert.equal(loadInstagramApiMaxSeconds(c, "vjpixel"), 40);
+    assert.equal(loadInstagramApiMaxSeconds(c, "outra"), 40);
     assert.equal(loadInstagramApiMaxSeconds(c, null), null);
   });
 
-  it("no plano: vjpixel com null e 75 s vai pro guiado, nunca pro rupload que falha", () => {
-    const pages = [{ slug: "vjpixel", enabled: true, pageId: "1", token: "t", missing: [], utmContent: null }];
+  it("no plano: conta do rupload com null e 75 s vai pro guiado, nunca pro rupload que falha", () => {
+    const pages = [{ slug: "outra", enabled: true, pageId: "1", token: "t", missing: [], utmContent: null }];
     const p = planDiaria(
       {
         pages,
-        config: { publishing: { shorts: { schedule: SCHEDULE, facebook_pages: [], instagram: true, instagram_author_page: "vjpixel", instagram_api_max_seconds_by_account: { vjpixel: null } } } },
+        config: { publishing: { shorts: { schedule: SCHEDULE, facebook_pages: [], instagram: true, instagram_author_page: "outra", instagram_api_max_seconds_by_account: { outra: null } } } },
       },
-      "vjpixel",
+      "outra",
     );
     assert.equal(p.items.find((i) => i.destination === "instagram")!.action, "guided");
   });
@@ -405,8 +408,9 @@ describe("#11355 escolha de rota e objeto", () => {
     assert.deepEqual(generic, { route: "video_url", key: `shorts/${shortVideoFileName(aammdd)}`, genericKey: null });
   });
 
-  it("autora vjpixel: rupload, sem chave no R2", () => {
-    assert.deepEqual(instagramReelRouteChoice({ authorPage: "vjpixel", aammdd, videoPath: "v.mp4", file }), { route: "rupload" });
+  it("autora não medida: rupload, sem chave no R2; vjpixel usa a chave do corte (#15224)", () => {
+    assert.deepEqual(instagramReelRouteChoice({ authorPage: "outra", aammdd, videoPath: "v.mp4", file }), { route: "rupload" });
+    assert.deepEqual(instagramReelRouteChoice({ authorPage: "vjpixel", aammdd, videoPath: "v.mp4", file, corteVideoKey: "shorts/corte.mp4" }), { route: "video_url", key: "shorts/corte.mp4", genericKey: null });
   });
 
   it("corte idêntico ao genérico reaproveita o objeto; diferente sobe na própria chave", async () => {

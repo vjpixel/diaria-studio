@@ -12,10 +12,11 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runPromptRegressionEval, DEFAULT_REPETITIONS, DEFAULT_BASELINE_REF } from "../scripts/eval-prompt-regression.ts";
+import { runPromptRegressionEval, shouldKeepFixtures, DEFAULT_REPETITIONS, DEFAULT_BASELINE_REF } from "../scripts/eval-prompt-regression.ts";
 import { runEvalsForTriggering, withTemporaryEvalFixtures } from "../scripts/run-agent-eval-for-pr.ts";
 
 function withTmpDir<T>(prefix: string, fn: (dir: string) => T): T {
@@ -265,3 +266,72 @@ for (const fail of [false, true]) {
     });
   });
 }
+
+// #17420: pela linha de comando, os fixtures não podem nascer (nem ficar) no editions root.
+describe("CLI eval-prompt-regression — fixtures em pasta temporária (#17420)", () => {
+  const script = join(import.meta.dirname, "..", "scripts", "eval-prompt-regression.ts");
+
+  function runCli(root: string, extra: string[]) {
+    const editionsRootDir = join(root, "data", "editions");
+    const tmp = join(root, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    writeReferenceEdition(editionsRootDir, "990101");
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import", "tsx", script,
+        "--agent", "social-writer", "--reference-editions", "990101",
+        "--repetitions", "1", "--editions-dir", editionsRootDir, ...extra,
+      ],
+      { encoding: "utf8", env: { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp } },
+    );
+    const fixtureDirs = readdirSync(tmp).filter((d) => d.startsWith("agent-eval-"));
+    return { result, editionsRootDir, tmp, fixtureDirs };
+  }
+
+  it("dry-run não cria nada no editions root e apaga a pasta temporária", () => {
+    withTmpDir("eval-cli-", (root) => {
+      const { result, editionsRootDir, fixtureDirs } = runCli(root, ["--baseline-ref", "HEAD"]);
+      assert.match(result.stdout, /edição 990101/, result.stderr);
+      assert.deepEqual(readdirSync(editionsRootDir), ["990101"]);
+      assert.deepEqual(fixtureDirs, []);
+    });
+  });
+
+  it("apaga a pasta temporária quando a rodada falha no meio (--out impossível de gravar)", () => {
+    withTmpDir("eval-cli-", (root) => {
+      const { result, editionsRootDir, fixtureDirs } = runCli(root, ["--baseline-ref", "HEAD", "--out", root]);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /EISDIR/);
+      assert.deepEqual(readdirSync(editionsRootDir), ["990101"]);
+      assert.deepEqual(fixtureDirs, []);
+    });
+  });
+
+  it("--keep-fixtures preserva os fixtures fora do editions root e informa o caminho", () => {
+    withTmpDir("eval-cli-", (root) => {
+      const { result, editionsRootDir, tmp, fixtureDirs } = runCli(root, ["--baseline-ref", "HEAD", "--keep-fixtures"]);
+      assert.equal(fixtureDirs.length, 1, result.stderr);
+      const kept = join(tmp, fixtureDirs[0]);
+      assert.ok(result.stderr.includes(kept), result.stderr);
+      assert.ok(readdirSync(kept).some((d) => d.startsWith("replay-social-writer-990101-")));
+      assert.deepEqual(readdirSync(editionsRootDir), ["990101"]);
+    });
+  });
+});
+
+// #17420: rodada `--live` sem saída com os textos não pode descartar os fixtures.
+describe("shouldKeepFixtures", () => {
+  const cases: Array<[string, Parameters<typeof shouldKeepFixtures>[0], boolean]> = [
+    ["dry-run sem saída apaga", { keepFlag: false, live: false, json: false }, false],
+    ["--live sem --out nem --json mantém", { keepFlag: false, live: true, json: false }, true],
+    ["--live com --out apaga", { keepFlag: false, live: true, outPath: "r.json", json: false }, false],
+    ["--live com --json apaga", { keepFlag: false, live: true, json: true }, false],
+    ["--live com --out e --json apaga", { keepFlag: false, live: true, outPath: "r.json", json: true }, false],
+    ["--keep-fixtures mantém no dry-run", { keepFlag: true, live: false, json: false }, true],
+    ["--keep-fixtures mantém mesmo com --out", { keepFlag: true, live: true, outPath: "r.json", json: true }, true],
+  ];
+  for (const [name, input, expected] of cases) {
+    it(name, () => assert.equal(shouldKeepFixtures(input), expected));
+  }
+});

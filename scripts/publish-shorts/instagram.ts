@@ -282,7 +282,7 @@ export async function instagramReelVideoUrl(
 
 /**
  * #11355: reconferência do registro logo antes do `media_publish`, sem custo de
- * rede (o processamento leva até 72 s, e o `--mark` ou `--confirm-instagram` de
+ * rede (o processamento leva até 82 s, e o `--mark` ou `--confirm-instagram` de
  * outro processo pode ter entrado nesse meio tempo). Registro ilegível lança.
  */
 export function instagramPublishRecheck(
@@ -338,7 +338,7 @@ export async function resolveInstagramReelInputs(input: {
  * Reels no Instagram → espera FINISHED → media_publish. Duas rotas de container
  * (#11355): `video_url` (a Meta baixa e processa sem o prazo de uma requisição,
  * mesmos parâmetros de `fireInstagramReels` no Worker) ou resumable + rupload.
- * O poll de até 10 min cobre o pior caso medido na `video_url`, 72 s.
+ * O poll de até 10 min cobre o pior caso medido na `video_url`, 82 s.
  */
 export async function publishInstagramReel(
   deps: GraphDeps,
@@ -408,7 +408,7 @@ export async function publishInstagramReel(
     if (st.status_code === "FINISHED") break;
     if (st.status_code === "ERROR" || st.status_code === "EXPIRED") {
       // #11355: o Reels não saiu; a rota à mão segue valendo.
-      const hint = file ? "" : " — pela rota video_url (#11355); se persistir, poste pelo Chrome (Passo B3b do /diaria-publica) e registre com --confirm-instagram";
+      const hint = file ? "" : " — pela rota video_url (#11355); se persistir, poste pelo Chrome (edição: Passo B3b do /diaria-publica e --confirm-instagram; corte: Passo 5 do /diaria-serie-vertical e --mark instagram=URL)";
       throw new Error(`container ${containerId}: ${st.status_code} ${st.status ?? ""}${hint}`);
     }
     await deps.sleep(10_000);

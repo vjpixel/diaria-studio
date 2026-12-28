@@ -122,7 +122,6 @@ export {
   detectPostCutoverBeehiivDates,
   detectDualOriginDates,
   KIT_SEND_CUTOVER_AAMMDD,
-  MIN_REAL_DELIVERY_RECIPIENTS,
 } from "./shared/click-window-resolution.ts";
 
 /**

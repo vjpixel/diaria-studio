@@ -13,5 +13,4 @@ export {
   KIT_SYSTEM_FORM_IDS,
   verificarDoiForm,
   mensagemDoiFormInvalido,
-  type DoiFormVerdict,
 } from "../../../scripts/lib/shared/kit-doi.ts";

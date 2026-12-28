@@ -111,3 +111,15 @@ describe("getOwnCommitsDiffStats", () => {
     assert.deepEqual(stats, { files: 2, added: 20, removed: 4 });
   });
 });
+
+describe("parseNumstat excludeLockfiles (#17368)", () => {
+  const numstat = "900\t800\tpackage-lock.json\n40\t30\tworkers/x/package-lock.json\n2\t1\tpackage.json\n7\t0\tdocs/meu-package-lock.json\n";
+
+  it("tira o lockfile das linhas, na raiz e em subpasta, sem tirar de files", () => {
+    assert.deepEqual(parseNumstat(numstat, { excludeLockfiles: true }), { files: 4, added: 9, removed: 1 });
+  });
+
+  it("sem a opção, os demais consumidores continuam contando tudo", () => {
+    assert.deepEqual(parseNumstat(numstat), { files: 4, added: 949, removed: 831 });
+  });
+});

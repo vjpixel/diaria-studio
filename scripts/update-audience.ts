@@ -291,8 +291,6 @@ export interface CtrAgg {
  * → escolha 90 como sweet spot estável.
  */
 export const DECAY_TIME_CONSTANT_DAYS = 90;
-/** Alias deprecated — mantido para compat. Renomear pra DECAY_TIME_CONSTANT_DAYS. */
-export const DECAY_HALF_LIFE_DAYS = DECAY_TIME_CONSTANT_DAYS;
 
 export function decayWeight(rowDate: string, today: Date = new Date()): number {
   const d = new Date(rowDate);

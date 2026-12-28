@@ -497,5 +497,4 @@ export {
   recomputeHubFactGate,
   type HubFactGateClaim,
   type HubFactGateContradiction,
-  type HubFactGateResult,
 } from "./hub-fact-verdict.ts";

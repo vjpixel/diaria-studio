@@ -20,6 +20,11 @@
  * Envio: `POST https://api.brevo.com/v3/smtp/email`, header `api-key`, corpo
  * `{sender, to, subject, htmlContent}`, 201 com `{messageId}`
  * (https://developers.brevo.com/reference/sendtransacemail).
+ *
+ * Sem crédito a Brevo aceita o POST e só depois registra o erro, então os
+ * créditos são conferidos antes (`GET /v3/account`, #17389). Consulta que falha
+ * não segura o envio. Ela só roda para quem está na allowlist e tem reserva:
+ * o balde dela é de 100 requisições por hora na conta.
  */
 import { normalizeEmail } from "./gate-cadastro.ts";
 import { parseAllowlist, decideApoioGate } from "./gate-apoio.ts";
@@ -33,6 +38,7 @@ import { classifyRetrospectivaPath } from "../../../scripts/lib/shared/retrospec
 import { sha256Hex } from "../../../scripts/lib/shared/subscriber-verify.ts";
 import { checkKvDistinctRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts";
 import { ENTRADA_LIMITER_NAME, type Reserva } from "./entrada-limiter.ts"; // #16863
+import { creditosBrevo } from "../../../scripts/lib/shared/hotmart-boas-vindas.ts"; // #17389
 
 export const ENTRADA_TOKEN_KV_PREFIX = "entradatoken:";
 /** Mesmo prazo do cookie de identidade: o link não vence antes da sessão dele. */
@@ -159,6 +165,14 @@ async function enviarLink(
 
   let enviado = false;
   try {
+    const creditos = await creditosBrevo(env.BREVO_API_KEY!, fetchImpl);
+    if (creditos !== null && creditos < 1) {
+      console.error("[retrospectiva] entrada: Brevo sem crédito de envio, link não enviado");
+      return; // o `finally` devolve a reserva
+    }
+    if (creditos === null) {
+      console.error("[retrospectiva] entrada: créditos da Brevo não conferidos, seguindo com o envio");
+    }
     const token = novoToken();
     await allowKv.put(`${ENTRADA_TOKEN_KV_PREFIX}${token}`, email, { expirationTtl: ENTRADA_TOKEN_TTL_SEC });
     const link = `${host}${alvo.path}?t=${token}`;

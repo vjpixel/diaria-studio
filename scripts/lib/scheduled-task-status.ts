@@ -60,7 +60,6 @@ import { closeSync, existsSync, openSync, readSync, statSync, readFileSync } fro
 import { join } from "node:path";
 import { detectTaskScheduler, type TaskSchedulerKind } from "./exec-mode.ts";
 import {
-  WATCHDOG_TASK_NAME,
   queryWatchdogTaskExitCode,
   queryWatchdogTaskVerboseOutput,
   parseWatchdogTaskState,
@@ -201,11 +200,6 @@ export function queryTaskArmed(taskName: string, opts: QueryTaskArmedOptions = {
     note: "nenhum agendador de tarefas reconhecido nesta máquina (nem Task Scheduler nem systemd).",
   };
 }
-
-// Re-exportado só por conveniência de quem quiser o nome da task do
-// watchdog sem importar de dois módulos — não introduz acoplamento novo
-// (check-watchdog-armed.ts já é importado por este arquivo de qualquer jeito).
-export { WATCHDOG_TASK_NAME };
 
 // ---------------------------------------------------------------------------
 // 2. Log da última execução — parser puro + leitura de arquivo fail-soft

@@ -126,6 +126,11 @@
       "status": "aprovado",
       "reason": "decisão do editor no gate da edição 261211",
       "decided_at": "2026-12-11T02:30:19Z"
+    },
+    "hi@mail.theresanaiforthat.com": {
+      "status": "aprovado",
+      "reason": "decisão do editor no gate da edição 261228",
+      "decided_at": "2026-12-28T00:29:48.000Z"
     }
   }
 }

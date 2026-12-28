@@ -155,6 +155,23 @@ export function requireRepoFlag(
 }
 
 /**
+ * #17348 — `--pr` opcional (`check-merge-grant`). Presente sem valor ou fora de
+ * inteiro positivo é erro alto: caindo em "sem `--pr`" responderia por
+ * qualquer concessão viva.
+ */
+export function optionalPrFlag(
+  values: Record<string, string | undefined>,
+  flags: ReadonlySet<string> = new Set(),
+): number | undefined {
+  const raw = values.pr;
+  if (raw === undefined && !flags.has("pr")) return undefined;
+  if (raw === undefined || !/^[1-9]\d*$/.test(raw)) {
+    throw new Error(`--pr inválido: "${raw ?? ""}" (esperado o número da PR, ex: --pr 17329)`);
+  }
+  return Number(raw);
+}
+
+/**
  * `--issue` dos subcomandos de claim (#10618). Aceita a forma legada (`123`,
  * `#123` — o repo default) e a canônica `owner/repo#N`. `--repo` só pode
  * concordar com o repo da forma qualificada; divergência é erro alto. Devolve
