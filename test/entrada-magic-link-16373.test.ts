@@ -5,6 +5,8 @@
  * Formato de `POST /v3/smtp/email` (`{sender, to, subject, htmlContent}`,
  * header `api-key`, 201 `{messageId}`):
  * https://developers.brevo.com/reference/sendtransacemail
+ * `plan[]` de `GET /v3/account` (`type`, `creditsType`, `credits`):
+ * https://developers.brevo.com/reference/get-account
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -72,9 +74,15 @@ function fakeLimiter() {
   } as unknown as DurableObjectNamespace;
 }
 
-function fakeBrevo(status = 201) {
+/** Resposta de `GET /v3/account`; a consulta não entra em `sent`, que conta só os envios. */
+const conta = (credits: number) =>
+  new Response(JSON.stringify({ plan: [{ type: "free", creditsType: "sendLimit", credits }] }), { status: 200 });
+const ehConta = (input: unknown) => String(input).endsWith("/v3/account");
+
+function fakeBrevo(status = 201, respostaConta: () => Response = () => conta(300)) {
   const sent: Array<{ url: string; body: any }> = [];
   const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (ehConta(input)) return respostaConta();
     sent.push({ url: String(input), body: JSON.parse(String(init?.body)) });
     return new Response(JSON.stringify({ messageId: "<x@y>" }), { status });
   }) as typeof fetch;
@@ -168,7 +176,7 @@ describe("POST do link mágico (#16373)", () => {
     assert.deepEqual(await pedir(e, brevo, "lixo"), ok);
     assert.equal(brevo.sent.length, 1);
     assert.deepEqual(await pedir(env(), fakeBrevo(400), APOIADOR), ok);
-    const lanca = { impl: (async () => { throw new Error("rede"); }) as typeof fetch, sent: [] };
+    const lanca = { impl: (async (u: unknown) => { if (ehConta(u)) return conta(300); throw new Error("rede"); }) as typeof fetch, sent: [] };
     assert.deepEqual(await pedir(env(), lanca, APOIADOR), ok);
   });
 
@@ -252,12 +260,41 @@ describe("POST do link mágico (#16373)", () => {
     const recusa = fakeBrevo(500);
     for (let i = 0; i < ENTRADA_EMAIL_LIMIT + 1; i++) await pedir(e, recusa, APOIADOR);
     let tentativas = 0;
-    const lanca = { impl: (async () => { tentativas++; throw new Error("rede"); }) as typeof fetch, sent: [] };
+    const lanca = { impl: (async (u: unknown) => { if (ehConta(u)) return conta(300); tentativas++; throw new Error("rede"); }) as typeof fetch, sent: [] };
     for (let i = 0; i < ENTRADA_EMAIL_LIMIT + 1; i++) await pedir(e, lanca, APOIADOR);
     assert.equal(recusa.sent.length + tentativas, 2 * (ENTRADA_EMAIL_LIMIT + 1));
     const ok = fakeBrevo();
     for (let i = 0; i < ENTRADA_EMAIL_LIMIT + 1; i++) await pedir(e, ok, APOIADOR);
     assert.equal(ok.sent.length, ENTRADA_EMAIL_LIMIT);
+  });
+
+  it("#17389: sem crédito não envia, devolve a cota, loga sem e-mail e responde igual", async (t) => {
+    const erros = t.mock.method(console, "error", () => {});
+    const e = env();
+    const zerada = fakeBrevo(201, () => conta(0));
+    const ok = await pedir(env(), fakeBrevo(), APOIADOR);
+    for (let i = 0; i < ENTRADA_EMAIL_LIMIT + 1; i++) assert.deepEqual(await pedir(e, zerada, APOIADOR), ok);
+    assert.equal(zerada.sent.length, 0);
+    assert.deepEqual(
+      erros.mock.calls.map((c) => c.arguments),
+      Array(ENTRADA_EMAIL_LIMIT + 1).fill(["[retrospectiva] entrada: Brevo sem crédito de envio, link não enviado"]),
+    );
+    const kv = e.ALLOWLIST as ReturnType<typeof fakeKv>;
+    assert.ok(![...kv.store.keys()].some((k) => k.startsWith(ENTRADA_TOKEN_KV_PREFIX)));
+    const comCredito = fakeBrevo(201, () => conta(1));
+    for (let i = 0; i < ENTRADA_EMAIL_LIMIT + 1; i++) await pedir(e, comCredito, APOIADOR);
+    assert.equal(comCredito.sent.length, ENTRADA_EMAIL_LIMIT);
+  });
+
+  it("#17389: consulta de créditos que falha não segura o envio e vai pro log", async (t) => {
+    const erros = t.mock.method(console, "error", () => {});
+    const brevo = fakeBrevo(201, () => new Response("{}", { status: 429 }));
+    await pedir(env(), brevo, APOIADOR);
+    assert.equal(brevo.sent.length, 1);
+    assert.deepEqual(
+      erros.mock.calls.map((c) => c.arguments),
+      [["[retrospectiva] entrada: créditos da Brevo não conferidos, seguindo com o envio"]],
+    );
   });
 
   it("limite por IP em e-mails diferentes; outro IP segue", async () => {
@@ -283,7 +320,9 @@ describe("POST do link mágico (#16373)", () => {
 
   it("#16508: sem secret ou binding, o POST responde igual, nada sai e o log nomeia o que falta", async (t) => {
     const erros = t.mock.method(console, "error", () => {});
-    const rede = t.mock.method(globalThis, "fetch", async () => new Response("{}", { status: 201 }));
+    // Só a chamada de envio passa por `rede`; a de créditos responde fora da contagem.
+    const rede = t.mock.fn(async () => new Response("{}", { status: 201 }));
+    t.mock.method(globalThis, "fetch", async (u: unknown) => (ehConta(u) ? conta(300) : rede()));
     const resposta = async (res: Response) => ({
       status: res.status,
       headers: [...res.headers],
@@ -336,7 +375,8 @@ describe("POST do link mágico (#16373)", () => {
     const erros = t.mock.method(console, "error", () => {});
     const logs = t.mock.method(console, "log", () => {});
     let corpo = "";
-    t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    t.mock.method(globalThis, "fetch", async (url: unknown, init: RequestInit) => {
+      if (ehConta(url)) return conta(300);
       corpo = String(init.body);
       return new Response("{}", { status: 500 });
     });
@@ -359,7 +399,8 @@ describe("POST do link mágico (#16373)", () => {
   it("#16508: pelo Worker, a resposta sai antes do envio (waitUntil)", async (t) => {
     let liberar!: () => void;
     const preso = new Promise<void>((r) => (liberar = r));
-    t.mock.method(globalThis, "fetch", async () => {
+    t.mock.method(globalThis, "fetch", async (url: unknown) => {
+      if (ehConta(url)) return conta(300);
       await preso;
       return new Response("{}", { status: 201 });
     });
@@ -382,7 +423,9 @@ describe("POST do link mágico (#16373)", () => {
 
   it("#16508: POST de outra origem responde a mesma página e não envia", async (t) => {
     const erros = t.mock.method(console, "error", () => {});
-    const rede = t.mock.method(globalThis, "fetch", async () => new Response("{}", { status: 201 }));
+    // Só a chamada de envio passa por `rede`; a de créditos responde fora da contagem.
+    const rede = t.mock.fn(async () => new Response("{}", { status: 201 }));
+    t.mock.method(globalThis, "fetch", async (u: unknown) => (ehConta(u) ? conta(300) : rede()));
     const pedirCom = async (headers: Record<string, string>, base = HOST) => {
       const req = new Request(`${base}/2611`, {
         method: "POST",
