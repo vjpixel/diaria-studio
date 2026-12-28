@@ -15,6 +15,9 @@
  * apagados não são mais encontrados, e os que ficaram ainda não foram
  * descontados.
  *
+ * Com `sync` (#17331), cada edição vai primeiro ao Worker, que desconta no DO
+ * e no KV; se ele falhar (ou sem `sync`), o KV é descontado aqui.
+ *
  * Risco residual, assumido: se a leitura ou o PUT de um `stats:*` falhar
  * DEPOIS dos votos dele já apagados, aquele stats fica alto (conta votos que
  * não existem mais) e re-rodar não corrige — os votos já não estão lá para
@@ -25,12 +28,13 @@
  */
 
 import type { KvOps } from "./cloudflare-kv-rest.ts";
+import { isValidVoteEditionFormat } from "./shared/poll-core.ts";
+import type { StatsTotals } from "./stats-do-resync.ts";
 
 export type VoteStatsOps = Pick<KvOps, "get" | "put" | "delete">;
 
 interface VoteRecord { choice?: "A" | "B"; correct?: boolean | null }
-interface StatsRecord { total: number; voted_a: number; voted_b: number; correct_count: number }
-interface Delta { dTotal: number; dA: number; dB: number; dCorrect: number }
+type StatsRecord = StatsTotals;
 
 export interface DeleteVotesResult {
   /** Chaves de voto apagadas (inclui as que já não existiam). */
@@ -40,18 +44,20 @@ export interface DeleteVotesResult {
 }
 
 /**
- * @param voteKeys chaves `{bp}vote:{AAMMDD}:{email}` a apagar.
+ * @param voteKeys chaves `{bp}vote:{edição}:{email}` a apagar.
  * @param bp       prefixo de marca (`""`, `"clarice:"`, `"web:"`).
+ * @param sync     desconta a edição no Worker; `true` = DO e KV resolvidos. Não deve lançar.
  */
 export async function deleteVotesAndAdjustStats(
   ops: VoteStatsOps,
   voteKeys: readonly string[],
   bp: string,
   log: (line: string) => void = () => {},
+  sync?: (edition: string, delta: StatsTotals) => Promise<boolean>,
 ): Promise<DeleteVotesResult> {
-  const deltas = new Map<string, Delta>();
+  const deltas = new Map<string, StatsTotals>();
   const deleted: string[] = [];
-  const voteRe = new RegExp(`^${bp.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}vote:(\\d{6}):`);
+  const voteRe = new RegExp(`^${bp.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}vote:([^:]+):`);
 
   let deleteFailure: unknown = null;
   try {
@@ -60,16 +66,21 @@ export async function deleteVotesAndAdjustStats(
       await ops.delete(vk);
       deleted.push(vk);
       log(`  [del] ${vk}`);
-      const m = vk.match(voteRe);
-      if (!m || !raw) continue;
+      const edition = vk.match(voteRe)?.[1];
+      if (!edition || !isValidVoteEditionFormat(edition)) {
+        // Só o trecho da edição: a chave inteira tem o e-mail.
+        console.warn(`[purge] voto apagado com edição não reconhecida ("${edition ?? "?"}") — stats não ajustado`);
+        continue;
+      }
+      if (!raw) continue;
       let v: VoteRecord;
       try { v = JSON.parse(raw) as VoteRecord; } catch { continue; }
-      const cur = deltas.get(m[1]) ?? { dTotal: 0, dA: 0, dB: 0, dCorrect: 0 };
-      cur.dTotal += 1;
-      if (v.choice === "A") cur.dA += 1;
-      if (v.choice === "B") cur.dB += 1;
-      if (v.correct === true) cur.dCorrect += 1;
-      deltas.set(m[1], cur);
+      const cur = deltas.get(edition) ?? { total: 0, voted_a: 0, voted_b: 0, correct_count: 0 };
+      cur.total += 1;
+      if (v.choice === "A") cur.voted_a += 1;
+      if (v.choice === "B") cur.voted_b += 1;
+      if (v.correct === true) cur.correct_count += 1;
+      deltas.set(edition, cur);
     }
   } catch (e) {
     deleteFailure = e;
@@ -83,23 +94,33 @@ export async function deleteVotesAndAdjustStats(
   log(`\n[purge] ajustando stats:{edition} pra ${deltas.size} edition(s) (só votos apagados)...`);
   for (const [edition, delta] of deltas) {
     const sKey = `${bp}stats:${edition}`;
-    let raw: string | null;
+    // Lido ANTES do sync: se o Worker descontar e a resposta se perder, gravar este alvo não desconta de novo.
+    let raw: string | null = null;
+    let readError: Error | null = null;
     try {
       raw = await ops.get(sKey);
     } catch (e) {
+      readError = e as Error;
+    }
+    if (sync && (await sync(edition, delta))) {
+      statsAdjusted.push(sKey);
+      log(`  [adj]  ${sKey} (DO e KV, pelo Worker)`);
+      continue;
+    }
+    if (readError) {
       statsFailures.push(
-        `${sKey}: leitura falhou (${(e as Error).message}) — descontar à mão total-${delta.dTotal} ` +
-          `a-${delta.dA} b-${delta.dB} correct-${delta.dCorrect}`,
+        `${sKey}: leitura falhou (${readError.message}) — descontar à mão total-${delta.total} ` +
+          `a-${delta.voted_a} b-${delta.voted_b} correct-${delta.correct_count}`,
       );
       continue;
     }
     if (!raw) { log(`  [skip] ${sKey} não existe`); continue; }
     let s: StatsRecord;
     try { s = JSON.parse(raw) as StatsRecord; } catch { log(`  [skip] ${sKey} parse error`); continue; }
-    s.total = Math.max(0, s.total - delta.dTotal);
-    s.voted_a = Math.max(0, s.voted_a - delta.dA);
-    s.voted_b = Math.max(0, s.voted_b - delta.dB);
-    s.correct_count = Math.max(0, s.correct_count - delta.dCorrect);
+    s.total = Math.max(0, s.total - delta.total);
+    s.voted_a = Math.max(0, s.voted_a - delta.voted_a);
+    s.voted_b = Math.max(0, s.voted_b - delta.voted_b);
+    s.correct_count = Math.max(0, s.correct_count - delta.correct_count);
     try {
       await ops.put(sKey, JSON.stringify(s));
     } catch (e) {

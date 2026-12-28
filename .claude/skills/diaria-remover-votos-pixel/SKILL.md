@@ -59,4 +59,5 @@ Ao final, confirme ao editor que as 2 contas saíram do leaderboard. Se quiser c
 ## Notas
 
 - **Não-bloqueante / idempotente:** rodar de novo num email já limpo é no-op (não acha keys).
+- **Contador pendente (#17331):** se o contador da edição no Durable Object não for acertado, o script sai com erro e mostra o comando `rebuild-stats.ts --edition … --execute`. Rodar de novo a purga continua acusando a pendência até esse comando passar.
 - **Só as 2 contas do editor** — esta skill é deliberadamente hardcoded pra esses emails. Pra remover outra conta (ex: um "Teste" rogue), use `purge-leaderboard.ts --nickname` ou `--email` direto, fora desta skill.

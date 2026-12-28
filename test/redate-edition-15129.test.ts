@@ -251,6 +251,8 @@ test("planKvCleanup cobre gabarito, eiameta e agregados das duas marcas", () => 
     "web:stats:261210",
     "stats-do-stale:261210",
     "web:stats-do-stale:261210",
+    "stats-do-pending:261210",
+    "web:stats-do-pending:261210",
   ]);
 });
 
