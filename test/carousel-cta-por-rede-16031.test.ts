@@ -208,7 +208,7 @@ describe("ensureCarouselCtaVariantSlide por rede (#16031)", () => {
 
   it("carimbos e arquivos são independentes entre redes; o do TikTok mantém o nome de antes", async () => {
     assert.equal(new Set(CAROUSEL_CTA_VARIANT_NETWORKS.map((n) => hashCarouselCtaVariant(n))).size, 2, "tiktok e linkedin têm o mesmo texto, facebook outro");
-    assert.ok(carouselCtaStampPath("/e", "tiktok").endsWith("/_internal/.carousel-cta-tiktok-hash.json"));
+    assert.ok(carouselCtaStampPath("/e", "tiktok").endsWith(join("/", "_internal", ".carousel-cta-tiktok-hash.json"))); // #17314: `\\` no Windows
     const dir = tmp("cta-indep-");
     const calls: string[] = [];
     await ensureCarouselCtaVariantSlide(dir, "linkedin", { render: fakeRender(calls) });
