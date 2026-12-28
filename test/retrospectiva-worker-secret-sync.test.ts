@@ -199,10 +199,10 @@ describe("constantes exportadas (#8046)", () => {
 });
 
 describe("CLI --secret (#16508)", () => {
-  const BREVO_KEY = "fixture-diaria-000000";
-  const CLARICE_KEY = "fixture-clarice-111111";
+  const BREVO_KEY = "qzv7brv1-diaria-fixture";
+  const CLARICE_KEY = "wkj3clr9-clarice-fixture";
   const KIT_KEY = "kit_fixture_1234567890";
-  const SENDER = "remetente@example.com";
+  const SENDER = "jxq5sndr@example.com";
   const CF = { CLOUDFLARE_ACCOUNT_ID: "acc", CLOUDFLARE_WORKERS_TOKEN: "cf-token-fixture" };
   const ENV = { ...CF, KIT_API_KEY: KIT_KEY, BREVO_DIARIA_API_KEY: BREVO_KEY, BREVO_CLARICE_API_KEY: CLARICE_KEY };
 
@@ -226,7 +226,7 @@ describe("CLI --secret (#16508)", () => {
   }
 
   function assertNoValue(out: string) {
-    for (const v of [BREVO_KEY, BREVO_KEY.slice(0, 12), CLARICE_KEY, KIT_KEY, SENDER, CF.CLOUDFLARE_WORKERS_TOKEN]) {
+    for (const v of [BREVO_KEY.slice(0, 8), CLARICE_KEY.slice(0, 8), KIT_KEY, SENDER.slice(0, 8), CF.CLOUDFLARE_WORKERS_TOKEN]) {
       assert.equal(out.includes(v), false, `saída contém ${v}`);
     }
   }
@@ -278,6 +278,58 @@ describe("CLI --secret (#16508)", () => {
     assert.deepEqual(r.calls, [{ method: "GET", body: null }]);
     assertNoValue(r.out);
   });
+
+  it("--verify diz absent quando só o KIT_API_KEY está registrado", async (t) => {
+    const r = await run(t, ["--secret", "BREVO_API_KEY", "--verify"], {
+      body: { result: [{ name: "KIT_API_KEY" }] },
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.out, /verify: absent — BREVO_API_KEY/);
+  });
+
+  for (const argv of [
+    ["--secret", "BREVO_API_KEY", BREVO_KEY, "--push"],
+    ["--push", BREVO_KEY],
+    [`--push=${BREVO_KEY}`],
+    ["--secret", BREVO_KEY, "--push"],
+    [`--${BREVO_KEY}`],
+  ]) {
+    it(`valor colado nos argumentos não é ecoado: ${argv.join(" ").replace(BREVO_KEY, "<valor>")}`, async (t) => {
+      const r = await run(t, argv);
+      assert.equal(r.code, 2);
+      assert.equal(r.calls.length, 0);
+      assertNoValue(r.out);
+    });
+  }
+
+  it("valor com espaço ou quebra nas pontas é gravado aparado", async (t) => {
+    const r = await run(t, ["--secret", "BREVO_API_KEY", "--push"], {
+      deps: { env: { ...CF, BREVO_DIARIA_API_KEY: `  ${BREVO_KEY}\r\n` } },
+    });
+    assert.equal(r.code, 0);
+    assert.equal(r.calls[0].body?.text, BREVO_KEY);
+  });
+
+  for (const [rotulo, bad] of [
+    ["espaço", " "],
+    ["quebra de linha", "\n"],
+    ["aspas duplas", '"'],
+    ["aspa simples", "'"],
+    ["aspa curva simples esquerda", "\u2018"],
+    ["aspa curva simples direita", "\u2019"],
+    ["aspa curva dupla esquerda", "\u201C"],
+    ["aspa curva dupla direita", "\u201D"],
+  ]) {
+    it(`--push recusa valor com ${rotulo} dentro, sem rede nem eco`, async (t) => {
+      const r = await run(t, ["--secret", "BREVO_API_KEY", "--push"], {
+        deps: { env: { ...CF, BREVO_DIARIA_API_KEY: `${BREVO_KEY}${bad}resto` } },
+      });
+      assert.equal(r.code, 1);
+      assert.equal(r.calls.length, 0);
+      assert.match(r.out, /invalid_secret_value/);
+      assertNoValue(r.out);
+    });
+  }
 
   it("erro da API que ecoa o valor sai redigido", async (t) => {
     const r = await run(t, ["--secret", "BREVO_API_KEY", "--push"], {

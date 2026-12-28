@@ -34,7 +34,8 @@
  * Nunca imprime o valor de um secret. Só o `KIT_API_KEY` tem preview mascarado
  * (8 primeiros chars + "..."); dos secrets da Brevo sai apenas presente/ausente.
  *
- * Rodar sempre que `KIT_API_KEY` rotacionar (mesmo cuidado que motivou o
+ * Rodar sempre que `KIT_API_KEY` rotacionar, ou `BREVO_DIARIA_API_KEY` (aí com
+ * `--secret BREVO_API_KEY --push`): o Worker guarda uma cópia (mesmo cuidado que motivou o
  * #8046: a key local mudou e ninguém lembrou de repetir o `wrangler secret
  * put` manual no Worker). Não é gatilho automático de deploy — é um passo
  * manual reduzido a 1 comando, chamado explicitamente pelo editor (ou por
@@ -44,7 +45,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { applyCliAction, getStringArg, isMainModule, parseArgs, type CliSpec } from "./lib/cli-args.ts";
+import { getStringArg, isMainModule, parseArgs, resolveCliAction, type CliSpec } from "./lib/cli-args.ts";
 import {
   RETROSPECTIVA_WORKER_SCRIPT_NAME,
   RETROSPECTIVA_WORKER_SECRET_NAME,
@@ -63,6 +64,10 @@ export const RETROSPECTIVA_SECRET_NAMES = [
   "BREVO_SENDER_EMAIL",
 ] as const;
 export type RetrospectivaSecretName = (typeof RETROSPECTIVA_SECRET_NAMES)[number];
+
+/** Espaço, quebra de linha ou aspas (retas ou curvas) dentro do valor: colagem estragada. */
+const BAD_VALUE_CHARS = /[\s"'\u2018\u2019\u201C\u201D]/;
+const BAD_VALUE_REASON = "tem espaço, quebra de linha ou aspas dentro do valor";
 
 const SECRET_ORIGINS: Record<RetrospectivaSecretName, string> = {
   KIT_API_KEY: "KIT_API_KEY",
@@ -108,14 +113,21 @@ function redact(text: string, sensitive: string[]): string {
 
 export async function main(argv: string[], deps: SyncSecretDeps = {}): Promise<number> {
   // Parser estrito antes de qualquer I/O: `--push=1` ou um typo não pode cair no ensaio em silêncio.
-  const cli = applyCliAction(argv, CLI_SPEC);
-  if (cli !== null) return cli;
-
   const usageError = (message: string): number => {
     console.error(`${TAG} ${message}`);
     console.error(CLI_SPEC.usage);
     return 2;
   };
+
+  const cli = resolveCliAction(argv, CLI_SPEC);
+  if (cli.kind === "help") {
+    console.log(CLI_SPEC.usage);
+    return 0;
+  }
+  // Mensagem fixa: o token recusado pode ser o próprio secret colado fora de lugar.
+  if (cli.kind === "error") {
+    return usageError("argumentos inválidos (flag desconhecida, argumento solto ou valor faltando). Nada foi gravado.");
+  }
 
   let requested: string | undefined;
   try {
@@ -137,7 +149,8 @@ export async function main(argv: string[], deps: SyncSecretDeps = {}): Promise<n
   const fetchFn = deps.fetchFn ?? fetch;
 
   const origin = SECRET_ORIGINS[secretName];
-  const secretValue = secretName === "BREVO_SENDER_EMAIL" ? readSenderEmail(deps) : (env[origin] ?? "");
+  const rawValue = secretName === "BREVO_SENDER_EMAIL" ? readSenderEmail(deps) : (env[origin] ?? "");
+  const secretValue = rawValue.trim();
   const accountId = env.CLOUDFLARE_ACCOUNT_ID ?? "";
   const token = env.CLOUDFLARE_WORKERS_TOKEN ?? "";
   const scrub = (text: string) => redact(text, [secretValue, token]);
@@ -145,7 +158,7 @@ export async function main(argv: string[], deps: SyncSecretDeps = {}): Promise<n
   const local =
     secretName === "KIT_API_KEY"
       ? `KIT_API_KEY local=${maskSecretPreview(secretValue)}`
-      : `origem=${origin} (${secretValue.trim() ? "presente" : "ausente"})`;
+      : `origem=${origin} (${secretValue ? "presente" : "ausente"})`;
   console.log(`${TAG} Worker=${RETROSPECTIVA_WORKER_SCRIPT_NAME} secret=${secretName} ${local}`);
 
   if (verifyOnly) {
@@ -162,8 +175,10 @@ export async function main(argv: string[], deps: SyncSecretDeps = {}): Promise<n
         `Rode com${flagHint} --push para gravar de verdade no Worker via API Cloudflare, ou${flagHint} --verify ` +
         "para só checar se o secret está registrado (sem gravar).",
     );
-    if (!secretValue.trim()) {
+    if (!secretValue) {
       console.warn(`${TAG} AVISO: ${origin} ausente/vazio — --push falharia agora.`);
+    } else if (BAD_VALUE_CHARS.test(secretValue)) {
+      console.warn(`${TAG} AVISO: ${origin} ${BAD_VALUE_REASON} — --push falharia agora.`);
     }
     if (!accountId || !token) {
       console.warn(`${TAG} AVISO: CLOUDFLARE_ACCOUNT_ID e/ou CLOUDFLARE_WORKERS_TOKEN ausentes — --push falharia agora.`);
@@ -171,8 +186,12 @@ export async function main(argv: string[], deps: SyncSecretDeps = {}): Promise<n
     return 0;
   }
 
-  if (!secretValue.trim()) {
+  if (!secretValue) {
     console.error(`${TAG} missing_secret_value — ${origin} ausente/vazio: nada foi gravado.`);
+    return 1;
+  }
+  if (BAD_VALUE_CHARS.test(secretValue)) {
+    console.error(`${TAG} invalid_secret_value — ${origin} ${BAD_VALUE_REASON}: nada foi gravado.`);
     return 1;
   }
 
