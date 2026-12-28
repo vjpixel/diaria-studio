@@ -25,7 +25,7 @@ import {
 } from "../scripts/lib/daily-worker-enqueue.ts";
 import { WorkerQueueError } from "../scripts/lib/worker-queue-client.ts";
 import { decideResumeOrRetry } from "../scripts/lib/social-retry.ts";
-import { decideThreadsDispatch } from "../scripts/publish-threads.ts";
+import { decideThreadsDispatch, enqueueThreadsPost } from "../scripts/publish-threads.ts";
 import type { PostEntry } from "../scripts/lib/social-published-store.ts";
 
 const AT = "2026-11-27T21:00:00.000Z";
@@ -168,10 +168,33 @@ describe("#14243 409 send_unknown do Worker no enqueue diário", () => {
     assert.equal(dailyWorkerEnqueueFailure(new Error("timeout")).status, "failed");
   });
 
+  it("vídeo do Threads: 409 send_unknown chega ao catch como tal, sem enfileirar a reserva (#16582)", async () => {
+    let sends = 0;
+    const key = dailyWorkerQueueIdempotencyKey("threads", "261127", "d1");
+    const run = enqueueThreadsPost(
+      { text: "t", image_url: null, scheduled_at: "2026-11-27T21:00:00.000Z", destaque: "d1", channel: "threads", idempotency_key: key },
+      { url: "https://img.example/v.mp4" },
+      (p) =>
+        enqueueDailyWorkerPost("https://worker.test", "tok", p, {
+          logPrefix: "test",
+          log: () => {},
+          post: async () => {
+            sends++;
+            throw new WorkerQueueError(409, conflictBody("send_unknown"));
+          },
+        }),
+    );
+    await assert.rejects(run, (e: unknown) => e instanceof DailyWorkerSendUnknownError && dailyWorkerEnqueueFailure(e).status === "send_unknown");
+    assert.equal(sends, 1);
+  });
+
   it("os dois publishers gravam a falha do enqueue pelo helper, nunca status failed fixo", () => {
-    for (const file of ["../scripts/publish-instagram.ts", "../scripts/publish-threads.ts"]) {
+    for (const [file, call] of [
+      ["../scripts/publish-instagram.ts", "await enqueueDailyWorkerPost(workerUrl, workerToken, {"],
+      ["../scripts/publish-threads.ts", "await enqueueThreadsPost("], // #16582: vídeo e reserva
+    ]) {
       const src = readFileSync(new URL(file, import.meta.url), "utf8");
-      const start = src.indexOf("await enqueueDailyWorkerPost(workerUrl, workerToken, {");
+      const start = src.indexOf(call);
       assert.ok(start > 0, `${file}: enqueue não encontrado`);
       const tail = src.slice(start);
       const catchBlock = tail.slice(tail.indexOf("} catch (e: any) {"), tail.indexOf("continue;"));
