@@ -21,6 +21,8 @@
 export const KIT_SEMANAL_FRIO_DESCRIPTION_PREFIX = "Semanal frio (#11221)";
 /** `buildClaudeSemanalDescription` (publish-claude-semanal-kit.ts). */
 export const KIT_CLAUDE_SEMANAL_DESCRIPTION_PREFIX = "diar.ia.br Claude na semana — ";
+/** `buildApoioSemanalDescription` (publish-apoio-semanal-kit.ts, #17315). */
+export const KIT_APOIO_SEMANAL_DESCRIPTION_PREFIX = "diar.ia.br resumo semanal — ";
 /** `buildApoiadoresKitDescription` (publish-monthly-apoiadores-kit.ts). */
 export const KIT_MENSAL_APOIADORES_DESCRIPTION_PREFIX = "diar.ia.br mensal apoiadores — ";
 /** `buildStackEmailDescription` (publish-circle-stack-email-kit.ts). */
@@ -63,6 +65,7 @@ export const KIT_AULA_DELEGUE_DESCRIPTION_PREFIX = "diar.ia.br aula Delegue ao C
 
 export const KIT_EXTRA_SEND_DESCRIPTION_PREFIXES: readonly string[] = [
   KIT_CLAUDE_SEMANAL_DESCRIPTION_PREFIX,
+  KIT_APOIO_SEMANAL_DESCRIPTION_PREFIX,
   KIT_MENSAL_APOIADORES_DESCRIPTION_PREFIX,
   KIT_STACK_DESCRIPTION_PREFIX,
   KIT_MANUAL_DE_BOLSO_DESCRIPTION_PREFIX,

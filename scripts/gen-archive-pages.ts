@@ -82,7 +82,7 @@ import {
   UnresolvedMergeTagError,
 } from "./lib/site-archive-pages.ts";
 import { externalizeInlineBlocks, writeSharedAssets } from "./lib/site-shared-assets.ts"; // #13995
-import { loadKitCache } from "./lib/shared/edition-cache-reader.ts";
+import { correctPublishedPost, loadKitCache } from "./lib/shared/edition-cache-reader.ts";
 import { resolveNewsletterBackend } from "./lib/shared/newsletter-read-source.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -101,7 +101,7 @@ export function loadPosts(postsDir: string): ArchivePost[] {
     // o lote inteiro (não degrada por-post) — é a mesma escolha que
     // `buildArchivePageHtml` já faz pra HTML ausente/malformado.
     try {
-      posts.push(JSON.parse(raw) as ArchivePost);
+      posts.push(correctPublishedPost(JSON.parse(raw) as ArchivePost));
     } catch (err) {
       throw new Error(`gen-archive-pages: ${file} tem JSON inválido — ${(err as Error).message}`);
     }

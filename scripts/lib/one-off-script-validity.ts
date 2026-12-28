@@ -60,6 +60,18 @@ export type OneOffValidityCheck =
   | { status: "malformed"; raw: string }
   | { status: "valid"; marker: OneOffValidityMarker };
 
+/** Motivo/pergunta vazio ou o `<...>` do modelo não declaram nada (#17336). */
+function isFilled(text: string): boolean {
+  const t = text.trim();
+  return t !== "" && !/^<.*>$/.test(t);
+}
+
+/** `2027-02-30` casa o formato e não é data. */
+function isRealDate(iso: string): boolean {
+  const d = new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && isoDate(d) === iso;
+}
+
 /**
  * Pura — decide o status do marcador de validade pra um arquivo. `source`
  * é o conteúdo já lido (nenhum I/O aqui). `basename` decide se o padrão de
@@ -78,13 +90,13 @@ export function checkOneOffScriptValidity(
   const rest = lineMatch[1].trim();
 
   const permanentMatch = rest.match(PERMANENT_RE);
-  if (permanentMatch) {
+  if (permanentMatch && isFilled(permanentMatch[1])) {
     return { status: "valid", marker: { kind: "permanent", reason: permanentMatch[1] } };
   }
 
   const expiresMatch = rest.match(EXPIRES_RE);
   const questionMatch = rest.match(QUESTION_RE);
-  if (expiresMatch && questionMatch) {
+  if (expiresMatch && isRealDate(expiresMatch[1]) && questionMatch && isFilled(questionMatch[1])) {
     return {
       status: "valid",
       marker: { kind: "expires", expiresAt: expiresMatch[1], question: questionMatch[1] },

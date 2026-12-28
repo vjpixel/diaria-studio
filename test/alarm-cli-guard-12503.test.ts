@@ -247,3 +247,16 @@ describe("scripts de alarme validam o argv (#12503)", () => {
     );
   });
 });
+
+describe("#17343 `--` sozinho", () => {
+  const spec = { script: "scripts/x.ts", booleans: ["push"] } as const;
+
+  test("é recusado em qualquer posição, sem o token seguinte virar valor invisível", () => {
+    for (const argv of [["X", "--push"], ["--", "X", "--push"], ["--push", "--", "X"], ["--push", "--"], ["--help", "--", "X"]]) {
+      assert.equal(resolveCliAction(argv, spec).kind, "error", argv.join(" "));
+    }
+    const errors: string[] = [];
+    assert.equal(applyCliAction(["--", "X", "--push"], spec, { out: () => {}, err: (s) => errors.push(s) }), 1);
+    assert.match(errors[0], /inesperado\(s\): --$/);
+  });
+});

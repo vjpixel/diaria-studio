@@ -162,3 +162,18 @@ describe("findExpiredOneOffScripts", () => {
     assert.deepEqual(findExpiredOneOffScripts({}, new Date()), []);
   });
 });
+
+describe("#17336 marcador que não declara nada", () => {
+  const status = (marker: string) =>
+    checkOneOffScriptValidity("probe-x.ts", `// @one-off-validity: ${marker}`).status;
+
+  it("recusa motivo/pergunta vazio ou de modelo e data impossível", () => {
+    assert.equal(status('permanente motivo=""'), "malformed");
+    assert.equal(status('permanente motivo="  "'), "malformed");
+    assert.equal(status('permanente motivo="<por que não é efêmero>"'), "malformed");
+    assert.equal(status('expira=2027-01-01 pergunta=""'), "malformed");
+    assert.equal(status('expira=2027-02-30 pergunta="q"'), "malformed");
+    assert.equal(status('expira=2027-13-01 pergunta="q"'), "malformed");
+    assert.equal(status('expira=2028-02-29 pergunta="q"'), "valid");
+  });
+});

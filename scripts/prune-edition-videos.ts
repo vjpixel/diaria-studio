@@ -25,7 +25,7 @@
 import { existsSync, unlinkSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasFlag, getIntArg, getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getIntArg, getStringArg, isMainModule, applyCliAction, refuseDryRun } from "./lib/cli-args.ts";
 import { walkFileSizes } from "./lib/walk-file-sizes.ts";
 import { planVideoRetention, DEFAULT_VIDEO_KEEP_DAYS, isEditionVideo, type VideoRetentionPlan } from "./lib/edition-video-retention.ts";
 import { formatBytes } from "./lib/format-bytes.ts";
@@ -61,6 +61,19 @@ export function pruneEditionVideos(opts: { dataRoot: string; today: Date; keepDa
 }
 
 function main(): void {
+  // #17443: `--apply --help` apagava em vez de mostrar o uso.
+  const cli = process.argv.slice(2);
+  const exit = applyCliAction(cli, {
+    script: "scripts/prune-edition-videos.ts",
+    booleans: ["apply", "json", "dry-run"],
+    values: ["keep-days", "data-root"],
+    numeric: ["keep-days"],
+    usage: "uso: npx tsx scripts/prune-edition-videos.ts [--apply] [--json] [--dry-run] [--keep-days <valor>] [--data-root <valor>] [--help | -h]\nSó com --apply apaga vídeos.",
+  });
+  if (exit !== null || refuseDryRun(cli, "prune-edition-videos", ["apply"])) {
+    process.exitCode = exit ?? 1;
+    return;
+  }
   const argv = process.argv.slice(2);
   const apply = hasFlag(argv, "apply");
   const keepDays = getIntArg(argv, "keep-days", { min: 1 }) ?? DEFAULT_VIDEO_KEEP_DAYS;

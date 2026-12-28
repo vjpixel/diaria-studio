@@ -53,7 +53,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, applyCliAction, refuseDryRun, isMainModule } from "./lib/cli-args.ts";
 import { isNeverDeleteBranch, isTrainClosedComment, parseTrainPrNumber, REMOTE_REF_GONE, STALE_INFO } from "./lib/merge-train-branch-delete.ts";
 
 export const DEFAULT_PREFIXES = ["overnight/", "continuo/", "develop/", "fix/", "site/", "site-publish/", "feat/", "chore/"];
@@ -523,6 +523,18 @@ export function summarize(decisions: readonly Decision[]): Record<Category, numb
 }
 
 async function main(): Promise<void> {
+  // #17443: antes de qualquer git/gh. `--dry-run` é o default; junto de --push é recusado.
+  const argv = process.argv.slice(2);
+  const exit = applyCliAction(argv, {
+    script: "scripts/cleanup-merged-branches.ts",
+    booleans: ["dry-run", "no-train-closed", "push"],
+    values: ["batch-size", "from-report", "list", "max-delete", "pause-ms", "pr-limit", "prefix", "report-file", "root", "train-author"],
+    usage: "uso: npx tsx scripts/cleanup-merged-branches.ts [--push] [flags do cabeçalho do script] [--help | -h]\nSó com --push apaga branches remotas.",
+  });
+  if (exit !== null || refuseDryRun(argv, "cleanup-merged-branches", ["push"])) {
+    process.exitCode = exit ?? 1;
+    return;
+  }
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const { flags, values } = parseArgs(process.argv.slice(2));
   const repoRoot = values.root ? resolve(values.root) : ROOT;

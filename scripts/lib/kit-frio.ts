@@ -275,6 +275,7 @@ export type KitFrioExclusion =
   | "tag_teste"
   | "tag_envio_brevo"
   | "suprimido"
+  | "optout_diaria"
   | "created_at_ilegivel"
   | "cadastro_mais_novo_que_a_janela"
   | "registro_nao_cobre_a_janela"
@@ -283,7 +284,8 @@ export type KitFrioExclusion =
 
 export type KitFrioDecision =
   | { action: "tag_frio"; windowDays: number }
-  | { action: "remove_frio"; lastSignalMs: number }
+  /** `lastSignalMs` ausente = saiu por ter desmarcado a diária (#17315). */
+  | { action: "remove_frio"; lastSignalMs?: number }
   | { action: "suppress"; silentSemanais: number }
   | { action: "keep_frio"; silentSemanais: number }
   /** Supressão que caiu no meio (`suprimido` aplicada, `frio` não saiu): termina tirando `frio`. */
@@ -304,6 +306,10 @@ export function decideKitFrio(
     /** E-mail → entregas da diária (ver `buildDeliveryIndex`). */
     diariaDeliveries: ReadonlyMap<string, readonly number[]>;
     seedEmails: ReadonlySet<string>;
+    /** #17315: tag de quem desmarcou a diária (só com o resumo semanal ligado).
+     *  A semanal de frio substitui a diária, então quem não a quer nunca é
+     *  `frio`: perde a tag, se a tiver, e não a recebe de novo. */
+    optoutDiariaTag?: string;
   },
 ): KitFrioDecision {
   const email = normalizeEmail(c.email);
@@ -314,6 +320,9 @@ export function decideKitFrio(
     // exclusão), então a semanal não tem como pular `suprimido`: quem ficou
     // com as duas tags precisa perder `frio` (retentado toda rodada).
     return isFrio ? { action: "finish_suppress" } : { action: "skip", reason: "suprimido" };
+  }
+  if (ctx.optoutDiariaTag !== undefined && c.tagNames.includes(ctx.optoutDiariaTag)) {
+    return isFrio ? { action: "remove_frio" } : { action: "skip", reason: "optout_diaria" };
   }
   if (isFrio) {
     if (lastSignalMs !== undefined && ctx.nowMs - lastSignalMs <= KIT_FRIO_RETURN_WINDOW_DAYS * DAY_MS) {

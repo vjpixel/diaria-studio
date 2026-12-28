@@ -163,6 +163,8 @@ export const APOIADOR_EMAIL_KIND_NIVEIS: Readonly<Record<ApoioEmailKind, readonl
   guia: nivelDoBeneficio("manual-de-bolso"),
   "hora-pratica": nivelDoBeneficio("hora-pratica"),
   diaria: APOIADOR_NIVEIS_ORDEM,
+  // #17315: opt-in, para todos os níveis; a caixa só aparece com a chave ligada.
+  semanal: APOIADOR_NIVEIS_ORDEM,
 };
 
 function nivelDoBeneficio(id: BeneficioId): readonly ApoioNivel[] {

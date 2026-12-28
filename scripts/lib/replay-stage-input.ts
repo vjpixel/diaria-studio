@@ -188,15 +188,24 @@ function toPosix(p: string): string {
 /**
  * Raiz temporária para os fixtures de um eval (#11632, #17420): fixtures de
  * replay nunca entram no `data/` sincronizado, inclusive em falhas. A pasta é
- * apagada no fim, salvo `keep` (inspeção manual). `process.exit` dentro de
+ * apagada no fim, salvo `keep` (inspeção manual) ou `keepOnError` quando `run`
+ * lança (#17441: os textos já gerados custaram uso). `process.exit` dentro de
  * `run` pula o `finally` e deixa a pasta para trás.
  */
-export function withTemporaryEvalFixtures<T>(run: (dir: string) => T, opts: { keep?: boolean } = {}): T {
+export function withTemporaryEvalFixtures<T>(
+  run: (dir: string) => T,
+  opts: { keep?: boolean; keepOnError?: boolean } = {},
+): T {
   const dir = mkdtempSync(join(tmpdir(), "agent-eval-"));
+  let failed = true;
   try {
-    return run(dir);
+    const result = run(dir);
+    failed = false;
+    return result;
   } finally {
-    if (!opts.keep) rmSync(dir, { recursive: true, force: true });
+    const onError = failed && opts.keepOnError;
+    if (onError && !opts.keep) console.error(`[eval-fixtures] a rodada falhou; fixtures mantidos em ${dir}`);
+    if (!opts.keep && !onError) rmSync(dir, { recursive: true, force: true });
   }
 }
 

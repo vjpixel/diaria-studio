@@ -49,6 +49,7 @@ const REFUSES: Record<string, number> = {
 
 /** Ensaio é o default: recusa `--dry-run` junto da flag de escrita. */
 const REFUSES_WITH_EFFECT: Record<string, { effects: string[]; code: number }> = {
+  "publish-apoio-semanal-kit.ts": { effects: ["send"], code: 2 },
   "publish-claude-semanal-kit.ts": { effects: ["send", "mark-sent"], code: 2 },
   "publish-kit-semanal-frio.ts": { effects: ["push"], code: 2 },
   "publish-linkedin-personal.ts": { effects: ["arm"], code: 4 },
@@ -128,6 +129,18 @@ describe("#17292 nenhum publish-*.ts ignora --dry-run", () => {
       const r = run(script, [`--${effects[0]}`, "--dry-run"]);
       assert.equal(r.status, code, r.stderr);
       assert.match(r.stderr, /--dry-run recusado.*#17292/);
+    });
+  }
+});
+
+// #17315: ensaio é o default e não há valor válido para a flag.
+describe("#17315 publish-apoio-semanal-kit --dry-run=valor", () => {
+  for (const args of [["--dry-run=1"], ["--send", "--dry-run=false"], ["--send", "--dry-run", "1"]]) {
+    it(`${args.join(" ")} sai 2 sem rodar`, () => {
+      const r = run("publish-apoio-semanal-kit.ts", args);
+      assert.equal(r.status, 2, r.stderr);
+      assert.match(r.stderr, /dry-run/);
+      assert.equal(r.stdout, "");
     });
   }
 });

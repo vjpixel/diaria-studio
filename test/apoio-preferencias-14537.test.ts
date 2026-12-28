@@ -118,7 +118,8 @@ describe("#14537 — registro de escolha", () => {
   });
 
   it("nada marcado = opt-out de todos; tudo marcado = nenhum", () => {
-    assert.deepEqual(buildPrefRecord([], NOW).optouts, [...APOIO_EMAIL_KINDS]);
+    // #17315: opt-in (resumo semanal) nunca vira opt-out.
+    assert.deepEqual(buildPrefRecord([], NOW).optouts, APOIO_EMAIL_KINDS.filter((k) => k !== "semanal"));
     assert.deepEqual(buildPrefRecord([...APOIO_EMAIL_KINDS], NOW).optouts, []);
   });
 
@@ -147,7 +148,7 @@ describe("#14537 — registro de escolha", () => {
       { optouts: ["stack"], updated_at: "" },
       { optouts: ["stack", "guia"], updated_at: "" },
     ]);
-    assert.deepEqual(c, { retrospectiva: 0, "claude-semanal": 0, stack: 2, guia: 1, "hora-pratica": 0, diaria: 0 });
+    assert.deepEqual(c, { retrospectiva: 0, "claude-semanal": 0, stack: 2, guia: 1, "hora-pratica": 0, semanal: 0, diaria: 0 });
   });
 });
 
@@ -175,7 +176,12 @@ describe("#14537 — config do piloto", () => {
     const r = resolveApoioPreferenciasConfig(undefined);
     assert.deepEqual(r, {
       ok: true,
-      config: { enabled: false, pilotoNiveis: [], diaria: { enabled: false, optoutTag: "optout-diaria" } },
+      config: {
+        enabled: false,
+        pilotoNiveis: [],
+        diaria: { enabled: false, optoutTag: "optout-diaria" },
+        semanal: { enabled: false, tag: "apoio-semanal" },
+      },
     });
   });
 
@@ -412,10 +418,9 @@ describe("APOIO_EMAIL_KIND_INFO (tabela dos e-mails da página)", () => {
     for (const k of APOIO_EMAIL_KINDS) {
       const script = APOIO_EMAIL_KIND_INFO[k].syncScript;
       const src = readFileSync(join(ROOT, script), "utf8");
-      assert.ok(
-        src.includes(`loadSyncOptOut(rootDir, "${k}"`),
-        `${script} deveria chamar loadSyncOptOut com o kind "${k}"`,
-      );
+      // #17315: kind opt-in lê quem marcou.
+      const leitura = k === "semanal" ? `loadSyncOptIn("${k}"` : `loadSyncOptOut(rootDir, "${k}"`;
+      assert.ok(src.includes(leitura), `${script} deveria chamar ${leitura}`);
     }
   });
 });

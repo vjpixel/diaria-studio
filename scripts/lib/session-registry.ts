@@ -176,7 +176,9 @@
  *     VIVO, `exit 0` = livre.)
  *   npx tsx scripts/lib/session-registry.ts grant-merge --kind ... --granted-to SESSION_ID [--pr N]
  *     (#6296 — só coordenadora concede, nunca a si mesma; TTL curto, uso
- *     único. Ver `grantMergeWindow`.)
+ *     único. Ver `grantMergeWindow`. #17449: a recusa por concessão anterior
+ *     viva não vale quando o D1 registra o consumo dela ou a PR dela mergeou;
+ *     falha na consulta mantém a recusa.)
  *   npx tsx scripts/lib/session-registry.ts check-merge-grant [--pr N] [--repo owner/name]
  *     (#6296 — confirma se existe concessão viva pra esta sessão; `exit 1`
  *     quando não há. #17348: com `--pr N`, concessão de outra PR ou de outro
@@ -1521,7 +1523,8 @@ async function main(): Promise<void> {
               "session-registry: grant-merge RECUSADO — você já tem uma concessão VIVA e NÃO-CONSUMIDA pra outra " +
                 `identidade (grantedTo="${result.grant?.grantedTo}"${result.grant?.pr !== undefined ? `, PR #${result.grant.pr}` : ""}). ` +
                 "`merge_grant` é campo único: conceder esta agora apagaria aquela em silêncio, sem a beneficiária " +
-                "original nunca saber que perdeu a janela (#7043). Se a concessão anterior de fato não é mais " +
+                "original nunca saber que perdeu a janela (#7043). Não há prova de uso dela (marca no D1, ledger ou PR " +
+                "mergeada, #17449). Se a concessão anterior de fato não é mais " +
                 "necessária, repita com --force pra sobrescrever deliberadamente.\n",
             );
             process.exitCode = 1;

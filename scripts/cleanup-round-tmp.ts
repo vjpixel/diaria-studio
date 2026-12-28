@@ -24,7 +24,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, un
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, applyCliAction } from "./lib/cli-args.ts";
 
 const LOG_PREFIX = "[cleanup-round-tmp]";
 const ROUND_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -143,6 +143,17 @@ export function upsertReportSection(report: string, section: string): string {
 }
 
 function main(argv: string[]): number {
+  // #17443: `--round X --help` ou um typo de `--dry-run` apagavam a pasta.
+  const exit = applyCliAction(argv, {
+    script: "scripts/cleanup-round-tmp.ts",
+    booleans: ["create", "dry-run"],
+    values: ["round", "report"],
+    usage: [
+      "uso: npx tsx scripts/cleanup-round-tmp.ts --round {rodada} [--create | --dry-run] [--report <caminho>] [--help | -h]",
+      "Sem --create nem --dry-run APAGA a pasta temporária da rodada.",
+    ].join("\n"),
+  });
+  if (exit !== null) return exit;
   const round = getArg(argv, "round");
   if (!round) {
     console.error(`${LOG_PREFIX} uso: --round {rodada} [--create | --dry-run] [--report caminho]`);
