@@ -14,11 +14,11 @@
 # Pré-requisitos:
 #   - `loginctl enable-linger $USER` (1x, sudo) — sem isso o service para
 #     quando a última sessão de login encerra.
-#   - Node >= 22.5 no PATH (node:sqlite -- ver #4823). Por padrão usa o
+#   - Node >= 22.19 no PATH (piso do projeto; node:sqlite -- ver #4823). Por padrão usa o
 #     `node`/`npx` que já resolve no PATH desta shell; passe
 #     STUDIO_NODE_BIN=/caminho/pro/node se precisar apontar pra uma
 #     instalação alternativa (achado ao vivo em #4808: Node do pacote da
-#     distro pode estar abaixo de 22.5).
+#     distro pode estar abaixo de 22.19).
 #
 # Uso:
 #   ./scripts/studio/setup-studio-service-linux.sh [--port 4174] [--dry-run] [--unregister]
@@ -60,16 +60,18 @@ if [ ! -f "$SERVER_TS" ]; then
 fi
 
 if [ -z "$NODE_BIN" ]; then
-  echo "node não encontrado no PATH. Instale Node >=22.5 (ver #4823) ou defina STUDIO_NODE_BIN." >&2
+  echo "node não encontrado no PATH. Instale Node >=22.19 (ver #4823) ou defina STUDIO_NODE_BIN." >&2
   exit 1
 fi
 
 NODE_VERSION="$("$NODE_BIN" --version 2>/dev/null | sed 's/^v//')"
 NODE_MAJOR="${NODE_VERSION%%.*}"
-if [ "${NODE_MAJOR:-0}" -lt 22 ]; then
-  echo "AVISO: $NODE_BIN é v$NODE_VERSION — scripts/lib/clarice-db.ts precisa de node:sqlite (Node >=22.5)." >&2
-  echo "  O studio-server provavelmente vai crashar com ERR_UNKNOWN_BUILTIN_MODULE nessa versão." >&2
-  echo "  Aponte STUDIO_NODE_BIN pra uma instalação >=22.5, ou instale via nvm/binário direto (ver #4823)." >&2
+NODE_REST="${NODE_VERSION#*.}"
+NODE_MINOR="${NODE_REST%%.*}"
+if [ "${NODE_MAJOR:-0}" -lt 22 ] || { [ "${NODE_MAJOR:-0}" -eq 22 ] && [ "${NODE_MINOR:-0}" -lt 19 ]; }; then
+  echo "AVISO: $NODE_BIN é v$NODE_VERSION — scripts/lib/clarice-db.ts precisa de node:sqlite, e o piso do projeto é Node >=22.19." >&2
+  echo "  Abaixo de 22.5 o studio-server crasha com ERR_UNKNOWN_BUILTIN_MODULE." >&2
+  echo "  Aponte STUDIO_NODE_BIN pra uma instalação >=22.19, ou instale via nvm/binário direto (ver #4823)." >&2
 fi
 NODE_DIR="$(dirname "$NODE_BIN")"
 
