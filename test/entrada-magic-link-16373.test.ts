@@ -156,6 +156,10 @@ describe("POST do link mágico (#16373)", () => {
     assert.equal(brevo.sent.length, ENTRADA_EMAIL_LIMIT);
   });
 
+  it("#16508: teto global é 50 por 24 h (decisão do editor de 27/12/2026)", () => {
+    assert.equal(ENTRADA_GLOBAL_LIMIT, 50);
+  });
+
   it("#16863: teto global somando todos os e-mails", async () => {
     const emails = Array.from({ length: ENTRADA_GLOBAL_LIMIT + 3 }, (_, i) => `a${i}@example.com`);
     const e = env({ ALLOWLIST: fakeKv({ emails: JSON.stringify(emails) }) });

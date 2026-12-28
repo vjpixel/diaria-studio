@@ -17,11 +17,13 @@ export const ENTRADA_LIMITER_NAME = "envios";
  */
 export const ENTRADA_EMAIL_LIMIT = 3;
 /**
- * Envios somando todo mundo, por 24 h. A conta Brevo é a da diária, com balde
- * de 300/dia: 10 é a folga entre `brevo_diaria.stage5_target_total` (290) e
- * `account_daily_limit` (300) em `platform.config.json`.
+ * Envios somando todo mundo, por 24 h: 50, decisão do editor de 27/12/2026
+ * (#16508). A conta Brevo é a da diária, com balde de 300/dia, e 50 é MAIOR que
+ * a folga entre `brevo_diaria.stage5_target_total` (290) e `account_daily_limit`
+ * (300) em `platform.config.json`: num dia cheio, estes envios saem do balde da
+ * edição.
  */
-export const ENTRADA_GLOBAL_LIMIT = 10;
+export const ENTRADA_GLOBAL_LIMIT = 50;
 export const ENTRADA_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export type Reserva = { ok: true; id: string } | { ok: false; motivo: "email" | "global" };
