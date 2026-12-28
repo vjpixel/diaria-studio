@@ -4,7 +4,7 @@
  *
  * Alarme agendado: lê a ocupação real do filesystem de `/tmp`
  * (`fs.statfsSync`) e alarma quando cruza
- * `DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT` (80%, ver docstring de
+ * `DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT` (65%, ver docstring de
  * `scripts/lib/tmp-disk-alarm.ts`). Origem: EDQUOT em 25/09/2026 derrubou
  * TODO comando Bash de TODA sessão de Claude Code na máquina `300` sem
  * nenhum aviso prévio — este alarme é a rede de segurança contra a
@@ -53,10 +53,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ALARM_ISSUES_STATE_PATH = resolve(ROOT, "data", "tmp-disk-alarm", "alarm-issues.json");
 const PLATFORM_CONFIG_PATH = resolve(ROOT, "platform.config.json");
 const LOG_PREFIX = "[tmp-disk-alarm]";
-/** Cadência da task é diária (#8828) — 2 execuções limpas consecutivas =
- *  ~2 dias sem cruzar o threshold antes de fechar a issue automaticamente,
- *  mesmo default do resto do repo. */
-const CLOSE_ALARM_ISSUE_AFTER_RUNS = 2;
+/** A task roda a cada 2h (#17453): 12 execuções limpas = ~1 dia abaixo do
+ *  limiar antes de fechar a issue sozinha. */
+const CLOSE_ALARM_ISSUE_AFTER_RUNS = 12;
 
 function toAlarmFindings(evaluation: TmpDiskEvaluation, blockSizeBytes: number, path: string): AlarmFinding[] {
   if (!evaluation.triggered) return [];
@@ -79,7 +78,8 @@ function toAlarmFindings(evaluation: TmpDiskEvaluation, blockSizeBytes: number, 
         "Origem: em 25/09/2026 o /tmp do servidor 300 estourou a cota (EDQUOT)",
         "sem nenhum aviso prévio, derrubando todo comando Bash de toda sessão",
         "de Claude Code na máquina (#8828). Este alarme existe pra avisar ANTES",
-        "da próxima vez.",
+        "da próxima vez. A cota por usuário do systemd é 80% do /tmp: acima dela",
+        "toda escrita falha, mesmo com espaço livre no `df` (#17453).",
         "",
         "`scripts/cleanup-tmp-300.ts` (task diária) limpa só a fatia de /tmp que",
         "é deste projeto (/tmp/claude-{uid}, sobras de teste, cache do tsx) — se persistir",

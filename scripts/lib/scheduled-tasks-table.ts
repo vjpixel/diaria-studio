@@ -3885,17 +3885,17 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // worktree do harness, caches de ferramenta) fica fora do alcance de
     // qualquer script deste repo. Este alarme cobre /tmp inteiro via
     // statfsSync, pra avisar o editor ANTES do proximo estouro de cota, nao
-    // depois. Interval 6h (nao daily) -- 15GB de tmpfs pode encher num
+    // depois. Interval 2h (#17453; era 6h, nao daily) -- 15GB de tmpfs pode encher num
     // intervalo de horas dependendo de quanto wrangler/worktree rodou no
     // dia, e uma checagem so-matinal so descobriria no dia seguinte, mesmo
     // racional de Diaria-Clarice-Guardrail-Alarm/Diaria-Brevo-Diaria-Guardrail
     // (interval 4h, linhas acima).
     name: "Diaria-Tmp-Disk-Alarm",
     failover: "skip",
-    description: "alarma quando a ocupacao de /tmp cruza 80% (statfsSync) -- rede de seguranca contra o EDQUOT que derrubou toda sessao de Claude Code na maquina 300 em 25/09/2026",
+    description: "alarma quando a ocupacao de /tmp cruza 65% (statfsSync) -- rede de seguranca contra o EDQUOT que derrubou toda sessao de Claude Code na maquina 300 em 25/09/2026",
     steps: [{ key: "check", script: "scripts/tmp-disk-alarm.ts" }],
     logPath: "tmp-disk-alarm/.alarm-check.log",
-    schedule: { kind: "interval", hours: 6 },
+    schedule: { kind: "interval", hours: 2 },
     issue: "#8828",
   },
   {

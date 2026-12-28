@@ -34,6 +34,9 @@ STATE_FILE="${DIARIA_HEALTH_STATE:-$HOME/.cache/diaria/node-modules-health.state
 FALLBACK_FILE="${DIARIA_HEALTH_FALLBACK:-$HOME/.cache/diaria/node-modules-health.ALERT}"
 ALERT_COOLDOWN_SECS="${DIARIA_ALERT_COOLDOWN_SECS:-14400}"
 ALERT_LABELS="bug,P1,alarm"
+# A unit roda com cwd em $HOME: sem isto o gh não descobre o repo e nenhum
+# alerta sai (#17453).
+export GH_REPO="${GH_REPO:-vjpixel/diaria-studio}"
 
 mkdir -p "$(dirname "$STATE_FILE")"
 

@@ -15,26 +15,25 @@ import {
 } from "../scripts/lib/tmp-disk-alarm.ts";
 
 describe("DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT (#8828)", () => {
-  it("é 0.80 (80%) — valor sugerido pela issue #8828", () => {
-    assert.equal(DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT, 0.8);
+  it("fica bem abaixo da cota por usuário do systemd, 80% (#17453)", () => {
+    assert.equal(DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT, 0.65);
   });
 });
 
 describe("evaluateTmpDiskAlarm", () => {
-  it("65% de ocupação (medido ao vivo 25/09/2026, 9,8GB de 15GB) → NÃO triggered", () => {
-    const ev = evaluateTmpDiskAlarm({ totalBlocks: 1000, availableBlocks: 350 });
-    assert.equal(ev.occupancyPct, 0.65);
-    assert.equal(ev.triggered, false);
-  });
-
-  it("exatamente 80% → triggered (inclusivo)", () => {
-    const ev = evaluateTmpDiskAlarm({ totalBlocks: 1000, availableBlocks: 200 });
-    assert.equal(ev.occupancyPct, 0.8);
+  it("#17453 — 78% (ocupação real do incidente de 28/12/2026, já em EDQUOT) → triggered", () => {
+    const ev = evaluateTmpDiskAlarm({ totalBlocks: 1000, availableBlocks: 220 });
     assert.equal(ev.triggered, true);
   });
 
-  it("79.9% → NÃO triggered", () => {
-    const ev = evaluateTmpDiskAlarm({ totalBlocks: 1000, availableBlocks: 201 });
+  it("exatamente 65% → triggered (inclusivo)", () => {
+    const ev = evaluateTmpDiskAlarm({ totalBlocks: 1000, availableBlocks: 350 });
+    assert.equal(ev.occupancyPct, 0.65);
+    assert.equal(ev.triggered, true);
+  });
+
+  it("64.9% → NÃO triggered", () => {
+    const ev = evaluateTmpDiskAlarm({ totalBlocks: 1000, availableBlocks: 351 });
     assert.equal(ev.triggered, false);
   });
 

@@ -19,16 +19,17 @@
  * nenhuma pra limpar — o alarme garante que o editor saiba ANTES do
  * próximo EDQUOT, não depois.
  *
- * `DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT = 0.80` (80%, valor sugerido pela
- * issue #8828) — limiar PERCENTUAL sobre a capacidade real do filesystem
+ * `DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT = 0.65` (#17453; era 0.80) — o systemd
+ * dá a cada usuário uma cota de 80% do /tmp, então a escrita já falha antes de
+ * o filesystem marcar 80%. Limiar PERCENTUAL sobre a capacidade real do filesystem
  * (`statfsSync`), não uma contagem de bytes absoluta, mesmo racional do
  * `kit-subscriber-limit-alarm` (sobrevive a qualquer mudança de tamanho do
  * tmpfs sem precisar recalibrar código).
  */
 
-/** Decisão default sugerida pela issue #8828 — 80% de ocupação do
- *  filesystem de `/tmp`. */
-export const DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT = 0.8;
+/** Fração do filesystem de `/tmp`; tem de ficar bem abaixo da cota por
+ *  usuário do systemd (80%), que `statfs` não mostra (#17453). */
+export const DEFAULT_TMP_DISK_ALARM_THRESHOLD_PCT = 0.65;
 
 export interface TmpDiskUsage {
   /** Blocos totais do filesystem (`statfsSync(path).blocks`). */

@@ -41,7 +41,9 @@ function runScript(opts: {
   const bin = join(sandbox, "stub");
   mkdirSync(bin);
   const ghLog = join(sandbox, "gh.log");
+  // Como na unit, cujo cwd é $HOME: sem GH_REPO o gh real sai 1 (#17453).
   const stub = `#!/bin/sh
+[ -n "$GH_REPO" ] || exit 1
 echo "$@" >> "${ghLog}"
 case "$1 $2" in
   "issue list") echo "" ;;
@@ -79,6 +81,8 @@ exit 0
     DIARIA_ALERT_COOLDOWN_SECS: opts.prefillStateWithNow ? "14400" : "1",
     DIARIA_FAILED_UNITS_CMD: failedUnitsCmd,
   };
+
+  delete env.GH_REPO;
 
   let status = 0;
   try {

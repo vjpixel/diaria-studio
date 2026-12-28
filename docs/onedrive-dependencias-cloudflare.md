@@ -704,7 +704,7 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 | Diaria-Tmp-Cleanup | daily 03:20 | armada | `scripts/cleanup-tmp-300.ts` | `tmp-cleanup/.cleanup.log` |  | G10 |
 | Diaria-Video-Montage-Cache-Prune | daily 03:50 | armada | `scripts/prune-video-montage-cache.ts` | `video-montage-cache-prune/.prune.log` |  | G1, G10 |
 | Diaria-Video-Montage-Disk-Alarm | daily 13:40 | armada | `scripts/video-montage-disk-alarm.ts` | `video-montage-disk-alarm/.alarm-check.log` |  | G10 |
-| Diaria-Tmp-Disk-Alarm | interval 6h | armada | `scripts/tmp-disk-alarm.ts` | `tmp-disk-alarm/.alarm-check.log` |  | G10 |
+| Diaria-Tmp-Disk-Alarm | interval 2h | armada | `scripts/tmp-disk-alarm.ts` | `tmp-disk-alarm/.alarm-check.log` |  | G10 |
 | Diaria-Site-Page-Merge-Check | daily 05:15 | armada | `scripts/check-site-page-merge.ts` | `site-page-merge-check/.check.log` |  | G10 |
 | Diaria-Gc-Data-Dir-Weekly | weekly Saturday 03:40 | armada | `scripts/gc-data-dir.ts`, `scripts/prune-logs.ts` | `gc-data-dir/.gc.log` | `editions` | G1, G10 |
 | Diaria-Weekly-Cleanup | weekly Saturday 05:45 | desativada | `scripts/weekly-cleanup.ts` | `weekly-cleanup/.cleanup.log` | `editions` | G10 |
