@@ -1,7 +1,7 @@
 // Guard mecânico #7763: recusa npm ci / npm install quando node_modules é symlink
 // para fora do worktree — ao apagar antes de reinstalar, npm ci esvazia o alvo
 // (checkout principal compartilhado). Detectável por lstat + readlink.
-import { lstatSync, readlinkSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { resolve, isAbsolute, relative, sep } from "node:path";
 
 export interface GuardResult {
@@ -56,5 +56,39 @@ export function guardBeforeNpmInstall(cwd?: string): void {
     throw new Error(
       `[GUARD #7763] BLOQUEADO: ${r.reason}. Remova o symlink manualmente e instale dentro do worktree (nunca symlink pro principal). Path=${r.path}, target=${r.target}`,
     );
+  }
+}
+
+export type NestedNodeModules =
+  | { kind: "none" }
+  | { kind: "self-link"; path: string }
+  | { kind: "unsafe"; path: string; reason: string };
+
+/**
+ * #17555: `ln -s <alvo> <dir>/node_modules` repetido cria
+ * `node_modules/node_modules` dentro do alvo, apontando para ele mesmo, e o
+ * `npm install` seguinte prevê remover os pacotes vistos por esse caminho.
+ * Só `self-link` pode sair com `unlink`; `unsafe` (diretório real, link para
+ * outro lugar, inspeção falha) não se remove: quem instala recusa.
+ */
+export function checkNestedNodeModules(dir: string): NestedNodeModules {
+  const nm = resolve(dir, "node_modules");
+  const path = resolve(nm, "node_modules");
+  const unsafe = (reason: string): NestedNodeModules => ({ kind: "unsafe", path, reason });
+  const failed = (e: unknown) =>
+    unsafe(`não foi possível inspecionar ${path} (${(e as NodeJS.ErrnoException).code ?? "erro desconhecido"})`);
+  let isLink: boolean;
+  try {
+    isLink = lstatSync(path).isSymbolicLink();
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? { kind: "none" } : failed(e);
+  }
+  if (!isLink) return unsafe(`${path} existe e não é link; confira o conteúdo antes de instalar`);
+  try {
+    if (realpathSync(path) === realpathSync(nm)) return { kind: "self-link", path };
+    return unsafe(`${path} é link para outro lugar (${readlinkSync(path)})`);
+  } catch (e) {
+    return failed(e); // link quebrado ou em laço
   }
 }
