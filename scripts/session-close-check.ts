@@ -6,6 +6,7 @@ import { listActiveSessions, resolveRepoRoot, type SessionRecord } from "./lib/s
 import { beaconPathsOverlap, normalizeBeaconPath } from "./lib/sessions/conflicts.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { checkBackgroundProcesses, type BackgroundCheck } from "./check-session-background-processes.ts";
+import { sleepSync } from "./lib/mergeable-reread.ts";
 import { assessGithubClaims } from "./lib/github-claim-marker.ts";
 import {
   hashPath, isUnchangedSinceSnapshot, normalizeCheckoutPath, readSnapshot, snapshotFilePath, type DirtySnapshot,
@@ -35,6 +36,25 @@ export interface CloseReport {
   attribution: string[];
   /** Worth reporting, never affects canClose (#13991): e.g. a branch behind its upstream. */
   warnings: string[];
+}
+
+/** Waits before each new attempt of a `git fetch` that lost a ref lock race (#17311). */
+const FETCH_LOCK_RETRY_MS = [500, 1500];
+
+/**
+ * Another session fetching the same remote at the same instant makes git exit with `cannot lock ref` (#17311).
+ * Only that message is retried; any other failure, or this one after the last attempt, is thrown to the caller.
+ */
+function runRetryingRefLock(run: Run, command: string, args: string[], cwd: string,
+  sleep: (ms: number) => void = sleepSync): string {
+  for (let attempt = 0; ; attempt++) {
+    try { return run(command, args, cwd); }
+    catch (error) {
+      const isFetch = command === "git" && args[0] === "fetch";
+      if (!isFetch || attempt >= FETCH_LOCK_RETRY_MS.length || !String(error).includes("cannot lock ref")) throw error;
+      sleep(FETCH_LOCK_RETRY_MS[attempt]);
+    }
+  }
 }
 
 /** Loads the start-of-session dirty snapshot (`.claude/hooks/session-start-dirty-snapshot.mjs`) of a checkout. */
@@ -226,7 +246,7 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
   const record: SessionRecord = session
     ?? { sessionId, kind: "interactive", machineTag: "", startedAt: "", lastHeartbeat: "" };
   const query = (command: string, args: string[], cwd = root): string | undefined => {
-    try { return run(command, args, cwd); }
+    try { return runRetryingRefLock(run, command, args, cwd); }
     catch (error) { report.errors.push(`${command} ${args.join(" ")} (${cwd}): ${String(error)}`); return undefined; }
   };
   for (const issue of record.claimed_issues ?? []) report.pending.push(`claim: #${issue}`);

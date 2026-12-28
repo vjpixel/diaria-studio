@@ -135,6 +135,27 @@ for desvio in (0, 6, -6, 10, -10, 15, -15, 24, -24, 32, -32):
         ps = p.paineis(imagem.transpose(1, 0, 2).copy(), 4, 0)
         assert [x.shape[1] for x in ps[:4]] == esperado, f"emenda forte horizontal e desvio {desvio}"
 
+# #17281: cena pintada, emenda deslocada e um objeto que só na última linha chega perto do pé da folha. A borda
+# dele fica à mesma distância do pé que a emenda fica da divisa ideal, anulava a nota e o corte ia para a pincelada.
+for desvio in (-14, -24, -32):
+    tinta = np.random.default_rng(17281)
+    cortes = [0, 400 + desvio, 800 + desvio, 1200 + desvio, 1600]
+    folha = np.zeros((1600, 1600, 3), np.float32)
+    for linha, (a, b) in enumerate(zip(cortes, cortes[1:])):
+        folha[a:b] = 110
+        folha[a : a + 120] = 170
+        if linha == 3:
+            folha[1600 + desvio :, 100:1500] = 230  # o objeto que desceu
+    traco = np.zeros((1600, 1600), np.float32)
+    for x, y, v in tinta.uniform([0, 0, -30], [1600, 1600, 30], (15000, 3)):
+        cv2.line(traco, (int(x), int(y)), (int(x) + 60, int(y) - 12), float(v), 4)
+    grao = tinta.integers(-25, 26, folha.shape)  # o grão da tinta: nenhuma linha dele atravessa a folha
+    folha = np.clip(folha + traco[..., None] + grao, 0, 255).astype(np.uint8)
+    esperado = list(np.diff(cortes))
+    assert alturas(folha) == esperado, f"objeto e desvio {desvio}: {alturas(folha)}, esperado {esperado}"
+    larguras = [x.shape[1] for x in p.paineis(folha.transpose(1, 0, 2).copy(), 4, 0)[:4]]
+    assert larguras == esperado, f"objeto na horizontal e desvio {desvio}: {larguras}"
+
 # #16669: poses do roteiro deslocadas na horizontal (até 37 px na 261224).
 rng = np.random.default_rng(4)
 fim = np.full((p.H, p.W, 3), 60, np.uint8)

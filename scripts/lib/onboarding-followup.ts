@@ -4,9 +4,9 @@
  * Núcleo PURO das duas sequências que vêm DEPOIS da escada de boas-vindas
  * (e-mails 1/2/3 em D0/D+3/D+10, `onboarding-state.ts`):
  *
- *  - **Pedido de apoio (#10604)** em D+30, D+90, D+180 e D+360 contados do
- *    CADASTRO (`created_at` do assinante no Kit), só para quem não apoia e
- *    está ativo.
+ *  - **Pedido de apoio (#10604)** em D+30, D+90, D+180 e D+360 contados da
+ *    assinatura ORIGINAL (menor data entre o `created_at` do Kit e o registro
+ *    unificado, #12569), só para quem não apoia e está ativo.
  *  - **Formulário de perfil/interesses (#10605)** com DOIS convites: o e-mail
  *    D+6 da escada (`form`, antes do pedido de apoio do e-mail 3) e o e-mail
  *    ÚNICO para a base já cadastrada (`form_base`, rascunho montado por
@@ -300,7 +300,8 @@ export interface FollowupPerson {
    *  `--send` que adiou; sem efeito depois que a etapa tem envio/pulo. */
   ask_deferred?: { step: FollowupStepKind; at: string }[];
   /** #10763: etapas cuja leitura singular falhou na última tentativa (transitório,
-   *  NUNCA pulo terminal). Só rebaixa a pessoa na ordem do teto; sai no 1º sucesso. */
+   *  NUNCA pulo terminal). A entrada rebaixa a pessoa na ordem do teto e sai no
+   *  1º sucesso; `n` conta só rodadas seguidas (`consecutiveLiveFailures`). */
   live_failures?: { step: FollowupStepKind; at: string; n: number }[];
   /** #10774: e-mails anteriores (normalizados, mais recente por último) de
    *  quem trocou de e-mail no Kit. `applyFormResponses` também casa por eles:
@@ -2057,6 +2058,21 @@ export function hasLiveFailure(person: FollowupPerson | undefined, step: Followu
 }
 
 /**
+ * @pure — #17319: rodadas SEGUIDAS, até a anterior, em que a leitura desta etapa
+ * falhou. Falha gravada antes da rodada anterior (`prevRunAt`, o
+ * `last_run.at`) é espaçada e conta 0. Sem rodada registrada, vale o `n`.
+ */
+export function consecutiveLiveFailures(
+  person: FollowupPerson | undefined,
+  step: FollowupStepKind,
+  prevRunAt: string | null | undefined,
+): number {
+  const f = person?.live_failures?.find((x) => x.step === step);
+  if (!f) return 0;
+  return prevRunAt != null && Date.parse(f.at) < Date.parse(prevRunAt) ? 0 : f.n;
+}
+
+/**
  * #10763: grava `consulta_falhou` como marca transitória (só rebaixa na ordem
  * do teto) e limpa a marca de quem leu bem. Nunca cria pulo terminal.
  */
@@ -2065,13 +2081,14 @@ export function recordLiveCheckFailures(
   excluded: readonly { due: FollowupDue; motivo: LiveExclusionReason }[],
   read: readonly FollowupDue[],
   nowIso: string,
+  prevRunAt?: string | null,
 ): void {
   for (const x of excluded) {
     if (x.motivo !== "consulta_falhou") continue;
     const person = ensurePerson(people, x.due.kit_subscriber_id, x.due.email);
     const list = (person.live_failures ??= []);
     const cur = list.find((f) => f.step === x.due.kind);
-    if (cur) { cur.n++; cur.at = nowIso; } else list.push({ step: x.due.kind, at: nowIso, n: 1 });
+    if (cur) { cur.n = consecutiveLiveFailures(person, x.due.kind, prevRunAt) + 1; cur.at = nowIso; } else list.push({ step: x.due.kind, at: nowIso, n: 1 });
   }
   const cleared = [...read, ...excluded.filter((x) => x.motivo !== "consulta_falhou").map((x) => x.due)];
   for (const d of cleared) {
