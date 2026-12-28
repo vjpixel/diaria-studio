@@ -29,6 +29,7 @@ import {
   enqueueDailyWorkerPost,
 } from "../scripts/lib/daily-worker-enqueue.ts";
 import { WorkerQueueError } from "../scripts/lib/worker-queue-client.ts";
+import { enqueueThreadsPost } from "../scripts/publish-threads.ts";
 import { linkedInDailyIdempotencyKey } from "../scripts/lib/linkedin-daily-document.ts";
 import {
   dispatchEntry,
@@ -212,21 +213,48 @@ describe("#14010 chave idempotente dos posts diários de Instagram e Threads", (
   });
 
   it("os dois publishers enfileiram pelo helper idempotente, com a chave do próprio canal", () => {
-    for (const [file, ch] of [
-      ["../scripts/publish-instagram.ts", "instagram"],
-      ["../scripts/publish-threads.ts", "threads"],
+    for (const [file, ch, call] of [
+      ["../scripts/publish-instagram.ts", "instagram", "await enqueueDailyWorkerPost(workerUrl, workerToken, {"],
+      // #16582: o Threads passa por `enqueueThreadsPost` (vídeo + reserva), que envia pelo mesmo helper.
+      ["../scripts/publish-threads.ts", "threads", "await enqueueThreadsPost("],
     ] as const) {
       const src = readFileSync(new URL(file, import.meta.url), "utf8");
-      assert.match(src, /await enqueueDailyWorkerPost\(workerUrl, workerToken, \{/, `${file}: enqueue sem o helper`);
+      const start = src.indexOf(call);
+      assert.ok(start > 0, `${file}: enqueue sem o helper`);
       // #14300: a chave vai numa const (o `--retry` sobre chave disparada a cita no `reason`).
       assert.ok(
         src.includes(`const idempotencyKey = dailyWorkerQueueIdempotencyKey("${ch}", editionDate, d, { isTest, editionDir });`),
         `${file}: chave idempotente sem o canal`,
       );
-      const enqueue = src.slice(src.indexOf("await enqueueDailyWorkerPost(workerUrl, workerToken, {"));
+      const enqueue = src.slice(start);
       assert.match(enqueue.slice(0, enqueue.indexOf("})")), /idempotency_key: idempotencyKey,/, `${file}: POST /queue sem idempotency_key do canal`);
-      assert.doesNotMatch(src, /await postToWorkerQueue\(workerUrl, workerToken, \{/, `${file}: sobrou enqueue sem chave`);
+      if (ch === "threads") {
+        assert.match(enqueue.slice(0, enqueue.indexOf('status: "scheduled"')), /\(p\) => enqueueDailyWorkerPost\(workerUrl, workerToken, p, /, `${file}: envio sem o helper`);
+      }
+      assert.doesNotMatch(src, /await postToWorkerQueue\(workerUrl, workerToken, /, `${file}: sobrou enqueue sem chave`);
     }
+  });
+
+  it("vídeo do Threads e a reserva vão com a mesma chave, pelo helper (#16582)", async () => {
+    const key = dailyWorkerQueueIdempotencyKey("threads", "261229", "d2");
+    const posted: Array<[string | undefined, string | undefined]> = [];
+    const r = await enqueueThreadsPost(
+      { ...igPayload(key), channel: "threads" },
+      { url: "https://img.example/v.mp4" },
+      (p) =>
+        enqueueDailyWorkerPost("https://worker.test", "tok", p, {
+          logPrefix: "test",
+          log: () => {},
+          post: async (_u, _t, body) => {
+            posted.push([body.media_type, body.idempotency_key]);
+            if (body.media_type === "VIDEO") throw new WorkerQueueError(400, JSON.stringify({ error: "bad" }));
+            return { key: "queue:x" };
+          },
+          lookup: async () => assert.fail("4xx não consulta a fila"),
+        }),
+    );
+    assert.deepEqual(posted, [["VIDEO", key], [undefined, key]]);
+    assert.equal(r.format, "video_parado");
   });
 });
 
