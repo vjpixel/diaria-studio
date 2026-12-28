@@ -766,5 +766,3 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
 export function verdictsFromOutcomes(outcomes: ReadonlyArray<AgentRunOutcome>): GraderVerdict[][] {
   return outcomes.filter((o) => !o.dryRun).map((o) => o.verdicts);
 }
-
-export const TITLE_MAX_CHARS_FOR_GRADER = MAX_TITLE_LENGTH;

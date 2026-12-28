@@ -114,8 +114,8 @@ export interface SyncResult {
   skip_reason?: string;
 }
 
-// Re-export types imported from schema so test imports remain unchanged
-export type { DriveCache, FileEntry, EditionCache };
+// Re-export type imported from schema so test imports remain unchanged
+export type { DriveCache };
 
 /**
  * Whitelist de arquivos MD que viram Google Docs nativos no push (#89).

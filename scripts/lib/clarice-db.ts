@@ -482,10 +482,10 @@ export { INTERNAL_EMAILS } from "./cohorts.ts";
 // `TEST_ACCOUNT_PATTERNS` moram em `cohorts.ts` (dependency-free) pelo mesmo
 // motivo de `INTERNAL_EMAILS`: `clarice-segment.ts` precisa do mesmo
 // predicado pro guard em `segmentFromStore` sem importar `node:sqlite`.
-// Re-exportado aqui pra quem já importa deste módulo.
+// `isTestAccount` re-exportado aqui pra quem já importa deste módulo.
 // ---------------------------------------------------------------------------
 
-export { isTestAccount, TEST_ACCOUNT_PATTERNS } from "./cohorts.ts";
+export { isTestAccount } from "./cohorts.ts";
 
 // ---------------------------------------------------------------------------
 // send_eligible / ineligible_reason — corte de supressão e entregabilidade

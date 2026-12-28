@@ -55,7 +55,6 @@ import { splitBodyAndTags } from "../social-cta-lines.ts";
 import { DAILY_CAROUSEL_PARAGRAPH_CHAR_TARGET, findOverflowingCarouselSlides } from "../daily-carousel-card.ts";
 import type { CarouselCtaOverride } from "../instagram-test-override.ts";
 
-export { RETROSPECTIVA_POST_CHANNELS as RETROSPECTIVA_SOCIAL_CHANNELS };
 export type RetrospectivaSocialChannel = RetrospectivaPostChannel;
 
 /**

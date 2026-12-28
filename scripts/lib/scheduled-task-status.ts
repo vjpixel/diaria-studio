@@ -202,11 +202,6 @@ export function queryTaskArmed(taskName: string, opts: QueryTaskArmedOptions = {
   };
 }
 
-// Re-exportado só por conveniência de quem quiser o nome da task do
-// watchdog sem importar de dois módulos — não introduz acoplamento novo
-// (check-watchdog-armed.ts já é importado por este arquivo de qualquer jeito).
-export { WATCHDOG_TASK_NAME };
-
 // ---------------------------------------------------------------------------
 // 2. Log da última execução — parser puro + leitura de arquivo fail-soft
 // ---------------------------------------------------------------------------

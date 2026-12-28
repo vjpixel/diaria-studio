@@ -22,7 +22,6 @@ import {
 import {
   ballotKey,
   resultKey,
-  voteKey,
   voteKeyPrefix,
   type BallotTema,
   type VotoRegistrado,
@@ -126,8 +125,3 @@ export async function readResultFromKv(ciclo: string, cfg: CloudflareKVConfig): 
 export async function writeResultToKv(ciclo: string, result: ResultadoFinal, cfg: CloudflareKVConfig): Promise<void> {
   await putTextToWorkerKV(resultKey(ciclo), JSON.stringify(result), { ...cfg, contentType: "application/json" });
 }
-
-/** Só pra `voto-tema-open.ts` — não é usado pelo worker (que só grava, nunca
- *  compõe a key de escrita de um voto). Reexportado por conveniência dos
- *  scripts que precisam checar `tema:vote:{ciclo}:{email}` diretamente. */
-export { voteKey };

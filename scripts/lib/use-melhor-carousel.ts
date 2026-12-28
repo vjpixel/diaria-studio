@@ -93,7 +93,6 @@ export interface UseMelhorSlide {
 export {
   useMelhorSlideFilename,
   useMelhorSlideImageKey,
-  useMelhorCarouselHashPath,
   readUseMelhorCarouselStamp,
   type UseMelhorCarouselStamp,
 } from "./use-melhor-slide-files.ts";

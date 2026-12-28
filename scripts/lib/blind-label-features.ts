@@ -83,9 +83,6 @@ export const BUCKET_TIEBREAKER_8211_FEATURE: FeatureDef = {
   },
 };
 
-/** Só entradas mecânicas usadas por `--tiebreaker-source` (para filtrar por regra fallback, ver `jev-eval.ts`). */
-export { isFallbackCategorizationRule };
-
 const NEGATIVE_IMPACT_LABELS = ["dano_real", "nao_dano"] as const;
 
 /**
