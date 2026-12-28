@@ -146,10 +146,7 @@ bastante". Limite técnico real: `coordinator_self_limited`, com o motivo.
 - `nao-destravavel-na-sessao`, `decisao-adiada`, `claimed-por-outra-sessao`, `deixado-para-o-300`;
 - `ja-resolvida-antes-da-sessao`, com `ja_resolvida_evidencia`;
 - `fechada-durante-a-sessao`, com `fechada_evidencia`; também para a issue encerrada porque o editor respondeu "não fazer".
-
-`pr-em-voo` não existe no vocabulário do develop. Onde o núcleo o cita, gravar
-`orphan_action` e `nota`, sem `pr`, e deixar a issue `pendente`, revista ao fim de
-cada unidade; com `orphan_action: "editor"`, `nao-destravavel-na-sessao`.
+- `pr-em-voo`, PR de outra lane, com `orphan_action` e `pr` (quando gravar o `pr`: núcleo, seção 3).
 
 `nao-tentada` não é terminal: conta em `goal.remaining` e sai em seção própria do
 relatório. Issue conhecida e não tocada nunca aparece como "não destravável".

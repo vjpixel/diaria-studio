@@ -125,11 +125,18 @@ diferentes. O agrupamento é decisão do coordenador, sem perguntar.
 1. `npx tsx scripts/check-issue-duplicate-preflight.ts --issue N`. 0: seguir. 1 com `closes-should-be-closed`: ler o commit e confirmar que ele cobre o pedido inteiro. Cobre: comentar o SHA e fechar, sem reimplementar. Não cobre, ou a issue foi reaberta depois do commit: não fechar, despachar o que falta. 1 com `refs-declared-residue`: despachar só o que sobrou. 2: não verificou; não despachar nem fechar, repetir e, persistindo, deixar fora desta onda.
 2. Issue `pr-aberta` (aparece no passo 5 da onda, ou antes em `npx tsx scripts/check-issue-open-pr.ts --issue N --session-id {ID}`): PR de `overnight/`, `develop/` ou `continuo/` segue o `orphanAction`: `merge-via-gate2` (**gate extra** e depois o gate de merge, seção 5), `despachar-fixer` (primeiro o `dispatch` do passo 5 do gate extra, depois `dev-fixer` na branch da PR), `aguardar-ci` (rever a cada varredura), `editor` (não tocar). Até mergear, a issue fica `pulada`, `pr-em-voo`, com `orphan_action` e `nota: "PR #N"`: é o que `npx tsx scripts/check-block-staleness.ts --plan {plano}` lê para avisar que a CI terminou. PR de pessoa segura a issue só se o autor é conhecido, a CI está verde ou rodando e houve atualização nas últimas 48 h; faltou uma, a issue segue. Exit 2 nunca é "sem PR": tentar de novo.
 
-**Nunca gravar o campo `pr` no plano antes do merge**, nem de PR órfã, nem de PR
-da rodada em voo, em draft ou retida: o `check` e o `wave-end` do
-`plan-record-merge.ts` leem `pr` como merge feito e reprovam. Até lá, o número vai
-em `nota: "PR #N"`. Quem grava `pr` é o `plan-record-merge.ts`, depois do merge.
-Única exceção: retida e draft, no fechamento (seção 8).
+**Campo `pr` antes do merge:** o `check` e o `wave-end` do `plan-record-merge.ts`
+leem `pr` como merge feito e reprovam. Passa só com a PR aberta e toda entrada que
+a cita em `retida-para-editor`, em `draft-ci-vermelho`, ou em `pulada` `pr-em-voo` com
+`orphan_action` `editor` ou `aguardar-ci`: nesses casos, gravar `pr: N`, número
+(`pr-em-voo` com PR em repo diferente do da issue: `"owner/repo#N"`). PR em voo da
+rodada, `merge-via-gate2`, `despachar-fixer` ou `pulada` sem `orphan_action`: sem
+`pr`, o número vai em `nota: "PR #N"`. Vai assumir PR que estava em `editor` ou
+`aguardar-ci`: tirar o `pr` antes do `dispatch`. Desistiu dela sem mergear:
+`orphan_action: "editor"` e `pr`. Fora isso, quem grava `pr` é o
+`plan-record-merge.ts`, depois do merge. PR dessas fechada sem merge: tirar o `pr`
+(o número fica na `nota`). Nenhum script muda o status; a `pr-em-voo` se reavalia
+(o `check-block-staleness.ts` a aponta).
 
 **Por onda:**
 
@@ -223,7 +230,7 @@ com CI verde. Na ordem, todos com exit 0 no HEAD que vai entrar:
 
 **Decidiu não mergear porque depende do editor?** Na hora:
 `npx tsx scripts/lib/gh-pr-safe-edit.ts --pr N --add-label retido-para-editor`,
-comentar o que falta e gravar `status: "retida-para-editor"` no plano (terminal), sem `pr` (seção 3).
+comentar o que falta e gravar `status: "retida-para-editor"` no plano (terminal), com `pr` (seção 3).
 Exit 1: a label não entrou; repetir e, persistindo, pôr `<!-- retido-para-editor -->`
 no corpo com `--body-file`. Está retida quando `check-pr-retido-gate.ts` sai 1.
 
@@ -277,11 +284,9 @@ pular e dizer.
 
 ## 8. Fechamento
 
-**Antes do passo 1, depois do último merge e do último `wave-end`:** gravar `pr` nas
-unidades `retida-para-editor` e `draft-ci-vermelho`, como número puro, sem aspas nem
-`#`: texto é ignorado. É o que faz o passo 1 reprovar
-PR retida sem a label. Se ainda houver merge ou `wave-end` depois, tirar o `pr`
-delas antes e gravar de novo no fim.
+**Antes do passo 1:** toda unidade `retida-para-editor` e `draft-ci-vermelho` de PR
+aberta tem `pr`, como número puro, sem aspas nem `#`: texto é ignorado. É o que faz o passo 1
+reprovar PR retida sem a label.
 
 1. Do checkout principal (sem `data/sessions/` a cobertura sai incompleta): `npx tsx scripts/check-round-closing-gates.ts --plan {plano} --kind {K}`. Cada linha traz status, itens e ação; embaixo, a prova (`detail` no `--json`).
    - 0: nenhum `falta`. 1: fazer a ação de cada `falta` e rodar de novo. 2: plano ausente ou ilegível, ou flag errada: corrigir.
