@@ -24,8 +24,6 @@
  *   0 = OK (counter já batia, ou foi reconstruído com --execute)
  *   1 = drift detectado em dry-run (current != rebuilt) — rode com --execute
  *   2 = erro de uso (env/args ausentes)
- *
- * @uso-manual: consertar contador do É IA? depois de apagar voto
  */
 
 import "dotenv/config";
