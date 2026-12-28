@@ -4,6 +4,7 @@
  * Parte de `scripts/publish-shorts.ts` (#14054): movido sem mudar a lógica; a entrada
  * reexporta o que os testes e os outros scripts importam.
  */
+import { destaqueShortIds } from "../lib/social-published-store.ts";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -152,7 +153,8 @@ export async function sendYouTubeShortItem(
     force: ctx.forceYouTube,
     // #12279: o Short antigo de uma troca (private sem agendamento no canal) nunca conta como "já está lá".
     // #15506: nem o Short que o `--cancel` do corte deixou private (republicar com o mesmo título).
-    ignoreVideoIds: [...replacedYouTubeIds(ctx.dir), ...cancelledYouTubeIds(ctx.registry.current())],
+    // #16582: nem o Short do vídeo do destaque, que é outro vídeo.
+    ignoreVideoIds: [...replacedYouTubeIds(ctx.dir), ...cancelledYouTubeIds(ctx.registry.current()), ...destaqueShortIds(ctx.dir)],
     matchTitleOnly: corte !== null,
     ...(corte ? { corteSlug: corte.slug } : {}),
     // Grava send_unknown antes do PUT: um processo morto no upload não duplica o Short.
@@ -213,6 +215,8 @@ export async function publishYouTubeShort(input: {
    * da edição e o dia acusariam o Short da EDIÇÃO do mesmo dia.
    */
   matchTitleOnly?: boolean;
+  /** #16582: o vídeo do destaque — só conta como "já no canal" o que leva a campanha dele. */
+  destaqueShort?: boolean;
   /** #13734: corte avulso — o comando da checagem do áudio sai com `--corte SLUG`, não `--edition`. */
   corteSlug?: string;
 }): Promise<PublishOutcome> {
@@ -243,7 +247,7 @@ export async function publishYouTubeShort(input: {
       video: input.file,
       contentType: "video/mp4",
       thumbnail: input.cover ?? null,
-      ...(input.force ? {} : { existingVideoCheck: { aammdd: input.aammdd, title: input.title, kind: "short" as const, ...(input.matchTitleOnly ? { titleOnly: true } : {}), ...(input.ignoreVideoIds?.length ? { ignoreVideoIds: input.ignoreVideoIds } : {}) } }),
+      ...(input.force ? {} : { existingVideoCheck: { aammdd: input.aammdd, title: input.title, kind: "short" as const, ...(input.matchTitleOnly ? { titleOnly: true } : {}), ...(input.destaqueShort ? { destaqueShort: true } : {}), ...(input.ignoreVideoIds?.length ? { ignoreVideoIds: input.ignoreVideoIds } : {}) } }),
       ...(input.onBeforeBytes ? { beforeVideoBytes: () => input.onBeforeBytes!(unknownEntry()) } : {}),
       // #13403: guard do áudio registrado pelo YouTube; nunca derruba o upload.
       checkAudio: (token: string, videoId: string) => checkYouTubeAudio(input.deps, token, videoId, mp4HasAudioTrack(input.file)),

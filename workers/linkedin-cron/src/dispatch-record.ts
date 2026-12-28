@@ -21,6 +21,8 @@ export interface DispatchRecord {
 export const VIDEO_FALLBACK_PREFIX = "video-fallback:";
 export interface VideoFallbackRecord {
   key: string;
+  /** #16582: "threads" ou "instagram" (ausente em registro antigo = instagram). */
+  channel?: string;
   destaque: string;
   scheduled_at: string;
   reason: string;
@@ -45,6 +47,7 @@ export async function recordDispatch(kv: KVNamespace | undefined, key: string, e
   if (outcome.status !== "fired" || !outcome.videoFallback) return;
   const fallback: VideoFallbackRecord = {
     key: `${VIDEO_FALLBACK_PREFIX}${key}`, destaque: entry.destaque, scheduled_at: entry.scheduled_at,
+    channel: record.channel,
     reason: outcome.videoFallback.slice(0, 500),
   };
   try {

@@ -398,8 +398,9 @@ export function rewriteCoverageLineAsCaptureFailed(
   return { md, changed: false };
 }
 
-function main(): void {
-  const { flags, values: args } = parseArgs(process.argv.slice(2));
+/** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const { flags, values: args } = parseArgs(argv);
   const editionDir = args["edition-dir"];
   if (!editionDir) {
     console.error("Uso: sync-coverage-line.ts --edition-dir <path>");

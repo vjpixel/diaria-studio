@@ -34,6 +34,7 @@ import { resolveYouTubeState, type PublishState } from "../publish-state.ts";
 import type { YouTubeInsertRequest } from "./youtube-video.ts";
 import { YOUTUBE_THUMBNAIL_ENDPOINT } from "./youtube-video.ts";
 import type { YouTubeAudioCheck } from "./youtube-audio-check.ts";
+import { YOUTUBE_DESTAQUE_SHORT_UTM } from "../shared/utm-registry.ts";
 
 export const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 export const YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3";
@@ -683,6 +684,8 @@ export interface EditionVideoCriteria {
    * publicado no mesmo dia.
    */
   titleOnly?: boolean;
+  /** #16582: procura o Short do vídeo do destaque (marca: a campanha dele); as outras buscas o ignoram. */
+  destaqueShort?: boolean;
   /**
    * #12279: IDs que nunca contam como "o vídeo da edição já no canal": o
    * Short antigo que a troca (--replace-scheduled) deixou private sem
@@ -761,6 +764,7 @@ export function matchEditionVideo(videos: VideoListItem[], criteria: EditionVide
   const { aammdd } = criteria;
   const token = new RegExp(`(?<!\\d)${aammdd}(?!\\d)`);
   const campaignRe = /utm_campaign=(\d{6})(?!\d)/g;
+  const destaqueShortRe = new RegExp(`utm_campaign=${YOUTUBE_DESTAQUE_SHORT_UTM.campaignPrefix}(\\d{6})(?!\\d)`, "g");
   // #12463: no Short, o título é comparado sem o `#Shorts` final (antigo `{D1} #Shorts` e novo `{D1}`).
   const norm = criteria.kind === "short" ? normalizeShortTitle : normalizeTitle;
   const wanted = new Set([criteria.title, ...(criteria.altTitles ?? [])].map(norm).filter(Boolean));
@@ -780,6 +784,15 @@ export function matchEditionVideo(videos: VideoListItem[], criteria: EditionVide
     const description = v.snippet?.description ?? "";
     const tags = v.snippet?.tags ?? [];
     const isShort = /#shorts?\b/i.test(`${title} ${description}`) || tags.some((t) => /^#?shorts?$/i.test(t));
+    // #16582: o Short do destaque é um TERCEIRO vídeo; só a busca dele o enxerga.
+    const destaqueShortOf = [...description.matchAll(destaqueShortRe)].map((m) => m[1]);
+    if (criteria.destaqueShort) {
+      if (destaqueShortOf.includes(aammdd)) {
+        found.push({ videoId: v.id, url: `https://youtu.be/${v.id}`, title, matchedBy: "edition-tag", publishedAt: v.snippet?.publishedAt ?? null, status: v.status ?? null });
+      }
+      continue;
+    }
+    if (destaqueShortOf.length > 0) continue;
     if (criteria.kind === "short") {
       // #11070: só o Short conta; utm_campaign é do horizontal, não marca o Short.
       if (!isShort) continue;

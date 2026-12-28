@@ -72,9 +72,11 @@
  * só sai daqui depois que uma edição real confirmar que a Buffer devolve o
  * `externalLink` dos posts de foto — sem ele, o post no ar fica em `sending`
  * e o `scheduled` vencido viraria alarme falso diário. */
-export const FIRE_AND_FORGET_PLATFORMS = new Set<string>(["tiktok"]);
+// `youtube` (#16582): o Short do destaque publica pelo `publishAt` e nenhum check o consulta.
+export const FIRE_AND_FORGET_PLATFORMS = new Set<string>(["tiktok", "youtube"]);
 
 export interface SocialPostLike {
+  route?: string;
   platform?: string;
   destaque?: string;
   status?: string;
@@ -240,7 +242,8 @@ export function analyzePrevSocial(posts: SocialPostLike[], now: Date): PrevSocia
 
     if (status !== "scheduled") continue;
 
-    if (FIRE_AND_FORGET_PLATFORMS.has(platform)) {
+    // #16582: o vídeo agendado à mão no LinkedIn não tem fila nem poll.
+    if (FIRE_AND_FORGET_PLATFORMS.has(platform) || post.route === "linkedin_guiado") {
       terminalByDesign++;
       continue;
     }

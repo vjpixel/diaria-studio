@@ -124,7 +124,8 @@ export interface WorkerQueuePayload {
   // (≤3 usernames) e `ig_account` (conta que publica, default "diaria"). O
   // Worker valida tudo no enqueue — ver `validateReelsFields` em
   // workers/linkedin-cron/src/index.ts. Monte com `buildReelsQueuePayload`.
-  media_type?: "REELS";
+  // #16582 — `"VIDEO"`: vídeo do Threads, com `image_urls` de reserva.
+  media_type?: "REELS" | "VIDEO";
   video_url?: string;
   cover_url?: string;
   collaborators?: string[];

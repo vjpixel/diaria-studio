@@ -2306,10 +2306,119 @@ async function fireThreads(entry: QueueEntry, creds: ThreadsCreds, carouselDeadl
       reason: "texto excede 500 chars — chunking agendado não suportado, ver #3944 Parte B",
     };
   }
+  if (entry.media_type === "VIDEO") return fireThreadsVideo(entry, creds, carouselDeadlineMs);
   const images = resolveImageUrls(entry);
   if (images.length === 0) return fireThreadsText(entry.text, creds);
   if (images.length === 1) return fireThreadsSingleImage(images[0], entry.text, creds, carouselDeadlineMs);
   return fireThreadsCarousel(images, entry.text, creds, carouselDeadlineMs);
+}
+
+/** #16582 — intervalo entre consultas do container de vídeo do Threads. */
+const THREADS_VIDEO_POLL_INTERVAL_MS = 5000;
+
+/**
+ * #16582 — vídeo do Threads com reserva na MESMA entry: falha definitiva antes
+ * de o post existir sai como o carrossel (ou imagem/texto) da entry, nunca os
+ * dois. Publish ambíguo, ou recusado sem prova de que o post não saiu, vira
+ * `send_unknown` e a reserva não sai.
+ *
+ * Fluxo oficial: container `media_type=VIDEO` + `video_url`, consulta de
+ * `status` até `FINISHED` e `threads_publish`
+ * (https://developers.facebook.com/docs/threads/posts e /troubleshooting).
+ *
+ * As duas tentativas dividem um teto (`CAROUSEL_PREPUBLISH_DEADLINE_MS`), pelo
+ * mesmo motivo do `CLAIM_TTL_MS` (#14219).
+ */
+async function fireThreadsVideo(
+  entry: QueueEntry,
+  creds: ThreadsCreds,
+  deadlineMs: number = CAROUSEL_PREPUBLISH_DEADLINE_MS,
+): Promise<FireOutcome> {
+  const total = carouselBudget(deadlineMs);
+  const video = carouselBudget(deadlineMs * CAROUSEL_VIDEO_BUDGET_SHARE);
+  const base = `https://graph.threads.net/${creds.apiVersion}`;
+  const outcome = await tryThreadsVideo(base, entry, creds, video);
+  if (outcome.status !== "dlq") return outcome;
+  console.error(`[threads-video] vídeo falhou antes de publicar, saindo com a reserva (#16582): ${outcome.reason}`);
+  const { media_type: _m, video_url: _v, ...reserve } = entry;
+  const still = await fireThreads(reserve, creds, total.left());
+  if (still.status === "fired") return { ...still, videoFallback: outcome.reason };
+  return { ...still, reason: `${still.reason} | antes, com vídeo: ${outcome.reason}` };
+}
+
+/** `dlq` = prova de que o vídeo não foi ao ar (a reserva pode sair). */
+async function tryThreadsVideo(
+  base: string,
+  entry: QueueEntry,
+  creds: ThreadsCreds,
+  budget: PrepublishBudget,
+): Promise<FireOutcome> {
+  let containerId: string;
+  try {
+    const params = new URLSearchParams({
+      media_type: "VIDEO",
+      video_url: entry.video_url ?? "",
+      text: entry.text,
+      access_token: creds.accessToken,
+    });
+    const res = await fetch(`${base}/${creds.userId}/threads`, { method: "POST", body: params, signal: budget.fetchSignal() });
+    const text = await res.text();
+    let data: { id?: string; error?: ThreadsGraphError } | null = null;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+    if (!res.ok || !data?.id) {
+      return { status: "dlq", reason: `Threads /threads (VIDEO) HTTP ${res.status}: ${describeThreadsError(data?.error, text)}` };
+    }
+    containerId = data.id;
+  } catch (e) {
+    // Criar o container não publica nada: seguro cair na reserva.
+    return { status: "dlq", reason: `Threads /threads (VIDEO) fetch falhou: ${(e as Error).message}` };
+  }
+
+  const poll = await pollThreadsContainerStatus(
+    base, containerId, creds.accessToken, budget.left(), Number.MAX_SAFE_INTEGER, THREADS_VIDEO_POLL_INTERVAL_MS,
+  );
+  if (!poll.ok) return { status: "dlq", reason: poll.reason };
+
+  const published = await publishThreadsCreation(base, creds, containerId, {
+    label: "Threads vídeo: threads_publish",
+    idSuffix: `(container_id=${containerId})`,
+    definiteFailure: "dlq",
+    notReadyBudget: budget,
+  });
+  if (published.status !== "dlq") return published;
+  // A Meta usa 4xx também para erro interno dela (ver `fireInstagramMediaCarousel`):
+  // a reserva só sai com o container provadamente não publicado.
+  const status = await readThreadsContainerStatus(base, containerId, creds.accessToken);
+  if (status === "PUBLISHED") return { status: "fired", containerId };
+  const serverSide = published.publishErrorCode !== undefined && GRAPH_SERVER_ERROR_CODES.has(published.publishErrorCode);
+  // 24 = "resource does not exist" (#14862): o publish não achou o container.
+  const notPublished = CONTAINER_NOT_PUBLISHED.has(status ?? "") || (status === "IN_PROGRESS" && published.publishErrorCode === 24);
+  if (serverSide || !notPublished) {
+    return {
+      status: "send_unknown",
+      containerId,
+      reason: `${SEND_UNKNOWN_PREFIX} ${published.reason} (status do container: ${status ?? "não respondeu"})`,
+    };
+  }
+  return published;
+}
+
+/** `status` do container, ou `null` quando a Threads API não respondeu. */
+async function readThreadsContainerStatus(base: string, containerId: string, accessToken: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${base}/${containerId}?fields=status,error_message`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(REELS_VERIFY_FETCH_TIMEOUT_MS),
+    });
+    const data = (await res.json()) as { status?: unknown };
+    return res.ok && typeof data.status === "string" ? data.status : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -2463,7 +2572,7 @@ async function publishThreadsCreationOnce(
     const reason = `${label} HTTP ${res.status}: ${describeThreadsError(data.error, text)} ${idSuffix}`;
     if (serverError) return ambiguous(reason);
     return {
-      outcome: { status: definiteFailure, reason },
+      outcome: { status: definiteFailure, reason, ...(typeof data.error?.code === "number" && { publishErrorCode: data.error.code }) },
       ...(isThreadsResourceNotReadyError(data.error) && { notReady: summarizeThreadsHttpError(res.status, data.error) }),
     };
   }
@@ -2694,11 +2803,14 @@ async function pollThreadsContainerStatus(
   // desde o #14301, pela imagem única, com o que resta de
   // `CAROUSEL_PREPUBLISH_DEADLINE_MS`. Undefined = sem teto.
   deadlineMs?: number,
+  // #16582 — vídeo transcodifica por mais tempo: o teto passa a ser só o de tempo.
+  maxAttempts: number = THREADS_POLL_MAX_ATTEMPTS,
+  intervalMs: number = THREADS_POLL_INTERVAL_MS,
 ): Promise<{ ok: true } | { ok: false; reason: string; permanent: boolean }> {
   const deadline = deadlineMs === undefined ? Infinity : Date.now() + deadlineMs;
   const remaining = () => deadline - Date.now();
-  const sleep = () => new Promise((r) => setTimeout(r, Math.max(0, Math.min(THREADS_POLL_INTERVAL_MS, remaining()))));
-  for (let attempt = 1; attempt <= THREADS_POLL_MAX_ATTEMPTS; attempt++) {
+  const sleep = () => new Promise((r) => setTimeout(r, Math.max(0, Math.min(intervalMs, remaining()))));
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (remaining() <= 0) {
       return {
         ok: false,
@@ -2721,16 +2833,16 @@ async function pollThreadsContainerStatus(
         data = JSON.parse(text);
       } catch {
         console.warn(
-          `[threads-poll] resposta não-JSON na tentativa ${attempt}/${THREADS_POLL_MAX_ATTEMPTS} (container_id=${containerId}): HTTP ${res.status}: ${text.slice(0, 200)} — tratado como transitório, tentando de novo.`,
+          `[threads-poll] resposta não-JSON na tentativa ${attempt}/${maxAttempts} (container_id=${containerId}): HTTP ${res.status}: ${text.slice(0, 200)} — tratado como transitório, tentando de novo.`,
         );
-        if (attempt < THREADS_POLL_MAX_ATTEMPTS) await sleep();
+        if (attempt < maxAttempts) await sleep();
         continue;
       }
       if (!res.ok || data.error) {
         console.warn(
-          `[threads-poll] HTTP ${res.status} na tentativa ${attempt}/${THREADS_POLL_MAX_ATTEMPTS} (container_id=${containerId}): ${data.error?.message ?? text.slice(0, 200)} — tratado como transitório, tentando de novo.`,
+          `[threads-poll] HTTP ${res.status} na tentativa ${attempt}/${maxAttempts} (container_id=${containerId}): ${data.error?.message ?? text.slice(0, 200)} — tratado como transitório, tentando de novo.`,
         );
-        if (attempt < THREADS_POLL_MAX_ATTEMPTS) await sleep();
+        if (attempt < maxAttempts) await sleep();
         continue;
       }
       if (data.status === "FINISHED") return { ok: true };
@@ -2746,10 +2858,10 @@ async function pollThreadsContainerStatus(
       const err = e as Error;
       const timeout = err.name === "AbortError" || err.name === "TimeoutError";
       console.warn(
-        `[threads-poll] fetch ${timeout ? "timeout" : "failed"} na tentativa ${attempt}/${THREADS_POLL_MAX_ATTEMPTS} (container_id=${containerId}): ${err.message} — tratado como transitório, tentando de novo.`,
+        `[threads-poll] fetch ${timeout ? "timeout" : "failed"} na tentativa ${attempt}/${maxAttempts} (container_id=${containerId}): ${err.message} — tratado como transitório, tentando de novo.`,
       );
     }
-    if (attempt < THREADS_POLL_MAX_ATTEMPTS) {
+    if (attempt < maxAttempts) {
       await sleep();
     }
   }
