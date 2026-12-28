@@ -9,6 +9,9 @@
  * da diária 261130 (#14334), por isso a diária entra como mais uma janela de
  * atribuição (ver `scripts/lib/clarice-avulsa-report.ts`).
  *
+ * O código NEWS65 voltou num coupon novo (#17342): só contam os resgates dos
+ * coupon ids registrados nas campanhas (`couponId`).
+ *
  * SOMENTE LEITURA nas contas: `GET /v3/emailCampaigns/{id}?statistics=globalStats`
  * na Brevo da Clarice e GETs da Stripe (os mesmos do `stripe-coupon-usage.ts`).
  * Não agenda, não envia, não escreve em KV.
@@ -43,6 +46,7 @@ import {
   COUPON_EXPIRES_AT,
   fetchCouponUsage,
   type CouponUsageReport,
+  type RedemptionRow,
 } from "./lib/stripe-coupons.ts";
 import {
   CLARICE_AVULSA_CAMPAIGNS,
@@ -75,6 +79,18 @@ export function avulsasForCoupon(
   registry: readonly ClariceAvulsaCampaign[] = CLARICE_AVULSA_CAMPAIGNS,
 ): ClariceAvulsaCampaign[] {
   return registry.filter((a) => (a.coupon ?? "").toUpperCase() === coupon.toUpperCase());
+}
+
+/**
+ * Resgates dos coupons das campanhas. Sem isso, o coupon atual de um código
+ * reaproveitado entraria na conta da campanha antiga (#17342). Pura.
+ */
+export function redemptionsOfCampaignCoupons(
+  rows: readonly RedemptionRow[],
+  avulsas: readonly ClariceAvulsaCampaign[],
+): RedemptionRow[] {
+  const ids = new Set(avulsas.map((a) => a.couponId));
+  return rows.filter((r) => ids.has(r.coupon_id));
 }
 
 /**
@@ -134,9 +150,12 @@ async function main(): Promise<number> {
     console.error(`erro: nenhuma campanha avulsa com o cupom ${coupon} em CLARICE_AVULSA_CAMPAIGNS.`);
     return 2;
   }
-  const expiresAt = COUPON_EXPIRES_AT[coupon];
-  if (!expiresAt) {
-    console.error(`erro: ${coupon} sem vencimento em COUPON_EXPIRES_AT; a última janela não teria fim.`);
+  const couponId = avulsas[0]!.couponId;
+  const expiresAt = couponId ? COUPON_EXPIRES_AT[couponId] : undefined;
+  if (!couponId || !expiresAt) {
+    console.error(
+      `erro: campanha do ${coupon} sem couponId no registro ou sem vencimento em COUPON_EXPIRES_AT; a última janela não teria fim.`,
+    );
     return 2;
   }
 
@@ -199,11 +218,12 @@ async function main(): Promise<number> {
     title: `Clarice avulsa ${coupon}: entrega e resgates`,
     generatedAt: now.toISOString(),
     coupon,
+    couponId,
     couponExpiresAt: expiresAt,
     comparisonCoupon,
     campaigns,
     windows,
-    couponTally: tallyRedemptionsByWindow(report[coupon]!.redemptions, windows),
+    couponTally: tallyRedemptionsByWindow(redemptionsOfCampaignCoupons(report[coupon]!.redemptions, avulsas), windows),
     comparisonTally: comparisonCoupon ? tallyRedemptionsByWindow(report[comparisonCoupon]!.redemptions, windows) : null,
     assumptions,
   });

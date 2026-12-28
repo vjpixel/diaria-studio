@@ -71,14 +71,19 @@ describe("#11810 — checkDiscountConsistency", () => {
     assert.deepEqual(r.percents, [67, 63]);
   });
 
-  it("um número só (repetido) passa", () => {
+  it("um número só também é apontado: o e-mail não cita total acumulado (#17342)", () => {
     const r = checkDiscountConsistency("acumulando até 67% de desconto\n\n→ [ganhe até 67% de desconto](https://x)");
-    assert.deepEqual(r, { ok: true, percents: [67] });
+    assert.deepEqual(r, { ok: false, percents: [67] });
+  });
+
+  it("o box de produto próprio fica fora da conta", () => {
+    const draft = "**CLARICE — DIVULGAÇÃO**\n\n65% de desconto no plano anual.\n\n---\n\n**DIVULGAÇÃO**\n\nCurso com até 30% de desconto";
+    assert.deepEqual(checkDiscountConsistency(draft), { ok: true, percents: [] });
   });
 
   it("descontos de cupom sem 'até' não contam", () => {
     const r = checkDiscountConsistency("25% de desconto no plano mensal ou 50% de desconto no plano anual, acumulando até 67% de desconto.");
-    assert.deepEqual(r, { ok: true, percents: [67] });
+    assert.deepEqual(r, { ok: false, percents: [67] });
   });
 
   it("tolera 'ate' sem acento e espaço antes do %", () => {
@@ -91,15 +96,14 @@ describe("#11810 — checkDiscountConsistency", () => {
   });
 });
 
-describe("#11810 — número unificado em 63% (decisão do editor, 02/11/2026)", () => {
-  const CTA = "→ [Assine agora e ganhe até 63% de desconto](https://clarice.ai/precos-planos?via=diaria)";
-
+describe("#17342 — DIVULGAÇÃO sem total acumulado", () => {
   for (const [nome, texto] of [["template", TEMPLATE], ["writer-monthly", WRITER]] as const) {
-    it(`${nome}: DIVULGAÇÃO diz 63% e não diverge do CTA do TUTORIAL`, () => {
-      assert.ok(texto.includes("acumulando até 63% de desconto."));
-      assert.ok(!/acumulando até 67%/.test(texto));
-      const divulgacao = texto.split("\n").find((l) => l.includes("acumulando até"))!;
-      assert.deepEqual(checkDiscountConsistency(`${divulgacao}\n\n${CTA}`), { ok: true, percents: [63] });
+    it(`${nome}: 65% no anual e um CTA de TUTORIAL com "até 63%" é apontado`, () => {
+      const divulgacao = texto.split("\n").find((l) => l.includes("plano mensal por 3 meses"))!;
+      assert.ok(divulgacao.trim().endsWith("ou 65% de desconto no plano anual."));
+      assert.deepEqual(checkDiscountConsistency(divulgacao), { ok: true, percents: [] });
+      const cta = "→ [Assine agora e ganhe até 63% de desconto](https://clarice.ai/precos-planos?via=diaria)";
+      assert.deepEqual(checkDiscountConsistency(`${divulgacao}\n\n${cta}`), { ok: false, percents: [63] });
     });
   }
 });

@@ -3,7 +3,7 @@
  *
  * Cobre o miolo puro de `scripts/lib/site-clarice-coupon-page.ts`
  * (buildClariceCouponHtml) — a página `/clarice` que a issue pede:
- * NEWS50 (anual, 50%) em destaque/primeiro lugar, NEWS25 (mensal, 25%)
+ * NEWS65 (anual, 50%) em destaque/primeiro lugar, NEWS25 (mensal, 25%)
  * secundário, link de afiliado `?via=diaria` + UTM própria em TODOS os
  * CTAs que apontam pra Clarice, e conteúdo explicando o que é a Clarice.
  */
@@ -51,43 +51,44 @@ describe("buildClariceCouponHtml (#8338)", () => {
   });
 
   // Os dois cards vivem dentro de <div class="coupons">...</div> — bound explícito
-  // pra nunca casar a primeira menção de "NEWS50"/"NEWS25" na <meta description>.
+  // pra nunca casar a primeira menção de "NEWS65"/"NEWS25" na <meta description>.
   const couponsBlockMatch = html.match(/<div class="coupons">[\s\S]*?<\/div>\s*<\/div>\s*<p class="coupons-note"/);
   const couponsBlock = couponsBlockMatch ? couponsBlockMatch[0] : "";
 
   it("bloco .coupons existe e contém os 2 cards", () => {
     assert.ok(couponsBlock, "bloco <div class=\"coupons\"> não encontrado");
-    assert.match(couponsBlock, /NEWS50/);
+    assert.match(couponsBlock, /NEWS65/);
     assert.match(couponsBlock, /NEWS25/);
   });
 
-  it("NEWS50 aparece ANTES de NEWS25 dentro do bloco de cards (requisito 2 — anual em primeiro lugar/mais destacado)", () => {
-    const idx50 = couponsBlock.indexOf("NEWS50");
+  it("NEWS65 aparece ANTES de NEWS25 dentro do bloco de cards (requisito 2 — anual em primeiro lugar/mais destacado)", () => {
+    const idx65 = couponsBlock.indexOf("NEWS65");
     const idx25 = couponsBlock.indexOf("NEWS25");
-    assert.ok(idx50 >= 0, "NEWS50 ausente do bloco de cards");
+    assert.ok(idx65 >= 0, "NEWS65 ausente do bloco de cards");
     assert.ok(idx25 >= 0, "NEWS25 ausente do bloco de cards");
-    assert.ok(idx50 < idx25, "NEWS50 deveria vir antes de NEWS25 no bloco de cards");
+    assert.ok(idx65 < idx25, "NEWS65 deveria vir antes de NEWS25 no bloco de cards");
   });
 
-  it("só o card NEWS50 carrega o badge/estilo de destaque — NEWS25 é secundário", () => {
+  it("só o card NEWS65 carrega o badge/estilo de destaque — NEWS25 é secundário", () => {
     // Cada card começa em `<div class="coupon-card ...">` — split por essa
     // abertura em vez de por posição de texto (a classe do card vem ANTES
     // do código do cupom dentro do mesmo `<div>`, então bounds por índice de
-    // "NEWS50"/"NEWS25" cortam no meio do card errado).
+    // "NEWS65"/"NEWS25" cortam no meio do card errado).
     const cards = couponsBlock.split('<div class="coupon-card').slice(1);
     assert.equal(cards.length, 2, `esperava 2 cards, achou ${cards.length}`);
-    const card50 = cards.find((c) => c.includes("NEWS50"));
+    const card65 = cards.find((c) => c.includes("NEWS65"));
     const card25 = cards.find((c) => c.includes("NEWS25"));
-    assert.ok(card50, "card do NEWS50 não encontrado");
+    assert.ok(card65, "card do NEWS65 não encontrado");
     assert.ok(card25, "card do NEWS25 não encontrado");
-    assert.match(card50!.slice(0, 40), /coupon-lead/, "card do NEWS50 deveria abrir com a classe de destaque coupon-lead");
-    assert.doesNotMatch(card50!.slice(0, 40), /coupon-secondary/, "card do NEWS50 não deveria carregar a classe secundária");
+    assert.match(card65!.slice(0, 40), /coupon-lead/, "card do NEWS65 deveria abrir com a classe de destaque coupon-lead");
+    assert.doesNotMatch(card65!.slice(0, 40), /coupon-secondary/, "card do NEWS65 não deveria carregar a classe secundária");
     assert.match(card25!.slice(0, 40), /coupon-secondary/, "card do NEWS25 deveria abrir com a classe secundária");
     assert.doesNotMatch(card25!.slice(0, 40), /coupon-lead/, "card do NEWS25 não deveria carregar a classe de destaque");
   });
 
-  it("descreve os termos corretos de cada cupom (50% anual once / 25% mensal repeating 3 meses, mesmos termos da Stripe)", () => {
-    assert.match(html, /50%[^<]*anual/i);
+  it("descreve os termos corretos de cada cupom (65% anual, 12 meses / 25% mensal repeating 3 meses, mesmos termos da Stripe)", () => {
+    assert.match(html, /65%[^<]*anual/i);
+    assert.doesNotMatch(html, /NEWS50|50%/);
     assert.match(html, /25%[^<]*3[^<]*(mês|meses|mensal)/i);
   });
 

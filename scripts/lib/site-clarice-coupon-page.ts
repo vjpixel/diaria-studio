@@ -17,10 +17,11 @@
  * cache carregam o cupom, via o bloco `para_encerrar_tools` de
  * `scripts/stitch-newsletter.ts`). Essas pessoas hoje caem no cupom mais
  * visível dessas páginas — NEWS25 (mensal, 25% off recorrente por 3 meses,
- * comissão menor) — quando o cupom que sai por e-mail é o NEWS50 (anual,
- * 50% off, comissão maior). Esta página inverte essa visibilidade de forma
- * deliberada (requisito 2 da issue, decisão do editor já registrada nela):
- * NEWS50 em primeiro lugar/mais destacado, NEWS25 secundário.
+ * comissão menor) — quando o cupom que sai por e-mail é o anual (comissão
+ * maior). Esta página inverte essa visibilidade de forma deliberada
+ * (requisito 2 da issue, decisão do editor já registrada nela): o anual
+ * (NEWS65 desde o #17342, antes NEWS50) em primeiro lugar/mais destacado,
+ * NEWS25 secundário.
  *
  * ## O que esta página NÃO é
  *
@@ -30,9 +31,8 @@
  *   só de busca orgânica.
  * - Não inventa valor/condição de cupom — os 2 cupons e seus termos
  *   (percentual, duração, plano a que se aplicam) são os mesmos já ativos na
- *   Stripe, cobertos por `test/stripe-coupon-usage.test.ts`
- *   (`NEWS50`: 50% once no plano anual; `NEWS25`: 25% repeating 3 meses no
- *   plano mensal). Preço em R$ NÃO é citado aqui de propósito — muda com
+ *   Stripe (`NEWS65`: 65% repeating 12 meses no plano anual; `NEWS25`: 25%
+ *   repeating 3 meses no plano mensal). Preço em R$ NÃO é citado aqui de propósito — muda com
  *   mais frequência que este arquivo é revisado, e uma cifra desatualizada
  *   na página é pior que nenhuma cifra (o link de CTA sempre mostra o preço
  *   vigente).
@@ -86,7 +86,7 @@ interface CouponCard {
 }
 
 /**
- * Ordem = ordem de exibição (requisito 2 da issue: NEWS50 PRIMEIRO/mais
+ * Ordem = ordem de exibição (requisito 2 da issue: o anual PRIMEIRO/mais
  * destacado, NEWS25 secundário). `featured` controla o estilo (`.coupon-lead`
  * vs `.coupon-secondary`), não só a posição — um reorder futuro que
  * esqueça de também trocar `featured` seria pego pelo teste (checa o par
@@ -94,9 +94,9 @@ interface CouponCard {
  */
 const COUPONS: CouponCard[] = [
   {
-    code: "NEWS50",
-    headline: "50% de desconto no plano anual da Clarice",
-    detail: "Desconto único (aplicado na 1ª cobrança) no plano anual — o cupom com o maior desconto disponível pra quem já decidiu assinar por um ano.",
+    code: "NEWS65",
+    headline: "65% de desconto no plano anual da Clarice",
+    detail: "Desconto no plano anual, válido pelos primeiros 12 meses da assinatura. É o cupom com o maior desconto pra quem já decidiu assinar por um ano.",
     featured: true,
   },
   {
@@ -141,8 +141,8 @@ export function buildClariceCouponHtml(): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cupom Clarice: 50% de desconto — diar.ia.br</title>
-<meta name="description" content="Cupons de desconto oficiais da Clarice, assistente de revisão de texto em português: NEWS50 (50% no plano anual) e NEWS25 (25% nos 3 primeiros meses do mensal). Parceria diar.ia.br.">
+<title>Cupom Clarice: 65% de desconto — diar.ia.br</title>
+<meta name="description" content="Cupons de desconto oficiais da Clarice, assistente de revisão de texto em português: NEWS65 (65% no plano anual) e NEWS25 (25% nos 3 primeiros meses do mensal). Parceria diar.ia.br.">
 <link rel="canonical" href="${CLARICE_PAGE_URL}">
 <style>
 :root {
@@ -190,7 +190,7 @@ ${renderAnalyticsHead()}
 <body>
   ${renderSiteNav({ inheritHostTokens: true })}
   <main class="wrap">
-    <h1>Cupom Clarice: até 50% de desconto</h1>
+    <h1>Cupom Clarice: até 65% de desconto</h1>
     <p class="lede">A diar.ia.br é parceira da <a href="${ctaUrl}">Clarice</a>, um assistente de escrita em português que revisa, corrige e aprimora textos com IA. Abaixo, os 2 cupons oficiais de desconto pra quem assina pela nossa indicação.</p>
 
     <h2>Cupons de desconto</h2>
