@@ -61,6 +61,7 @@
  * (`scripts/lib/scheduled-tasks.ts`, via `scripts/run-task.ts`). Segue
  * funcionando standalone/manual também (uso abaixo).
  */
+import { splitForgotten } from "./lib/lgpd-forget-ledger.ts";
 import "dotenv/config";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -168,8 +169,13 @@ export interface KvBulkEntry {
  * `sha256Hex`/`subscriberKvKey` compartilhados com o worker (mesma chave em
  * ambos os lados — divergir quebraria a verificação silenciosamente). */
 export async function buildKvBulkEntries(emails: string[]): Promise<KvBulkEntry[]> {
+  // #16499: fora daqui, a chave de quem já estava no KV vira stale e é apagada.
+  const lgpd = splitForgotten(emails, (e) => e);
+  if (lgpd.forgotten.length > 0) {
+    process.stderr.write(`[sync-cursos-subscribers-kv] ${lgpd.forgotten.length} fora por LGPD (pediram exclusão de dados).\n`);
+  }
   const entries = await Promise.all(
-    emails.map(async (email) => ({ key: await subscriberKvKey(email), value: "1" })),
+    lgpd.kept.map(async (email) => ({ key: await subscriberKvKey(email), value: "1" })),
   );
   // dedupe por key (case/whitespace diferentes colapsam no mesmo hash — sha256Hex normaliza)
   const seen = new Map<string, KvBulkEntry>();

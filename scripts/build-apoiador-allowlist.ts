@@ -69,6 +69,10 @@
  * apoiadores) e o diff impresso os marca como `(editor)`. Os guards de dado
  * faltando/parcial acima seguem valendo igual — editor nunca destrava push.
  *
+ * **Exclusão LGPD (#16499):** quem pediu exclusão fica fora da lista, mesmo
+ * apoiando (um pedido em qualquer e-mail tira o contato inteiro; editor idem), e
+ * sai da chave no próximo `--push`. Essas saídas não contam no blast radius.
+ *
  * HISTÓRICO (#3940 → #7580): `--push` nunca tinha sido executado, e o
  * namespace era um literal `REPLACE_ME_...`. Em 07/09/2026 a allowlist foi
  * publicada pela primeira vez (21 apoiadores, contra `contacts.jsonl` real) —
@@ -92,6 +96,8 @@ import {
 import { mergeEditorEmails, normalizeGateEmail, readApoioGateEditorEmails } from "./lib/apoio-gate-editor-emails.ts";
 import { MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY, MANUAL_DE_BOLSO_NIVEIS } from "./lib/shared/manual-de-bolso.ts";
 import { maskEmail, maskEmailsInText } from "./lib/shared/email-mask.ts";
+import { loadForgetGuard } from "./lib/lgpd-forget-ledger.ts";
+import { separarContatosEsquecidos } from "./lib/apoiador-esquecidos.ts";
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dir, "..");
@@ -337,6 +343,10 @@ export async function decideAllowlistPush(opts: {
   perdaDeAcesso?: string;
   /** E-mails de editor/QA (#9491) — ver `evaluateAllowlistBlastRadius`. */
   editors?: readonly string[];
+  /** #16499: saída por exclusão LGPD não conta como queda. */
+  isForgotten?: (email: string) => boolean;
+  /** Havia apoiador na conta e todos pediram exclusão: a lista vazia é real. */
+  emptiedByForget?: boolean;
   readCurrent: () => Promise<string | null>;
 }): Promise<AllowlistPushDecision> {
   // #14545: zero apoiadores (só e-mails de editor, ou nada) recusa sem
@@ -345,7 +355,7 @@ export async function decideAllowlistPush(opts: {
   // e uma leitura vazia do apoia.se seria gravada como "ninguém tem acesso".
   const editorSet = new Set((opts.editors ?? []).map(normalizeGateEmail).filter(Boolean));
   const apoiadores = opts.next.filter((e) => !editorSet.has(normalizeGateEmail(e)));
-  if (apoiadores.length === 0 && !opts.force) {
+  if (apoiadores.length === 0 && !opts.force && !opts.emptiedByForget) {
     return {
       action: "refuse",
       reason:
@@ -356,6 +366,7 @@ export async function decideAllowlistPush(opts: {
   let current: string[];
   try {
     current = parseCurrentAllowlist(await opts.readCurrent(), opts.kvKey);
+    if (opts.isForgotten) current = current.filter((e) => !opts.isForgotten!(e));
   } catch (e) {
     if (!opts.force) {
       return {
@@ -484,14 +495,25 @@ export async function runAllowlist(argv: readonly string[], deps: AllowlistRunDe
   );
 
   const data = await deps.loadData(deps.repoRoot);
-  const apoiadores = computeApoiadorAllowlist(data.contacts, target.niveis);
+  // #16499: carregado antes de qualquer escrita; registro sumido LANÇA.
+  const guard = loadForgetGuard();
+  const lgpd = separarContatosEsquecidos(data.contacts);
+  const excluidos = new Set(lgpd.emails.map(normalizeGateEmail));
+  const isForgotten = (email: string) => excluidos.has(normalizeGateEmail(email)) || guard.isForgotten(email);
+  const apoiadores = computeApoiadorAllowlist(lgpd.kept, target.niveis);
+  const emptiedByForget = apoiadores.length === 0 && computeApoiadorAllowlist(data.contacts, target.niveis).length > 0;
   // #9491: e-mails de editor/QA (config) entram sempre — ver cabeçalho.
-  const editors = deps.readEditors(deps.repoRoot);
+  const configEditors = deps.readEditors(deps.repoRoot);
+  const editors = configEditors.filter((e) => !isForgotten(e));
+  const foraPorLgpd = lgpd.emails.length + configEditors.length - editors.length;
+  if (foraPorLgpd > 0) {
+    console.error(`[build-apoiador-allowlist] ${foraPorLgpd} e-mail(s) fora por LGPD (pediram exclusão de dados).`);
+  }
   const { merged: allowlist, editorsOnly } = mergeEditorEmails(apoiadores, editors);
   const payload = JSON.stringify(allowlist);
   console.error(
     "[build-apoiador-allowlist] apoiadores por nível: " +
-      countApoiadoresByNivel(data.contacts, target.niveis)
+      countApoiadoresByNivel(lgpd.kept, target.niveis)
         .map((n) => `${n.nivel}=${n.apoiadores}`)
         .join(" · "),
   );
@@ -529,7 +551,7 @@ export async function runAllowlist(argv: readonly string[], deps: AllowlistRunDe
     return 1;
   }
 
-  const transientFailures = findTransientFailureContacts(data.contacts);
+  const transientFailures = findTransientFailureContacts(lgpd.kept);
   if (transientFailures.length > 0) {
     const affected = transientFailures.flatMap((c) => c.emails).sort().map(show).join(", ");
     if (!hasFlag(args, "allow-partial")) {
@@ -562,6 +584,8 @@ export async function runAllowlist(argv: readonly string[], deps: AllowlistRunDe
     // Só quem NÃO é apoiador conta como editor no diff: editor que também
     // apoia segue no diff de apoiadores (achado do review da PR #9494).
     editors: editorsOnly,
+    isForgotten,
+    emptiedByForget,
     readCurrent: () => deps.readKv(target.kvKey, kvNamespaceId),
   });
 

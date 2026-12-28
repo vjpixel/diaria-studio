@@ -59,6 +59,7 @@ import {
   putTextToWorkerKV,
   type CloudflareKVConfig,
 } from "./lib/cloudflare-kv-upload.ts";
+import { separarEsquecidos, makeRemoverChaves, type RemoverChaves } from "./lib/apoiador-esquecidos.ts";
 import { carregarEpocasDoEnvio, type CredenciaisKv } from "./lib/apoiador-credenciais.ts";
 import { brevoGet, brevoPost, brevoPut } from "./lib/brevo-client.ts";
 
@@ -197,6 +198,8 @@ export interface RunResult {
   patched: number;
   skipped_already_correct: number;
   skipped_no_email: number;
+  /** #16499: pediram exclusão; nem KV nem atributo na Brevo. */
+  skipped_forgotten: number;
   failed: number;
   /**
    * #4532 (achado type-design, fleet review pré-merge do #4532):
@@ -222,6 +225,8 @@ export async function run(args: {
   putKv?: typeof putTextToWorkerKV;
   /** Leitura das épocas de revogação (#16386); default: o KV de `kvConfig`. */
   epocasKv?: Pick<CredenciaisKv, "get" | "list">;
+  /** Apaga o que já estava no KV de quem pediu exclusão (#16499). */
+  removeForgotten?: RemoverChaves;
 }): Promise<RunResult> {
   const { dryRun, force, apiOpts, secret, kvConfig } = args;
   const putKv = args.putKv ?? putTextToWorkerKV;
@@ -231,6 +236,10 @@ export async function run(args: {
       get: (key) => getTextFromWorkerKV(key, kvConfig),
     },
   );
+
+  const removeForgotten =
+    args.removeForgotten ?? makeRemoverChaves({ poll: kvConfig, secrets: { todos: [secret] }, epocaDe: async (email) => (await epocaDe(email)) ?? 0 });
+  let skippedForgotten = 0;
 
   if (!dryRun) {
     await ensureContactAttribute(apiOpts.apiKey);
@@ -247,11 +256,17 @@ export async function run(args: {
     total += page.length;
     const needsPatch: Array<{ email: string; token: PollToken }> = [];
 
-    for (const contact of page) {
-      if (!contact.email || !contact.email.trim()) {
-        skippedNoEmail++;
-        continue;
-      }
+    skippedNoEmail += page.filter((c) => !c.email || !c.email.trim()).length;
+    // Falha da remoção não entra em `failed`: não pode segurar o envio do dia.
+    const lgpd = await separarEsquecidos(
+      page.filter((c) => c.email && c.email.trim()),
+      (c) => c.email as string,
+      dryRun ? undefined : removeForgotten,
+      (msg) => console.error(`[inject-poll-token-brevo] ${msg}`),
+    );
+    skippedForgotten += lgpd.forgotten.length;
+
+    for (const contact of lgpd.kept) {
       const current = contact.attributes?.[ATTR_NAME];
       // #16386: sem saber a época, o que já está gravado fica (nem com --force):
       // recalcular na época 0 reviveria um token revogado.
@@ -298,6 +313,7 @@ export async function run(args: {
     patched,
     skipped_already_correct: skippedAlready,
     skipped_no_email: skippedNoEmail,
+    skipped_forgotten: skippedForgotten,
     failed: failedTotal,
     failedContacts,
     dry_run: dryRun,

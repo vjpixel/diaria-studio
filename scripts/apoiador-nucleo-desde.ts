@@ -9,7 +9,8 @@
  * `apoiador.diar.ia.br` tira a contagem de meses da Hora Prática e da caneca
  * (`scripts/lib/shared/apoiador-meses.ts`): o Worker não lê o `data/`.
  *
- * Só ADICIONA e sobrescreve. Nunca apaga: a chave de quem saiu do Núcleo fica,
+ * Quem pediu exclusão (LGPD, #16499) não é gravado, e a chave que já existia é
+ * apagada. Fora isso, só ADICIONA e sobrescreve: a chave de quem saiu do Núcleo fica,
  * mas a página só mostra a contagem para quem o nível (`apoio:{hash}`) diz que
  * é Núcleo, então a sobra é inerte. O prefixo `apoiodesde:` não começa com
  * `apoio:`, de modo que o `sync-artigos-apoio-kv.ts`, que lista e apaga esse
@@ -32,7 +33,8 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadContacts, normalizeEmailList } from "./lib/apoio-contacts-store.ts";
-import { putTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
+import { deleteTextFromWorkerKV, putTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
+import { separarContatosEsquecidos } from "./lib/apoiador-esquecidos.ts";
 import { apoioDesdeKvKey, parseApoioDesde } from "./lib/shared/apoiador-meses.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -105,7 +107,9 @@ export async function writeNucleoDesde(
 export async function main(rootDir: string = ROOT): Promise<void> {
   loadProjectEnv(rootDir);
   const push = hasFlag(process.argv.slice(2), "push");
-  const rows = selectNucleoDesdeRows(loadContacts(rootDir));
+  const lgpd = separarContatosEsquecidos(loadContacts(rootDir));
+  if (lgpd.emails.length > 0) log(`${lgpd.emails.length} e-mail(s) fora por LGPD (pediram exclusão de dados).`);
+  const rows = selectNucleoDesdeRows(lgpd.kept);
   log(`${rows.length} e-mail(s) com início no Núcleo registrado.`);
   for (const r of rows) log(`  ${r.email} desde ${r.desde}`);
   if (!push) {
@@ -114,6 +118,10 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   }
   const namespaceId = readApoioNivelNamespaceId(readFileSync(resolve(rootDir, "workers", "apoiador", "wrangler.toml"), "utf8"));
   if (!namespaceId) throw new ApoiadorNucleoDesdeError("namespace ARTIGOS_APOIO_NIVEL não resolvido em workers/apoiador/wrangler.toml.");
+  // O prefixo nunca é varrido por outro sync: a remoção é daqui.
+  for (const email of normalizeEmailList(lgpd.emails)) {
+    await deleteTextFromWorkerKV(await apoioDesdeKvKey(email), { kvNamespaceId: namespaceId });
+  }
   const result = await writeNucleoDesde(rows, {
     put: (key, value) => putTextToWorkerKV(key, value, { kvNamespaceId: namespaceId }),
   });

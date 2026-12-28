@@ -94,6 +94,7 @@ import { kitFetch } from "./lib/kit-client.ts";
 import { loadApoioPreferenciasConfig } from "./lib/apoio-preferencias-store.ts";
 import { VOTO_TEMA_PENDENTE_TAG } from "./voto-tema-lembrete.ts";
 import { ballotInputPath } from "./voto-tema-open.ts";
+import { separarEsquecidos, makeRemoverChaves } from "./lib/apoiador-esquecidos.ts";
 import { checkRevisao, type CedulaTexto, type RevisaoCheck } from "./lib/voto-tema-revisao.ts";
 import { KIT_VOTO_TEMA_DESCRIPTION_PREFIX } from "./lib/shared/kit-extra-send.ts"; // #15087
 
@@ -183,7 +184,7 @@ export interface TestSendDeps {
   computeToken: (email: string) => Promise<string>;
   /** Tokens da página do apoiador do membro de teste, só com ela ligada
    *  (#15950): os mesmos de `apoiador-tokens.ts`, nos mesmos KVs (#16344). */
-  apoiador: Pick<ApoiadorTokenDeps, "epocaDe" | "putReverse" | "putConteudo"> & {
+  apoiador: Pick<ApoiadorTokenDeps, "epocaDe" | "removeForgotten" | "putReverse" | "putConteudo"> & {
     secret: string;
     /** Custom fields da conta do Kit (`GET /v4/custom_fields`). */
     fieldKeys: () => Promise<string[]>;
@@ -237,7 +238,13 @@ export async function runTestSend(
     }
   }
 
-  for (const m of members) {
+  // #16499: nem o teste grava quem pediu exclusão.
+  const { kept: destinatarios } = await separarEsquecidos(members, (m) => m.email, deps.apoiador.removeForgotten, log);
+  if (destinatarios.length === 0) {
+    throw new VotoTemaGuardError(`todos os membros de "${KIT_TEST_SEND_TAG_NAME}" pediram exclusão de dados — nada a testar.`);
+  }
+
+  for (const m of destinatarios) {
     const token = await deps.computeToken(m.email);
     await deps.putKv(pollTokenKvKeyMirror(token), m.email);
     const fields: Record<string, string> = { [KIT_VOTO_TOKEN_FIELD]: token };
@@ -375,6 +382,7 @@ export async function run(options: RunOptions): Promise<void> {
           fieldKeys: () => fetchKitCustomFieldKeys((path) => kitFetch(path, { config: kc })),
           // Só resolve os KVs (e o namespace ALLOWLIST) quando a página está ligada.
           ...(paginaApoiador ? defaultApoiadorKvDeps() : { putReverse: async () => {}, putConteudo: async () => {} }),
+          removeForgotten: makeRemoverChaves(),
         },
         putKv: async (key, value) => {
           await putTextToWorkerKV(key, value, kvConfig);
