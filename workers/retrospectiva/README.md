@@ -50,7 +50,7 @@ Antes de cada e-mail de entrega com link para o gate: `npx tsx scripts/apoio-gat
 
 Sem os secrets, o merge mantém as telas de hoje.
 
-**Qual conta Brevo (#16863):** a da diária (o valor de `BREVO_DIARIA_API_KEY` no `.env`), nunca a da Clarice; `BREVO_SENDER_EMAIL` é um remetente verificado nessa conta. Ela tem um balde único de 300 e-mails por dia, dividido com a edição; o teto global daqui é 50 a cada 24 h (decisão do editor de 27/12/2026, #16508). Se faltar cota no disparo da edição, a Brevo não envia uma parte: marca a campanha inteira como `suspended`, em silêncio (#6146, `scripts/lib/brevo-account-quota.ts`).
+**Qual conta Brevo (#16863):** a da diária (o valor de `BREVO_DIARIA_API_KEY` no `.env`), nunca a da Clarice; `BREVO_SENDER_EMAIL` é um remetente verificado nessa conta. Ela tem um balde único de 300 e-mails por dia, dividido com a edição; o teto global daqui é 50 a cada 24 h (decisão do editor de 27/12/2026, #16508). Com a cota zerada no disparo da edição, a Brevo marcou a campanha inteira como `suspended`, em silêncio (#6146, `scripts/lib/brevo-account-quota.ts`); falta parcial não foi medida.
 
 ```bash
 cd workers/retrospectiva
