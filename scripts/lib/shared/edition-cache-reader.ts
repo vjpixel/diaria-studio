@@ -350,10 +350,45 @@ function isoToUnixSeconds(iso: string | null | undefined): number | undefined {
   return Math.floor(ms / 1000);
 }
 
+/**
+ * Erro factual em edição já publicada, corrigido sem errata por decisão do
+ * editor: slug -> pares [errado, certo]. O cache em `data/` guarda o texto
+ * como foi enviado, então a correção é aplicada em toda LEITURA dele.
+ * O certo não pode conter o errado (senão reaplicar acumula).
+ */
+const PUBLISHED_TEXT_CORRECTIONS: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
+  "cfm-normatiza-o-uso-da-ia-na-medicina": [["R$ 42,8 milhões", "R$ 4,28 milhões por ano"]], // #17254
+};
+
+const CORRECTABLE_FIELDS = ["title", "subtitle", "subject", "preview_text", "meta_default_title", "meta_default_description"] as const;
+
+/**
+ * Devolve o post com as correções do slug nos textos e no HTML (o mesmo objeto
+ * quando o slug não tem correção). Quem lê `posts/*.json` cru, sem passar por
+ * `loadBeehiivCache`/`loadKitCache`, chama isto no ponto de leitura (#17450).
+ */
+export function correctPublishedPost<T extends { slug?: string | null; content?: { free?: object | null } | null }>(post: T): T {
+  const pairs = post.slug ? PUBLISHED_TEXT_CORRECTIONS[post.slug] : undefined;
+  if (!pairs) return post;
+  const fix = (value: unknown): unknown =>
+    typeof value === "string" ? pairs.reduce((out, [wrong, right]) => out.replaceAll(wrong, right), value) : value;
+  const out: Record<string, unknown> = { ...post };
+  for (const field of CORRECTABLE_FIELDS) if (field in out) out[field] = fix(out[field]);
+  const free = post.content?.free;
+  if (free) {
+    out.content = {
+      ...post.content,
+      free: Object.fromEntries(Object.entries(free).map(([k, v]) => [k, fix(v)])),
+    };
+  }
+  return out as T;
+}
+
 /** Normaliza 1 arquivo do cache Beehiiv pro shape unificado. Passthrough
- * dos campos já no vocabulário certo — só adiciona `origin`. */
+ * dos campos já no vocabulário certo — só adiciona `origin` e as correções
+ * publicadas (`correctPublishedPost`). */
 export function normalizeBeehiivPost(raw: RawBeehiivPostFile): UnifiedCachedPost {
-  return {
+  return correctPublishedPost<UnifiedCachedPost>({
     origin: "beehiiv",
     slug: raw.slug,
     title: raw.title,
@@ -366,7 +401,7 @@ export function normalizeBeehiivPost(raw: RawBeehiivPostFile): UnifiedCachedPost
     thumbnail_url: raw.thumbnail_url,
     content: raw.content,
     stats: raw.stats,
-  };
+  });
 }
 
 /**
@@ -417,7 +452,7 @@ export function normalizeKitBroadcast(b: RawKitBroadcastFile): UnifiedCachedPost
           ...(hasClicks ? { clicks: b.clicks!.map(normalizeKitClick) } : {}),
         }
       : undefined;
-  return {
+  return correctPublishedPost<UnifiedCachedPost>({
     origin: "kit",
     slug: slugFromUrl(webUrl),
     // Kit não tem campo "title" separado de "subject". A versão anterior
@@ -445,7 +480,7 @@ export function normalizeKitBroadcast(b: RawKitBroadcastFile): UnifiedCachedPost
     stats,
     public: b.public,
     broadcast_id: b.id,
-  };
+  });
 }
 
 /** Lê `data/beehiiv-cache/posts/*.json` (exclui `index.json`, que tem outro

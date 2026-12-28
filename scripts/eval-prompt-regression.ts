@@ -39,7 +39,10 @@
  * `data/editions/` (#17420). `--keep-fixtures` preserva a pasta e imprime o
  * caminho no stderr. Com `--live` sem `--out` nem `--json` a pasta também é
  * preservada: ela seria o único lugar com os textos gerados (ver
- * `shouldKeepFixtures`).
+ * `shouldKeepFixtures`). Com `--live`, também é preservada se a rodada lançar
+ * erro. Com `--repetitions` maior que 1, as saídas anteriores à última ficam em
+ * `replay-*-repeticoes/r{N}/`, ao lado do fixture. O `--out` é testado antes da
+ * primeira chamada (#17441).
  *
  * Cada fixture (baseline e candidato, por edição) grava seu PRÓPRIO
  * `_internal/cost.json` via `writeCostArtifact` (`edition-cost.ts`) — gasto
@@ -48,7 +51,7 @@
  * há execução real).
  */
 
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, join, dirname } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
@@ -459,6 +462,9 @@ function runSideForEdition(params: {
     force: true,
   });
   const testDir = join(params.fixtureRootDir ?? params.editionsRootDir, manifest.test_dir_name);
+  // Ao lado do fixture, não dentro: o agent não pode ler a repetição anterior.
+  const archiveDirAbs = `${testDir}-repeticoes`;
+  rmSync(archiveDirAbs, { recursive: true, force: true });
   // Todos os lados partem do MESMO material, sem reler a edição (#17360).
   cpSync(params.material.stagingDir, testDir, {
     recursive: true,
@@ -477,6 +483,7 @@ function runSideForEdition(params: {
     cwd: testDir,
     producedFileAbsPath: join(testDir, params.material.outPathRel),
     extraOutputAbsPaths: params.material.extraOutputRel.map((rel) => join(testDir, rel)),
+    archiveDirAbs,
     editionDirForGrading: testDir,
     rootDir: params.rootDir,
     repetitions: params.repetitions,
@@ -724,6 +731,39 @@ export function shouldKeepFixtures(o: { keepFlag: boolean; live: boolean; outPat
   return o.keepFlag || (o.live && !o.outPath && !o.json);
 }
 
+/** Lança se `absPath` não puder ser gravado, sem alterar um arquivo já existente. */
+export function assertOutWritable(absPath: string): void {
+  try {
+    mkdirSync(dirname(absPath), { recursive: true });
+    const existed = existsSync(absPath);
+    closeSync(openSync(absPath, "a"));
+    if (!existed) rmSync(absPath, { force: true });
+  } catch (e) {
+    throw new Error(`--out ${absPath} não pode ser gravado: ${(e as Error).message}`);
+  }
+}
+
+/**
+ * Roda o eval numa pasta temporária. A gravação final (`writeFinal`) acontece
+ * antes de a pasta ser apagada, e com `live` uma exceção a preserva (#17441).
+ */
+export function runInEvalFixtures(o: {
+  live: boolean;
+  keep: boolean;
+  run: (fixtureRootDir: string) => PromptRegressionEvalReport;
+  writeFinal?: (report: PromptRegressionEvalReport) => void;
+}): PromptRegressionEvalReport {
+  return withTemporaryEvalFixtures(
+    (fixtureRootDir) => {
+      if (o.keep) console.error(`[eval-prompt-regression] fixtures mantidos em ${fixtureRootDir}`);
+      const report = o.run(fixtureRootDir);
+      o.writeFinal?.(report);
+      return report;
+    },
+    { keep: o.keep, keepOnError: o.live },
+  );
+}
+
 function main(): void {
   const { values, flags } = parseArgs(process.argv.slice(2));
   const agentRaw = values["agent"];
@@ -782,10 +822,13 @@ function main(): void {
 
   let report: PromptRegressionEvalReport;
   try {
-    report = withTemporaryEvalFixtures(
-      (fixtureRootDir) => {
-        if (keepFixtures) console.error(`[eval-prompt-regression] fixtures mantidos em ${fixtureRootDir}`);
-        return runPromptRegressionEval({
+    if (outPath) assertOutWritable(resolve(ROOT, outPath));
+    report = runInEvalFixtures({
+      live,
+      keep: keepFixtures,
+      writeFinal: outPath ? writeOut : undefined,
+      run: (fixtureRootDir) =>
+        runPromptRegressionEval({
           agent: agentRaw,
           referenceEditions,
           editionsRootDir,
@@ -796,16 +839,12 @@ function main(): void {
           rootDir: ROOT,
           arms,
           onEdition: outPath ? writeOut : undefined,
-        });
-      },
-      { keep: keepFixtures },
-    );
+        }),
+    });
   } catch (e) {
     console.error(`[error] ${(e as Error).message}`);
     process.exit(1);
   }
-
-  if (outPath) writeOut(report);
 
   console.log(json ? JSON.stringify(report, null, 2) : formatReport(report));
   if (exitCodeFor(report) !== 0) {

@@ -84,6 +84,7 @@ import { resolveKitConfig } from "./lib/kit-config.ts";
 import { getBroadcast, type KitBroadcastDetail } from "./lib/kit-client.ts";
 import {
   buildTagFilter,
+  KitCorruptedTextError,
   countKitTagMembers,
   createBroadcast,
   deleteBroadcast,
@@ -264,15 +265,22 @@ export async function publishKitSemanalFrio(
   try {
     return await publishOrFollow(editionDir, cfg, opts, deps);
   } catch (e) {
-    if (!(e instanceof PerguntaForaDosMarcadoresError)) throw e;
-    const reason = e.message;
+    // Recusas locais, antes de qualquer escrita no Kit: viram `failed` + issue de alarme.
+    const refusal =
+      e instanceof PerguntaForaDosMarcadoresError
+        ? { title: "link da pergunta de frequência fora dos marcadores (#16537)", suffix: "pergunta-frequencia" }
+        : e instanceof KitCorruptedTextError
+          ? { title: "texto corrompido no conteúdo (#17433)", suffix: "texto-corrompido" }
+          : null;
+    if (!refusal) throw e;
+    const reason = (e as Error).message;
     if (opts.push) {
       try {
         deps.raiseAlarm(
-          `Semanal de frio do Kit recusada: link da pergunta de frequência fora dos marcadores (#16537)`,
+          `Semanal de frio do Kit recusada: ${refusal.title}`,
           `Edição ${basename(editionDir)}:\n\n- ${reason}\n\nA semanal não foi criada nem atualizada. Se ela já estava agendada, ` +
             "segue com o conteúdo e o horário anteriores (não acompanha o principal): conferir no Kit.",
-          "pergunta-frequencia",
+          refusal.suffix,
         );
       } catch (alarmErr) {
         deps.log(`aviso: issue de alarme não aberta (${(alarmErr as Error).message}).`);

@@ -10,7 +10,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { publishKitSemanalFrio, semanalSourceContentHash, type SemanalFrioPublishDeps } from "../scripts/publish-kit-semanal-frio.ts";
-import { buildTagFilter, type UpdateBroadcastInput } from "../scripts/lib/kit-broadcasts.ts";
+import { assertNoCorruptedText, buildTagFilter, type UpdateBroadcastInput } from "../scripts/lib/kit-broadcasts.ts";
 import { KIT_SEMANAL_FRIO_INTRO_TEXT, type KitSemanalFrioPublished } from "../scripts/lib/kit-frio.ts";
 import { stripPerguntaFrequencia, FREQUENCIA_MARKER_START, FREQUENCIA_MARKER_END } from "../scripts/lib/pergunta-frequencia.ts";
 
@@ -317,4 +317,37 @@ describe("semanal de frio sem a pergunta de frequência (#16510)", () => {
     assert.equal((await publishKitSemanalFrio(MONDAY_DIR, cfgFrioOn, { push: false }, t.d)).code, 1);
     assert.equal(alarmes, 0);
   });
+});
+
+describe("recusa por texto corrompido abre alarme (#17433)", () => {
+  const corrupted = { subject: "edi\u00C3\u00A7\u00C3\u00A3o", preview_text: "P", content: "<p>x</p>" };
+
+  /** Como em produção: o guard de `updateBroadcast` recusa antes do PATCH. */
+  function guarded(own: KitSemanalFrioPublished) {
+    const t = kit({ own, mainContent: corrupted });
+    const alarms: { title: string; body: string; suffix?: string }[] = [];
+    const update = t.d.updateBroadcastContent;
+    t.d.updateBroadcastContent = async (id, input) => {
+      assertNoCorruptedText(input);
+      await update(id, input);
+    };
+    t.d.raiseAlarm = (title, body, suffix) => void alarms.push({ title, body, suffix });
+    return { ...t, alarms };
+  }
+
+  for (const status of ["scheduled", "created_unverified"] as const) {
+    it(`semanal ${status}: failed, sem PATCH nem agendamento, com issue de alarme`, async () => {
+      const t = guarded(ownState(status, OLD_HASH));
+      const r = await publishKitSemanalFrio(MONDAY_DIR, cfgFrioOn, { push: true }, t.d);
+      assert.equal(r.code, 1);
+      assert.equal(r.status, "failed");
+      assert.deepEqual(t.contentPatches, []);
+      assert.deepEqual(t.schedules, []);
+      assert.deepEqual(t.deleted, []);
+      assert.equal(t.alarms.length, 1);
+      assert.equal(t.alarms[0]!.suffix, "texto-corrompido");
+      assert.match(t.alarms[0]!.title, /texto corrompido/);
+      assert.match(t.alarms[0]!.body, /broadcast recusado/);
+    });
+  }
 });
