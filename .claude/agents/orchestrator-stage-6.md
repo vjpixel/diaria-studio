@@ -454,9 +454,7 @@ npx tsx scripts/log-event.ts --edition {AAMMDD} --stage 6 --agent orchestrator -
   --details '{"emails":["pixel@memelab.com.br","vjpixel@gmail.com"],"keys_deleted":{total_keys}}'
 ```
 
-**Contador pendente (#17331).** Se o DO `StatsCounter` não aceitar o desconto, a purga sai com erro, traz o comando `rebuild-stats.ts --edition … --execute` e segue pendente nas rodadas seguintes até ele rodar; incluir o comando no warn.
-
-Falha de um dos 2 comandos (exit != 0 — erro de rede/KV, ou o `[purge] ERRO` da purga do DO ScoreCounter) → logar warn com o motivo e seguir (e-mail e motivo já ficam no arquivo de estado); nunca bloquear o restante do Stage 6 por causa desta purga.
+Falha de um dos 2 comandos (exit != 0 — erro de rede/KV, ou o `[purge] ERRO` da purga do DO ScoreCounter) → logar warn com motivo e comando e seguir (e-mail e motivo já ficam no arquivo de estado); nunca bloquear o restante do Stage 6 por causa desta purga.
 
 ---
 
