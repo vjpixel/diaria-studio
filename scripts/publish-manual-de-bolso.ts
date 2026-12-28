@@ -57,7 +57,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { uploadTextToWorkerKV, getTextFromWorkerKV, putBinaryToWorkerKV, getBinaryFromWorkerKV, listWorkerKVKeys, KV_READBACK_STALE_RETRY_DELAYS_MS } from "./lib/cloudflare-kv-upload.ts";
 import { readRetrospectivaNamespaceId } from "./lib/shared/retrospectiva-kv-namespaces.ts";
@@ -458,5 +458,6 @@ async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDe
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-manual-de-bolso.ts", ["push"])) process.exit(2); // #17292
   runPublishManualDeBolso(process.argv.slice(2), defaultPublishManualDeBolsoDeps()).then((code) => process.exit(code));
 }

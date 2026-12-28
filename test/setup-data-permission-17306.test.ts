@@ -1,9 +1,10 @@
 /** #17306: liberar a pasta real de `data/` sem tocar no resto do settings.local.json. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { runDataPermission, withDataDirectory } from "../scripts/setup-data-permission.ts";
 
 function withRoot(fn: (root: string, file: string, target: string) => void, settings?: string): void {
@@ -18,7 +19,7 @@ function withRoot(fn: (root: string, file: string, target: string) => void, sett
     rmSync(root, { recursive: true, force: true });
   }
 }
-const apply = { check: false, insideClaude: false };
+const apply = { check: false, byEditor: true };
 
 describe("setup-data-permission (#17306)", () => {
   it("inclui o caminho, preserva o resto, e a 2ª execução não muda nada", () => {
@@ -43,11 +44,39 @@ describe("setup-data-permission (#17306)", () => {
     });
   });
 
-  it("dentro de sessão do Claude recusa aplicar, mas o --check funciona", () => {
+  it("sem o editor no terminal recusa aplicar, mas o --check funciona", () => {
     withRoot((root, file, target) => {
-      assert.equal(runDataPermission(root, { check: false, insideClaude: true, realpath: () => target }).code, 2);
+      assert.equal(runDataPermission(root, { check: false, byEditor: false, realpath: () => target }).code, 2);
       assert.equal(existsSync(file), false);
-      assert.equal(runDataPermission(root, { check: true, insideClaude: true, realpath: () => target }).code, 1);
+      assert.equal(runDataPermission(root, { check: true, byEditor: false, realpath: () => target }).code, 1);
+    });
+  });
+
+  it("segue um link de verdade até a pasta real", () => {
+    withRoot((root, file, target) => {
+      mkdirSync(target, { recursive: true });
+      rmSync(join(root, "data"), { recursive: true });
+      symlinkSync(target, join(root, "data"), "junction");
+      assert.equal(runDataPermission(root, apply).code, 0);
+      assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).permissions.additionalDirectories, [realpathSync.native(target)]);
+    });
+  });
+
+  it("CLI sem terminal interativo não aplica", () => {
+    withRoot((root, file, target) => {
+      mkdirSync(target, { recursive: true });
+      rmSync(join(root, "data"), { recursive: true });
+      symlinkSync(target, join(root, "data"), "junction");
+      const repo = resolve(import.meta.dirname, "..");
+      const { CLAUDECODE: _omit, ...env } = process.env;
+      const run = (...args: string[]) =>
+        spawnSync(process.execPath, [join(repo, "node_modules/tsx/dist/cli.mjs"), join(repo, "scripts/setup-data-permission.ts"), ...args], {
+          cwd: root, env, input: "", encoding: "utf8", timeout: 60_000,
+        }).status;
+      assert.equal(run(), 2);
+      assert.equal(run("--check"), 1);
+      assert.equal(run("--chek"), 2);
+      assert.equal(existsSync(file), false);
     });
   });
 

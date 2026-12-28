@@ -11,7 +11,7 @@
  * Exit: 0 liberada (ou máquina sem `data/`); 1 falta liberar; 2 erro.
  * Aplicar amplia permissão, então dentro de sessão do Claude ele recusa.
  */
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
@@ -47,7 +47,7 @@ export function withDataDirectory(
 
 export function runDataPermission(
   root: string,
-  opts: { check: boolean; insideClaude: boolean; realpath?: (p: string) => string },
+  opts: { check: boolean; byEditor: boolean; realpath?: (p: string) => string },
 ): { code: 0 | 1 | 2; message: string } {
   const link = join(root, "data");
   if (!existsSync(link)) return { code: 0, message: `sem data/ acessível em ${root}: nada a liberar` };
@@ -67,13 +67,17 @@ export function runDataPermission(
   if (opts.check) {
     return { code: 1, message: `${target} não está liberada: rode \`npx tsx scripts/setup-data-permission.ts\` num terminal seu e reabra a sessão` };
   }
-  if (opts.insideClaude) {
+  if (!opts.byEditor) {
     return { code: 2, message: "aplicar amplia permissão: rode num terminal seu, fora da sessão do Claude" };
   }
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", "utf8");
-  renameSync(tmp, file);
+  try {
+    writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", "utf8");
+    renameSync(tmp, file);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
   return { code: 0, message: `${target} liberada em ${file}: reabra a sessão do Claude para valer` };
 }
 
@@ -86,10 +90,11 @@ function main(): number {
   }
   const r = runDataPermission(resolveMainCheckoutRoot(), {
     check: args.includes("--check"),
-    insideClaude: Boolean(process.env.CLAUDECODE),
+    // O Bash de um agente não tem terminal interativo, mesmo sem a variável do Claude Code.
+    byEditor: !process.env.CLAUDECODE && Boolean(process.stdin.isTTY),
   });
   (r.code === 0 ? console.log : console.error)(`setup-data-permission: ${r.message}`);
   return r.code;
 }
 
-if (isMainModule(import.meta.url)) runCli(main);
+if (isMainModule(import.meta.url)) runCli(main, { errorCode: 2 });

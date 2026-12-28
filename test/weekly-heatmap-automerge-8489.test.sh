@@ -30,6 +30,8 @@ assert_eq() {
 }
 
 SCRIPT="$(cat "$SCRIPT_FILE")"
+OUT_FILE="$(mktemp)"
+trap 'rm -f "$OUT_FILE"' EXIT
 
 # ── roda o script com `gh`/`sleep` fakes ──────────────────────────────────
 # $1: roteiro de contagens de check (uma por chamada de `gh pr view`; a
@@ -40,7 +42,7 @@ SCRIPT="$(cat "$SCRIPT_FILE")"
 #     code dessa listagem.
 # Ecoa "<rc>|<checks no momento do merge, ou vazio>|<nº de watches>".
 run_scenario() {
-  local counts="$1" watch_rc="$2" watch_fails="${3:-0}" merge_fails="${4:-0}" state="${5:-OPEN}" bad="${6:-}" list_rc="${7:-0}"
+  local counts="$1" watch_rc="$2" watch_fails="${3:-0}" merge_fails="${4:-0}" state="${5:-OPEN}" bad="${6:-}" list_rc="${7:-0}" refs="${8:-}" refs_rc="${9:-0}"
   local tmp; tmp="$(mktemp -d)"
   printf '%s\n' "$counts" > "$tmp/counts"
   : > "$tmp/merged"; : > "$tmp/watches"; : > "$tmp/merges"; echo 0 > "$tmp/idx"
@@ -51,6 +53,7 @@ sub="\$1 \$2"
 case "\$sub" in
   "pr view")
     case "\$*" in *"--json state"*) echo "$state"; exit 0 ;; esac
+    case "\$*" in *"--json headRefName"*) echo "regen-home/x"; exit 0 ;; esac
     i=\$(cat "$tmp/idx"); i=\$((i + 1)); echo "\$i" > "$tmp/idx"
     n=\$(sed -n "\${i}p" "$tmp/counts")
     [ -z "\$n" ] && n=\$(tail -n 1 "$tmp/counts")
@@ -62,16 +65,20 @@ case "\$sub" in
     [ \$(wc -l < "$tmp/watches") -le $watch_fails ] && exit 1
     exit $watch_rc ;;
   "pr merge")
+    echo "gh \$*" >> "$OUT_FILE"
     echo x >> "$tmp/merges"
     [ \$(wc -l < "$tmp/merges") -le $merge_fails ] && exit 1
     cat "$tmp/last-count" > "$tmp/merged" ;;
+  "api repos/o/r/git/matching-refs/heads/regen-home/x")
+    printf '%s\n' "$refs"
+    exit $refs_rc ;;
   *) echo "gh fake: subcomando inesperado: \$*" >&2; exit 99 ;;
 esac
 GH
   printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/sleep"
   chmod +x "$tmp/gh" "$tmp/sleep"
 
-  PATH="$tmp:$PATH" PR=123 HEAD_SHA=abc MERGE_TOKEN=fake bash -c "$SCRIPT" >/dev/null 2>&1
+  PATH="$tmp:$PATH" PR=123 HEAD_SHA=abc MERGE_TOKEN=fake GITHUB_REPOSITORY=o/r bash -c "$SCRIPT" >>"$OUT_FILE" 2>&1
   local rc=$?
   echo "$rc|$(cat "$tmp/merged")|$(wc -l < "$tmp/watches" | tr -d ' ')"
   rm -rf "$tmp"
@@ -123,6 +130,34 @@ assert_eq "nenhum check dentro do teto -> falha e NÃO mergeia" "1||0" "$R"
 # 5. Contagem que nunca estabiliza -> erro, sem merge.
 R="$(run_scenario "$(printf '%s\n' $(seq 1 40))" 0)"
 assert_eq "contagem sempre crescendo -> falha e NÃO mergeia" "1||20" "$R"
+
+# 6. #17285: `--repo` no merge (sem ele o gh tenta trocar para `master` e sai
+#    antes de apagar a branch remota).
+: > "$OUT_FILE"
+R="$(run_scenario "$(printf '14\n')" 0)"
+assert_eq "merge leva --repo e --delete-branch" "1" \
+  "$(grep -c 'gh pr merge 123 --repo o/r --squash --delete-branch' "$OUT_FILE")"
+assert_eq "branch apagada -> sem aviso" "0" "$(grep -c '::warning::' "$OUT_FILE")"
+
+# 6b. Branch remota ficou -> avisa, exit 0 (nos dois caminhos de sucesso).
+for caso in "0|OPEN|0|14|2" "9|MERGED|0||2"; do
+  IFS='|' read -r fails state rc merged watches <<<"$caso"
+  : > "$OUT_FILE"
+  R="$(run_scenario "$(printf '14\n')" 0 0 "$fails" "$state" "" 0 refs/heads/regen-home/x)"
+  assert_eq "branch ficou ($state) -> exit inalterado" "$rc|$merged|$watches" "$R"
+  assert_eq "branch ficou ($state) -> avisa" "1" "$(grep -c 'a branch remota regen-home/x ficou' "$OUT_FILE")"
+done
+
+# 6c. matching-refs casa por prefixo: outra branch não é sobra.
+: > "$OUT_FILE"
+R="$(run_scenario "$(printf '14\n')" 0 0 0 OPEN "" 0 refs/heads/regen-home/x-2)"
+assert_eq "só prefixo -> sem aviso" "0" "$(grep -c '::warning::' "$OUT_FILE")"
+
+# 6d. Consulta falhando -> avisa que não conferiu, exit 0.
+: > "$OUT_FILE"
+R="$(run_scenario "$(printf '14\n')" 0 0 0 OPEN "" 0 "" 1)"
+assert_eq "consulta falha -> exit 0" "0|14|2" "$R"
+assert_eq "consulta falha -> avisa" "1" "$(grep -c 'não consegui conferir' "$OUT_FILE")"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "— FALHOU"
