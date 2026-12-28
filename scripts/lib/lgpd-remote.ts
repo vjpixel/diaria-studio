@@ -628,7 +628,7 @@ export async function runKvPoll(ctx: RemoteCtx): Promise<StoreResult> {
     // Pendência de uma rodada anterior: os votos já saíram, só a listagem a mostra.
     try {
       for (const brand of POLL_BRANDS) {
-        for (const p of await listStatsDoPending(brand, ops.list)) {
+        for (const p of await listStatsDoPending(brand, ops)) {
           if (!warnings.some((m) => m.includes(p.command))) warnings.push(p.message);
         }
       }
