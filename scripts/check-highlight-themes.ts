@@ -123,7 +123,7 @@ import type { PastDestaqueTitle } from "./lib/past-editions-extract.ts";
 // #9100: gatilho "MESMO FATO" (produto+versão em comum com destaque recente),
 // aplicado a candidatos a destaque E ao pool secundário.
 import { findSameFactMatches, findSameFactNumberMatches } from "./lib/same-fact-check.ts";
-import { findStudySourceRecurrences, formatStudySourceWarning, STUDY_RECURRENCE_WINDOW_DAYS } from "./lib/study-source-recurrence.ts"; // #11763
+import { findStudySourceRecurrences, findIntraEditionEvaluations, formatStudySourceWarning, STUDY_RECURRENCE_WINDOW_DAYS } from "./lib/study-source-recurrence.ts"; // #11763
 import { readPastStoryItems } from "./lib/invariant-checks/stage-4.ts"; // #11763: itens publicados (02-reviewed.md)
 import type { PastStoryItem } from "./lib/story-twice-in-edition.ts"; // #13143
 import { sharedContentTerms, capitalizedTokens, isGenericTerm } from "./lib/secondary-theme-repeat.ts"; // #13143
@@ -1712,14 +1712,19 @@ async function main(): Promise<void> {
   // Compara contra o TEXTO publicado (02-reviewed.md), onde estão os números
   // do relatório — título sozinho não carrega. Só sinaliza; o gate 4 repete o
   // aviso pela invariante `study-source-recurrence` sobre o arquivo final.
+  const studyItems = [
+    ...candidates.map((c) => ({ label: `Candidato a destaque #${c.rank}`, title: c.title, url: c.url, summary: c.summary })),
+    ...secondaryItems.map((s) => ({ label: s.bucket, title: s.title, url: s.url, summary: s.summary })),
+  ];
   const studySourceWarnings = currentEdition
-    ? findStudySourceRecurrences(
-      [
-        ...candidates.map((c) => ({ label: `Candidato a destaque #${c.rank}`, title: c.title, url: c.url, summary: c.summary })),
-        ...secondaryItems.map((s) => ({ label: s.bucket, title: s.title, url: s.url, summary: s.summary })),
-      ],
-      readPastStoryItems(editionsDir, currentEdition, 0, STUDY_RECURRENCE_WINDOW_DAYS),
-    )
+    ? [
+      ...findStudySourceRecurrences(
+        studyItems,
+        readPastStoryItems(editionsDir, currentEdition, 0, STUDY_RECURRENCE_WINDOW_DAYS),
+        currentEdition,
+      ),
+      ...findIntraEditionEvaluations(studyItems, currentEdition), // #17324
+    ]
     : [];
   for (const w of studySourceWarnings) console.error(`[check-highlight-themes] ${formatStudySourceWarning(w)}`);
 

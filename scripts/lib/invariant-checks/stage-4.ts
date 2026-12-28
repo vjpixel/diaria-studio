@@ -513,7 +513,7 @@ export const STAGE_4_RULES: InvariantRule[] = [
   },
   {
     id: "study-source-recurrence",
-    description: "Item que é cobertura secundária de estudo/relatório já publicado nos últimos 30 dias (mesmo publicador + documento + número-chave, relatório nomeado ou ano-horizonte institucional; heurístico, warning-only)",
+    description: "Item que é cobertura secundária de estudo/relatório já publicado nos últimos 30 dias (mesmo publicador + documento + número-chave, relatório nomeado, ano-horizonte institucional ou avaliador independente + empresa avaliada, este também entre itens da edição; heurístico, warning-only)",
     source_issue: "#11763", stage: 4, run: (dir: string) => checkStudySourceRecurrence(dir),
   },
   {
