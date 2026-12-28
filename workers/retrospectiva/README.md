@@ -45,9 +45,9 @@ Antes de cada e-mail de entrega com link para o gate: `npx tsx scripts/apoio-gat
 **Qual conta Brevo (#16863):** a da diária (o valor de `BREVO_DIARIA_API_KEY` no `.env`), nunca a da Clarice; `BREVO_SENDER_EMAIL` é um remetente verificado nessa conta. Ela tem um balde único de 300 e-mails por dia, dividido com a edição, e por isso o teto global daqui é 10.
 
 ```bash
-cd workers/retrospectiva
-npx wrangler secret put BREVO_API_KEY
-npx wrangler secret put BREVO_SENDER_EMAIL
+# na raiz do repo; sem --push é ensaio
+npx tsx scripts/sync-retrospectiva-worker-secret.ts --secret BREVO_API_KEY --push
+npx tsx scripts/sync-retrospectiva-worker-secret.ts --secret BREVO_SENDER_EMAIL --push
 ```
 
 ## Hosts antigos

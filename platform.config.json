@@ -109,10 +109,10 @@
     "note": "#7633 — sem list_id/sender aqui de propósito: no Kit o remetente é o da conta (configurado no painel, não por envio) e a audiência é a tag acima, não uma lista. A credencial vem de KIT_API_KEY via scripts/lib/kit-config.ts, igual a todo o resto do canal Kit — não há api_key_env próprio."
   },
   "apoio_gate_editor_emails": {
-    "emails": ["vjpixel@gmail.com"],
+    "emails": ["vjpixel@gmail.com", "pixel@memelab.com.br"],
     "contact_ids": ["6d2a8e3f-0b5d-4115-859f-9016848cde52"],
     "contact_ids_note": "#16186 (23/12/2026) — contatos do próprio editor no apoia.se cujo endereço não está em emails. Saem só do aviso de apoiador pago sem assinante ativo (apoios-diff-alarm.ts e sync-apoio-nivel-kit.ts); não entram nas allowlists.",
-    "note": "#9491 (02/10/2026) — e-mails de editor/QA que entram SEMPRE nas allowlists dos gates de apoio, pra conferir o que o apoiador vê: Retrospectiva do Mês (KV ALLOWLIST do workers/retrospectiva, via scripts/build-apoiador-allowlist.ts --push) e Artigo Especial (KV ARTIGOS_APOIO_NIVEL do workers/artigos, via scripts/sync-artigos-apoio-kv.ts, gravado com nível patrono). Nunca hardcoded no Worker: ele só lê o KV. Fora do cálculo de blast radius; o diff do push marca como (editor). Mudar a lista exige rodar os dois scripts de novo pra valer em produção. Lógica: scripts/lib/apoio-gate-editor-emails.ts."
+    "note": "#9491 (02/10/2026) — e-mails de editor/QA que entram SEMPRE nas allowlists dos gates de apoio, pra conferir o que o apoiador vê: Retrospectiva do Mês (KV ALLOWLIST do workers/retrospectiva, via scripts/build-apoiador-allowlist.ts --push) e Artigo Especial (KV ARTIGOS_APOIO_NIVEL do workers/artigos, via scripts/sync-artigos-apoio-kv.ts, gravado com nível patrono). Nunca hardcoded no Worker: ele só lê o KV. Fora do cálculo de blast radius; o diff do push marca como (editor). Mudar a lista exige rodar os dois scripts de novo pra valer em produção. Lógica: scripts/lib/apoio-gate-editor-emails.ts. #16508: pixel@memelab.com.br (endereço de teste do projeto) entrou pra conferir em produção o envio do link pessoal, que só sai para quem está na allowlist."
   },
   "kit_votacao": {
     "note_14533": "#14533 (01/12/2026) — a votação continua, com o mesmo eleitorado (Conselho + Núcleo, R$25+), mas escolhe o tema do mês (Manual de Bolso e Hora Prática, #14545) em vez do tema do próximo Artigo Especial, que saiu dos níveis de apoio (#12613). O audience_tag_note abaixo é de 18/09/2026.",

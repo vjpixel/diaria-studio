@@ -438,7 +438,6 @@
  "sync-kit-inactive-to-brevo.ts",
  "sync-kit-sem-abertura-to-brevo.ts",
  "sync-pending-to-brevo.ts",
- "sync-retrospectiva-worker-secret.ts",
  "sync-sources.ts",
  "sync-sparkloop-exclusion-segment-beehiiv.ts",
  "threads-personal-token-refresh.ts",
