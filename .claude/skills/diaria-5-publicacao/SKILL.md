@@ -46,7 +46,7 @@ Stage 5 dispatcha, hoje, **8 canais** — lista completa em `.claude/agents/orch
 - `/diaria-5-publicacao newsletter AAMMDD` — re-dispara só a newsletter (Kit); útil pra fix isolado após template errado
 - `/diaria-5-publicacao social AAMMDD` — re-dispara só os canais sociais (LinkedIn, Facebook, Instagram, Threads, Twitter/X, TikTok); útil pra retry de social falhado sem regerar a newsletter
 
-**Opt-out por canal (#1326):** flag `--skip {canal[,canal...]}` (CSV) ignora dispatch dos canais listados. Canais válidos: `newsletter`, `linkedin`, `facebook`, `instagram`, `threads`, `twitter`, `brevo`, `tiktok` (#14859), `youtube` (#10659; desde o #12588 `--skip youtube` significa "publicar sem o link do vídeo no D1" — a Etapa 5 não sobe vídeo; ver `VALID` em `scripts/lib/publish-consent.ts`). Default = tudo auto. Exemplos:
+**Opt-out por canal (#1326):** flag `--skip {canal[,canal...]}` (CSV) ignora dispatch dos canais listados. Canais válidos: `newsletter`, `linkedin`, `facebook`, `instagram`, `threads`, `twitter`, `brevo`, `tiktok` (#14859), `youtube` (#10659; desde o #12588 `--skip youtube` significa "publicar sem o link do vídeo no D1" e sem o Short do destaque, #16582; o horizontal nunca sobe por aqui; ver `VALID` em `scripts/lib/publish-consent.ts`). Default = tudo auto. Exemplos:
 - `/diaria-5-publicacao AAMMDD --skip newsletter` — só canais sociais/Brevo automáticos, newsletter manual
 - `/diaria-5-publicacao AAMMDD --skip linkedin,facebook,instagram,threads,twitter,tiktok` — só newsletter (+Brevo) automático
 - `/diaria-5-publicacao AAMMDD --skip brevo` — pula o canal de reativação nesta edição. O token `kit` é recusado desde o #11225: o e-mail da diária é o canal `newsletter`
@@ -161,7 +161,7 @@ npx tsx scripts/check-video-before-publish.ts {AAMMDD} --edition-dir {EDITION_DI
 
 Vale para todos os escopos, inclusive `newsletter`: o D1 da newsletter também leva o link do vídeo. `--skip youtube` só dispensa o pré-requisito: um link já gravado vai para o D1 do mesmo jeito (os publishers não leem o consent). Para tirar o vídeo de uma edição, `set-d1-no-video.ts`, que vence a URL na newsletter e nos posts.
 
-O §5b-youtube do playbook (`stage5-youtube.ts`) **só lê** o link e registra o passo, com a mesma decisão deste Passo 0b, e sai 3 (halt antes do dispatch social) se o link faltar mesmo assim: desde o #12588 a Etapa 5 nunca busca nem sobe vídeo. Quem sobe o horizontal é só o `/diaria-publica`, depois do "pode publicar" (#11741). Não rodar `/diaria-publica` (nem os aliases `/diaria-publica-video`/`/diaria-youtube`/`/diaria-shorts`) de dentro desta skill: com o link faltando, o halt devolve a decisão ao editor.
+O §5b-youtube do playbook (`stage5-youtube.ts`) **só lê** o link e registra o passo, com a mesma decisão deste Passo 0b, e sai 3 (halt antes do dispatch social) se o link faltar mesmo assim: desde o #12588 a Etapa 5 nunca busca nem sobe o horizontal (o Short do destaque, passo 5c-3a, é outro vídeo). Quem sobe o horizontal é só o `/diaria-publica`, depois do "pode publicar" (#11741). Não rodar `/diaria-publica` (nem os aliases `/diaria-publica-video`/`/diaria-youtube`/`/diaria-shorts`) de dentro desta skill: com o link faltando, o halt devolve a decisão ao editor.
 
 ## Passo 0c — Carrosséis do teste de formatos (#16273)
 

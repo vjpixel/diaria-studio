@@ -199,7 +199,7 @@ O script grava em `_internal/site-page-published.json` o registro que o Stage 6 
 
 ### 5b-youtube. Link do video do D1: so leitura (#10659, #12588)
 
-**Desde o #12588 (decisao do editor, 10/11/2026) a Etapa 5 nunca busca nem sobe video.** Quem sobe o horizontal e so o `/diaria-publica` (Parte A, depois do "pode publicar" do #11741), que desde o #12591 segue na mesma sessao para esta Etapa 5. O 2o caminho de upload que vivia aqui (upload automatico do Drive, `awaiting-link`, o hold do marcador de confirmacao pendente) causou o #11297, o #12122 (a 261104 subiu o horizontal antes do "pode publicar", com a capa intermediaria) e o #12287. A falta do link normalmente nao chega ate aqui: o pre-requisito do Passo 0b do `/diaria-5-publicacao` (`check-video-before-publish.ts`, exit 3) para a Etapa 5 antes do dispatch. Este passo e a 2a barreira, mecanica, com a MESMA decisao (`assessVideoBeforePublish`), para o caso de o Passo 0b ter sido pulado.
+**Desde o #12588 (decisao do editor, 10/11/2026) a Etapa 5 nunca busca nem sobe o horizontal** (o Short do 5c-3a e outro video). Quem sobe o horizontal e so o `/diaria-publica` (Parte A, depois do "pode publicar" do #11741). O upload que vivia aqui causou o #11297, o #12122 e o #12287. O pre-requisito do Passo 0b do `/diaria-5-publicacao` (`check-video-before-publish.ts`, exit 3) para a Etapa 5 antes do dispatch. Este passo e a 2a barreira, mecanica, com a MESMA decisao (`assessVideoBeforePublish`), para o caso de o Passo 0b ter sido pulado.
 
 **Antes do dispatch social (5c-3)**, em TODA execucao da Etapa 5 com escopo `all` (default) ou `social` — nunca em `/diaria-5-publicacao newsletter`. **Consent:** `consent.youtube` em `_internal/05-publish-consent.json` igual a `"auto"` ou ausente (ausente = auto) exige o link; `"manual"` (`--skip youtube`) e `"skipped"` (`none`) dispensam a exigencia e, sem link gravado, registram `consent-off`. Mesma regra de `youtubeUploadEnabled` em `scripts/lib/publish-consent.ts`. Um link ja gravado vai para o D1 mesmo com `--skip youtube` (os publishers nao leem o consent): `--skip youtube` dispensa o pre-requisito, nao apaga o link. Para tirar o video de uma edicao, `set-d1-no-video.ts` (o marcador vence a URL tambem nos posts, `readD1VideoUrlForPosts`).
 ```bash
@@ -347,9 +347,9 @@ Aguardar todos retornarem antes de prosseguir: o wrapper volta quando os 4 canai
 
 **Link `diar.ia.br` montado à mão (#5514)** precisa de UTM: `npx tsx scripts/check-utm-coverage.ts --text "..."`.
 
-**Passo 5c-3a: vídeo aprovado no YouTube e no LinkedIn (#16582; `docs/carrossel-narrativo.md`).** Sem vídeo, nada a fazer. Falha: aviso no resumo.
-1. `npx tsx scripts/publish-destaque-short.ts --edition-dir {EDITION_DIR}/` — pular com `consent.youtube` `manual`/`skipped`.
-2. Só com Chrome logado: `linkedin-video-guiado.ts` (passo guiado do doc). Sem Chrome, fica o carrossel.
+**Passo 5c-3a: vídeo aprovado no YouTube e no LinkedIn (#16582), só em escopo `all`/`social`.** Sem vídeo, nada a fazer. Bash com `timeout: 600000`; o desfecho de cada um vai para o resumo.
+1. `npx tsx scripts/publish-destaque-short.ts --edition-dir {EDITION_DIR}/` — pular com `consent.youtube` `manual`/`skipped`. Falha: só aviso.
+2. LinkedIn: pular com `consent.linkedin` `manual`/`skipped`, sem `CHROME_MCP` ou sem login na página (fica o carrossel). Senão, o passo guiado de `docs/carrossel-narrativo.md`. **Exit 1 no `--confirmar`: fazer o que a mensagem manda antes de seguir**, ou saem carrossel e vídeo.
 
 **Passo 5c-3b: Twitter/X via Buffer MCP (#3994, revisado 260726, revertido em #4103 260727).** A Buffer so e alcancavel pelo MCP da sessao (`claude_ai_Buffer`): fora do dispatch paralelo, conduzido pelo orchestrator:
 
