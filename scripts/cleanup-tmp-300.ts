@@ -66,10 +66,14 @@
  * (do próprio usuário, sem `.git`, sem processo dentro, parados há mais de 1
  * dia) e os arquivos do cache `/tmp/tsx-{uid}` com mais de 1 dia.
  *
+ * Cobre também (#17453) as sobras paradas há 1 dia em `~/.cache/diaria/tmp`, a
+ * reserva de `TMPDIR` das tasks.
+ *
  * Cobre também (#17384) as pastas curtas `/tmp/claude-{uid}/s/{número}` (só
  * nome numérico; nada mais dentro de `claude-{uid}` fora dos slugs). Sai só a
  * parada há 2 dias, sem sessão ativa, sem processo com cwd ou arquivo aberto
- * nela e sem `.git` dentro. Sem conseguir ler `/proc`, nenhuma delas sai.
+ * nela. Se há repositório git dentro, sai tudo menos o que tem trabalho só ali
+ * (#17453, `repoHasLocalWork`); com worktree, submódulo ou bare, fica inteira. Sem conseguir ler `/proc`, nenhuma delas sai.
  *
  * ## Uso
  *
@@ -86,8 +90,9 @@
  * é ação POSTERIOR do editor, fora do escopo deste PR (a issue #8828 pede
  * só o REGISTRO, não `systemctl enable` ao vivo).
  */
+import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, type Dirent } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
 import { resolveRepoRoot, listActiveSessions } from "./lib/session-registry.ts";
 import {
@@ -101,6 +106,7 @@ import {
   type SessionDirCandidate,
   type OutputFileCandidate,
 } from "./lib/tmp-cleanup.ts";
+import { fallbackTmpDir } from "./lib/writable-tmpdir.ts";
 import { RUN_TMPDIR_PREFIX } from "./lib/run-tmpdir.ts";
 
 const LOG_PREFIX = "[cleanup-tmp-300]";
@@ -314,13 +320,21 @@ export interface ShortDirInspection {
   newestMs: number;
   /** Uso em disco (blocos alocados), sem seguir symlink. */
   bytes: number;
+  /** Há qualquer `.git` dentro (lido também pelo alarme de ocupação). */
   hasGit: boolean;
+  /** Raízes de clone comum (pasta que contém um diretório `.git`). */
+  repos: string[];
+  /** Há git que depende de outro repositório, ou de que outro dependa: worktree,
+   *  submódulo, bare, `--separate-git-dir`, `--shared`/`--reference`. */
+  unusualGit: boolean;
+  /** Repositórios de onde clones daqui leem objetos (`objects/info/alternates`). */
+  alternates: string[];
   /** `false` se algo não pôde ser lido: a pasta não é apagável. */
   complete: boolean;
 }
 
 export function inspectShortDir(dir: string): ShortDirInspection {
-  const result: ShortDirInspection = { newestMs: 0, bytes: 0, hasGit: false, complete: true };
+  const result: ShortDirInspection = { newestMs: 0, bytes: 0, hasGit: false, repos: [], unusualGit: false, alternates: [], complete: true };
   const visit = (path: string): boolean => {
     try {
       const st = lstatSync(path);
@@ -342,10 +356,28 @@ export function inspectShortDir(dir: string): ShortDirInspection {
       result.complete = false;
       continue;
     }
+    const insideGitDir = basename(current) === ".git";
+    if (!insideGitDir && ["HEAD", "objects", "refs"].every((n) => names.includes(n))) result.unusualGit = true;
+    if (basename(current) === "info" && names.includes("alternates")) {
+      result.unusualGit = true;
+      try {
+        const lines = readFileSync(join(current, "alternates"), "utf8").split("\n").filter(Boolean);
+        // Caminho relativo parte da pasta `objects`.
+        result.alternates.push(...lines.map((l) => resolve(current, "..", l)));
+      } catch {
+        result.complete = false;
+      }
+    }
+    if (insideGitDir && names.includes("worktrees")) result.unusualGit = true;
     for (const name of names) {
-      if (name === ".git") result.hasGit = true;
       const full = join(current, name);
-      if (visit(full)) stack.push(full);
+      const isDir = visit(full);
+      if (isDir) stack.push(full);
+      if (name === ".git") {
+        result.hasGit = true;
+        if (isDir) result.repos.push(current);
+        else result.unusualGit = true;
+      }
     }
   }
   return result;
@@ -361,7 +393,8 @@ export interface ShortDirPlan {
   active: ShortDirEntry[];
   young: ShortDirEntry[];
   inUse: ShortDirEntry[];
-  git: ShortDirEntry[];
+  /** Paradas em que `keep` fica (repositório com trabalho só ali, ou a pasta toda). */
+  git: (ShortDirEntry & { keep: string[] })[];
   /** Paradas, mas sem como conferir (processos ou conteúdo ilegível). */
   unverified: ShortDirEntry[];
 }
@@ -379,23 +412,79 @@ export function listShortDirs(claudeDir: string): string[] {
   }
 }
 
+/** Ignorado pelo git que se refaz sozinho; qualquer outro ignorado (`data/`, `.env`) conta como trabalho. */
+const REGENERABLE_IGNORED: ReadonlySet<string> = new Set(["node_modules", ".wrangler", "dist", "coverage", ".cache", ".venv", "__pycache__"]);
+
+/**
+ * `true` se apagar o clone comum `repo` perderia trabalho: alteração não
+ * commitada, não rastreada ou escondida (`assume-unchanged`, `skip-worktree`),
+ * arquivo ignorado que não se refaz, stash, ou commit fora de qualquer remoto.
+ * Erro ou timeout do git também dá `true`. Commit só no reflog NÃO conta. Só
+ * lê: sem os locks opcionais o `status` regravaria o índice e rejuvenesceria a
+ * pasta. Worktree ligado, submódulo e afins não chegam aqui (`unusualGit`).
+ */
+export function repoHasLocalWork(repo: string): boolean {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
+  // Herdados de um hook, apontariam o git para outro repositório.
+  for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) delete env[k];
+  const git = (...args: string[]): string | null => {
+    const r = spawnSync("git", ["-c", "core.fsmonitor=false", "-C", repo, ...args], { env, encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+    return r.status === 0 && !r.error ? r.stdout : null;
+  };
+  // `.git` inválido faria o git subir até um repositório pai.
+  const top = git("rev-parse", "--show-toplevel");
+  try {
+    if (top === null || realpathSync(top.trim()) !== realpathSync(repo)) return true;
+  } catch {
+    return true;
+  }
+  const status = git("status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching");
+  if (status === null) return true;
+  const onlyRegenerable = status
+    .split("\0")
+    .filter(Boolean)
+    .every((line) => line.startsWith("!! ") && REGENERABLE_IGNORED.has(basename(line.slice(3))));
+  if (!onlyRegenerable) return true;
+  const files = git("ls-files", "-v");
+  if (files === null || /^[a-zS] /m.test(files)) return true;
+  // `--all` inclui o stash.
+  return git("rev-list", "-n1", "--all", "--not", "--remotes") !== "";
+}
+
+/** Caminhos a apagar em `dir` para sobrar só `keep` (e as pastas até eles). */
+export function pathsExcept(dir: string, keep: readonly string[]): string[] {
+  if (keep.some((k) => k === dir || dir.startsWith(k + sep))) return [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = join(dir, entry.name);
+    if (keep.includes(full)) return [];
+    return keep.some((k) => k.startsWith(full + sep)) ? pathsExcept(full, keep) : [full];
+  });
+}
+
 /** Decide o destino de cada pasta `s/{número}` (#17384). `claudeDir` já resolvido (realpath). */
 export function planShortDirs(
   paths: readonly string[],
   activeNames: ReadonlySet<string>,
   inUse: readonly string[] | null,
   now: number = Date.now(),
+  hasLocalWork: (repo: string) => boolean = repoHasLocalWork,
 ): ShortDirPlan {
   const plan: ShortDirPlan = { remove: [], active: [], young: [], inUse: [], git: [], unverified: [] };
-  for (const path of paths) {
-    const info = inspectShortDir(path);
+  const inspected = paths.map((path) => ({ path, info: inspectShortDir(path) }));
+  const alternates = inspected.flatMap(({ info }) => info.alternates);
+  for (const { path, info } of inspected) {
     const entry = { path, bytes: info.bytes };
     if (activeNames.has(basename(path))) plan.active.push(entry);
     else if (info.newestMs > now - SESSION_DIR_MIN_AGE_MS) plan.young.push(entry);
     else if (inUse?.some((p) => p === path || p.startsWith(`${path}/`))) plan.inUse.push(entry);
-    else if (info.hasGit) plan.git.push(entry);
     else if (inUse === null || !info.complete) plan.unverified.push(entry);
-    else plan.remove.push(entry);
+    else {
+      // Fora do clone comum, preserva a pasta inteira: apagar um lado quebra o outro.
+      const lender = alternates.some((a) => a.startsWith(path + sep));
+      const keep = info.unusualGit || lender ? [path] : info.repos.filter(hasLocalWork);
+      if (keep.length > 0) plan.git.push({ ...entry, keep });
+      else plan.remove.push(entry);
+    }
   }
   return plan;
 }
@@ -407,9 +496,9 @@ export function describeShortDirPlan(plan: ShortDirPlan): string[] {
   const part = (label: string, entries: readonly ShortDirEntry[]): string => `${entries.length} ${label} (${gb(entries)})`;
   return [
     `${LOG_PREFIX} pastas s/: ${part("candidatas a remoção", plan.remove)}, ${part("de sessão ativa", plan.active)}, ` +
-      `${part("recentes", plan.young)}, ${part("com processo vivo", plan.inUse)}, ${part("com .git", plan.git)}, ` +
+      `${part("recentes", plan.young)}, ${part("com processo vivo", plan.inUse)}, ${part("com git só local", plan.git)}, ` +
       `${part("sem verificação", plan.unverified)}.`,
-    ...plan.git.map((e) => `${LOG_PREFIX} preservada (tem .git, ${gb([e])}): ${e.path}`),
+    ...plan.git.flatMap((e) => e.keep.map((r) => `${LOG_PREFIX} preservado (git com trabalho só local ou ligado a outro): ${r}`)),
     ...plan.unverified.map((e) => `${LOG_PREFIX} preservada (não deu para conferir, ${gb([e])}): ${e.path}`),
   ];
 }
@@ -459,6 +548,27 @@ export function collectStaleTestDirs(
     if (inUse.some((p) => p === path || p.startsWith(`${path}/`))) return [];
     // O TMPDIR de uma execução de teste contém repos git de fixture.
     return isAbandoned(path, now - TEST_TMP_MIN_AGE_MS, prefix !== RUN_TMPDIR_PREFIX) ? [path] : [];
+  });
+}
+
+/** Sobras paradas da reserva de TMPDIR das tasks (#17453), mesma idade das de teste. */
+export function collectStaleFallback(dir: string, now: number, inUse: readonly string[] | null): string[] {
+  if (inUse === null) return [];
+  const cutoff = now - TEST_TMP_MIN_AGE_MS;
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return []; // a reserva só existe se a cota já estourou alguma vez.
+  }
+  return names.map((name) => join(dir, name)).filter((path) => {
+    if (inUse.some((p) => p === path || p.startsWith(path + sep))) return false;
+    try {
+      const st = lstatSync(path);
+      return st.isDirectory() ? isAbandoned(path, cutoff, true) : st.mtimeMs < cutoff;
+    } catch {
+      return false;
+    }
   });
 }
 
@@ -527,8 +637,15 @@ async function main(): Promise<void> {
 
   for (const line of describeShortDirPlan(shortPlan)) console.log(line);
 
+  // Caminho de teste na linha de comando não alcança a reserva real.
+  const isolated = Boolean(getArg(argv, "claude-dir") || getArg(argv, "tmp-root"));
+  const staleFallback = (): string[] =>
+    isolated ? [] : collectStaleFallback(fallbackTmpDir(), Date.now(), readPathsInUse(fallbackTmpDir()));
+
   if (isDryRun) {
+    for (const p of staleFallback()) console.log(`${LOG_PREFIX} --dry-run: removeria da reserva ${p}`);
     for (const d of shortPlan.remove) console.log(`${LOG_PREFIX} --dry-run: removeria diretório ${d.path} (${gb([d])})`);
+    for (const d of shortPlan.git) console.log(`${LOG_PREFIX} --dry-run: limparia ${d.path} (${gb([d])}), menos ${d.keep.join(", ")}`);
     for (const d of plan.sessionDirsToRemove) console.log(`${LOG_PREFIX} --dry-run: removeria diretório ${d.path}`);
     for (const f of plan.outputFilesToRemove) console.log(`${LOG_PREFIX} --dry-run: removeria arquivo ${f.path} (${Math.round(f.sizeBytes / 1024 / 1024)} MB)`);
     for (const d of testDirs) console.log(`${LOG_PREFIX} --dry-run: removeria diretório de teste ${d}`);
@@ -536,9 +653,19 @@ async function main(): Promise<void> {
     return;
   }
 
-  // A varredura leva tempo: uma sessão retomada no meio dela é vista aqui.
-  const recheck = planShortDirs(shortPlan.remove.map((d) => d.path), activeNames, readPathsInUse(realClaudeDir));
-  const removedDirs = removeDirs([...plan.sessionDirsToRemove, ...recheck.remove].map((d) => d.path));
+  let removedDirs = removeDirs(plan.sessionDirsToRemove.map((d) => d.path));
+  // A varredura leva tempo: cada pasta é reconferida logo antes de sair, para
+  // ver a sessão retomada no meio dela.
+  for (const { path } of [...shortPlan.remove, ...shortPlan.git.filter((d) => !d.keep.includes(d.path))]) {
+    try {
+      const names = new Set(listActiveSessions(repoRoot).map((s) => shortSessionDirName(s.sessionId)));
+      const now2 = planShortDirs([path], names, readPathsInUse(realClaudeDir));
+      removedDirs += removeDirs([...now2.remove.map((d) => d.path), ...now2.git.flatMap((d) => pathsExcept(d.path, d.keep))]);
+    } catch (err) {
+      console.error(`${LOG_PREFIX} falha ao limpar ${path}:`, err);
+    }
+  }
+  removeDirs(staleFallback());
   let removedFiles = 0;
   for (const f of plan.outputFilesToRemove) {
     try {

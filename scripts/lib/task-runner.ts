@@ -22,7 +22,8 @@
  *      falha de spawn (cwd inválido, ulimit, etc.) — nunca retorna exit 0
  *      quando o processo do passo não chegou a rodar.
  *
- *   2. **Log fora de `data/`, anexado com retry 3× (#4047).** Cada passo
+ *   2. **Log fora de `data/`, anexado com retry 3× (#4047).** O texto anexado
+ *      vem da memória; o arquivo temporário é cópia (#17453). Cada passo
  *      escreve no log TEMPORÁRIO primeiro (fora de `data/`, via
  *      `os.tmpdir()`) — só no final o conteúdo acumulado é anexado ao log
  *      final dentro de `data/` (que no cliente Windows é um *directory
@@ -70,11 +71,12 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { ScheduledTaskDefinition } from "./scheduled-tasks.ts";
 import { unitBaseName } from "./systemd-units.ts";
+import { fallbackTmpDir, useWritableTmpDir } from "./writable-tmpdir.ts";
 import { syncCode as syncCodeFn, type GitSyncResult, type GitSyncOutcome } from "./git-sync.ts";
 import {
   resolveStepDeclaredExitCode,
@@ -232,6 +234,8 @@ export interface RunScheduledTaskOptions {
   /** Override do path do log temporário (testes). Default: um path único
    * sob `os.tmpdir()`. */
   tempLogPathOverride?: string;
+  /** Diretório de reserva quando o log temporário não grava (testes, #17453). */
+  fallbackTmpDirOverride?: string;
   /** Injeção do executor de passo (testes). Default: `execTsxStep`. */
   execStep?: ExecStepFn;
   /** Injeção de UMA tentativa de anexar o log final (testes) — lança pra
@@ -350,12 +354,60 @@ export function runScheduledTask(
   const syncCode = opts.syncCode ?? syncCodeFn;
 
   const logPath = opts.logPathOverride ?? join(rootDir, "data", ...def.logPath.split("/"));
-  const tempLogPath =
+  // Antes de resolver `tmpdir()`: com /tmp na cota, a run e os passos (que
+  // herdam o env) passam a usar um diretório em disco (#17453).
+  const tmpWarning = opts.tempLogPathOverride ? null : useWritableTmpDir();
+  let tempLogPath =
     opts.tempLogPathOverride ?? join(tmpdir(), `diaria-${unitBaseName(def.name)}-${process.pid}-${Date.now()}.log`);
 
-  const appendTemp = (text: string): void => {
-    appendFileSync(tempLogPath, text.endsWith("\n") ? text : `${text}\n`, "utf8");
+  // O log vive em memória; o arquivo é cópia para os passos (`{tempLogPath}`)
+  // e para perícia. Falhar ao gravá-lo nunca derruba a task (#17453).
+  let logText = "";
+  let tempFileState = "primary" as "primary" | "fallback" | "none";
+  const report = (message: string): void => {
+    try {
+      (opts.reportFailure ?? ((m: string) => console.error(m)))(message);
+    } catch {
+      // stderr indisponível não muda o resultado da run.
+    }
   };
+  const appendTemp = (text: string): void => {
+    const chunk = text.endsWith("\n") ? text : `${text}\n`;
+    logText += chunk;
+    if (tempFileState === "none") return;
+    try {
+      appendFileSync(tempLogPath, chunk, "utf8");
+      return;
+    } catch (e) {
+      report(`[task-runner] ${def.name}: não gravei o log temporário em ${tempLogPath}: ${(e as Error).message}`);
+    }
+    if (tempFileState === "primary") {
+      tempFileState = "fallback";
+      // Os passos seguintes também precisam de um diretório que grave.
+      const switched = opts.tempLogPathOverride ? null : useWritableTmpDir();
+      if (switched) report(`[task-runner] ${def.name}: ${switched}`);
+      try {
+        const dir = opts.fallbackTmpDirOverride ?? fallbackTmpDir();
+        const next = join(dir, basename(tempLogPath));
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(next, logText, "utf8");
+        try {
+          if (next !== tempLogPath) rmSync(tempLogPath, { force: true });
+        } catch {
+          // sobra parcial no diretório cheio: a limpeza de /tmp recolhe.
+        }
+        tempLogPath = next;
+        return;
+      } catch (e) {
+        report(`[task-runner] ${def.name}: reserva do log temporário também falhou: ${(e as Error).message}`);
+      }
+    }
+    tempFileState = "none";
+  };
+  if (tmpWarning) {
+    report(`[task-runner] ${def.name}: ${tmpWarning}`);
+    appendTemp(`AVISO: ${tmpWarning}`);
+  }
 
   // #5639 — task desabilitada via `enabled: false` no registro.
   if (def.enabled === false) {
@@ -367,8 +419,7 @@ export function runScheduledTask(
     let lastError: unknown = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        const tempContent = readFileSync(tempLogPath, "utf8");
-        appendLog(logPath, tempContent);
+        appendLog(logPath, logText);
         logAppendOk = true;
         break;
       } catch (e) {
@@ -569,8 +620,7 @@ export function runScheduledTask(
   let lastError: unknown = null;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const tempContent = readFileSync(tempLogPath, "utf8");
-      appendLog(logPath, tempContent);
+      appendLog(logPath, logText);
       logAppendOk = true;
       break;
     } catch (e) {
@@ -588,7 +638,8 @@ export function runScheduledTask(
   } else {
     console.warn(
       `AVISO: falha ao gravar o log final em ${logPath} após 3 tentativas ` +
-        `(${(lastError as Error)?.message ?? String(lastError)}). Log temporário preservado em ${tempLogPath}.`,
+        `(${(lastError as Error)?.message ?? String(lastError)}). ` +
+        (tempFileState === "none" ? `Sem log temporário; segue o log da run:\n${logText}` : `Log temporário preservado em ${tempLogPath}.`),
     );
   }
 

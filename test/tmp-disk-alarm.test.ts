@@ -107,7 +107,7 @@ describe("maiores ocupantes (#17448)", () => {
       { path: "/tmp/claude-1000/s/123", bytes: 5.5 * GiB, hasGit: true },
       { path: "/tmp/fulano@example.com", bytes: GiB, hasGit: false },
     ]);
-    assert.equal(lines[0], "- 5.50 GiB /tmp/claude-1000/s/123 (tem .git: a limpeza diária preserva)");
+    assert.equal(lines[0], "- 5.50 GiB /tmp/claude-1000/s/123 (tem .git: a limpeza diária preserva se houver trabalho só ali)");
     assert.equal(lines[1], "- 1.00 GiB /tmp/[nome com @]");
   });
 

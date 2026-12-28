@@ -32,17 +32,17 @@
  * Lock: ler marcador → `--apply` → gravar marcador corre dentro de
  * `withFileLock`, nos dois caminhos, para task e dispatch na MESMA máquina
  * não rodarem o `--apply` em paralelo. O arquivo de lock fica num diretório
- * LOCAL da máquina (`os.tmpdir()`), nunca em `data/`: `data/` sincroniza
+ * LOCAL da máquina (`localLockDir()`), nunca em `data/`: `data/` sincroniza
  * pelo Google Drive e o `file-lock.ts` nunca rouba lock de outro host, então
  * um dispatch morto numa máquina travaria a task do `300` por dias. Entre
  * máquinas o lock não protege nada (o marcador continua em `data/`).
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { withFileLock } from "./file-lock.ts";
+import { localLockDir } from "./writable-tmpdir.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -50,7 +50,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const DAILY_APPLY_MARKER_PATH = resolve(ROOT, "data/brevo-diaria/.daily-apply.json");
 
 /** Lock LOCAL da máquina (ver docstring): fora de `data/`, que sincroniza. */
-export const DAILY_APPLY_LOCK_PATH = join(tmpdir(), "diaria-brevo-daily-apply.lock");
+export const DAILY_APPLY_LOCK_PATH = join(localLockDir(), "diaria-brevo-daily-apply.lock");
 
 /** A task espera uma rodada inteira do `--apply` (>5 min) antes de desistir. */
 export const DAILY_APPLY_TASK_LOCK_TIMEOUT_MS = 30 * 60_000;
