@@ -9,8 +9,9 @@
  * cache de página que o kernel devolve sob pressão e recusaria onda à toa.
  * Valores em GiB, mesmo quando a flag diz `gb`.
  *
- * Passar no limiar não basta para abrir a onda inteira: cada unidade roda um
- * `tsc` de quase 4 GiB (medido no `300` em 24/12/2026), por isso o guard
+ * Passar no limiar não basta para abrir a onda inteira: cada unidade roda `tsc`
+ * e testes. Os 4 GiB vêm do `tsc` 5.9 (medido no `300` em 24/12/2026); o 7 usa
+ * 2,4 GiB, mas a unidade inteira não foi medida de novo (#17545). Por isso o guard
  * também calcula quantas unidades cabem (`computeSlots`), descontando o que
  * um `run-heavy` ativo ainda pode consumir (`heavyPendingBytes`, #16847).
  */

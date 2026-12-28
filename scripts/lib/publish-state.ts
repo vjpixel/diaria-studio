@@ -252,10 +252,9 @@ export interface YouTubeVideoLike {
 
 /**
  * Normaliza o estado de um vídeo do YouTube (#10659, mesma disciplina do #573:
- * nunca relayar `privacyStatus` raw). Armadilha específica: projeto GCP não
- * auditado força `privacyStatus=private` em TODO upload via API — um vídeo
- * `private` sem `publishAt` foi subido mas o leitor não vê, então é "draft",
- * nunca "published".
+ * nunca relayar `privacyStatus` raw). Armadilha específica: um vídeo `private`
+ * sem `publishAt` foi subido mas o leitor não vê, então é "draft", nunca
+ * "published".
  *
  *   - `uploadStatus` failed/rejected/deleted → "unknown" (terminal de erro);
  *   - `public` → "published";
