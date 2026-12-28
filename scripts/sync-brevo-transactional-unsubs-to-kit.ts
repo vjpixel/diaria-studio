@@ -1,7 +1,8 @@
 /** #15789 — chamado pela avaliação recorrente, inclusive sem contatos no store.
  * Só unsubscribedViaEmail e contactFlaggedAsSpam (#16824) dos remetentes da
  * diária. Quem abriu depois do descadastro é preservado (#15789); spam não tem
- * essa exceção, só inscrição confirmada no Kit depois (#16442). Dry-run por padrão;
+ * essa exceção, só inscrição confirmada no Kit depois (#16442). Spam antigo
+ * ambíguo não anula o descadastro posterior (#17280). Dry-run por padrão;
  * --push pertence ao caller. Nunca escreve na Brevo nem envia e-mails.
  * Contratos: developers.brevo.com/reference/get-transac-blocked-contacts e
  * developers.kit.com/api-reference/subscribers/filter-subscribers-by-engagement-sign-up-date-state-and-tags
@@ -9,7 +10,7 @@
 import { brevoGet } from "./lib/brevo-client.ts";
 import { kitFetch } from "./lib/kit-client.ts";
 import { getKitSubscriberByEmail, getSubscriberById, unsubscribeKitSubscriber } from "./lib/kit-subscribers.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, selectExits, onlyIdsMessage, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts";
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, selectExits, onlyIdsMessage, retidosMessage, retencaoStore, type RetencaoStore, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts";
 import { registrarEAvisarAmbiguo } from "./lib/reinscricao-ambigua-alarm.ts"; // #16998
 import { fileURLToPath } from "node:url";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
@@ -80,6 +81,8 @@ export interface UnsubSyncDeps {
   /** Registro local do descadastro feito. */
   logUnsubscribe: (subscriberId: number, email: string, brevoExit: TransactionalExit) => void;
   registrarAmbiguo?: RegistrarAmbiguo;
+  /** #17284 — quem ficou fora de uma liberação por lista. */
+  retencao?: RetencaoStore;
 }
 
 export function transactionalUnsubDeps(brevoApiKey: string, kitApiKey: string): UnsubSyncDeps {
@@ -112,6 +115,7 @@ export function transactionalUnsubDeps(brevoApiKey: string, kitApiKey: string): 
         JSON.stringify({ ts: new Date().toISOString(), event: "kit_unsubscribed", email, kit_subscriber_id: id, brevo_exit: brevoExit }) + "\n",
       ),
     registrarAmbiguo: (id, motivo) => registrarEAvisarAmbiguo("transacional", id, motivo),
+    retencao: retencaoStore(),
   };
 }
 
@@ -205,12 +209,19 @@ export async function syncTransactionalUnsubs(params: {
       // independentemente de aberturas.
       const spamMs = lastSpamMs.get(email);
       let spamStands = false;
+      let spamAmbiguo = false;
       if (spamMs !== undefined) {
         const aposSpam = spamMs === lastMs ? conferencia : await conferir(spamMs);
-        if (aposSpam === "ambigua") { ambiguous(subscriber.id, "automacao_pos_saida"); continue; }
         spamStands = aposSpam === "nao_confirmada";
+        spamAmbiguo = aposSpam === "ambigua";
       }
-      if (!spamStands && (await getReadersOnce(block.blockedAt)).has(email)) { result.preserved++; continue; }
+      // #17280 — a dúvida sobre o spam só pesa quando há leitura: sem ela, o
+      // descadastro posterior (já conferido acima) vale sozinho.
+      if (!spamStands && (await getReadersOnce(block.blockedAt)).has(email)) {
+        if (spamAmbiguo) ambiguous(subscriber.id, "automacao_pos_saida");
+        else result.preserved++;
+        continue;
+      }
       result.eligible++;
       toCancel.push({ id: subscriber.id, email, brevoExit: spamStands ? "transactional_complaint" : "transactional_unsubscribe" });
     } catch {
@@ -218,11 +229,15 @@ export async function syncTransactionalUnsubs(params: {
     }
   }
   const max = params.maxUnsubs ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
-  const { release, capExceeded } = selectExits(toCancel, (c) => c.id, max, params.onlyIds);
-  if (params.onlyIds) log(`transacionais: ${onlyIdsMessage(toCancel.map((c) => c.id), params.onlyIds, "only-ids-transacionais")}`);
-  if (capExceeded) {
+  const { release, eligible, capExceeded, retidos, erroRetencao } = selectExits(toCancel, (c) => c.id, max, params.onlyIds, { store: deps.retencao, push });
+  if (params.onlyIds) log(`transacionais: ${onlyIdsMessage(toCancel.map((c) => c.id), params.onlyIds, "only-ids-transacionais", push)}`);
+  if (retidos.length > 0) log(`warn (transacionais): ${retidosMessage(retidos, "evaluate-brevo-diaria.ts", "only-ids-transacionais")}`);
+  if (erroRetencao) {
     result.failed += toCancel.length;
-    log(`ERRO (transacionais): ${capExceededMessage(toCancel.map((c) => c.id), max, "evaluate-brevo-diaria.ts", "only-ids-transacionais")}`);
+    log(`ERRO (transacionais): ${erroRetencao}`);
+  } else if (capExceeded) {
+    result.failed += eligible.length;
+    log(`ERRO (transacionais): ${capExceededMessage(eligible.map((c) => c.id), max, "evaluate-brevo-diaria.ts", "only-ids-transacionais")}`);
   } else if (push) {
     for (const { id, email, brevoExit } of release) {
       try {
