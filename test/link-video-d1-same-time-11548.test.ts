@@ -24,7 +24,6 @@ import {
 } from "../scripts/lib/diaria/youtube-video-link-gate.ts";
 import { D1_VIDEO_URL_FILE } from "../scripts/lib/diaria/d1-video-link.ts";
 import { YOUTUBE_PUBLISHED_FILE } from "../scripts/lib/diaria/youtube-upload.ts";
-import { YOUTUBE_API_PROJECT_AUDITED } from "../scripts/lib/diaria/youtube-video.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const VIDEO_ID = "abc123XYZ_9";
@@ -110,21 +109,29 @@ describe("newsletterSendAt (#11548)", () => {
   });
 });
 
-describe("link-video-d1.ts --save com o vídeo agendado para o horário do D1 (#11548)", { skip: YOUTUBE_API_PROJECT_AUDITED }, () => {
+describe("link-video-d1.ts --save com o vídeo agendado para o horário do D1 (#11548)", () => {
   const script = join(ROOT, "scripts", "link-video-d1.ts");
   const cli = (args: string[]) =>
     spawnSync(process.execPath, ["--import", "tsx", script, "261029", "--edition-dir", dir, ...args], { encoding: "utf8", cwd: ROOT });
-  const record = (publishAt: string) =>
+  const record = (publishAt: string, extra: Record<string, unknown> = {}) =>
     writeJson(YOUTUBE_PUBLISHED_FILE, {
       aammdd: "261029",
       videoId: VIDEO_ID,
       url: VIDEO_URL,
       state: "scheduled",
       rereadStatus: { privacyStatus: "private", publishAt },
+      ...extra,
     });
 
-  it("09:00Z (06:00 BRT, envio do D1): grava sem --assume-public, com aviso", () => {
+  it("#15227: registro atual, 09:00Z grava sem aviso de auditoria", () => {
     record("2026-10-29T09:00:00.000Z");
+    const r = cli(["--save"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stderr, /auditoria|mesmo horário do D1/);
+    assert.equal(readFileSync(join(dir, D1_VIDEO_URL_FILE), "utf8").trim(), VIDEO_URL);
+  });
+  it("registro antigo (audit_blocked) 09:00Z (06:00 BRT, envio do D1): grava sem --assume-public, com aviso", () => {
+    record("2026-10-29T09:00:00.000Z", { audit_blocked: true });
     const r = cli(["--save"]);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stderr, /\[aviso\].*mesmo horário do D1/);

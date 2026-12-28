@@ -291,9 +291,9 @@ describe("planYouTubePublish (dry-run)", () => {
     assert.equal(plan.schedule.mode, "scheduled");
     assert.ok(plan.premises.some((p) => /cadência diária/.test(p)));
     assert.ok(plan.premises.some((p) => /slug do título/.test(p)));
-    // Projeto GCP ainda sem auditoria: único aviso é o rebaixamento para private.
-    assert.equal(plan.warnings.length, 1);
-    assert.match(plan.warnings[0], /sem auditoria/);
+    // #15227: o publishAt vale sem auditoria — nenhum aviso de rebaixamento.
+    assert.deepEqual(plan.warnings, []);
+    assert.equal(plan.effective.publishAt, plan.schedule.publishAt);
     assert.ok(plan.thumbnail?.endpoint.includes("thumbnails/set"));
   });
 
@@ -315,7 +315,7 @@ describe("planYouTubePublish (dry-run)", () => {
   });
 
   it("modo 'na hora' sem auditoria do GCP: request pede public, mas o efetivo é private + aviso", () => {
-    const plan = planYouTubePublish({ ...base, now: new Date("2026-10-22T12:00:00Z") });
+    const plan = planYouTubePublish({ ...base, now: new Date("2026-10-22T12:00:00Z"), projectAudited: false });
     assert.equal(plan.schedule.mode, "immediate");
     assert.equal(plan.request.body.status.privacyStatus, "public");
     assert.deepEqual(plan.effective, { privacyStatus: "private", publishAt: null, auditBlocked: true });

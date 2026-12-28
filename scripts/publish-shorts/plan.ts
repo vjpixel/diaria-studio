@@ -427,8 +427,8 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
       // agendado vira público sozinho, sem a auditoria). Sem credencial, guiado.
       // #12250: horário próprio do Short (06:30), não o dos outros destinos.
       const ytTime = timeFor(dest.id);
-      // #15227: corte com `corte_youtube_via_timer` — sem `publishAt` (não provado no projeto não
-      // auditado): antes do horário o timer do 300 é o dono e sobe `public` na 1ª execução depois
+      // #15227: corte com `corte_youtube_via_timer` — sem `publishAt`, porque o mesmo timer posta o
+      // comentário: antes do horário o timer do 300 é o dono e sobe `public` na 1ª execução depois
       // do --at. Na janela dele, `corteTimerOwnsNow` já devolveu skip_delegated acima; o filho do
       // timer (`timerRun`, com --now) e a rodada manual depois da janela caem no público na hora abaixo.
       // #15312: vale MESMO sem credencial YOUTUBE_* nesta máquina (a credencial que conta é a do 300,
