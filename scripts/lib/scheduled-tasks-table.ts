@@ -1603,9 +1603,9 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // pro mesmo tipo de pendência (evidência: #7101/#7102/#7103, 3 issues
     // numa única manhã).
     // #17195: a idade conta da publicação, então a cadência semanal não soma
-    // mais atraso ao limiar. 3 (e não 1) deixa de fora a edição de sexta, que
-    // no domingo tem 2 dias e saiu depois do Diaria-Hub-Weekly-Regen (sexta
-    // 02:30): o regen seguinte a inclui sozinho.
+    // mais atraso ao limiar de 3 dias. #17209: quem deixa de fora a edição que o
+    // próximo Diaria-Hub-Weekly-Regen inclui sozinho é o próprio script
+    // (`splitByWeeklyRegen`), não o limiar: o Stage 6 também o roda.
     // Horário: domingo 09:33, dentro da janela 09:30-10:20 de checks de
     // drift/hub (#5754) e depois de Diaria-Hub-Pages-Build (domingo 08:05,
     // hoje `enabled: false`) — sem colisão com nenhuma outra weekly do
@@ -1654,8 +1654,10 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     logPath: "entities/.staleness-alarm.log",
     // #7147 (02/09/2026): metade nova do split de Diaria-Entity-Pages-Regen
     // — mesmo racional de cadência de Diaria-Hub-Staleness-Check acima
-    // (achado muda na cadência de publicação, não de checagem; threshold
-    // baixado de 3 pra 1 junto com a troca pra semanal, mesmo motivo).
+    // (achado muda na cadência de publicação, não de checagem). Limiar 1, com
+    // motivo próprio: a menção é escrita à mão, nenhum regen a resolve sozinho,
+    // e a idade conta da publicação (#17180), então só fica de fora a edição
+    // do próprio dia da checagem.
     // `--alarm-only` pula a regen (já rodou às 09:40 do mesmo dia, na task
     // irmã) e roda só a detecção+alarme. Horário: domingo 09:43, logo depois
     // de Diaria-Hub-Staleness-Check (09:33) — sem colisão com nenhuma outra
