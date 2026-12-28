@@ -3892,10 +3892,11 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // (interval 4h, linhas acima).
     name: "Diaria-Tmp-Disk-Alarm",
     failover: "skip",
-    description: "alarma quando a ocupacao de /tmp cruza 80% (statfsSync) -- rede de seguranca contra o EDQUOT que derrubou toda sessao de Claude Code na maquina 300 em 25/09/2026",
+    description: "alarma quando a ocupacao de /tmp cruza 65% (statfsSync), listando os maiores ocupantes (#17448) -- rede de seguranca contra o EDQUOT que derrubou toda sessao de Claude Code na maquina 300 em 25/09/2026",
     steps: [{ key: "check", script: "scripts/tmp-disk-alarm.ts" }],
     logPath: "tmp-disk-alarm/.alarm-check.log",
-    schedule: { kind: "interval", hours: 6 },
+    // #17448: a cota estourou duas vezes no mesmo dia; 6h deixava passar.
+    schedule: { kind: "interval", hours: 1 },
     issue: "#8828",
   },
   {

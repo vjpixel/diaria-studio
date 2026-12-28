@@ -46,7 +46,7 @@ import {
 } from "../scripts/publish-monthly-apoiadores-kit.ts";
 import type { RenderedMonthlyApoiadoresKitEmail } from "../scripts/render-monthly-apoiadores-kit.ts";
 import type { ApoiadoresState } from "../scripts/lib/mensal/monthly-apoiadores-state.ts";
-import { buildTagFilter, type CreateBroadcastInput, type UpdateBroadcastInput } from "../scripts/lib/kit-broadcasts.ts";
+import { buildTagFilter, KitCorruptedTextError, type CreateBroadcastInput, type UpdateBroadcastInput } from "../scripts/lib/kit-broadcasts.ts";
 import { resolveApoiadoresAudience } from "../scripts/lib/mensal/apoiadores-kit-channel.ts";
 import { DEFAULT_MONTHLY_SEND_SCHEDULE } from "../scripts/lib/mensal/monthly-send-schedule.ts";
 
@@ -1451,6 +1451,17 @@ describe("#11813 — main() --update", () => {
     assert.equal(error, null);
     assert.equal(kit.patches.length, 2);
     assert.equal(spy.written[0].state.status, "sent");
+  });
+
+  it("#17412: PATCH recusado por texto corrompido não deixa estado incerto nem grava state", async () => {
+    const kit = makeFakeKit(LIVE_SCHEDULED);
+    kit.overrides.updateBroadcast = async () => {
+      throw new KitCorruptedTextError("content", "x");
+    };
+    const { spy, error } = await runUpdate([], SCHEDULED_STATE, kit);
+    assert.match(String(error), /exit/i);
+    assert.equal(exitCode, 2);
+    assert.equal(spy.written.length, 0);
   });
 
   it("--update --dry-run: não lê state nem toca o Kit", async () => {
