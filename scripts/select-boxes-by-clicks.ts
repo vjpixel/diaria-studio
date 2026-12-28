@@ -119,6 +119,7 @@ import {
 import {
   AUTO_CANDIDATE_CATEGORIES,
   loadBoxValueTable,
+  matchThemeTerms,
   scoreCandidates,
   type BoxFactors,
   type BoxValueRow,
@@ -790,6 +791,8 @@ export function rankBoxesForEdition(opts: {
   isEligible: (file: string) => boolean;
   recentWindow: number;
   priorWindow: number;
+  /** #16310 — títulos dos destaques da edição (fator tema). */
+  highlightTitles?: readonly string[];
 }): RankedBox[] {
   const usedIn = opts.previousEditions.map((ed) => {
     const md = opts.readReviewedMd(ed);
@@ -859,6 +862,7 @@ export function rankBoxesForEdition(opts: {
       appearances: usedIn.filter((set) => [...files].some((f) => set.has(f))).length,
       editionsSinceLast: lastSeenGap(files),
       daysToExpiry: days,
+      themeTerms: matchThemeTerms(header(opts.snippetsDir, pick.file, "tema"), opts.highlightTitles ?? []),
       recentWindow: opts.recentWindow,
       priorWindow: opts.priorWindow,
     });
@@ -1242,6 +1246,7 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     isEligible: isCandidate,
     recentWindow: autoCfg.recentWindow,
     priorWindow: autoCfg.priorWindow,
+    highlightTitles: readHighlightTitles(dirsByAammdd.get(opts.aammdd)),
   });
   const zeroWarning = formatAllZeroClicksWarning(
     ranked.filter((r) => (r.editionsMeasured ?? 0) > 0).map((r) => r.avgUniqueVerifiedClicks),
@@ -1427,6 +1432,29 @@ export function readEditionDestaqueCount(aammdd: string, editionsDir: string = E
   } catch (e) {
     warn(`JSON corrompido (${(e as Error).message})`, "abortaria");
     return undefined;
+  }
+}
+
+/**
+ * #16310: títulos dos destaques da edição, do `01-approved-capped.json`. Sem
+ * edição ou sem arquivo → `[]` (tema neutro); JSON ilegível → `[]` com warn.
+ */
+export function readHighlightTitles(editionDir: string | undefined): string[] {
+  if (!editionDir) return [];
+  const path = join(editionDir, "_internal", "01-approved-capped.json");
+  if (!existsSync(path)) return [];
+  try {
+    const approved = JSON.parse(readFileSync(path, "utf8")) as {
+      highlights?: { title?: unknown; article?: { title?: unknown } }[];
+    };
+    return (approved.highlights ?? [])
+      .map((h) => h?.article?.title ?? h?.title)
+      .filter((t): t is string => typeof t === "string");
+  } catch (e) {
+    process.stderr.write(
+      `[select-boxes-by-clicks] warn — ${path} ilegível; fator tema neutro: ${(e as Error).message} (#16310)\n`,
+    );
+    return [];
   }
 }
 

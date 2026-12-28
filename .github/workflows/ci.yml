@@ -26,9 +26,9 @@ on:
     # #5901 — diffs que não tocam código executável não pagam a suite (~7min):
     # o PR docs-only médio cai de ~7min pra segundos. pr-checks.yml (gates
     # rápidos ~30s, incl. regression gate) continua rodando em TODO PR — os
-    # guards que importam em docs-only permanecem. Se um required check
-    # nomeado for adicionado ao ruleset do master um dia, revisitar (padrão
-    # GitHub: workflow espelho no-op com o mesmo nome de job).
+    # guards que importam em docs-only permanecem. O ruleset do
+    # master exige o check `test` (#16376): em PR docs-only quem o emite é o
+    # espelho `ci-docs-only.yml`. Mudou a lista abaixo, mudar lá também.
     paths-ignore:
       - "CLAUDE.md"
       - "**/*.md"

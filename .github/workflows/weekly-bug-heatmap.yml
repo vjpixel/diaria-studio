@@ -181,9 +181,9 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # #8489: sem este passo a PR fica aberta indefinidamente — PR de bot é
-      # exceção da regra "1 PR aberto por vez" e nada a drena. Não dá pra usar
-      # auto-merge enquanto o ruleset de master não exigir check: mergearia na
-      # hora, antes da CI.
+      # exceção da regra "1 PR aberto por vez" e nada a drena. O
+      # auto-merge não serve: o ruleset de master exige só o check `test`
+      # (#16376), e ele mergearia sem esperar os demais.
       - name: Merge quando os checks passarem
         if: steps.cpr.outputs.pull-request-number != ''
         env:

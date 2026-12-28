@@ -72,6 +72,7 @@ export function formatBoxSlotLine(slot) {
   return (
     `${line} — nota ${n(slot.score)}: ${n(f.cliques_por_mil)} cliques/mil x R$ ${n(f.valor_por_clique_brl)}` +
     `${f.sem_tabela ? " (tabela ilegível, valor neutro)" : f.valor_pela_mediana ? " (mediana)" : ""} x tempo ${f.tempo} x nova ${f.novidade} x prazo ${n(f.prazo)}` +
+    `${f.tema > 1 ? ` x tema ${n(f.tema)} (${(f.tema_termos || []).join(", ")})` : ""}` +
     `${f.queda ? ", em queda" : ""}${fila ? `; próximas: ${fila}` : ""}`
   );
 }

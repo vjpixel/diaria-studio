@@ -7,9 +7,9 @@
  * que NÃO colidem em arquivo entre si, validar a combinação com **1** run de
  * CI, e mergear os K em sequência sob o mesmo merge lock. Decidido pelo
  * editor (comentário `decisao-editor` da issue, 26/08/2026): trem PRÓPRIO
- * dentro das skills — não o merge queue nativo do GitHub (exigiria
- * proteção de branch com required checks, o que travaria PRs docs-only sob
- * `paths-ignore` de `ci.yml`).
+ * dentro das skills — não o merge queue nativo do GitHub. O motivo
+ * da época (required check travaria PR docs-only) caiu com o
+ * `ci-docs-only.yml` e o check `test` obrigatório (#16376).
  *
  * ESCOPO DESTE ARQUIVO: só a lógica DECIDÍVEL sem tocar `git`/`gh` — quais
  * PRs entram em qual lote (nunca 2 colidentes juntos, nunca mais que K),
