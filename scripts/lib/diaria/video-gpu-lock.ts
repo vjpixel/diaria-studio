@@ -66,7 +66,7 @@ export const GPU_AFTER_DOWNLOAD_COMMANDS: readonly string[] = ["transcribe", "pr
 /** `pollS`: intervalo entre tentativas; `noticeEveryS`: de quanto em quanto tempo o `[aviso]` de espera se repete; `maxWaitS`: teto da espera (3 h). */
 export const GPU_LOCK = { pollS: 2, noticeEveryS: 300, maxWaitS: 3 * 3600 } as const;
 
-/** O arquivo do lock da máquina (no diretório temporário do sistema, fora de qualquer edição). */
+/** O arquivo do lock da máquina (em `localLockDir()`, fora de qualquer edição). */
 export function defaultGpuLockPath(dir: string = localLockDir()): string {
   return join(dir, "diaria-video-montagem-gpu.lock");
 }

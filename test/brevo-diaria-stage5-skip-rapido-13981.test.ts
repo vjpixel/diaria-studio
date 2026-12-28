@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { localLockDir } from "../scripts/lib/writable-tmpdir.ts";
 import {
   productionDeps,
   realExec,
@@ -489,7 +490,7 @@ describe("marcador, lock e exec reais (#13981)", () => {
   });
 
   it("lock fica FORA de data/ (local da máquina), e withDailyApplyLock solta o lock", () => {
-    assert.ok(DAILY_APPLY_LOCK_PATH.startsWith(tmpdir()));
+    assert.ok(DAILY_APPLY_LOCK_PATH.startsWith(localLockDir()));
     assert.ok(!/[\\/]data[\\/]/.test(DAILY_APPLY_LOCK_PATH));
     const lk = join(dir, "x.lock");
     assert.equal(withDailyApplyLock(() => 1, 1000, lk), 1);

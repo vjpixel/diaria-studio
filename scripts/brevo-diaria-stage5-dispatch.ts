@@ -389,7 +389,7 @@ export function runStage5BrevoDispatch(editionDir: string, deps: Stage5BrevoDeps
   // diário/transição, todo dia), custo aceito. O dispatch grava o marcador
   // do dia para a task das 05:30 do mesmo dia BRT pular (dispatch de
   // madrugada). Ler/rodar/gravar dentro do lock LOCAL do `--apply` diário
-  // (`os.tmpdir()`, mesma máquina; entre máquinas não protege).
+  // (`localLockDir()`, mesma máquina; entre máquinas não protege).
   const dailyApply = deps.dailyApply;
   const lock = dailyApply?.withLock ?? (<T>(fn: () => T) => fn());
   type ApplyOutcome = { ok: true; warnings: string[] } | { ok: false; result: Stage5BrevoResult };

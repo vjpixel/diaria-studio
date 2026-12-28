@@ -20,7 +20,7 @@
  * Marcador do dia COM aviso ⇒ roda de novo. O dispatch, nas edições com
  * campanha, roda sempre (não lê o marcador para pular). Ler marcador →
  * `--apply` → gravar marcador corre dentro de um lock LOCAL da máquina
- * (`os.tmpdir()`; entre máquinas não protege).
+ * (`localLockDir()`; entre máquinas não protege).
  *
  * Kill switch do canal: `brevo_diaria` ausente, ou
  * `brevo_diaria.stage5_target_total: null` explícito (o desligamento que

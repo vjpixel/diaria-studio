@@ -661,7 +661,7 @@ async function main(): Promise<void> {
       console.error(`${LOG_PREFIX} falha ao limpar ${path}:`, err);
     }
   }
-  removeDirs(staleFallback);
+  if (!isolated) removeDirs(collectStaleFallback(fallbackTmpDir(), Date.now(), readPathsInUse(fallbackTmpDir())));
   let removedFiles = 0;
   for (const f of plan.outputFilesToRemove) {
     try {
