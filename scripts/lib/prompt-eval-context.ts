@@ -256,6 +256,7 @@ export function readPublishedDestaques(editionDirs: ReadonlyArray<string>): Publ
  */
 function normalizeTitle(t: string): string {
   return t
+    .replace(/\\[nrt]/g, " ") // quebra escapada de material JSON
     .normalize("NFD")
     .replace(/\p{M}+/gu, "")
     .toLowerCase()

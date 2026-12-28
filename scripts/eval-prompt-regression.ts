@@ -46,7 +46,7 @@ import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } fr
 import { execFileSync } from "node:child_process";
 import { resolve, join, dirname } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
-import { createReplayFixture } from "./lib/replay-stage-input.ts";
+import { buildReplayDirName, createReplayFixture } from "./lib/replay-stage-input.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import {
   findApprovedTitleLeaks,
@@ -270,16 +270,17 @@ function prepareEditionMaterial(params: {
   baselineContext: ReadonlyMap<string, string>;
 }): EditionMaterial {
   const { agent, edition, rootDir } = params;
-  const manifest = createReplayFixture({
-    editionsRootDir: params.editionsRootDir,
-    referenceAammdd: edition,
-    outputRootDir: params.fixtureRootDir,
-    stage: "2",
-    label: `${agent}-${edition}-material`,
-    force: true,
-  });
-  const testDir = join(params.fixtureRootDir ?? params.editionsRootDir, manifest.test_dir_name);
+  const label = `${agent}-${edition}-material`;
+  const testDir = join(params.fixtureRootDir ?? params.editionsRootDir, buildReplayDirName(label));
   try {
+    createReplayFixture({
+      editionsRootDir: params.editionsRootDir,
+      referenceAammdd: edition,
+      outputRootDir: params.fixtureRootDir,
+      stage: "2",
+      label,
+      force: true,
+    });
     return fillEditionMaterial(params, testDir);
   } catch (err) {
     rmSync(testDir, { recursive: true, force: true });
@@ -458,7 +459,10 @@ function runSideForEdition(params: {
     force: true,
     filter: (src) => !src.endsWith("replay-manifest.json"),
   });
-  for (const [rel, text] of params.overlay ?? []) writeFileSync(join(testDir, rel), text, "utf8");
+  for (const [rel, text] of params.overlay ?? []) {
+    mkdirSync(dirname(join(testDir, rel)), { recursive: true });
+    writeFileSync(join(testDir, rel), text, "utf8");
+  }
 
   const outcomes = runAgentRepetitions({
     agent: params.agent,
@@ -569,7 +573,9 @@ export function runPromptRegressionEval(params: {
     const atRef = readContextRef(params.rootDir, rel, params.baselineRef);
     if (atRef === null) continue;
     const disk = join(params.rootDir, rel);
-    if (existsSync(disk) && readFileSync(disk, "utf8") === atRef) continue;
+    // Checkout com autocrlf não é mudança de conteúdo.
+    const lf = (t: string): string => t.replace(/\r\n/g, "\n");
+    if (existsSync(disk) && lf(readFileSync(disk, "utf8")) === lf(atRef)) continue;
     baselineContext.set(rel, atRef);
     contextNotes.push(`${rel}: difere do disco; o baseline usa a versão de ${params.baselineRef}`);
   }
@@ -666,7 +672,7 @@ export function runPromptRegressionEval(params: {
 /** `git show ref:path`; `null` só quando o arquivo não existe naquele ref. */
 export function readFileAtGitRef(rootDir: string, relPath: string, ref: string): string | null {
   try {
-    return execFileSync("git", ["show", `${ref}:${relPath}`], { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    return execFileSync("git", ["show", `${ref}:${relPath}`], { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, LC_ALL: "C" } });
   } catch (err) {
     const stderr = String((err as { stderr?: unknown }).stderr ?? "");
     if (/does not exist in|exists on disk, but not in/.test(stderr)) return null;

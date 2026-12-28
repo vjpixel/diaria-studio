@@ -219,6 +219,19 @@ describe("item 3: context/ do baseline vem de baselineRef", () => {
     });
   });
 
+  it("CRLF não é diferença, e arquivo ausente no disco não derruba a rodada", () => {
+    withRoot((root) => {
+      writeEdition(root, "261210");
+      writeContext(root);
+      rmSync(join(root, "context", "templates"), { recursive: true });
+      const report = evaluate(root, (_p, cwd) => fakeWrite(cwd), {
+        readFileAtRefFn: (_r, path) => (path === rel ? `disco ${rel}\r\n` : "do ref\n"),
+      });
+      assert.ok(!report.editions[0].context_notes.some((n) => n.startsWith(`${rel}: difere`)));
+      assert.equal(report.editions[0].comparable, false);
+    });
+  });
+
   it("readFileAtGitRef: null só para arquivo que não existe no ref", () => {
     assert.equal(readFileAtGitRef(process.cwd(), "context/nao-existe-17388.md", "HEAD"), null);
     assert.ok(readFileAtGitRef(process.cwd(), rel, "HEAD"));
@@ -327,6 +340,7 @@ describe("item 11: título inteiro", () => {
     assert.equal(leaks("OpenAI lança GPT-50"), 0);
     assert.equal(leaks("Ontem: **OpenAI lança GPT-5.**"), 1);
     assert.equal(leaks("_OpenAI lança GPT-5_"), 1);
+    assert.equal(leaks('{"t":"a\\nOpenAI lança GPT-5"}'), 1);
   });
 });
 
