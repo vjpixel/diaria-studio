@@ -1,0 +1,227 @@
+/**
+ * @uso-manual: medição sob demanda, rodada à mão (#17332).
+ *
+ * Mede o padrão de clique automático (#17332). Só leitura: abre o store
+ * unificado em modo somente leitura e, com `--fetch`, faz GET em
+ * `/v4/subscribers/{id}/stats` do Kit. Imprime só contagens e percentuais.
+ *
+ *   npx tsx scripts/medir-cliques-automaticos.ts [--db P] [--cache P] [--fetch]
+ *     [--env-root DIR] [--timing-edicoes 20] [--controle 30] [--json]
+ *
+ * Sem `--fetch` usa só o que já está no `--cache` (sem cache, ninguém tem
+ * horário e nada é marcado). O cache guarda id de assinante: manter em `data/`
+ * ou na pasta temporária da rodada e apagar depois.
+ *
+ * Horário: `email_sent_after=D&email_sent_before=D+1` devolve só o envio do dia
+ * D (after inclui, before exclui; conferido ao vivo em 28/12/2026). Campos:
+ * https://developers.kit.com/api-reference/subscribers/list-stats-for-a-subscriber
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { loadProjectEnv } from "./lib/env-loader.ts";
+import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { kitFetch } from "./lib/kit-client.ts";
+import { createRequestPacer } from "./kit-provider-split.ts";
+import { isInternalOrTestEmail } from "./lib/cac.ts";
+import {
+  DEFAULT_DB_PATH,
+  getAllAliasesBySubscriber,
+  getAllEventsBySubscriber,
+  getAllSubscriptionsBySubscriber,
+} from "./lib/diaria-subscribers-db.ts";
+import {
+  computeStoreLeitorInputCanonicalDedupBatched,
+  detectPlatformCapabilities,
+  LEITOR_DIARIA_PLATFORMS,
+} from "./lib/leitor-store.ts";
+import { buildCanonicalEdicaoMapFromEvents } from "./lib/diaria-subscribers-edicao-canonica.ts";
+import { avaliarNivel, NIVEIS, RECEBIDAS_MIN, type PessoaCliques, type ResultadoNivel } from "./lib/cliques-automaticos.ts";
+
+/** Edição diária: broadcast com 10+ URLs clicadas (avisos e reenvios têm 1 ou 2). */
+export const URLS_MIN_EDICAO = 10;
+
+export interface Coleta {
+  pessoas: PessoaCliques[];
+  /** Ids de broadcast, do mais antigo ao mais novo. */
+  edicoes: string[];
+  /** Data de envio (AAAA-MM-DD, UTC) por edição. */
+  datas: Map<string, string>;
+  /** key → id do assinante no Kit. */
+  kitIds: Map<string, string>;
+  internos: number;
+}
+
+export function coletar(db: DatabaseSync): Coleta {
+  const datas = new Map<string, string>(
+    (
+      db
+        .prepare(
+          `SELECT edicao, MIN(ts) AS ts FROM event WHERE platform='kit' AND type='click' AND url IS NOT NULL
+           GROUP BY edicao HAVING COUNT(DISTINCT url) >= ? ORDER BY ts`,
+        )
+        .all(URLS_MIN_EDICAO) as { edicao: string; ts: string }[]
+    ).map((r) => [r.edicao, r.ts.slice(0, 10)]),
+  );
+  const events = getAllEventsBySubscriber(db);
+  const aliases = getAllAliasesBySubscriber(db);
+  const subs = getAllSubscriptionsBySubscriber(db);
+  const canonical = buildCanonicalEdicaoMapFromEvents(db);
+  const caps = detectPlatformCapabilities(db, LEITOR_DIARIA_PLATFORMS);
+  // A linha em lote não traz `url`: o link por clique sai numa consulta própria.
+  const porLink = new Map<string, Map<string, number>>();
+  for (const r of db
+    .prepare(
+      `SELECT subscriber_id AS id, edicao, COUNT(DISTINCT url) AS n FROM event
+       WHERE platform='kit' AND type='click' AND url IS NOT NULL GROUP BY subscriber_id, edicao`,
+    )
+    .all() as { id: number; edicao: string; n: number }[]) {
+    if (!datas.has(r.edicao)) continue;
+    const k = String(r.id);
+    porLink.set(k, (porLink.get(k) ?? new Map()).set(r.edicao, r.n));
+  }
+  const pessoas: PessoaCliques[] = [];
+  const kitIds = new Map<string, string>();
+  let internos = 0;
+  for (const [id, al] of aliases) {
+    const email = al.find((a) => a.platform === "kit" && a.email)?.email ?? al.find((a) => a.email)?.email ?? "";
+    if (email && isInternalOrTestEmail(email)) {
+      internos++;
+      continue;
+    }
+    const recebidas = new Set<string>();
+    const clicadas = new Set<string>();
+    const ev = events.get(id) ?? [];
+    for (const e of ev) {
+      if (e.platform !== "kit" || !e.edicao || !datas.has(e.edicao)) continue;
+      if (e.type === "delivered") recebidas.add(e.edicao);
+      if (e.type === "click") clicadas.add(e.edicao);
+    }
+    const key = String(id);
+    const kitId = al.find((a) => a.platform === "kit" && a.external_id)?.external_id;
+    if (kitId) kitIds.set(key, kitId);
+    pessoas.push({
+      key,
+      dominio: email.split("@")[1]?.toLowerCase() ?? "",
+      recebidas,
+      clicadas,
+      links: porLink.get(key) ?? new Map(),
+      minutos: new Map(),
+      leitor: computeStoreLeitorInputCanonicalDedupBatched(ev, al, subs.get(id) ?? [], caps, canonical),
+    });
+  }
+  return { pessoas, edicoes: [...datas.keys()], datas, kitIds, internos };
+}
+
+/** Frequentes (clicam em 50%+) e uma amostra fixa dos demais que clicam. */
+export function selecionarAmostra(pessoas: readonly PessoaCliques[], controle: number) {
+  const elegiveis = pessoas.filter((p) => p.recebidas.size >= RECEBIDAS_MIN && p.clicadas.size > 0);
+  const taxa = (p: PessoaCliques) => [...p.clicadas].filter((e) => p.recebidas.has(e)).length / p.recebidas.size;
+  const frequentes = elegiveis.filter((p) => taxa(p) >= 0.5);
+  const demais = elegiveis.filter((p) => taxa(p) < 0.5).sort((a, b) => Number(a.key) - Number(b.key));
+  const passo = Math.max(1, Math.floor(demais.length / Math.max(1, controle)));
+  return { frequentes, controle: controle > 0 ? demais.filter((_, i) => i % passo === 0).slice(0, controle) : [] };
+}
+
+export function diaSeguinte(data: string): string {
+  return new Date(Date.parse(`${data}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+}
+
+interface KitStats {
+  subscriber?: { stats?: { sent?: number; last_sent?: string | null; last_clicked?: string | null } };
+}
+
+/** Minutos do envio ao último clique; `null` quando o Kit não permite dizer. */
+export function minutosDoStats(res: KitStats): number | null {
+  const s = res.subscriber?.stats;
+  // Dois envios no mesmo dia: não dá para saber de qual é o clique.
+  if (!s || s.sent !== 1 || !s.last_sent || !s.last_clicked) return null;
+  const m = (Date.parse(s.last_clicked) - Date.parse(s.last_sent)) / 60_000;
+  return Number.isFinite(m) && m >= 0 ? m : null;
+}
+
+const resumoMinutos = (ps: readonly PessoaCliques[]) => {
+  const xs = ps.flatMap((p) => [...p.minutos.values()]);
+  const ate = (n: number) => (xs.length ? Math.round((xs.filter((m) => m <= n).length / xs.length) * 1000) / 10 : 0);
+  return { pessoas: ps.length, cliques_medidos: xs.length, ate_10_min_pct: ate(10), ate_30_min_pct: ate(30), ate_60_min_pct: ate(60) };
+};
+
+async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  const db = new DatabaseSync(getStringArg(argv, "db") ?? DEFAULT_DB_PATH, { readOnly: true });
+  const c = coletar(db);
+  db.close();
+  const amostra = selecionarAmostra(c.pessoas, getIntArg(argv, "controle", { min: 0 }) ?? 30);
+  const recentes = new Set(c.edicoes.slice(-(getIntArg(argv, "timing-edicoes", { min: 1 }) ?? 20)));
+
+  const cachePath = getStringArg(argv, "cache");
+  const cache: Record<string, number | null> =
+    cachePath && existsSync(cachePath) ? JSON.parse(readFileSync(cachePath, "utf8")) : {};
+  const fetch = hasFlag(argv, "fetch");
+  if (fetch) loadProjectEnv(getStringArg(argv, "env-root"));
+  const pace = createRequestPacer(600);
+  let chamadas = 0;
+  for (const p of [...amostra.frequentes, ...amostra.controle]) {
+    const kitId = c.kitIds.get(p.key);
+    if (!kitId) continue;
+    const minutos = p.minutos as Map<string, number>;
+    for (const e of p.clicadas) {
+      if (!recentes.has(e)) continue;
+      const k = `${kitId}:${e}`;
+      if (!(k in cache)) {
+        if (!fetch) continue;
+        await pace();
+        const d = c.datas.get(e)!;
+        cache[k] = minutosDoStats(
+          await kitFetch<KitStats>(`/subscribers/${kitId}/stats?email_sent_after=${d}&email_sent_before=${diaSeguinte(d)}`),
+        );
+        if (++chamadas % 100 === 0) {
+          console.error(`[cliques-automaticos] ${chamadas} consultas`);
+          if (cachePath) writeFileAtomic(cachePath, JSON.stringify(cache));
+        }
+      }
+      const m = cache[k];
+      if (m !== null && m !== undefined) minutos.set(e, m);
+    }
+  }
+  if (cachePath && chamadas > 0) writeFileAtomic(cachePath, JSON.stringify(cache));
+
+  const niveis: ResultadoNivel[] = NIVEIS.map((n) => avaliarNivel(c.pessoas, c.edicoes, n));
+  const saida = {
+    edicoes: c.edicoes.length,
+    janela: [c.datas.get(c.edicoes[0]), c.datas.get(c.edicoes.at(-1)!)],
+    edicoes_com_horario: recentes.size,
+    assinantes_com_entrega: c.pessoas.filter((p) => p.recebidas.size > 0).length,
+    assinantes_elegiveis: c.pessoas.filter((p) => p.recebidas.size >= RECEBIDAS_MIN).length,
+    internos_fora: c.internos,
+    horario: { frequentes: resumoMinutos(amostra.frequentes), controle: resumoMinutos(amostra.controle) },
+    niveis,
+  };
+  if (hasFlag(argv, "json")) {
+    console.log(JSON.stringify(saida, null, 2));
+    return;
+  }
+  const f = (n: number) => n.toFixed(2);
+  console.log(JSON.stringify({ ...saida, niveis: undefined }, null, 2));
+  for (const r of niveis) {
+    const linha = (rotulo: string, n: number, i: ResultadoNivel["impacto"]) =>
+      console.log(
+        `  ${rotulo}: ${n} fora | leitores ${i.leitores} -> ${i.leitoresSemMarcados} | CTR base ${f(i.ctrBasePct)} -> ` +
+          `${f(i.ctrBaseSemMarcadosPct)} | CTR por edição ${f(i.ctrEdicaoPct)} -> ${f(i.ctrEdicaoSemMarcadosPct)} | ` +
+          `cliques por link dos marcados ${f(i.cliquesPorLinkDosMarcadosPct)}%`,
+      );
+    console.log(
+      `\n${r.nivel.nome}: comportamento ${r.comportamento} (rápidos ${r.tempo.rapido}, lentos ${r.tempo.lento}, ` +
+        `sem horário ${r.tempo["sem-medida"]}); concentração ${JSON.stringify(r.concentracao)}`,
+    );
+    linha("todos os marcados", r.marcados, r.impacto);
+    linha("só em grupo de domínio", r.marcadosEmGrupo, r.impactoSoEmGrupo);
+  }
+}
+
+if (isMainModule(import.meta.url)) {
+  main().catch((e) => {
+    console.error(`[cliques-automaticos] erro: ${e instanceof Error ? e.message : String(e)}`);
+    process.exitCode = 1;
+  });
+}
