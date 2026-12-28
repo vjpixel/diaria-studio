@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   claimIssue,
+  claimIssueCheckAndSet,
+  claimIssuesCheckAndSet,
   isIssueClaimedByActiveSession,
   listActiveSessions,
   registerSession,
@@ -95,6 +97,63 @@ describe("claim solta não volta depois do sync (#17445)", () => {
       claimIssue(root, "develop", SID, 16653, TAG, old);
       unclaimIssue(root, "develop", SID, 16653, TAG);
       assert.equal(readdirSync(join(sessionsDir(root), ".claim-releases")).length, 1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("re-claim com o relógio 1 s antes do marcador sai claimed", () => {
+    for (const batch of [false, true]) {
+      const { root, stale } = setup([16653]);
+      try {
+        unclaimIssue(root, "develop", SID, 16653, TAG);
+        const marked = Date.parse(JSON.parse(stale).claimed_issues_at["16653"]);
+        const past = new Date(marked - 1000).toISOString();
+        const reason = batch
+          ? claimIssuesCheckAndSet(root, "develop", SID, [16653], TAG, past).entries[0]!.reason
+          : claimIssueCheckAndSet(root, "develop", SID, 16653, TAG, past).reason;
+        assert.equal(reason, "claimed");
+        assert.deepEqual(claimsOf(root), [16653]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("o marcador usa o carimbo mais novo entre o real e a cópia", () => {
+    const { root, path, stale } = setup([16653]);
+    try {
+      const newer = JSON.parse(stale);
+      newer.claimed_issues_at["16653"] = iso(-10_000);
+      writeFileSync(path.replace(/\.json$/, `-${TAG}-safeBackup-0001.json`), JSON.stringify(newer));
+      unclaimIssue(root, "develop", SID, 16653, TAG);
+      writeFileSync(path, JSON.stringify(newer));
+      assert.deepEqual(claimsOf(root), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("o marcador leva o carimbo da claim, não a hora da liberação", () => {
+    const { root, stale } = setup([16653]);
+    try {
+      unclaimIssue(root, "develop", SID, 16653, TAG);
+      const ms = Date.parse(JSON.parse(stale).claimed_issues_at["16653"]);
+      assert.deepEqual(readdirSync(join(sessionsDir(root), ".claim-releases")), [`${SID}__16653__${ms}.json`]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("claim sem carimbo, solta, não volta", () => {
+    const { root, path, stale } = setup([16653]);
+    try {
+      const legacy = JSON.parse(stale);
+      delete legacy.claimed_issues_at;
+      writeFileSync(path, JSON.stringify(legacy));
+      unclaimIssue(root, "develop", SID, 16653, TAG);
+      writeFileSync(path, JSON.stringify(legacy));
+      assert.deepEqual(claimsOf(root), []);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

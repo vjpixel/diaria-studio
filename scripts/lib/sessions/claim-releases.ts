@@ -8,7 +8,8 @@
  *
  * O nome carrega tudo: `{sessionId}__{issue}__{ms}.json`, onde `ms` é o
  * `claimed_issues_at` da claim solta. Vale para claims feitas ATÉ `ms`:
- * reivindicar de novo grava um carimbo maior e passa. Compara só carimbos de
+ * reivindicar de novo grava um carimbo maior (`claimStampAfterReleases`,
+ * mesmo com o relógio recuado) e passa. Compara só carimbos de
  * claim, nunca o relógio de quem lê.
  */
 
@@ -27,6 +28,27 @@ function prefixFor(sessionId: string, issue: number | string): string {
 
 function releaseStamp(name: string): number {
   return Number(/__(\d+)\.json$/.exec(name)?.[1] ?? NaN);
+}
+
+/**
+ * Carimbo de uma claim nova: `now`, ou 1 ms depois do maior marcador da mesma
+ * sessão+issue. Sem isso, relógio que recua grava uma claim já filtrada.
+ */
+export function claimStampAfterReleases(
+  sessionsDirPath: string,
+  sessionId: string,
+  issue: number | string,
+  now: string,
+): string {
+  let names: string[];
+  try {
+    names = readdirSync(join(sessionsDirPath, RELEASES_DIR));
+  } catch {
+    return now; // sem diretório legível, a leitura também não filtra
+  }
+  const prefix = prefixFor(sessionId, issue);
+  const floor = Math.max(...names.filter((n) => n.startsWith(prefix)).map((n) => releaseStamp(n) + 1));
+  return floor > Date.parse(now) ? new Date(floor).toISOString() : now;
 }
 
 /**

@@ -37,7 +37,7 @@ import {
   writeJsonSafe,
   writeJsonSafeWithCas,
 } from "./store.ts";
-import { writeClaimReleases } from "./claim-releases.ts";
+import { claimStampAfterReleases, writeClaimReleases } from "./claim-releases.ts";
 import { heartbeat, listActiveSessions, registerSession } from "./registry.ts";
 import { readSessionLifecycleLog } from "../session-lifecycle-io.ts";
 
@@ -321,6 +321,8 @@ function claimIssueCheckAndSetLocked(
     }
   }
 
+  const stamp = claimStampAfterReleases(dirname(path), sessionId, target.legacy ?? target.foreignKey!, now);
+
   // #6952: CAS em vez de read-modify-write solto. O beacon (mesmo arquivo)
   // pode reescrever o record enquanto este claim tenta gravar, e um
   // `...current` congelado apagaria os campos dele (merge_grant,
@@ -331,7 +333,7 @@ function claimIssueCheckAndSetLocked(
       if (!current) throw new Error("claimIssueCheckAndSet: sessão sumiu entre a leitura e a escrita");
       // #10618: `withClaimAdded` grava em `claimed_issues` (repo default) ou
       // `claimed_foreign_issues` (outro repo) — mesma regra #6436 do timestamp.
-      return { ...withClaimAdded(current, target, now), lastHeartbeat: now };
+      return { ...withClaimAdded(current, target, stamp), lastHeartbeat: now };
     },
     (onDisk) => onDisk?.lastHeartbeat === now && recordHoldsClaim(onDisk, target),
   );
@@ -621,7 +623,10 @@ function claimIssuesCheckAndSetLocked(
       (fresh) => {
         if (!fresh) throw new Error("claimIssuesCheckAndSet: sessão sumiu entre a leitura e a escrita");
         let record = fresh;
-        for (const target of toAdd) record = withClaimAdded(record, target, now);
+        for (const target of toAdd) {
+          const issue = target.legacy ?? target.foreignKey!;
+          record = withClaimAdded(record, target, claimStampAfterReleases(dirname(path), sessionId, issue, now));
+        }
         return { ...record, lastHeartbeat: now };
       },
       (onDisk) => onDisk?.lastHeartbeat === now && toAdd.every((t) => recordHoldsClaim(onDisk, t)),
