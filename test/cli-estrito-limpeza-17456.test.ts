@@ -96,14 +96,14 @@ describe("#17443 scripts de limpeza", () => {
 
   it("prune-video-montage-cache e prune-edition-videos com --apply não apagam", () => {
     const data = tempDir("prune-17443-");
-    assertRefuses("prune-video-montage-cache.ts", ["--apply", "--data-root", data, "--cache-dir", data], /apagad|candidat/i);
-    assertRefuses("prune-edition-videos.ts", ["--apply", "--data-root", data], /apagad|candidat/i);
+    assertRefuses("prune-video-montage-cache.ts", ["--apply", "--data-root", data, "--cache-dir", data], /\[prune-video-montage-cache\]/);
+    assertRefuses("prune-edition-videos.ts", ["--apply", "--data-root", data], /\[prune-edition-videos\]/);
   });
 
   it("branch-cleanup, cleanup-merged-branches e cleanup-preflight-subscribers recusam", () => {
-    assertRefuses("branch-cleanup.ts", [], /sessão coordenadora|safe-delete/);
-    assertRefuses("cleanup-merged-branches.ts", ["--root", tempDir("br-17443-")], /branch\(es\) remota/);
-    assertRefuses("cleanup-preflight-subscribers.ts", ["--campaign", "preflight-2608"], /status antes/, { code: 2 });
+    assertRefuses("branch-cleanup.ts", [], /\[branch-cleanup\]/);
+    assertRefuses("cleanup-merged-branches.ts", ["--root", tempDir("br-17443-")], /\[cleanup-merged-branches\]/);
+    assertRefuses("cleanup-preflight-subscribers.ts", ["--campaign", "preflight-2608"], /status antes|\[cleanup-preflight-subscribers\]/, { code: 2 });
   });
 
   it("prune-audience-history não consolida", () => {

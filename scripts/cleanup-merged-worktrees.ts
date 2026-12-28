@@ -2028,10 +2028,6 @@ export function runMainWithCheckers(
   return preservedLocked;
 }
 
-/**
- * `main()` real — despacha `runMainWithCheckers` com os checkers `gh`/`git`
- * reais. Mantém o mesmo contrato de saída/fail-soft que o `main()` original.
- */
 /** #17443: recusa `--help` e flag desconhecida antes de qualquer remoção. */
 const CLI_SPEC: CliSpec = {
   script: "scripts/cleanup-merged-worktrees.ts",
@@ -2044,6 +2040,10 @@ const CLI_SPEC: CliSpec = {
   ].join("\n"),
 };
 
+/**
+ * `main()` real — despacha `runMainWithCheckers` com os checkers `gh`/`git`
+ * reais. Mantém o mesmo contrato de saída/fail-soft que o `main()` original.
+ */
 function main(): void {
   const exit = applyCliAction(process.argv.slice(2), CLI_SPEC);
   if (exit !== null) {
