@@ -353,3 +353,42 @@ test("hook e lib concordam nos mesmos casos (paridade do guard duplicado)", asyn
     }
   });
 });
+
+// #17555: `ln -s` repetido deixa `node_modules/node_modules` apontando para o
+// próprio `node_modules`. Os casos da lib e do sync ficam em
+// `node-modules-self-link-17555.test.ts`.
+test("hook nega npm install/ci com o link para si mesmo e diz o unlink (#17555)", async () => {
+  const hook = await import(`../.claude/hooks/${HOOK_BASENAME}`);
+  withTmp((tmp) => {
+    const nm = join(tmp, "node_modules");
+    const nested = join(nm, "node_modules");
+    mkdirSync(nm);
+    const run = (command: string) => {
+      let out = "";
+      hook.runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: tmp }), (s: string) => (out += s));
+      return out ? JSON.parse(out).hookSpecificOutput : null;
+    };
+    assert.equal(run("npm install"), null);
+
+    symlinkSync(nm, nested, "junction");
+    for (const command of ["npm install --no-save", "npm ci", `cd ${tmp} && npm ci`]) {
+      const out = run(command);
+      assert.equal(out?.permissionDecision, "deny", command);
+      assert.ok(out.permissionDecisionReason.includes(`unlink "${nested}"`), out.permissionDecisionReason);
+    }
+    assert.equal(run("npm run build"), null);
+  });
+});
+
+test("hook não nega diretório real aninhado nem link para outro lugar (#17555)", async () => {
+  const hook = await import(`../.claude/hooks/${HOOK_BASENAME}`);
+  withTmp((tmp) => {
+    const real = join(tmp, "real");
+    const other = join(tmp, "other");
+    mkdirSync(join(real, "node_modules", "node_modules"), { recursive: true });
+    mkdirSync(join(other, "node_modules"), { recursive: true });
+    symlinkSync(join(real, "node_modules"), join(other, "node_modules", "node_modules"), "junction");
+    assert.equal(hook.nodeModulesSelfLink(real), null);
+    assert.equal(hook.nodeModulesSelfLink(other), null);
+  });
+});

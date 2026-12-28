@@ -16,6 +16,10 @@
  *
  * Fail-soft: nada aqui lança nem bloqueia a edição.
  *
+ * #17555: antes de instalar, `node_modules/node_modules` que aponta para o
+ * próprio `node_modules` sai com `unlink` (avisado no `detail`); diretório real
+ * ou link para outro lugar ali faz a instalação ser recusada.
+ *
  * #16658: `anyMachine` (flag `--install-deps` do sync) instala também fora do
  * Neo, para a `/diaria-desbloqueia`; as demais guardas continuam valendo.
  *
@@ -23,13 +27,13 @@
  * avisar que o pull subiu uma dependência que o `node_modules` não tem.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { evaluateNodeModules } from "./failover/neo-readiness.ts";
 import { createFileLock, isAgentWorktreeCheckout, type SyncLock } from "./git-sync.ts";
 import { isNeoMachine } from "./machine-id.ts";
-import { checkNodeModulesSymlink } from "./worktree-node-modules-guard.ts";
+import { checkNestedNodeModules, checkNodeModulesSymlink } from "./worktree-node-modules-guard.ts";
 
 /**
  * O Passo 0 chama o sync com timeout de 570s no Bash: a instalação usa o que
@@ -162,11 +166,20 @@ export function installDependenciesIfStale(root: string, deps: DependencyInstall
       return { status: "skipped", blockedByLock: true, detail: `lock de instalação ocupado (${lock.path}); ${before.detail}` };
     }
     try {
+      const nested = checkNestedNodeModules(root);
+      if (nested.kind === "unsafe") {
+        return { status: "failed", detail: `não instala: ${nested.reason}; ${before.detail}` };
+      }
+      let note = "";
+      if (nested.kind === "self-link") {
+        unlinkSync(nested.path); // só o link; falha cai no catch externo, sem instalar
+        note = `; removido o link para si mesmo ${nested.path}`;
+      }
       const run = (deps.runInstall ?? runNpmInstall)(root, timeoutMs);
-      if (run.status !== 0) return { status: "failed", detail: `npm install falhou (${run.detail}); ${before.detail}` };
+      if (run.status !== 0) return { status: "failed", detail: `npm install falhou (${run.detail}); ${before.detail}${note}` };
       const after = compareNodeModules(root);
-      if (after.status === "fail") return { status: "failed", detail: `npm install terminou, mas ${after.detail}` };
-      return { status: "installed", detail: `npm install rodou porque ${before.detail}` };
+      if (after.status === "fail") return { status: "failed", detail: `npm install terminou, mas ${after.detail}${note}` };
+      return { status: "installed", detail: `npm install rodou porque ${before.detail}${note}` };
     } finally {
       lock.release();
     }
