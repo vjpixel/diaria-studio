@@ -203,6 +203,7 @@
  * Output: appends em `data/weekly/{saturday}/06-weekly-published.json`.
  */
 
+import { caminhoDoDesconto, carregarDesconto, descontarJanela } from "./lib/desconto-cliques-automaticos.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
 
@@ -1628,7 +1629,7 @@ async function runOneMode(
   // e foi o que mascarou o defeito de fusão corrigido no #7637: com as duas
   // origens populadas, quem vence a vaga da data passou a importar.
   const unifiedPosts = loadUnifiedPostsForRanking(beehiivPostsDir, kitBroadcastsDir);
-  const windowPostsUnified = matchPostsToWindow(unifiedPosts, contentWindow);
+  const windowPostsUnified = descontarJanela(matchPostsToWindow(unifiedPosts, contentWindow), carregarDesconto(caminhoDoDesconto(dataRoot)));
 
   // #4456-style manifest mode (mesmo padrão de `select-linkedin-weekly.ts
   // --manifest-only`): resolvido ANTES de qualquer console.log narrativo,

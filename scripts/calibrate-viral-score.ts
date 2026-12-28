@@ -68,6 +68,7 @@
  *     [--min-coverage 0.5] [--absent-is-missing]
  */
 
+import { caminhoDoDesconto, carregarDesconto, criarDesconto } from "./lib/desconto-cliques-automaticos.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
@@ -893,6 +894,10 @@ export function loadDataset(dataDir: string, opts: { minAgeDays: number; minCove
     ...loadBeehiivCache(join(dataDir, "beehiiv-cache/posts")).map((p, i): [string, UnifiedCachedPost] => [`beehiiv:${p.slug ?? i}`, p]),
     ...loadKitCache(join(dataDir, "kit-cache/broadcasts")).map((p, i): [string, UnifiedCachedPost] => [`kit:${p.slug ?? i}`, p]),
   ];
+  // #17332: o dataset é a janela comparada.
+  const desconto = criarDesconto(carregarDesconto(caminhoDoDesconto(dataDir)));
+  desconto.posts(posts.map(([, p]) => p)).forEach((p, i) => (posts[i][1] = p));
+  console.error(desconto.resumo());
   const sends: Send[] = [];
   const sends_skipped: Partial<Record<SendSkipReason, number>> = {};
   for (const [id, p] of posts) {

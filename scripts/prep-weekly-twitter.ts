@@ -57,6 +57,7 @@
  * no MESMO `06-weekly-published.json` dos outros 3 canais).
  */
 
+import { caminhoDoDesconto, carregarDesconto, descontarJanela } from "./lib/desconto-cliques-automaticos.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
 
@@ -214,7 +215,7 @@ export async function runOneMode(
     const beehiivPostsDir = resolve(dataRoot, "beehiiv-cache/posts");
     const kitBroadcastsDir = resolve(dataRoot, "kit-cache/broadcasts");
     const unified = loadUnifiedPostsForRanking(beehiivPostsDir, kitBroadcastsDir);
-    const windowPostsUnified = matchPostsToWindow(unified, contentWindow);
+    const windowPostsUnified = descontarJanela(matchPostsToWindow(unified, contentWindow), carregarDesconto(caminhoDoDesconto(dataRoot)));
 
     // #4511 fleet review ALTO (achado do review da #8057, mesma classe do
     // #4511 original em publish-weekly-social.ts): dado de clique

@@ -1,7 +1,7 @@
 /**
  * cliques-automaticos.ts (#17332): medida do padrão de clique de verificador
- * automático de e-mail e do quanto ele pesa em `leitor-v1` e no CTR. Só mede:
- * não altera a definição de leitor (decisão do editor). Método e limites em
+ * automático de e-mail e do quanto ele pesa em `leitor-v1` e no CTR. Não altera a definição
+ * de leitor; o desconto por link vive em `desconto-cliques-automaticos.ts`. Método e limites em
  * `docs/definicao-leitor.md`.
  *
  * Puro, sem I/O. As saídas agregadas nunca levam e-mail, domínio nem id.

@@ -7,6 +7,10 @@
  *
  *   npx tsx scripts/medir-cliques-automaticos.ts [--db P] [--cache P] [--fetch]
  *     [--kit-cache DIR] [--env-root DIR] [--timing-edicoes 20] [--controle 30] [--json]
+ *     [--gravar-desconto] [--desconto-path P]
+ *
+ * `--gravar-desconto` grava o artefato (só contagens por edição e URL) que as
+ * análises de clique por link leem. Recusa se faltar horário de alguma consulta.
  *
  * Os cliques únicos por link do Kit (denominador conservador) vêm de
  * `clicks[].unique_clicks` em `data/kit-cache/broadcasts/{id}.json`, cópia de
@@ -45,23 +49,31 @@ import { buildCanonicalEdicaoMapFromEvents } from "./lib/diaria-subscribers-edic
 import {
   avaliarNivel,
   distribuirRapidos,
+  marcar,
   NIVEIS,
   RECEBIDAS_MIN,
+  temComportamento,
+  classificarTempo,
+  type Nivel,
+  HORARIOS_MIN,
   type PessoaCliques,
   type ResultadoNivel,
 } from "./lib/cliques-automaticos.ts";
+import { DEFAULT_DESCONTO_PATH, montarDesconto, URLS_MIN_EDICAO } from "./lib/desconto-cliques-automaticos.ts";
 
 const DEFAULT_KIT_CACHE = resolve(dirname(fileURLToPath(import.meta.url)), "..", "data/kit-cache/broadcasts");
 
 export const CLI_SPEC: CliSpec = {
   script: "scripts/medir-cliques-automaticos.ts",
-  booleans: ["fetch", "json"],
-  values: ["db", "cache", "kit-cache", "env-root", "timing-edicoes", "controle"],
+  booleans: ["fetch", "json", "gravar-desconto"],
+  values: ["db", "cache", "kit-cache", "env-root", "timing-edicoes", "controle", "desconto-path"],
   numeric: ["timing-edicoes", "controle"],
 };
 
 /** Edição diária: broadcast com 10+ URLs clicadas (avisos e reenvios têm 1 ou 2). */
-export const URLS_MIN_EDICAO = 10;
+export { URLS_MIN_EDICAO };
+/** Nível recomendado em `docs/definicao-leitor.md`. */
+export const NIVEL_DO_DESCONTO = "intermediario";
 
 export interface Coleta {
   pessoas: PessoaCliques[];
@@ -178,6 +190,46 @@ export function somarCliquesKit(dir: string, edicoes: readonly string[]) {
   return { cliques, semCache };
 }
 
+/** Um registro por (edição, URL, assinante) com clique no store. */
+export function cliquesPorAssinante(db: DatabaseSync) {
+  return db
+    .prepare(
+      `SELECT DISTINCT edicao, url, CAST(subscriber_id AS TEXT) AS key FROM event
+       WHERE platform='kit' AND type='click' AND url IS NOT NULL`,
+    )
+    .all() as { edicao: string; url: string; key: string }[];
+}
+
+const TIMING_EDICOES_PADRAO = 20;
+
+/** Medição incompleta ou vazia não pode sobrescrever um artefato bom. */
+export function motivoParaNaoGravar(
+  consultas: readonly Consulta[],
+  cache: Record<string, number | null>,
+  medida: { pessoas: readonly PessoaCliques[]; nivel: Nivel; timingEdicoes: number; janela: ReadonlySet<string> },
+): string | null {
+  const { pessoas, nivel, timingEdicoes, janela } = medida;
+  if (timingEdicoes < TIMING_EDICOES_PADRAO) return `--timing-edicoes abaixo do padrão (${TIMING_EDICOES_PADRAO})`;
+  if (consultas.length === 0) return "nenhuma consulta de horário a fazer";
+  const faltam = consultas.filter((q) => !(q.chave in cache)).length;
+  if (faltam > 0) return `${faltam} de ${consultas.length} consulta(s) sem horário (rodar com --fetch)`;
+  // `null` no cache é resposta do Kit sem horário utilizável, não medida.
+  const semMedida = pessoas.filter((p) => temComportamento(p, nivel) && classificarTempo(p, nivel) === "sem-medida");
+  if (semMedida.length > 0) {
+    // Janela maior só ajuda quem tem cliques fora dela o bastante para chegar ao mínimo.
+    const naJanela = semMedida.filter(
+      (p) => p.minutos.size + [...p.clicadas].filter((e) => !janela.has(e)).length >= HORARIOS_MIN,
+    ).length;
+    const semKit = semMedida.length - naJanela;
+    const partes = [
+      naJanela > 0 ? `${naJanela} por faltarem edições na janela de horários (aumentar --timing-edicoes resolve)` : "",
+      semKit > 0 ? `${semKit} porque o Kit não informa o horário (aumentar --timing-edicoes não resolve)` : "",
+    ].filter(Boolean);
+    return `${semMedida.length} frequente(s) sem horário medido: ${partes.join("; ")}`;
+  }
+  return marcar(pessoas, nivel).size === 0 ? "nenhum assinante marcado" : null;
+}
+
 export interface Consulta {
   /** `idDoKit:edição`. */
   chave: string;
@@ -232,9 +284,11 @@ async function main(): Promise<void> {
   }
   const db = new DatabaseSync(getStringArg(argv, "db") ?? DEFAULT_DB_PATH, { readOnly: true });
   const c = coletar(db);
+  const cliques = hasFlag(argv, "gravar-desconto") ? cliquesPorAssinante(db) : [];
   db.close();
   const amostra = selecionarAmostra(c.pessoas, getIntArg(argv, "controle", { min: 0 }) ?? 30);
-  const recentes = new Set(c.edicoes.slice(-(getIntArg(argv, "timing-edicoes", { min: 1 }) ?? 20)));
+  const timingEdicoes = getIntArg(argv, "timing-edicoes", { min: 1 }) ?? TIMING_EDICOES_PADRAO;
+  const recentes = new Set(c.edicoes.slice(-timingEdicoes));
 
   const cachePath = getStringArg(argv, "cache");
   const cache: Record<string, number | null> =
@@ -271,6 +325,28 @@ async function main(): Promise<void> {
     console.error(`[cliques-automaticos] ${horarios.falhas} consulta(s) falharam; 1ª: ${horarios.primeiraFalha}`);
     // Tudo falhou (chave, rede): o resultado não vale.
     if (horarios.falhas === horarios.chamadas) process.exitCode = 1;
+  }
+
+  if (hasFlag(argv, "gravar-desconto")) {
+    const nivel = NIVEIS.find((n) => n.nome === NIVEL_DO_DESCONTO)!;
+    const motivo = motivoParaNaoGravar(consultas, cache, { pessoas: c.pessoas, nivel, timingEdicoes, janela: recentes });
+    if (motivo) {
+      console.error(`[cliques-automaticos] desconto NÃO gravado: ${motivo}.`);
+      process.exitCode = 1;
+    } else {
+      const artefato = montarDesconto({
+        geradoEm: new Date().toISOString(),
+        nivel: nivel.nome,
+        marcados: marcar(c.pessoas, nivel),
+        datas: c.datas,
+        cliques,
+      });
+      const destino = getStringArg(argv, "desconto-path") ?? DEFAULT_DESCONTO_PATH;
+      writeFileAtomic(destino, JSON.stringify(artefato));
+      console.error(
+        `[cliques-automaticos] desconto gravado: ${artefato.assinantes_marcados} assinante(s), ${c.datas.size} edição(ões).`,
+      );
+    }
   }
 
   const niveis: ResultadoNivel[] = NIVEIS.map((n) => avaliarNivel(c.pessoas, c.edicoes, n));
