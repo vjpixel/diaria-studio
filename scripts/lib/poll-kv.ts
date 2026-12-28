@@ -58,9 +58,9 @@ export function stripWranglerNotice(stdout: string): string {
 /** Leitura do KV que FALHOU (auth, rede, 5xx, wrangler quebrado). Nunca é o
  *  mesmo que "a chave não existe": quem ia gravar precisa parar (#16428). */
 export class KvReadError extends Error {
-  constructor(key: string, detail: string) {
+  constructor(key: string, detail: string, kv = "do poll") {
     super(
-      `leitura da chave "${key}" no KV do poll falhou (${detail}). Nada foi gravado. ` +
+      `leitura da chave "${key}" no KV ${kv} falhou (${detail}). Nada foi gravado. ` +
         "Confira a rede e o CLOUDFLARE_API_TOKEN (ou `npx wrangler whoami`) e rode de novo.",
     );
     this.name = "KvReadError";
@@ -86,29 +86,29 @@ const ANSI_RE = /\u001b\[[0-9;]*m/g;
  * 401 e 500 saem com o mesmo exit e a mesma frase, só o status muda.
  * `Value not found` com exit 0 é a mensagem de ausência do modo local.
  */
-export function interpretKvGet(key: string, r: KvGetOutput): string | null {
-  if (r.error) throw new KvReadError(key, r.error.message);
+export function interpretKvGet(key: string, r: KvGetOutput, kv?: string): string | null {
+  if (r.error) throw new KvReadError(key, r.error.message, kv);
   const cleaned = stripWranglerNotice(r.stdout ?? "");
   if (r.status === 0) {
     if (cleaned === "Value not found") return null;
     // Exit 0 sem valor não prova ausência.
-    if (cleaned.length === 0) throw new KvReadError(key, "wrangler saiu 0 sem devolver valor");
+    if (cleaned.length === 0) throw new KvReadError(key, "wrangler saiu 0 sem devolver valor", kv);
     return cleaned;
   }
   const output = `${r.stderr ?? ""}\n${r.stdout ?? ""}`.replace(ANSI_RE, "");
   const escapedKey = encodeURIComponent(key).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (new RegExp(`/storage/kv/namespaces/[^/\\s]+/values/${escapedKey} - 404\\b`).test(output)) return null;
   const errorLine = output.split(/\r?\n/).find((l) => l.includes("ERROR"))?.trim();
-  throw new KvReadError(key, `exit ${r.status}${errorLine ? `: ${errorLine.slice(0, 300)}` : ""}`);
+  throw new KvReadError(key, `exit ${r.status}${errorLine ? `: ${errorLine.slice(0, 300)}` : ""}`, kv);
 }
 
 /** Teto da leitura: um wrangler pendurado não pode travar o chamador. */
 export const KV_GET_TIMEOUT_MS = 60_000;
 
-function runKvGet(key: string): KvGetOutput {
+function runKvGet(key: string, namespaceId: string = POLL_KV_NAMESPACE_ID): KvGetOutput {
   if (isTestSuite()) throw new KvReadError(key, testSuiteRefusalMessage("wrangler kv key get"));
   return spawnSync(
-    `npx wrangler kv key get "${key}" --namespace-id=${POLL_KV_NAMESPACE_ID} --remote`,
+    `npx wrangler kv key get "${key}" --namespace-id=${namespaceId} --remote`,
     {
       cwd: WORKER_DIR,
       encoding: "utf8",
@@ -118,6 +118,11 @@ function runKvGet(key: string): KvGetOutput {
       timeout: KV_GET_TIMEOUT_MS,
     },
   );
+}
+
+/** Como `wranglerKvGet`, em outro namespace da conta (#17248). */
+export function wranglerKvGetFrom(namespaceId: string): (key: string) => string | null {
+  return (key) => interpretKvGet(key, runKvGet(key, namespaceId), `do namespace ${namespaceId}`);
 }
 
 /** Valor da chave, `null` se ela não existe; falha de leitura lança `KvReadError`. */

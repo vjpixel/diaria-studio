@@ -16,7 +16,7 @@ import {
   verifySubscriberViaKitByEmail,
   verifySubscriberViaKv,
 } from "../scripts/lib/shared/subscriber-verify.ts";
-import { checkKvRateLimit, clientIpFromRequest } from "../scripts/lib/shared/rate-limit.ts";
+import { checkKvRateLimit, clientIpFromRequest, rateLimitIpKey } from "../scripts/lib/shared/rate-limit.ts";
 import { makeTrackedKvNamespace } from "./_helpers/make-tracked-kv.ts";
 
 describe("subscriber-verify (#4052)", () => {
@@ -249,6 +249,50 @@ describe("rate-limit (#4052)", () => {
   it("clientIpFromRequest cai pra X-Forwarded-For sem CF-Connecting-IP", () => {
     const req = new Request("https://x.test", { headers: { "X-Forwarded-For": "2.2.2.2" } });
     assert.equal(clientIpFromRequest(req), "2.2.2.2");
+  });
+
+  // Formas de texto do IPv6: RFC 4291 §2.2 (https://www.rfc-editor.org/rfc/rfc4291#section-2.2).
+  it("#17248: IPv6 vira o /64, em forma completa ou comprimida", () => {
+    const esperado = "2001:db8:85a3:8d3::/64";
+    for (const ip of [
+      "2001:db8:85a3:8d3:1319:8a2e:370:7348",
+      "2001:0DB8:85A3:08D3:0000:0000:0000:0001",
+      "2001:db8:85a3:8d3::1",
+      "2001:db8:85a3:8d3::",
+      "2001:db8:85a3:8d3:0:0:192.0.2.1",
+    ]) {
+      assert.equal(rateLimitIpKey(ip), esperado, ip);
+    }
+    assert.equal(rateLimitIpKey("2001:db8::1"), "2001:db8:0:0::/64");
+    assert.equal(rateLimitIpKey("::1"), "0:0:0:0::/64");
+    assert.equal(rateLimitIpKey("fe80::1%eth0"), "fe80:0:0:0::/64");
+    const req = new Request("https://x.test", { headers: { "CF-Connecting-IP": "2001:db8::abcd" } });
+    assert.equal(clientIpFromRequest(req), "2001:db8:0:0::/64");
+  });
+
+  it("#17248: IPv4 mapeado conta como o IPv4", () => {
+    assert.equal(rateLimitIpKey("::ffff:1.2.3.4"), "1.2.3.4");
+    assert.equal(rateLimitIpKey("::FFFF:0102:0304"), "1.2.3.4");
+    assert.equal(rateLimitIpKey("0:0:0:0:0:ffff:1.2.3.4"), "1.2.3.4");
+  });
+
+  it("#17248: valor inválido volta como veio, sem lançar", () => {
+    for (const ip of [
+      "",
+      "1.2.3.4",
+      "lixo",
+      ":::",
+      "1::2::3",
+      "1:2:3",
+      "1:2:3:4:5:6:7:8:9",
+      "1:2:3:4::5:6:7:8",
+      "g::1",
+      "12345::1",
+      "::ffff:999.1.1.1",
+      "2001:db8::1, 10.0.0.1",
+    ]) {
+      assert.equal(rateLimitIpKey(ip), ip, ip);
+    }
   });
 
   it("clientIpFromRequest retorna string vazia sem nenhum header", () => {

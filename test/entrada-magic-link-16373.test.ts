@@ -10,6 +10,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import worker, { handleGet, resolveApoioIdentity, type Env } from "../workers/retrospectiva/src/index.ts";
 import {
@@ -25,6 +26,14 @@ import {
   handleEntradaPost,
   resolveEntradaAlvo,
 } from "../workers/retrospectiva/src/entrada.ts";
+
+import { entradaTetoGlobalKey } from "../scripts/lib/shared/entrada-teto-alarm-key.ts";
+import {
+  buildEntradaLimitFindings,
+  EntradaLimitAlarmError,
+  RETROSPECTIVA_RATE_LIMIT_KV_ID,
+} from "../scripts/lib/retrospectiva-entrada-limit-alarm.ts";
+import { readThenRegister } from "../scripts/worker-dlq-alarm.ts";
 
 const HOST = "https://retrospectiva.diar.ia.br";
 const APOIADOR = "apoia@example.com";
@@ -91,7 +100,11 @@ function fakeBrevo(status = 201, respostaConta: () => Response = () => conta(300
 
 function env(extra: Partial<Env> = {}): Env {
   return {
-    ARTICLES: fakeKv({ "article:2611": "<p>completo</p>" }),
+    ARTICLES: fakeKv({
+      "article:2611": "<p>completo</p>",
+      "manual-de-bolso:2611": "<p>guia</p>",
+      "semanal:claude-em-dia:261220": "<p>semanal</p>",
+    }),
     ALLOWLIST: fakeKv({
       emails: JSON.stringify([APOIADOR]),
       "emails-manual-de-bolso": JSON.stringify(["conselho@example.com"]),
@@ -115,14 +128,14 @@ function post(path: string, email: string, ip = "203.0.113.9") {
 
 async function pedir(e: Env, brevo: ReturnType<typeof fakeBrevo>, email: string, path = "/2611", ip?: string) {
   const res = await handleEntradaPost(post(path, email, ip), e, resolveEntradaAlvo(path)!, HOST, undefined, brevo.impl);
-  return { status: res.status, body: await res.text() };
+  return { status: res.status, headers: [...res.headers], body: await res.text() };
 }
 
 const tokenDoLink = (html: string) => /\?t=([0-9a-f]{32})"/.exec(html)![1];
 
 describe("resolveEntradaAlvo (#16373)", () => {
   it("só gates de apoio", () => {
-    assert.deepEqual(resolveEntradaAlvo("/2611"), { path: "/2611", allowlistKey: "emails" });
+    assert.deepEqual(resolveEntradaAlvo("/2611"), { path: "/2611", allowlistKey: "emails", conteudoKey: "article:2611" });
     assert.equal(resolveEntradaAlvo("/manual-de-bolso/2611.pdf")?.path, "/manual-de-bolso/2611");
     assert.equal(resolveEntradaAlvo("/claude-em-dia/261220")?.allowlistKey, "emails-manual-de-bolso");
     assert.equal(resolveEntradaAlvo("/2026"), null);
@@ -352,7 +365,7 @@ describe("POST do link mágico (#16373)", () => {
 
   it("com secret, o worker aceita o POST e as páginas de entrada têm o form", async () => {
     const e = env();
-    assert.equal((await worker.fetch(post("/2611", "lixo"), e)).status, 200);
+    assert.equal((await worker.fetch(post("/2611", "lixo"), e)).status, 303);
     assert.equal((await worker.fetch(post("/2026", "lixo"), e)).status, 405);
     for (const path of ["/2611", "/manual-de-bolso/2611", "/claude-em-dia/261220"]) {
       const html = await (await handleGet(new Request(`${HOST}${path}?entrar=1`), e)).text();
@@ -381,7 +394,8 @@ describe("POST do link mágico (#16373)", () => {
       return new Response("{}", { status: 500 });
     });
     const res = await worker.fetch(post("/2611", APOIADOR), env());
-    const visivel = JSON.stringify([[...res.headers], await res.text()]);
+    const pagina = await worker.fetch(new Request(`${HOST}${res.headers.get("Location")}`), env());
+    const visivel = JSON.stringify([[...res.headers], await res.text(), [...pagina.headers], await pagina.text()]);
     const token = tokenDoLink(JSON.parse(corpo).htmlContent);
     const log = JSON.stringify([...erros.mock.calls, ...logs.mock.calls].map((c) => c.arguments));
     assert.match(log, /envio recusado pela Brevo \(HTTP 500\)/);
@@ -392,8 +406,8 @@ describe("POST do link mágico (#16373)", () => {
 
   it("#16508: o que o visitante digita não entra na resposta", async () => {
     const hostil = `"><script>x</script>@example.com`;
-    const { body } = await pedir(env(), fakeBrevo(), hostil);
-    assert.doesNotMatch(body, /<script>/);
+    const res = await pedir(env(), fakeBrevo(), hostil);
+    assert.doesNotMatch(JSON.stringify(res), /script/);
   });
 
   it("#16508: pelo Worker, a resposta sai antes do envio (waitUntil)", async (t) => {
@@ -416,7 +430,7 @@ describe("POST do link mágico (#16373)", () => {
     clearTimeout(prazo);
     liberar();
     assert.ok(res, "a resposta esperou o envio terminar");
-    assert.equal(res.status, 200);
+    assert.equal(res.status, 303);
     assert.equal(pendentes.length, 2); // envio + contagem de uso da página
     await Promise.all(pendentes);
   });
@@ -466,5 +480,122 @@ describe("POST do link mágico (#16373)", () => {
         ["[retrospectiva] entrada: POST de outra origem, nada enviado"],
       ]);
     }
+  });
+});
+
+describe("reforço do pedido de link (#17248)", () => {
+  it("IPv6: endereços do mesmo /64 dividem o limite por IP; outro /64 segue", async () => {
+    const e = env();
+    const brevo = fakeBrevo();
+    for (let i = 0; i < ENTRADA_IP_LIMIT; i++) {
+      await pedir(e, brevo, `x${i}@example.com`, "/2611", `2001:db8:1:2::${i + 1}`);
+    }
+    await pedir(e, brevo, APOIADOR, "/2611", "2001:0DB8:0001:0002:ffff:ffff:ffff:ffff");
+    assert.equal(brevo.sent.length, 0);
+    await pedir(e, brevo, APOIADOR, "/2611", "2001:db8:1:3::1");
+    assert.equal(brevo.sent.length, 1);
+  });
+
+  it("conteúdo não publicado: não envia, não grava token nem gasta cota, e a resposta é a mesma", async (t) => {
+    const erros = t.mock.method(console, "error", () => {});
+    const casos = [
+      ["/2612", APOIADOR, "article:2612"],
+      ["/manual-de-bolso/2612", "conselho@example.com", "manual-de-bolso:2612"],
+      ["/claude-em-dia/261227", "conselho@example.com", "semanal:claude-em-dia:261227"],
+    ];
+    const publicado = await pedir(env(), fakeBrevo(), APOIADOR);
+    for (const [path, email, chave] of casos) {
+      erros.mock.resetCalls();
+      const e = env();
+      const brevo = fakeBrevo();
+      for (let i = 0; i < ENTRADA_EMAIL_LIMIT + 1; i++) {
+        assert.deepEqual(await pedir(e, brevo, email, path), publicado, path);
+      }
+      assert.equal(brevo.sent.length, 0, path);
+      assert.ok(![...(e.ALLOWLIST as ReturnType<typeof fakeKv>).store.keys()].some((k) => k.startsWith(ENTRADA_TOKEN_KV_PREFIX)));
+      assert.deepEqual(erros.mock.calls[0].arguments, [
+        `[retrospectiva] entrada: ${path} não está publicado, link não enviado`,
+      ]);
+      // Publicado depois, a cota da pessoa está inteira.
+      (e.ARTICLES as ReturnType<typeof fakeKv>).store.set(chave, "<p>x</p>");
+      for (let i = 0; i < ENTRADA_EMAIL_LIMIT + 1; i++) await pedir(e, brevo, email, path);
+      assert.equal(brevo.sent.length, ENTRADA_EMAIL_LIMIT, path);
+    }
+  });
+
+  it("POST responde 303 para uma página fixa; recarregá-la não envia", async (t) => {
+    const rede = t.mock.fn(async () => new Response("{}", { status: 201 }));
+    t.mock.method(globalThis, "fetch", async (u: unknown) => (ehConta(u) ? conta(300) : rede()));
+    const e = env();
+    for (const [path, email] of [["/2611", APOIADOR], ["/2611", "outro@example.com"], ["/2612", APOIADOR]]) {
+      const res = await worker.fetch(post(path, email), e);
+      assert.equal(res.status, 303);
+      assert.equal(res.headers.get("Location"), "/pedido-recebido");
+    }
+    assert.equal(rede.mock.callCount(), 1);
+    for (let i = 0; i < 3; i++) {
+      const pagina = await worker.fetch(
+        new Request(`${HOST}/pedido-recebido`, { headers: { Cookie: `__Host-diaria_retro_id=t=${"a".repeat(32)}` } }),
+        e,
+      );
+      assert.equal(pagina.status, 200);
+      assert.match(await pagina.text(), /<h1>Pedido recebido<\/h1>/);
+    }
+    assert.equal(rede.mock.callCount(), 1);
+  });
+
+  it("teto global atingido grava a marca do dia que o alarme lê", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const emails = Array.from({ length: ENTRADA_GLOBAL_LIMIT + 1 }, (_, i) => `a${i}@example.com`);
+    const rate = fakeKv();
+    const e = env({ ALLOWLIST: fakeKv({ emails: JSON.stringify(emails) }), RATE_LIMIT: rate });
+    const brevo = fakeBrevo();
+    const get = (k: string) => rate.store.get(k) ?? null;
+    for (let i = 0; i < ENTRADA_GLOBAL_LIMIT; i++) await pedir(e, brevo, emails[i], "/2611", `198.51.100.${i}`);
+    assert.deepEqual(buildEntradaLimitFindings(get, new Date()), []);
+    await pedir(e, brevo, emails[ENTRADA_GLOBAL_LIMIT], "/2611", "203.0.113.200");
+    const achados = buildEntradaLimitFindings(get, new Date());
+    assert.equal(achados.length, 1);
+    assert.equal(achados[0].fingerprint, `retrospectiva-entrada-global-limit:${new Date().toISOString().slice(0, 10)}`);
+    assert.equal(achados[0].family, "evento");
+  });
+});
+
+describe("alarme do teto global da retrospectiva (#17248)", () => {
+  const now = new Date("2026-12-28T01:00:00Z");
+
+  it("lê ontem e hoje; um dia ilegível não cala o outro", () => {
+    const lidas: string[] = [];
+    assert.deepEqual(buildEntradaLimitFindings((k) => (lidas.push(k), null), now), []);
+    assert.deepEqual(lidas, [entradaTetoGlobalKey("2026-12-27"), entradaTetoGlobalKey("2026-12-28")]);
+    assert.throws(
+      () =>
+        buildEntradaLimitFindings((k) => {
+          if (k === entradaTetoGlobalKey("2026-12-27")) throw new Error("leitura");
+          return "1";
+        }, now),
+      (err: unknown) => err instanceof EntradaLimitAlarmError && err.findings.length === 1,
+    );
+  });
+
+  it("erro de leitura faz a rodada do alarme falhar e ainda registra o que leu", (t) => {
+    t.mock.method(console, "error", () => {});
+    const registrados: unknown[] = [];
+    const ok = readThenRegister(
+      () =>
+        buildEntradaLimitFindings((k) => {
+          if (k === entradaTetoGlobalKey("2026-12-27")) throw new Error("leitura");
+          return "1";
+        }, now),
+      (f) => (registrados.push(...f), true),
+    );
+    assert.equal(ok, false);
+    assert.equal(registrados.length, 1);
+  });
+
+  it("o namespace lido é o RATE_LIMIT do wrangler.toml", () => {
+    const toml = readFileSync(new URL("../workers/retrospectiva/wrangler.toml", import.meta.url), "utf8");
+    const id = /binding = "RATE_LIMIT"\s*\nid = "([0-9a-f]{32})"/.exec(toml)?.[1];
+    assert.equal(RETROSPECTIVA_RATE_LIMIT_KV_ID, id);
   });
 });

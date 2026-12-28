@@ -21,6 +21,8 @@
  *
  * #16388: também acusa o teto diário de links mágicos do Worker `poll`
  * (`lib/magic-link-limit-alarm.ts`, lê o KV com o `wrangler`).
+ * #17248: e o teto global de links de acesso do Worker `retrospectiva`
+ * (`lib/retrospectiva-entrada-limit-alarm.ts`).
  *
  * Estado: `data/worker-dlq-alarm/alarm-issues.json`.
  */
@@ -38,7 +40,12 @@ import {
 } from "./lib/alarm-issues.ts";
 import { resolveSocialWorkerToken, resolveSocialWorkerUrlFromRoot } from "./lib/worker-queue-client.ts";
 import { fetchWorkerDlq, fetchWorkerVideoFallbacks } from "./verify-social-worker-dispatch.ts";
-import { wranglerKvGet } from "./lib/poll-kv.ts";
+import { wranglerKvGet, wranglerKvGetFrom } from "./lib/poll-kv.ts";
+import {
+  buildEntradaLimitFindings,
+  EntradaLimitAlarmError,
+  RETROSPECTIVA_RATE_LIMIT_KV_ID,
+} from "./lib/retrospectiva-entrada-limit-alarm.ts";
 import { buildMagicLinkLimitFindings, MagicLinkAlarmError } from "./lib/magic-link-limit-alarm.ts";
 import { DLQ_ALARM_LOOKBACK_DAYS, buildDlqAlarmFindings, buildVideoFallbackFindings, type DlqAlarmItem } from "./lib/worker-dlq-alarm.ts";
 
@@ -101,7 +108,9 @@ async function main(): Promise<number> {
   // de registrar os achados da DLQ.
   const register = hasFlag(process.argv, "dry-run") ? printDryRun : applyFindings;
   const ok = registerThenReadExtra(findings, () => buildMagicLinkLimitFindings(wranglerKvGet, new Date()), register);
-  return failed || !ok ? 1 : 0;
+  const retroGet = wranglerKvGetFrom(RETROSPECTIVA_RATE_LIMIT_KV_ID);
+  const retroOk = readThenRegister(() => buildEntradaLimitFindings(retroGet, new Date()), register);
+  return failed || !ok || !retroOk ? 1 : 0;
 }
 
 /**
@@ -114,14 +123,20 @@ export function registerThenReadExtra(
   readExtra: () => AlarmFinding[],
   register: (f: AlarmFinding[]) => boolean,
 ): boolean {
-  let ok = register(findings);
+  const ok = register(findings);
+  return readThenRegister(readExtra, register) && ok;
+}
+
+/** Lê uma fonte extra e registra o que achar; `false` se algo falhou. */
+export function readThenRegister(readExtra: () => AlarmFinding[], register: (f: AlarmFinding[]) => boolean): boolean {
+  let ok = true;
   let extra: AlarmFinding[];
   try {
     extra = readExtra();
   } catch (e) {
-    console.error(`${LOG_PREFIX} leitura do teto de links mágicos falhou: ${(e as Error).message}`);
+    console.error(`${LOG_PREFIX} leitura de teto de links mágicos falhou: ${(e as Error).message}`);
     ok = false;
-    extra = e instanceof MagicLinkAlarmError ? e.findings : [];
+    extra = e instanceof MagicLinkAlarmError || e instanceof EntradaLimitAlarmError ? e.findings : [];
   }
   return extra.length > 0 ? register(extra) && ok : ok;
 }

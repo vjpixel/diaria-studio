@@ -35,10 +35,46 @@ export async function checkKvRateLimit(
   return { allowed: true, count: count + 1 };
 }
 
-/** Extrai o IP do cliente dos headers padrão do Cloudflare (`CF-Connecting-IP`,
- * fallback `X-Forwarded-For`). Retorna `""` se ausente (nunca lança). */
+/** Os 8 grupos de um IPv6 em texto (RFC 4291 §2.2, com `::` e IPv4 no fim);
+ * `null` se não for um. O identificador de zona (`%eth0`) é ignorado. */
+function parseIpv6(ip: string): number[] | null {
+  let texto = ip.split("%")[0];
+  const v4 = /^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(texto);
+  if (v4) {
+    const [a, b, c, d] = v4.slice(2).map(Number);
+    if (a > 255 || b > 255 || c > 255 || d > 255) return null;
+    texto = `${v4[1]}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const lados = texto.split("::");
+  if (lados.length > 2) return null;
+  const [inicio, fim] = lados.map((lado) => (lado ? lado.split(":") : []));
+  const escritos = inicio.length + (fim?.length ?? 0);
+  if (fim ? escritos > 7 : escritos !== 8) return null;
+  const grupos = [...inicio, ...Array<string>(8 - escritos).fill("0"), ...(fim ?? [])];
+  return grupos.every((g) => /^[0-9a-f]{1,4}$/i.test(g)) ? grupos.map((g) => parseInt(g, 16)) : null;
+}
+
+/**
+ * #17248: a parte do IP que identifica o cliente num limite. IPv6 vira o /64
+ * (quem tem um troca de endereço à vontade); IPv4 mapeado (`::ffff:a.b.c.d`)
+ * conta como o IPv4; o resto, inclusive texto que não é IP, volta como veio.
+ */
+export function rateLimitIpKey(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const g = parseIpv6(ip);
+  if (!g) return ip;
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
+    return [g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff].join(".");
+  }
+  return `${g.slice(0, 4).map((x) => x.toString(16)).join(":")}::/64`;
+}
+
+/** Identificador do cliente PARA LIMITE, dos headers do Cloudflare
+ * (`CF-Connecting-IP`, fallback `X-Forwarded-For`), já passado por
+ * `rateLimitIpKey`: não serve como o IP em si (log, hash, prova de
+ * consentimento). Retorna `""` se ausente (nunca lança). */
 export function clientIpFromRequest(request: Request): string {
-  return request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "";
+  return rateLimitIpKey(request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "");
 }
 
 /**
