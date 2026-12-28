@@ -96,7 +96,7 @@ describe("#10881 item 2: link do vídeo segue a premissa de auditoria do upload"
   it("sem auditoria a instrução não sugere agendar", () => {
     assert.doesNotMatch(videoLinkRemedy(false), /agende antes/);
     assert.match(videoLinkRemedy(false), /#10866/);
-    assert.match(videoLinkRemedy(true), /agende antes do post do D1/);
+    assert.match(videoLinkRemedy(true), /agende até o envio da newsletter do D1/);
     const d = tmp("yt-10881-msg-");
     try {
       const logs: string[] = [];

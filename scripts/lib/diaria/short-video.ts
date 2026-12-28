@@ -35,9 +35,8 @@
  *
  * Por que YouTube Shorts e o perfil pessoal são passos GUIADOS (Chrome, com o
  * editor escolhendo o arquivo) e não API:
- *   - YouTube: sem a auditoria do projeto GCP, todo `videos.insert` sai travado
- *     em `private` (`YOUTUBE_API_PROJECT_AUDITED`, #10659) — o Short não fica
- *     público por API até a auditoria;
+ *   - YouTube Shorts: passo guiado só sem credencial `YOUTUBE_*`; com ela sai
+ *     pela Data API (#11070, `youtubeShortsApi`);
  *   - perfil pessoal: a Graph API não publica em perfil de pessoa, só em Página.
  *
  * LinkedIn e X (#10772, tabela confirmada pelo editor no briefing 261022b): o
@@ -718,10 +717,9 @@ export interface ShortsConfig {
    * #15227: com `corteViaTimer` e `youtubeShortsApi`, o `youtube_shorts` do
    * corte avulso também sai pelo timer do 300, com upload `public` na hora do
    * corte (caminho medido no episódio #2 da série, 11/12/2026), em vez do
-   * upload `private` + `publishAt` na rodada do `--publish` (o `publishAt` do
-   * projeto não auditado segue sem prova). `false` volta ao `publishAt`
-   * (quando a auditoria do YouTube sair). Só vale para o corte: a edição
-   * segue com o `publishAt`.
+   * upload `private` + `publishAt` na rodada do `--publish`. Fica ligado porque
+   * o mesmo timer posta o comentário. `false` volta ao `publishAt`. Só vale
+   * para o corte: a edição segue com o `publishAt`.
    */
   corteYoutubeViaTimer: boolean;
   /**

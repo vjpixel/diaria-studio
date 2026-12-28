@@ -5,16 +5,16 @@
  * #10659) e o link do vídeo no post do D1 (`_internal/05-video-url.txt`,
  * #10772): só vira link no D1 o vídeo que o leitor consegue abrir.
  *
- * Sem a auditoria do YouTube API Services o upload via API pode sair travado
- * em `private`; copiar a `url` do registro para o D1 publicaria um link que o
- * leitor não abre. Regra (estado RELIDO, nunca o pedido — #573):
+ * O upload pode terminar privado; copiar a `url` do registro para o D1
+ * publicaria um link que o leitor não abre. Regra (estado RELIDO, nunca o pedido — #573):
  *   - `published` (público) → pode;
- *   - `scheduled` (privado com `publishAt` futuro) → com o projeto GCP
- *     auditado (`YOUTUBE_API_PROJECT_AUDITED`, #10865), pode se o `publishAt`
- *     for até o horário do post do D1 do dia (o 1º post que leva o link). Sem
- *     auditoria, pode se o `publishAt` for igual ou anterior ao envio da
- *     newsletter do D1 (06:00 BRT do dia, ou o `scheduled_at` do broadcast em
- *     `_internal/05-published.json`), com aviso (#11548, decisão do editor de
+ *   - `scheduled` (privado com `publishAt` futuro) → com o `publishAt` valendo
+ *     (`YOUTUBE_API_PROJECT_AUDITED`, #15227), pode se ele for até o 1º que
+ *     leva o link: o envio da newsletter do D1 ou o post do D1, o que vier
+ *     antes. No caminho antigo (registro com `audit_blocked: true`), pode se
+ *     o `publishAt` for igual ou anterior ao envio da
+ *     newsletter do D1 (06:00 BRT do dia, ou o `scheduled_at` do broadcast, ver
+ *     `newsletterSendAt`), com aviso (#11548, decisão do editor de
  *     28/10/2026: não recusar o vídeo agendado para o mesmo horário do D1).
  *     `publishAt` depois do envio continua recusado, e o link fica para
  *     `link-video-d1.ts --assume-public`, depois de o editor conferir no Studio;
@@ -38,6 +38,7 @@ import { extractYouTubeVideoId } from "./d1-video-link.ts";
 import { clearedDailyPostTimes } from "./vertical-social-clearance.ts";
 import { YOUTUBE_API_PROJECT_AUDITED } from "./youtube-video.ts";
 import { YOUTUBE_PUBLISHED_FILE } from "./youtube-upload.ts";
+import { KIT_PUBLISHED_FILE } from "../newsletter-publish-state.ts";
 
 /** Offset de America/Sao_Paulo (sem horário de verão desde 2019). */
 const BRT_OFFSET = "-03:00";
@@ -55,15 +56,14 @@ export function videoLinkEligibility(input: {
   /** Horário do post do D1; `null` = desconhecido (então `scheduled` não passa). */
   d1SlotAt: Date | null;
   /**
-   * Projeto GCP auditado? Default `YOUTUBE_API_PROJECT_AUDITED` (#10865). Sem
-   * auditoria `scheduled` não passa: o `publishAt` pode não tornar o vídeo
-   * público (`resolveEffectiveVisibility`).
+   * O `publishAt` vale? Default `YOUTUBE_API_PROJECT_AUDITED` (#15227). `false`
+   * só para registro antigo com `audit_blocked: true`.
    */
   projectAudited?: boolean;
   /**
-   * #11548: envio da newsletter do D1 (`newsletterSendAt`). Sem auditoria, o
-   * vídeo agendado até esse horário passa com aviso. `null`/ausente = recusa
-   * como antes (#10865).
+   * Envio da newsletter do D1 (`newsletterSendAt`). Limita o `publishAt` quando
+   * vem antes do post do D1; no caminho `projectAudited: false` (#11548) é o
+   * único horário que deixa o agendado passar, com aviso.
    */
   newsletterSendAt?: Date | null;
 }): VideoLinkVerdict {
@@ -93,19 +93,25 @@ export function videoLinkEligibility(input: {
     if (!Number.isFinite(at)) {
       return { ok: false, reason: "vídeo agendado sem publishAt legível — não dá para garantir que fica público antes do D1" };
     }
-    if (!input.d1SlotAt) {
+    // #15227: o limite é o 1º que leva o link. A newsletter (#10784) sai antes do post do D1.
+    const send = input.newsletterSendAt ?? null;
+    const slot = input.d1SlotAt;
+    const sendFirst = send !== null && (slot === null || send.getTime() < slot.getTime());
+    const limit = sendFirst ? send : slot;
+    const label = sendFirst ? "envio da newsletter do D1" : "post do D1";
+    if (!limit) {
       return { ok: false, reason: `vídeo agendado para ${input.publishAt}, mas o horário do post do D1 é desconhecido` };
     }
-    if (at <= input.d1SlotAt.getTime()) {
-      return { ok: true, reason: `vídeo agendado para ${input.publishAt}, antes do post do D1 (${input.d1SlotAt.toISOString()})` };
+    if (at <= limit.getTime()) {
+      return { ok: true, reason: `vídeo agendado para ${input.publishAt}, até o ${label} (${limit.toISOString()})` };
     }
     return {
       ok: false,
-      reason: `vídeo agendado para ${input.publishAt}, DEPOIS do post do D1 (${input.d1SlotAt.toISOString()}) — o link sairia antes do vídeo abrir`,
+      reason: `vídeo agendado para ${input.publishAt}, DEPOIS do ${label} (${limit.toISOString()}) — o link sairia antes do vídeo abrir`,
     };
   }
   if (state === "draft") {
-    return { ok: false, reason: "vídeo privado sem agendamento (provável trava da auditoria do YouTube API Services) — o leitor não abre o link" };
+    return { ok: false, reason: "vídeo privado sem agendamento — o leitor não abre o link" };
   }
   return { ok: false, reason: `estado do vídeo não confirmado (${state}) — confira no YouTube Studio` };
 }
@@ -142,28 +148,30 @@ export function d1SocialSlotAtFromConfig(aammdd: string, config: unknown): Date 
   return d1SocialSlotAt(aammdd, social, config ?? null);
 }
 
-/** Registro do Stage 5 da newsletter (`scheduled_at` do broadcast, #11548). */
+/** Estado do broadcast no Kit; `scheduled_at` entra no Schedule (Etapa 6). */
+export const NEWSLETTER_KIT_PUBLISHED_FILE = join("_internal", KIT_PUBLISHED_FILE);
+/** Registro da Beehiiv, só de edição antiga (o Kit não grava). */
 export const NEWSLETTER_PUBLISHED_FILE = join("_internal", "05-published.json");
 
 /**
- * #11548: horário de envio da newsletter do D1 — o `scheduled_at` do
- * broadcast em `_internal/05-published.json` quando existe e é legível; senão
- * o horário padrão da edição (06:00 BRT do dia, `resolveEditionScheduledAt`).
- * O vídeo costuma ser linkado ANTES do Stage 5, então o default é o caso
- * comum. Registro ilegível cai no default com `source` dizendo isso: o horário
- * só decide se um agendamento passa com aviso, nunca libera vídeo privado.
+ * #11548: horário de envio da newsletter do D1 — o `scheduled_at` do Kit,
+ * senão o do registro legado, senão o horário padrão da edição (06:00 BRT do
+ * dia, `resolveEditionScheduledAt`). O vídeo costuma ser linkado ANTES do
+ * Schedule, então o default é o caso comum. Registro ilegível é pulado, com
+ * `source` dizendo isso.
  */
 export function newsletterSendAt(editionDir: string, aammdd: string): { at: Date | null; source: string } {
-  const path = join(editionDir, NEWSLETTER_PUBLISHED_FILE);
   let note = "";
-  if (existsSync(path)) {
+  for (const file of [NEWSLETTER_KIT_PUBLISHED_FILE, NEWSLETTER_PUBLISHED_FILE]) {
+    const path = join(editionDir, file);
+    if (!existsSync(path)) continue;
     try {
       const raw = JSON.parse(readFileSync(path, "utf8")) as { scheduled_at?: unknown };
       if (typeof raw.scheduled_at === "string" && Number.isFinite(Date.parse(raw.scheduled_at))) {
         return { at: new Date(raw.scheduled_at), source: `scheduled_at do broadcast (${path})` };
       }
     } catch (e) {
-      note = ` (${path} ilegível: ${(e as Error).message})`;
+      note += ` (${path} ilegível: ${(e as Error).message})`;
     }
   }
   try {
@@ -291,6 +299,6 @@ export function gateVideoLink(input: {
  */
 export function videoLinkRemedy(projectAudited: boolean): string {
   return projectAudited
-    ? "Publique (ou agende antes do post do D1) no YouTube Studio"
+    ? "Publique (ou agende até o envio da newsletter do D1) no YouTube Studio"
     : "Publique o vídeo no YouTube Studio (agendar não resolve sem a auditoria do YouTube API Services, #10866)";
 }

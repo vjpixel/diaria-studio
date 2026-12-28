@@ -1,4 +1,12 @@
-# Formulário de auditoria do YouTube API Services: respostas prontas (#15227)
+# Formulário de auditoria do YouTube API Services: não necessário (#15227)
+
+> **Não enviar.** A auditoria não é necessária: o `publishAt` funciona pela API
+> sem ela. Medição (comentários da #15227, 28/12/2026): o vídeo `2CIYCzVtzz4`
+> subiu pela API em 24/12 às 00:34 como `private` com `publishAt` 15:00, a
+> releitura trouxe o horário e o feed público mostra a publicação às 15:00:23
+> (horários em UTC). `YOUTUBE_API_PROJECT_AUDITED` passou a `true`. O texto
+> abaixo é o registro do que foi preparado em 11/12/2026, caso o Google mude a
+> regra.
 
 Respostas campo a campo do formulário oficial "YouTube API Services - Audit and
 Quota Extension Form" (https://support.google.com/youtube/contact/yt_api_form),
