@@ -166,6 +166,8 @@ const DOC_RE = /(?<![\p{L}])(estudos?|relatorios?|pesquisas?|levantamentos?|aval
  * Avaliadores independentes de modelos/empresas de IA (#17324). Citar o mesmo
  * avaliador e a mesma empresa em poucos dias é quase sempre a mesma avaliação,
  * mesmo quando o texto só diz "segundo a METR". Regex sobre o texto sem acento.
+ * `hosts` identifica a fonte primária; o CAISI fica sem host porque publica em
+ * nist.gov, que não é só dele.
  */
 const EVALUATORS: { id: string; re: RegExp; hosts: string[] }[] = [
   { id: "metr", re: cs("METR"), hosts: ["metr"] },
@@ -178,11 +180,16 @@ const EVALUATED_COMPANIES = new Set(["anthropic", "openai", "deepmind", "google"
 
 function evaluationKeys(it: StudyItem): { evaluators: string[]; companies: string[] } {
   const t = stripAccents(textOf(it));
-  const labels = hostOf(it.url).split(".");
   return {
-    evaluators: EVALUATORS.filter((e) => e.re.test(t) || e.hosts.some((h) => labels.includes(h))).map((e) => e.id),
+    evaluators: EVALUATORS.filter((e) => e.re.test(t) || isEvaluatorHost(it.url, e.id)).map((e) => e.id),
     companies: [...detectPublishers(textOf(it))].filter((c) => EVALUATED_COMPANIES.has(c)),
   };
+}
+
+/** A URL é do próprio avaliador? Por rótulo do host, como `isPublisherHost`. */
+function isEvaluatorHost(url: string, evaluatorId: string): boolean {
+  const labels = hostOf(url).split(".");
+  return EVALUATORS.some((e) => e.id === evaluatorId && e.hosts.some((h) => labels.includes(h)));
 }
 
 /** 1º par (avaliador, empresa avaliada) em comum entre dois itens (#17324). */
@@ -387,7 +394,7 @@ export function findStudySourceRecurrences(
     for (const c of recent) {
       if (canonicalize(c.p.url) === key) continue;
       const shared = sharedEvaluation(keys, c.keys);
-      if (!shared || isPublisherHost(it.url, shared.evaluator)) continue;
+      if (!shared || isEvaluatorHost(it.url, shared.evaluator)) continue;
       seen.add(key);
       out.push({ ...warningOf(it, c.p, shared.evaluator), shared_numbers: [], evaluated_company: shared.company });
       break;
@@ -468,6 +475,8 @@ export function formatStudySourceNotes(themeCheck: unknown, approved: unknown): 
     if (!w || typeof w !== "object") continue;
     const ww = w as Partial<StudyRecurrenceWarning>;
     if (typeof ww.item_url !== "string" || !inApproved.has(canonicalize(ww.item_url))) continue;
+    // #17324: "duas vezes na edição" só vale com os dois itens ainda nela.
+    if (ww.same_edition === true && !(typeof ww.matched_url === "string" && inApproved.has(canonicalize(ww.matched_url)))) continue;
     out.push(formatStudySourceWarning({
       item_label: String(ww.item_label ?? "?"), item_title: String(ww.item_title ?? ""), item_url: ww.item_url,
       matched_edition: String(ww.matched_edition ?? "?"), matched_label: String(ww.matched_label ?? "?"),

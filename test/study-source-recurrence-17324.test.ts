@@ -72,7 +72,7 @@ test("#17324 Stage 4: a invariante acusa os três pares sobre o 02-reviewed.md",
 
 test("#17324: o aviso intra-edição sobrevive às notas do Stage 1", () => {
   const w = findIntraEditionEvaluations([D1, RADAR], "261228");
-  const notes = formatStudySourceNotes({ study_source_warnings: w }, { radar: [{ url: RADAR.url }] });
+  const notes = formatStudySourceNotes({ study_source_warnings: w }, { radar: [{ url: RADAR.url }, { url: D1.url }] });
   assert.deepEqual(notes, [formatStudySourceWarning(w[0])]);
 });
 
@@ -90,5 +90,23 @@ test("#17324: avaliação/auditoria/assessment/audit contam como documento", () 
   for (const word of ["Avaliação", "Auditoria", "Assessment", "Audit"]) {
     const w = findStudySourceRecurrences([{ label: "RADAR", title: `${word} do Google: 27% e 40%`, url: "https://a.example/n" }], past);
     assert.equal(w.length, 1, word);
+  }
+});
+
+test("#17324: aviso intra-edição some das notas quando o item casado saiu do approved", () => {
+  const w = findIntraEditionEvaluations([D1, RADAR], "261228");
+  assert.deepEqual(formatStudySourceNotes({ study_source_warnings: w }, { radar: [{ url: RADAR.url }] }), []);
+});
+
+test("#17324: item hospedado no próprio avaliador (AISI, Apollo) não é avisado contra o passado", () => {
+  const cases = [
+    ["AISI", "https://www.aisi.gov.uk/work/x"],
+    ["Apollo Research", "https://www.apolloresearch.ai/blog/x"],
+  ];
+  for (const [name, url] of cases) {
+    const past = [{ label: "D1", title: `${name} testa o Claude, da Anthropic`, url: "https://a.example/p", aammdd: "261224" }];
+    const item = { label: "RADAR", title: `${name} avalia a Anthropic`, url: "https://a.example/n" };
+    assert.equal(findStudySourceRecurrences([item], past, "261228").length, 1, name);
+    assert.deepEqual(findStudySourceRecurrences([{ ...item, url }], past, "261228"), [], name);
   }
 });
