@@ -84,6 +84,7 @@
       "scripts/lib/diaria/youtube-title-research.ts",
       "scripts/lib/diaria/youtube-upload.ts",
       "scripts/lib/facebook-publish-retry.ts",
+      "scripts/lib/campaign-reply-subjects.ts",
       "scripts/lib/fetch-retry.ts",
       "scripts/lib/ga4-client.ts",
       "scripts/lib/geo-citation-monitor.ts",

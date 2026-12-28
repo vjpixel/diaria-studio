@@ -324,6 +324,8 @@ export function runSeal(editionDir: string, opts: SealOptions, deps: ResealDeps)
     if (opts.sections.length) clariceArgs.push("--sections", opts.sections.join(","));
   } else {
     clariceArgs = ["--record-run", "--step", "clarice", "--pre", post, "--post", social];
+    // #17350: sem --sections o registro cobre o arquivo inteiro, inclusive seção em que a Clarice não rodou.
+    if (opts.sections.length) clariceArgs.push("--sections", opts.sections.join(","));
     if (opts.clariceNoSuggestions) clariceArgs.push("--note", CLARICE_NO_SUGGESTIONS_NOTE);
   }
   clariceArgs.push("--edition-dir", editionDir);

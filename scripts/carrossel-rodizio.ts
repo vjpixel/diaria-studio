@@ -26,7 +26,7 @@ loadProjectEnv();
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
@@ -45,13 +45,10 @@ import {
 } from "./lib/carousel-rotation.ts";
 import { editionRotationPlan, effectiveState, FORMAT_LABELS, loadItemState, ROTATION_PLAN, rotationGateLine, type ItemStage, type ItemState } from "./lib/carousel-rotation-edition.ts";
 export { buildPlan, effectiveState, type ItemStage, type ItemState, type RotationItem, type RotationPlan };
+import { missingTools } from "./lib/carousel-rotation-tools.ts";
 import { AgentCallError, askProjectAgent } from "./lib/claude-agent-call.ts";
-// @ts-expect-error — módulo JS sem tipos
-import { codexFallbackPaths } from "./codex-image.js";
-import { sanitizedCodexEnv } from "./lib/codex-env.js";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
-import { resolveVideoPython } from "./lib/diaria/video-montage-env.ts";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { extractDestaqueBlock, extractSection } from "./lib/extract-section.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
@@ -109,20 +106,6 @@ function currentItems(ed: string): Array<RotationItem & { destaque: string; dir:
 }
 
 const platformConfig = () => JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as unknown;
-
-/** O que falta nesta máquina para produzir; vazio = pronta. */
-function missingTools(formats: readonly CarouselFormat[]): string[] {
-  const ok = (cmd: string, args: string[], shell = false, env?: NodeJS.ProcessEnv) => spawnSync(cmd, args, { windowsHide: true, timeout: 30_000, shell, env }).status === 0;
-  const missing: string[] = [];
-  const win = process.platform === "win32";
-  if (!["codex", ...(codexFallbackPaths() as string[])].some((bin) => ok(bin, ["login", "status"], win, sanitizedCodexEnv(process.env) as NodeJS.ProcessEnv))) missing.push("Codex ausente ou sem login");
-  if (formats.some((f) => f === "animado" || f === "video")) {
-    const py = resolveVideoPython({ env: process.env.DIARIA_VIDEO_PYTHON, platform: process.platform, home: homedir(), exists: existsSync }).python;
-    if (!ok(py, ["-c", "import cv2, numpy"])) missing.push("Python sem OpenCV");
-    if (!ok("ffmpeg", ["-version"])) missing.push("ffmpeg");
-  }
-  return missing;
-}
 
 async function start(ed: string): Promise<number> {
   // O id do post vive 30 dias no Worker: medir a cada edição, sem depender de alguém lembrar.
