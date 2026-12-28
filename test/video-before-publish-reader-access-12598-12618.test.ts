@@ -73,6 +73,9 @@ describe("#12598: link pronto, mas o vídeo pode não abrir para o leitor", () =
         assert.match(r.warning ?? "", /pode não abrir para o leitor/);
         assert.match(r.warning ?? "", /privado sem agendamento/);
         assert.match(r.warning ?? "", /YouTube Studio/);
+        // #17564: o limite é o que vier antes, não um "D1" ambíguo.
+        assert.match(r.warning ?? "", /no que vier antes entre o envio da newsletter do D1 e o post do D1/);
+        assert.doesNotMatch(r.warning ?? "", /antes do D1\./);
         assert.equal(BLOCKING_STATUSES.has("link-may-not-open"), false);
       },
     );
