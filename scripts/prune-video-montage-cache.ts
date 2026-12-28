@@ -51,7 +51,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync 
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getIntArg, getStringArg, hasFlag, isMainModule, applyCliAction, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { formatBytes } from "./lib/format-bytes.ts";
 import { brtDateOf } from "./lib/ads-rolling-window.ts";
@@ -407,6 +407,19 @@ const REASON_TEXT: Record<CacheRemoveReason | CacheKeepReason | CacheSkipReason 
 };
 
 function main(): void {
+  // #17443: `--apply --help` apagava em vez de mostrar o uso.
+  const cli = process.argv.slice(2);
+  const exit = applyCliAction(cli, {
+    script: "scripts/prune-video-montage-cache.ts",
+    booleans: ["apply", "json", "dry-run"],
+    values: ["keep-days", "unpublished-max-days", "experiment-max-idle-days", "data-root", "cache-dir"],
+    numeric: ["keep-days", "unpublished-max-days", "experiment-max-idle-days"],
+    usage: "uso: npx tsx scripts/prune-video-montage-cache.ts [--apply] [--json] [--dry-run] [--keep-days <valor>] [--unpublished-max-days <valor>] [--experiment-max-idle-days <valor>] [--data-root <valor>] [--cache-dir <valor>] [--help | -h]\nSó com --apply apaga o cache.",
+  });
+  if (exit !== null || refuseDryRun(cli, "prune-video-montage-cache", ["apply"])) {
+    process.exitCode = exit ?? 1;
+    return;
+  }
   // #13103: DIARIA_VIDEO_CACHE_DIR só no .env (rodada à mão, fora da unit
   // systemd que já lê o .env) deixava a raiz configurada fora da varredura.
   loadProjectEnv(ROOT);

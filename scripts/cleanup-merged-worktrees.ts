@@ -208,7 +208,7 @@ import { existsSync, statSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "./lib/git-env.ts";
-import { parseArgsWithTrueDefault as parseArgs, isMainModule, type ParsedArgs } from "./lib/cli-args.ts";
+import { parseArgsWithTrueDefault as parseArgs, applyCliAction, isMainModule, type CliSpec, type ParsedArgs } from "./lib/cli-args.ts";
 import { listActiveSessions, type SessionRecord } from "./lib/session-registry.ts";
 import {
   removeWorktreeDirSafely,
@@ -2032,7 +2032,24 @@ export function runMainWithCheckers(
  * `main()` real — despacha `runMainWithCheckers` com os checkers `gh`/`git`
  * reais. Mantém o mesmo contrato de saída/fail-soft que o `main()` original.
  */
+/** #17443: recusa `--help` e flag desconhecida antes de qualquer remoção. */
+const CLI_SPEC: CliSpec = {
+  script: "scripts/cleanup-merged-worktrees.ts",
+  booleans: ["dry-run", "confirm-shared", "reclaim-open-pr"],
+  values: ["root", "session-id", "report"],
+  usage: [
+    "uso: npx tsx scripts/cleanup-merged-worktrees.ts [--dry-run] [--root <repo>] [--confirm-shared]",
+    "       [--session-id <id>] [--reclaim-open-pr] [--report <report.md>] [--help | -h]",
+    "Sem --dry-run REMOVE worktrees.",
+  ].join("\n"),
+};
+
 function main(): void {
+  const exit = applyCliAction(process.argv.slice(2), CLI_SPEC);
+  if (exit !== null) {
+    process.exitCode = exit;
+    return;
+  }
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const args = parseArgs(process.argv.slice(2));
   const repoRoot = args.root ? resolve(String(args.root)) : ROOT;
