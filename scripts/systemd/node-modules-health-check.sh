@@ -43,7 +43,10 @@ ALERT_COOLDOWN_SECS="${DIARIA_ALERT_COOLDOWN_SECS:-14400}"
 DEFAULT_DEPS_CHECK_CMD='timeout 60 "$TSX_BIN" "$CHECKOUT/scripts/check-node-modules-integrity.ts" --lockfile-only --root "$CHECKOUT"'
 DEPS_CHECK_CMD="${DIARIA_DEPS_CHECK_CMD:-$DEFAULT_DEPS_CHECK_CMD}"
 ALERT_LABELS="bug,P1,alarm"
+# A unit roda com cwd em $HOME, que não é repo git: sem isto o `gh` sempre falha.
+export GH_REPO="${GH_REPO:-vjpixel/diaria-studio}"
 DEPS_PENDING_FILE="$STATE_FILE.deps-pending"
+GH_ERR_FILE="$STATE_FILE.gh-err"
 
 mkdir -p "$(dirname "$STATE_FILE")"
 
@@ -107,10 +110,15 @@ _Alarme gerado por \`scripts/systemd/node-modules-health-check.sh\` — alerta p
 # --- Debounce ----------------------------------------------------------------
 now=$(date +%s)
 due=0
+# Tipo que sumiu sai do estado: se voltar, alarma de novo, sem herdar cooldown.
+if [ -f "$STATE_FILE" ]; then
+    awk -v cur="$kinds" 'BEGIN { split(cur, a, " "); for (i in a) seen[a[i]] = 1 } NF == 2 && ($1 in seen)' "$STATE_FILE" > "$STATE_FILE.tmp" && mv "$STATE_FILE.tmp" "$STATE_FILE"
+fi
 for kind in $kinds; do
-    # State ausente ou corrompido (gravação parcial): o tipo conta como não alertado.
-    last=$(awk -v k="$kind" '$1 == k && $2 ~ /^[0-9]+$/ { print $2; exit }' "$STATE_FILE" 2>/dev/null)
-    if [ -z "$last" ] || [ $((now - last)) -ge "$ALERT_COOLDOWN_SECS" ]; then
+    # Só epoch de 10 dígitos: `089` ou número enorme abortam o `$(( ))` do dash.
+    # Ausente, corrompido ou no futuro conta como não alertado.
+    last=$(awk -v k="$kind" '$1 == k && length($2) == 10 && $2 ~ /^[1-9][0-9]*$/ { print $2; exit }' "$STATE_FILE" 2>/dev/null)
+    if [ -z "$last" ] || [ "$last" -gt "$now" ] || [ $((now - last)) -ge "$ALERT_COOLDOWN_SECS" ]; then
         due=1
     fi
 done
@@ -120,30 +128,24 @@ if [ "$due" -eq 0 ]; then
     exit 0
 fi
 
-# Marca os tipos alertados agora e preserva o timestamp dos demais.
 save_state() {
-    {
-        for kind in $kinds; do echo "$kind $now"; done
-        if [ -f "$STATE_FILE" ]; then
-            awk -v cur="$kinds" 'BEGIN { split(cur, a, " "); for (i in a) seen[a[i]] = 1 } NF == 2 && !($1 in seen)' "$STATE_FILE"
-        fi
-    } > "$STATE_FILE.tmp" && mv "$STATE_FILE.tmp" "$STATE_FILE"
+    for kind in $kinds; do echo "$kind $now"; done > "$STATE_FILE.tmp" && mv "$STATE_FILE.tmp" "$STATE_FILE"
 }
 
 title="[diar.ia.br] node-modules health-check: checkout com problema (tsx, dependências ou units)"
 marker="node-modules health-check"
 
 # Dedupe: se já existe issue aberta deste alarme, comenta nela em vez de criar outra.
-existing=$(gh issue list --state open --search "$marker in:title" --json number --jq '.[0].number' 2>/dev/null)
+existing=$(gh issue list --state open --search "$marker in:title" --json number --jq '.[0].number' 2>"$GH_ERR_FILE")
 
 if [ -n "$existing" ] && [ "$existing" != "null" ]; then
-    if printf '%s\n' "$body" | gh issue comment "$existing" --body-file - >/dev/null 2>&1; then
+    if printf '%s\n' "$body" | gh issue comment "$existing" --body-file - >/dev/null 2>"$GH_ERR_FILE"; then
         save_state
         rm -f "$FALLBACK_FILE"
         exit 0
     fi
 else
-    created=$(printf '%s\n' "$body" | gh issue create --title "$title" --body-file - --label "$ALERT_LABELS" 2>/dev/null)
+    created=$(printf '%s\n' "$body" | gh issue create --title "$title" --body-file - --label "$ALERT_LABELS" 2>"$GH_ERR_FILE")
     if [ -n "$created" ]; then
         save_state
         rm -f "$FALLBACK_FILE"
@@ -154,5 +156,5 @@ fi
 
 # gh falhou (rede/auth?): registra fallback em disco e sinaliza erro.
 printf '%s\n' "$body" > "$FALLBACK_FILE"
-logger -t diaria-health-check "ERRO: problema detectado mas entrega via gh falhou; evidência em $FALLBACK_FILE"
+logger -t diaria-health-check "ERRO: problema detectado mas entrega via gh falhou; evidência em $FALLBACK_FILE (gh: $(head -n 1 "$GH_ERR_FILE" 2>/dev/null))"
 exit 1
