@@ -179,6 +179,10 @@ const CORRUPTED_TEXT_RE = new RegExp(
     "\u00C3[\u0080-\u009F\u00A1-\u00BA\u00BC-\u00BF\u20AC\u201A\u0192\u201E\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u017D\u2022\u02DC\u2122\u0161\u203A\u0153\u017E\u0178]",
     "(?<![A-Z\u00C0-\u00D6\u00D8-\u00DE])\u00C3[\u00A0\u201C]",
     "\u00C3\u201C(?= ?[A-Za-z\u00C0-\u00FF])",
+    // Ô em cp1252 (Ã”): só antes de letra; em fim de palavra pode ser aspas de fechamento (MANHÃ”).
+    "\u00C3\u201D(?=[A-Za-z\u00C0-\u00FF])",
+    // BOM UTF-8 mal decodificado.
+    "\u00EF\u00BB\u00BF",
     "\u00C2(?=[\u0080-\u00BF]|&nbsp;|&#160;|&#xA0;)",
     `\u00E2${CONT}{2}`,
     "\u00F0[\u009F\u0178]",

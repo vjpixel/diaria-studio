@@ -339,6 +339,8 @@ describe("#6582 listTagSubscribersPage / countKitTagMembers", () => {
   });
 });
 
+// Envelope `{ broadcast: { id } }` das respostas mockadas: schema 200 em
+// https://developers.kit.com/api-reference/broadcasts/update-a-broadcast
 describe("createBroadcast recusa texto corrompido (#17409)", () => {
   const base = { subject: "Que tarefa você quer ver", content: "<p>ok</p>", subscriber_filter: buildAllSubscribersFilter() };
   const latin1 = (text: string) => Buffer.from(text, "utf8").toString("latin1");
@@ -352,6 +354,8 @@ describe("createBroadcast recusa texto corrompido (#17409)", () => {
     ["\u00E0 lido como Latin-1", { content: "ir \u00C3\u00A0 escola" }],
     ["\u00D3 em cp1252 no meio da palavra", { content: "NEG\u00C3\u201CCIO" }],
     ["\u00D3 em cp1252 antes de espa\u00E7o", { subject: "S\u00C3\u201C HOJE" }],
+    ["\u00D4 em cp1252 no meio da palavra", { subject: "ROB\u00C3\u201DS" }],
+    ["BOM mal decodificado", { content: "\u00EF\u00BB\u00BF<p>ok</p>" }],
     ["\u00C2 antes de &nbsp;", { content: "<p>a\u00C2&nbsp;b</p>" }],
     ["apóstrofo em cp1252", { subject: "it\u00E2\u20AC\u2122s" }],
     ["travessão em cp1252", { preview_text: "IA \u00E2\u20AC\u201D hoje" }],
@@ -421,7 +425,7 @@ describe("updateBroadcast e falsos positivos do guard (#17412)", () => {
     assert.equal(result.id, 9);
   });
 
-  for (const text of ["AMANH\u00C3\u00A0 tem", "MANH\u00C3\u201C", "a letra \u00C2 isolada", "Plano \u00C2", "Até\u2026\u201D, câmbio \u00E2\u201D"]) {
+  for (const text of ["\u201CAT\u00C9 AMANH\u00C3\u201D, disse", "<p>MANH\u00C3\u201D</p>", "AMANH\u00C3\u00A0 tem", "MANH\u00C3\u201C", "a letra \u00C2 isolada", "Plano \u00C2", "Até\u2026\u201D, câmbio \u00E2\u201D"]) {
     it(`aceita ${JSON.stringify(text)}`, () => assertNoCorruptedText({ subject: text, content: "ok" }));
   }
 });
