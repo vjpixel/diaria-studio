@@ -91,7 +91,7 @@ if (process.env.DIARIA_ALIEN_COMMIT_NO_PARSER !== "1") {
     // #14910. Aviso curto no stderr para o defeito não ficar invisível
     // (#14913, F).
     try {
-      process.stderr.write(`[block-worktree-alien-commit] aviso: parser de shell (unbash) não carregou (${err?.message ?? err}); só o tokenizador. Instale as dependências no checkout principal (npm install).\n`);
+      process.stderr.write(`[block-worktree-alien-commit] aviso: parser de shell (unbash) não carregou (${err?.message ?? err}); só o tokenizador. Instale as dependências no checkout principal (npm install --no-save).\n`);
     } catch {
       // stderr fechado: nada a fazer.
     }

@@ -79,7 +79,7 @@ describe("#17434: versão instalada diferente da do lock, fora do Neo", () => {
       argv: ["node", "sync-code.ts"],
     });
     t.mock.restoreAll();
-    assert.match(JSON.parse(logs[0]).warnings[0], /WARN \(#17434\).*unbash.*npm install/);
+    assert.match(JSON.parse(logs[0]).warnings[0], /WARN \(#17434\).*unbash.*npm install --no-save/);
     assert.match(err, /WARN \(#17434\)/);
   });
 });

@@ -70,7 +70,7 @@ describe("#17434: hook com parser de formato antigo", () => {
       assert.equal(res.status, 0, res.stderr);
       assert.equal(res.stdout.trim(), "", command);
       assert.equal(res.stderr.match(/formato da AST inesperado/g)?.length, 1, res.stderr);
-      assert.match(res.stderr, /só o tokenizador\. Instale as dependências no checkout principal/);
+      assert.match(res.stderr, /só o tokenizador\. Instale as dependências no checkout principal \(npm install --no-save\)/);
     }
   });
 
