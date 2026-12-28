@@ -13,7 +13,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { basename, resolve, join } from "node:path";
 
 /**
  * Filenames cobertos pelo move pra _internal/.
@@ -111,4 +111,15 @@ export function editionDir(aammdd: string): string {
   }
   const aamm = aammdd.slice(0, 4);
   return join(editionsRoot(), aamm, aammdd);
+}
+
+/**
+ * Extrai `AAMMDD` do basename de um `--edition-dir` (flat OU nested — o
+ * diretório da edição em si sempre se chama `AAMMDD`, seja ele
+ * `data/editions/{AAMMDD}/` ou `data/editions/{YYMM}/{AAMMDD}/`). `null` se
+ * o basename não bater no padrão de 6 dígitos.
+ */
+export function editionAammddFromDir(editionDir: string): string | null {
+  const base = basename(resolve(editionDir));
+  return /^\d{6}$/.test(base) ? base : null;
 }

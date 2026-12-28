@@ -40,6 +40,8 @@ import {
 } from "./lib/kit-review-record.ts";
 import { isIntentionalErrorPlaceholder } from "./lib/intentional-errors.ts";
 import { SENT_AFTER_SKEW_MS } from "./fetch-test-email.ts";
+import { readSentinel, resolveSentinelEndMs } from "./lib/pipeline-state.ts";
+import { autoUpdateStageStatusOnSentinel } from "./pipeline-sentinel.ts";
 
 /**
  * (#15943) `--email-file` com mtime anterior ao `test_sent_at` de
@@ -150,6 +152,21 @@ export function checkEditionEmail(
   return { check: checkIntentionalErrorInEmail(body, wrong), warnings };
 }
 
+/**
+ * #17493: quando o review é registrado DEPOIS do sentinel da Etapa 5, a guarda
+ * já recusou o `done` e a linha ficou aberta. Fecha com o horário do sentinel.
+ */
+export function closeStage5AfterReview(editionDir: string): boolean {
+  const sentinel = readSentinel(editionDir, 5);
+  if (!sentinel) return false;
+  return autoUpdateStageStatusOnSentinel(
+    editionDir,
+    basename(resolve(editionDir)),
+    5,
+    resolveSentinelEndMs(sentinel, "record-kit-review"),
+  );
+}
+
 if (isMainModule(import.meta.url)) {
   const args = parseArgsSimple(process.argv.slice(2));
   const editionDir = args["edition-dir"];
@@ -194,6 +211,9 @@ if (isMainModule(import.meta.url)) {
       issues,
       intentionalErrorCheck,
     });
+    if (closeStage5AfterReview(editionDir)) {
+      console.error("record-kit-review: Etapa 5 marcada done (sentinel anterior ao registro do review)");
+    }
     console.log(JSON.stringify({ path: r.path, ...r.record }));
   } catch (e) {
     console.error(`record-kit-review: ${(e as Error).message}`);

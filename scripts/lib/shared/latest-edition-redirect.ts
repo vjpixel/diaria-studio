@@ -44,7 +44,7 @@ export const LATEST_EDITION_FEED_PATH = "/feed.xml";
 export const LATEST_EDITION_CLICK_SOURCES = ["instagram", "whatsapp", "facebook", "threads", "tiktok", "linkedin", "x"] as const;
 export type LatestEditionClickSource = (typeof LATEST_EDITION_CLICK_SOURCES)[number];
 
-const EDITION_LINK_RE = /^https:\/\/diar\.ia\.br\/p\/[A-Za-z0-9-]+$/;
+export const EDITION_LINK_RE = /^https:\/\/diar\.ia\.br\/p\/[A-Za-z0-9-]+$/;
 
 /**
  * Pure: o permalink do primeiro `<item>` do feed RSS, ou `null` se o feed não

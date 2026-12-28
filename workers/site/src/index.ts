@@ -161,6 +161,8 @@ import {
 } from "../../../scripts/lib/shared/latest-edition-redirect.ts";
 // #14980: o contador de `/edicao` mede a decisão de CAC da NexTags por dia BRT.
 import { brtDayKey } from "../../../scripts/lib/shared/brt.ts";
+// #17333: link de volta para a edição nas páginas de resposta da pergunta de frequência.
+import { applyVoltarLink, editionLinkFromFeed, isFrequenciaPagePath } from "../../../scripts/lib/shared/frequencia-voltar.ts";
 // #16231: visitas à página da edição pelo botão "Compartilhar no WhatsApp".
 import { SHARE_VISIT_TTL_SECONDS, shareVisitKeyForRequest } from "../../../scripts/lib/shared/whatsapp-share-visits.ts";
 
@@ -664,6 +666,31 @@ async function readLatestEditionLink(env: Env, reqUrl: URL): Promise<string | nu
   }
 }
 
+/**
+ * #17333: página de resposta com o link da edição de `?ed=`. `null` = servir a
+ * página estática como está (ela já traz o link para a home).
+ */
+async function frequenciaPageWithEditionLink(request: Request, env: Env, reqUrl: URL): Promise<Response | null> {
+  const edition = reqUrl.searchParams.get("ed");
+  if (!edition) return null;
+  try {
+    const feed = await env.ASSETS.fetch(new Request(new URL(LATEST_EDITION_FEED_PATH, reqUrl.origin)));
+    const link = feed.ok ? editionLinkFromFeed(await feed.text(), edition) : null;
+    if (!link) return null;
+    // GET sem os headers condicionais do pedido: um 304 não teria corpo para reescrever.
+    const page = await env.ASSETS.fetch(new Request(reqUrl));
+    if (page.status !== 200) return null;
+    const headers = new Headers(page.headers);
+    for (const h of ["ETag", "Last-Modified", "Content-Length"]) headers.delete(h);
+    headers.set("Cache-Control", "no-cache");
+    const body = applyVoltarLink(await page.text(), link);
+    return new Response(request.method === "HEAD" ? null : body, { status: 200, headers });
+  } catch (err) {
+    console.error("[frequencia] link da edição falhou — página sai com o link para a home (#17333):", err);
+    return null;
+  }
+}
+
 /** Conta o clique do dia; `incrementApoiarCounter` já é fail-soft (nunca lança). */
 async function countApoiarClick(env: Env, keyFn: (day: string) => string = apoiarClickCounterKey): Promise<void> {
   const day = new Date().toISOString().slice(0, 10);
@@ -937,6 +964,11 @@ export default withSecurityHeaders(withPageUsage("site", {
         await incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, latestEditionClickCounterKey(latestEditionClickSource(reqUrl), day));
       }
       return Response.redirect(buildLatestEditionTarget(reqUrl, link), 302);
+    }
+
+    if ((request.method === "GET" || request.method === "HEAD") && isFrequenciaPagePath(reqUrl.pathname)) {
+      const page = await frequenciaPageWithEditionLink(request, env, reqUrl);
+      if (page) return page;
     }
 
     const response = await env.ASSETS.fetch(request);

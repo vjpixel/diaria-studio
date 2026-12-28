@@ -330,6 +330,13 @@ export const SITE_NAV_UTM = {
   campaign: "global-nav",
 } as const;
 
+/** #17333: link de volta nas páginas de resposta da pergunta de frequência. */
+export const FREQUENCIA_VOLTAR_UTM = {
+  source: "diaria-frequencia",
+  medium: "site",
+  campaign: "voltar-edicao",
+} as const;
+
 /**
  * #13321: UTM dos ícones de rede do rodapé social global do site
  * (`scripts/lib/shared/site-social.ts`) — home, `/p/`, arquivo, hubs,
@@ -1356,6 +1363,19 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
       "`renderSiteNav`/`renderSiteFooterLinks` com `apexBase`) Edições/Vídeos/Apoiar/CTA Assinar " +
       "de volta pro apex. Sem UTM aqui, navegação interna entraria como tráfego direto.",
     status: "ativo",
+  },
+  {
+    id: "site-frequencia-voltar",
+    label: "Páginas de resposta da pergunta de frequência: volta para a edição",
+    source: FREQUENCIA_VOLTAR_UTM.source,
+    medium: FREQUENCIA_VOLTAR_UTM.medium,
+    campaignPattern: FREQUENCIA_VOLTAR_UTM.campaign,
+    originFile: "scripts/lib/shared/frequencia-voltar.ts",
+    description:
+      "Link das páginas diar.ia.br/frequencia/{opção} (#17333) para a edição em que a pessoa " +
+      "clicou, ou para a home. Quem chega ali já assina.",
+    status: "ativo",
+    noSignupExpected: true,
   },
   {
     id: "site-rodape-social",

@@ -97,7 +97,7 @@ import {
 import { editionUrlCandidates, normalizeForApprovedHash } from "./lib/stage5-freshness.ts";
 import {
   applyUpdate,
-  blockReasonForMarkingStageDone,
+  evaluateStageDoneGate,
   loadDoc,
   saveDoc,
   STAGES,
@@ -138,7 +138,12 @@ export function autoUpdateStageStatusOnSentinel(
     // Same transition gates as the CLI (#1530 — Stage 4 needs report). If
     // we can't safely mark this stage done, leave it for the editor /
     // explicit update-stage-status call instead of silently flipping.
-    if (blockReasonForMarkingStageDone(editionDir, step) !== null) return false;
+    const gate = evaluateStageDoneGate(editionDir, step);
+    for (const w of gate.warnings) console.warn(`[pipeline-sentinel step ${step}] AVISO: ${w}`);
+    if (gate.block !== null) {
+      console.warn(`[pipeline-sentinel step ${step}] stage-status NÃO marcado done: ${gate.block}`);
+      return false;
+    }
     const nowIso = new Date(nowMs).toISOString();
     // #2439 Item 3: guard NaN para row.start — `new Date(malformed).getTime()` retorna
     // NaN, que propagaria para duration_ms silenciosamente. Usar o mesmo padrão de
