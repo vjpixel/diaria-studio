@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   loadBoxValueTable,
+  matchThemeTerms,
   scoreCandidates,
+  THEME_CEIL,
   valuePerClick,
   type BoxValueRow,
   type ScoreCandidate,
@@ -14,9 +16,12 @@ import {
 import {
   BOX_VALUES_PATH,
   loadBoxesDivulgacaoAutoConfig,
+  readHighlightTitles,
   resolveBoxesForEdition,
 } from "../scripts/select-boxes-by-clicks.ts";
 import { checkBoxSemValorPorClique } from "../scripts/lib/invariant-checks/stage-4.ts";
+// @ts-expect-error TS7016
+import { formatBoxSlotLine } from "../scripts/studio-ui/public/rv-gate-format.js";
 
 const row = (arquivos: string[], conversao: number): BoxValueRow => ({
   chave: arquivos[0], arquivos, conversao, valor_liquido_brl: 100, fonte: "teste", revisado_em: "2026-12-25",
@@ -93,6 +98,94 @@ describe("#16310 — nota da caixa", () => {
     const cfg = loadBoxesDivulgacaoAutoConfig();
     assert.equal(cfg.pinnedSlots.size, 0);
     assert.ok(!cfg.scheduledPins?.some((p) => p.file === "conteudo-autentico-diaria.md"));
+  });
+});
+
+describe("#16310 — tema da edição", () => {
+  it("casa termo inteiro, sem caixa nem acento, sem repetir", () => {
+    const titles = ["Câmara aprova urgência da regulação de IA", "Meet Amazon Ergo"];
+    assert.deepEqual(matchThemeTerms("Regulacao, amazon ergo, regulação, erg, ", titles), ["Regulacao", "amazon ergo"]);
+    assert.deepEqual(matchThemeTerms(null, titles), []);
+  });
+
+  it("ignora termo que normaliza para 1 caractere", () => {
+    const titles = ["Startup levanta Série C de R$ 10 bi"];
+    assert.deepEqual(matchThemeTerms("C++, C#, R, c", titles), []);
+    assert.deepEqual(matchThemeTerms("C++, bi", titles), ["bi"]);
+  });
+
+  it("desempata retorno igual; sem sinal é neutro; teto em THEME_CEIL", () => {
+    const [sem, com, muito] = scoreCandidates(
+      [cand("a.md"), cand("a.md", { themeTerms: ["x"] }), cand("a.md", { themeTerms: ["x", "y", "z", "w"] })],
+      TABLE,
+    );
+    assert.equal(sem.factors.tema, 1);
+    assert.deepEqual(sem.factors.tema_termos, []);
+    assert.ok(com.score > sem.score);
+    assert.equal(muito.factors.tema, THEME_CEIL);
+  });
+
+  it("não vira o critério principal: uma edição a mais de espera ainda vence", () => {
+    assert.deepEqual(
+      order([cand("a.md", { editionsSinceLast: 3, themeTerms: ["x", "y"] }), cand("b.md", { editionsSinceLast: 4 })]),
+      ["b.md", "a.md"],
+    );
+  });
+
+  it("o gate do Studio mostra o fator e o motivo só quando ele atua", () => {
+    const line = (themeTerms: string[]) => {
+      const [s] = scoreCandidates([cand("a.md", { themeTerms })], TABLE);
+      return formatBoxSlotLine({ slot: 1, file: "a.md", mode: "auto", score: s.score, factors: s.factors });
+    };
+    assert.match(line(["TSE"]), / x tema 1\.10 \(TSE\)/);
+    assert.doesNotMatch(line([]), /tema/);
+  });
+
+  it("títulos dos destaques: arquivo ausente ou ilegível dá lista vazia", () => {
+    const root = mkdtempSync(join(tmpdir(), "box-tema-"));
+    try {
+      assert.deepEqual(readHighlightTitles(root), []);
+      mkdirSync(join(root, "_internal"));
+      writeFileSync(join(root, "_internal", "01-approved-capped.json"), "{");
+      assert.deepEqual(readHighlightTitles(root), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("resolver lê o tema: do header e os destaques da edição, e grava o motivo", () => {
+    const root = mkdtempSync(join(tmpdir(), "box-tema-r-"));
+    try {
+      const snippetsDir = join(root, "snippets");
+      const internal = join(root, "editions", "261201", "_internal");
+      mkdirSync(snippetsDir);
+      mkdirSync(internal, { recursive: true });
+      const put = (f: string, h: string) => writeFileSync(join(snippetsDir, f), box(h, `https://x.com/${f}`));
+      put("a-neutra.md", "categoria: Divulgação");
+      put("z-tema.md", "categoria: Divulgação\ntema: eleições");
+      writeFileSync(
+        join(internal, "01-approved-capped.json"),
+        JSON.stringify({ highlights: [{ article: { title: "IA nas eleições de 2026" } }] }),
+      );
+      const r = resolveBoxesForEdition({
+        aammdd: "261201",
+        boxesCfg: { slot1: null, slot2: null },
+        autoCfg: { enabled: true, pinnedSlots: new Set(), recentWindow: 3, priorWindow: 3, lastN: 20 },
+        editionsDir: join(root, "editions"),
+        postsDir: join(root, "posts"),
+        kitBroadcastsDir: join(root, "kit"),
+        snippetsDir,
+        valuesPath: join(root, "nao-existe.json"),
+        reservedFiles: new Set(),
+        destaqueCount: 2,
+      });
+      // Sem o tema, a ordem alfabética daria a-neutra.md.
+      const pick = r.selection.find((s) => s.slot === 1);
+      assert.equal(pick?.file, "z-tema.md");
+      assert.deepEqual(pick?.factors?.tema_termos, ["eleições"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
