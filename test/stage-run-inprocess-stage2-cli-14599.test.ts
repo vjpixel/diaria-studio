@@ -6,9 +6,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { tryStageRunInProcess } from "../scripts/lib/stage-run-inprocess.ts";
 import { realExec } from "../scripts/stage-2-run.ts";
@@ -217,6 +217,201 @@ test("insert-titulo-subtitulo: in-process == spawn (grava, sem destaque e uso)",
   assert.notEqual(ok.files[0], text, "a fixture precisa exercitar a escrita");
   assert.equal(equivalent(script, ["--in", md], { [md]: "Sem destaque.\n" }).result.code, 1);
   assert.equal(equivalent(script, [], {}).result.code, 1);
+});
+
+/** Carimbos de hora gravados pelo CLI mudam entre os dois lados. */
+const noClock = (text: string) => text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, "<ts>");
+
+/** Como `equivalent`, mas compara a árvore INTEIRA de `dir`: pega arquivo
+ * gravado ou apagado que o teste não previu. */
+function equivalentDir(script: string, args: string[], dir: string, files: Record<string, string>) {
+  const reset = () => {
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    for (const [rel, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), text, "utf8");
+    }
+  };
+  const tree = (): Record<string, string> =>
+    Object.fromEntries(
+      readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => join(e.parentPath, e.name))
+        .sort()
+        .map((p) => [relative(dir, p).replaceAll("\\", "/"), noClock(readFileSync(p, "utf8"))]),
+    );
+  const norm = (r: { code: number | null; stdout: string; stderr: string }) => ({
+    code: r.code,
+    stdout: noClock(r.stdout),
+    stderr: noClock(r.stderr),
+  });
+  reset();
+  const child = norm(spawnCli(script, args));
+  const childTree = tree();
+  reset();
+  const inProc = tryStageRunInProcess(script, args, REPO);
+  assert.ok(inProc, `${script} deveria rodar in-process`);
+  assert.deepEqual(norm(inProc), child);
+  assert.deepEqual(tree(), childTree);
+  return { result: inProc, files: childTree };
+}
+
+const approvedFixture = (extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    highlights: [{ rank: 1, article: { url: "https://openai.com/index/a", title: "Introducing A" } }],
+    lancamento: [],
+    radar: [{ url: "https://example.com/r", title: "Radar", score: 50 }],
+    use_melhor: [],
+    video: [],
+    coverage: { editor_submitted: 1, diaria_discovered: 2, selected: 9, line: "linha antiga" },
+    ...extra,
+  });
+
+test("apply-stage2-caps: in-process == spawn (grava, ausente, JSON inválido e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/apply-stage2-caps.ts";
+  const args = ["--in", join(dir, "in.json"), "--out", join(dir, "out.json")];
+  const ok = equivalentDir(script, args, dir, { "in.json": approvedFixture() });
+  assert.equal(ok.result.code, 0);
+  assert.ok(ok.files["out.json"], "a fixture precisa exercitar a escrita");
+  assert.equal(equivalentDir(script, args, dir, {}).result.code, 1);
+  assert.equal(equivalentDir(script, [], dir, {}).result.code, 1);
+  // exceção não tratada: o stack difere, o desfecho (exit 1, nada gravado) não.
+  writeFileSync(join(dir, "in.json"), "{", "utf8");
+  const bad = tryStageRunInProcess(script, args, REPO);
+  assert.equal(bad?.code, spawnCli(script, args).code);
+  assert.match(bad?.stderr ?? "", /SyntaxError/);
+  assert.equal(existsSync(join(dir, "out.json")), false);
+});
+
+test("merge-social-md: in-process == spawn (grava e apaga tmps, artefato, ausente e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/merge-social-md.ts";
+  const args = ["--edition-dir", dir];
+  const ok = equivalentDir(script, args, dir, {
+    "_internal/03-social.tmp.md": "# Social\n\n## d1\n\nTexto.\n",
+    "_internal/03-curto.tmp.md": "## d1\n\nCurto.\n",
+    "_internal/01-approved.json": approvedFixture(),
+  });
+  assert.equal(ok.result.code, 0);
+  assert.deepEqual(Object.keys(ok.files), ["03-social.md", "_internal/.social-source-hash.json", "_internal/01-approved.json"]);
+  const leak = { "_internal/03-social.tmp.md": "## d1\n\nTexto.\n</content>\n</invoke>\n\n## d2\n\nX.\n" };
+  assert.equal(equivalentDir(script, args, dir, leak).result.code, 1);
+  assert.equal(equivalentDir(script, args, dir, {}).result.code, 1);
+  assert.equal(equivalentDir(script, [], dir, {}).result.code, 1);
+});
+
+test("validate-domains: in-process == spawn (ok, agregador, ausente e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/validate-domains.ts";
+  const md = join(dir, "02-reviewed.md");
+  const args = [md, "--pre-fact-check"];
+  assert.equal(equivalentDir(script, args, dir, { "02-reviewed.md": "https://openai.com/index/a\n" }).result.code, 0);
+  assert.equal(equivalentDir(script, args, dir, { "02-reviewed.md": "https://flipboard.com/x\n" }).result.code, 1);
+  assert.equal(equivalentDir(script, args, dir, {}).result.code, 2);
+  assert.equal(equivalentDir(script, [], dir, {}).result.code, 2);
+});
+
+test("validate-lancamentos: in-process == spawn (md e approved: ok, falha, gravação e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/validate-lancamentos.ts";
+  const md = join(dir, "02-reviewed.md");
+  const lanc = (url: string) => `**🚀 LANÇAMENTOS**\n\n**[Introducing GPT-9](${url})**\nDescrição.\n\n---\n`;
+  const official = { "02-reviewed.md": lanc("https://openai.com/index/introducing-gpt-9") };
+  assert.equal(equivalentDir(script, [md], dir, official).result.code, 0);
+  const press = { "02-reviewed.md": lanc("https://example.com/noticia") };
+  assert.equal(equivalentDir(script, [md], dir, press).result.code, 1);
+  const json = join(dir, "01-approved.json");
+  const removed = equivalentDir(script, ["--approved", json, "--write-removed", join(dir, "removed.json")], dir, {
+    "01-approved.json": approvedFixture({ lancamento: [{ url: "https://example.com/noticia", title: "X" }] }),
+  });
+  assert.equal(removed.result.code, 1);
+  assert.ok(removed.files["removed.json"]);
+  assert.equal(equivalentDir(script, ["--approved", json], dir, {}).result.code, 2);
+  assert.equal(equivalentDir(script, ["--approved", json], dir, { "01-approved.json": "{" }).result.code, 2);
+  assert.equal(equivalentDir(script, [], dir, {}).result.code, 2);
+});
+
+test("lint-social-md: in-process == spawn nas 3 formas do runner", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/lint-social-md.ts";
+  const social = join(dir, "03-social.md");
+  const pre = join(dir, "pre.md");
+  const md = "# Social\n\n## d1\n\nTexto do post.\n";
+  const headers = ["--check", "platform-headers-unicos", "--md", social];
+  assert.equal(equivalentDir(script, headers, dir, { "03-social.md": md }).result.code, 0);
+  assert.equal(equivalentDir(script, headers, dir, { "03-social.md": `${md}\n# Social\n` }).result.code, 1);
+  assert.equal(equivalentDir(script, headers, dir, {}).result.code, 2);
+  const cov = ["--check", "humanizer-section-coverage", "--pre", pre, "--md", social];
+  equivalentDir(script, cov, dir, { "pre.md": md, "03-social.md": md });
+  equivalentDir(script, ["--stage", "2", "--json", "--edition-dir", dir], dir, { "03-social.md": md });
+  assert.equal(equivalentDir(script, ["--stage", "2", "--json"], dir, {}).result.code, 2);
+});
+
+test("lint-social-numbers: in-process == spawn (aviso, --fix, blocker, ausente e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/lint-social-numbers.ts";
+  const social = join(dir, "03-social.md");
+  const args = ["--social", social, "--approved", join(dir, "01-approved-capped.json")];
+  const files = {
+    "03-social.md": "# Social\n\n## d1\n\nUS$ 9 bilhões.\n\n### comment_diaria\n\nE mais 9 destaques.\n",
+    "01-approved-capped.json": approvedFixture(),
+  };
+  assert.equal(equivalentDir(script, args, dir, files).result.code, 0);
+  equivalentDir(script, [...args, "--fix"], dir, files);
+  const literal = { ...files, "03-social.md": "## d1\n\n### comment_diaria\n\nE mais {outros_count} destaques.\n" };
+  assert.equal(equivalentDir(script, [...args, "--post-stage5"], dir, literal).result.code, 1);
+  assert.equal(equivalentDir(script, [], dir, {}).result.code, 1);
+  // ENOENT não tratado: exit 1 nos dois caminhos.
+  const inProc = tryStageRunInProcess(script, args, REPO);
+  assert.equal(inProc?.code, spawnCli(script, args).code);
+  assert.match(inProc?.stderr ?? "", /ENOENT/);
+});
+
+test("check-humanizer-social: in-process == spawn (record-run, pendência, write, recusas)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/check-humanizer-social.ts";
+  const pre = join(dir, "_internal", "pre.md");
+  const post = join(dir, "_internal", "post.md");
+  const before = "# Social\n\n## d1\n\nTexto antigo.\n";
+  const after = "# Social\n\n## d1\n\nTexto novo.\n";
+  const files = { "_internal/pre.md": before, "_internal/post.md": after, "03-social.md": after };
+  const record = (step: string) => ["--record-run", "--step", step, "--pre", pre, "--post", post, "--edition-dir", dir];
+  const human = equivalentDir(script, record("humanizador"), dir, files);
+  assert.equal(human.result.code, 0);
+  assert.ok(human.files["_internal/.humanizer-run.json"]);
+  // Pendência e selo partem da prova do humanizador já gravada.
+  const proven = { ...files, "_internal/.humanizer-run.json": readFileSync(join(dir, "_internal", ".humanizer-run.json"), "utf8") };
+  assert.equal(equivalentDir(script, record("clarice"), dir, files).result.code, 0);
+  assert.equal(equivalentDir(script, record("humanizador"), dir, { ...files, "_internal/post.md": before }).result.code, 1);
+  const pending = ["--record-clarice-pending", "--reason", "clarice_unavailable", "--detail", "timeout", "--edition-dir", dir];
+  assert.equal(equivalentDir(script, pending, dir, proven).result.code, 0);
+  assert.equal(equivalentDir(script, pending, dir, files).result.code, 1);
+  equivalentDir(script, ["--write", "--edition-dir", dir], dir, files);
+  assert.equal(equivalentDir(script, ["--write", "--edition-dir", dir], dir, {}).result.code, 1);
+  assert.equal(equivalentDir(script, ["--write"], dir, {}).result.code, 1);
+});
+
+test("sync-coverage-line: in-process == spawn (grava, --check, no-op, sem pool e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/sync-coverage-line.ts";
+  const args = ["--edition-dir", dir];
+  const files = {
+    "02-reviewed.md":
+      "Para esta edição, eu (o editor) enviei 5 submissões e a diar.ia.br encontrou outros 130 artigos. " +
+      "Selecionamos os 34 mais relevantes para as pessoas que assinam a newsletter.\n",
+    "_internal/tmp-articles-raw.json": JSON.stringify([{ url: "https://example.com/a" }, { url: "https://example.com/b" }]),
+    "_internal/.marker-inject-inbox-urls.json": JSON.stringify({ editor_blocks: 1, newsletter_blocks: 0 }),
+  };
+  const ok = equivalentDir(script, args, dir, files);
+  assert.equal(ok.result.code, 0);
+  assert.notEqual(ok.files["02-reviewed.md"], files["02-reviewed.md"], "a fixture precisa exercitar a escrita");
+  assert.equal(equivalentDir(script, [...args, "--check"], dir, files).result.code, 1);
+  assert.equal(equivalentDir(script, args, dir, { "02-reviewed.md": "Sem contagem.\n" }).result.code, 0);
+  assert.equal(equivalentDir(script, args, dir, { "02-reviewed.md": files["02-reviewed.md"] }).result.code, 1);
+  assert.equal(equivalentDir(script, args, dir, {}).result.code, 1);
+  assert.equal(equivalentDir(script, [], dir, {}).result.code, 2);
 });
 
 test("exceção não tratada: mesmo exit code e causa no stderr; process.exit restaurado", (t) => {

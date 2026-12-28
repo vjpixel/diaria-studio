@@ -157,9 +157,10 @@ export function readPrefetchManifest(path: string): PrefetchManifestEntry[] | nu
   return parsed as PrefetchManifestEntry[];
 }
 
-function main(): void {
+/** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
+export function main(argv: string[] = process.argv.slice(2)): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const args = process.argv.slice(2);
+  const args = argv;
   const manifestFlag = args.indexOf("--manifest");
   const manifestArg = manifestFlag >= 0 ? args[manifestFlag + 1] : undefined;
   if (manifestFlag >= 0 && !manifestArg) {
