@@ -43,6 +43,8 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import io
+import contextlib
 import sqlite3
 import sys
 import tempfile
@@ -710,13 +712,84 @@ def main() -> int:
             verdicts["gpt-6.1-terra"] is False,
         )
         assert_true(
-            "#17031: gemini, custo > 0, base_url misto ou provider diferente seguem vazamento",
+            "#17031: custo > 0, base_url misto ou provider diferente seguem vazamento",
             all(verdicts[m] is True for m in (
-                "gemini-3.6-flash", "gpt-com-custo", "gpt-misto-url", "gpt-outro-provider")),
+                "gpt-com-custo", "gpt-misto-url", "gpt-outro-provider")),
         )
         assert_true(
             "#17031: tick — a linha auxiliar do terra nao conta como paga",
             len(ticks) == 1 and ticks[0]["paid_fallback_calls"] == 0 and ticks[0]["primary_calls"] == 1,
+        )
+
+    # --- #17031: rota do provedor Google (uso intencional, custo visivel) ---
+    g_url = "https://generativelanguage.googleapis.com/v1beta"
+    or_url = "https://openrouter.ai/api/v1"
+    with tempfile.TemporaryDirectory() as td:
+        db_path = Path(td) / "state.db"
+        con = sqlite3.connect(db_path)
+        con.execute(schema.replace("billing_mode TEXT,", "billing_mode TEXT, billing_base_url TEXT,"))
+        now = time.time()
+        tick = f"cron_{mod.CONTINUO_JOB_ID}_20261228_100000"
+        con.executemany(
+            "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                ("a1", "gemini-3.6-flash", "main", "", g_url, 1, 247, 0, 0.0, 0.00037, now),
+                (tick, "gemini-4-pro", "gemini", "", g_url, 3, 10, 10, 0.25, 0.5, now),
+                ("a2", "gemini-sem-url", "gemini", "", "", 1, 10, 10, 0.0, 0.1, now),
+                ("o1", "google/gemini-3.6-flash", "openrouter", "", or_url, 1, 10, 10, 0.02, 0.02, now),
+                ("o2", "gemini-em-outro", "openai", "", g_url, 1, 10, 10, 0.0, 0.1, now),
+                ("o3", "gemini-proxy", "gemini", "", "https://proxy.example/v1", 1, 10, 10, 0.0, 0.1, now),
+                ("o4", "gemini-host-falso", "main", "",
+                 "https://generativelanguage.googleapis.com.example/v1", 1, 10, 10, 0.0, 0.1, now),
+                ("o5", "z-ai/glm-5.2", "openrouter", "", or_url, 17, 10, 10, 0.459, 0.459, now),
+            ],
+        )
+        con.commit()
+        con.close()
+        old_db = mod.STATE_DB
+        mod.STATE_DB = db_path
+        try:
+            rows = mod.collect(days=1)
+            ticks = mod.collect_tick_composition(days=1)
+        finally:
+            mod.STATE_DB = old_db
+        by_model = {r["modelo"]: r for r in rows}
+        assert_true(
+            "#17031: provedor Google (main auxiliar ou gemini) nao e vazamento, mesmo com custo",
+            all(by_model[m]["vazamento_pago"] is False and by_model[m]["rota_google"] is True
+                for m in ("gemini-3.6-flash", "gemini-4-pro", "gemini-sem-url")),
+        )
+        assert_true(
+            "#17031: 'gemini' no nome vindo de outro provedor/endpoint, e glm pago, seguem vazamento",
+            all(by_model[m]["vazamento_pago"] is True and by_model[m]["rota_google"] is False
+                for m in ("google/gemini-3.6-flash", "gemini-em-outro", "gemini-proxy",
+                          "gemini-host-falso", "z-ai/glm-5.2")),
+        )
+        assert_true(
+            "#17031: custo da rota Google preservado (real e estimado)",
+            by_model["gemini-4-pro"]["custo_real"] == 0.25
+            and by_model["gemini-3.6-flash"]["custo_estimado"] == 0.00037,
+        )
+        assert_true(
+            "#17031: tick — chamada Google nao conta como paga",
+            len(ticks) == 1 and ticks[0]["paid_fallback_calls"] == 0 and ticks[0]["other_calls"] == 3,
+        )
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            mod.render(rows, 1)
+        out = buf.getvalue()
+        assert_true(
+            "#17031: render destaca custo real > 0 da rota Google e mostra o estimado",
+            "!! CUSTO REAL NA Rota Google" in out and "CUSTO REAL > 0" in out
+            and "estimado $0.600370" in out,
+        )
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            mod.render([r for r in rows if r["modelo"] == "gemini-3.6-flash"], 1)
+        out = buf.getvalue()
+        assert_true(
+            "#17031: render mostra a rota Google sem alarme com custo real 0",
+            "Rota Google" in out and "estimado $0.000370" in out and "!!" not in out,
         )
 
     if FAILED:
