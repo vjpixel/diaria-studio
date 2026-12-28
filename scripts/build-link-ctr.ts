@@ -276,7 +276,18 @@ function cleanText(html: string): string {
 // older cached posts (pre-DS-kicker template) used literal <b> headings.
 const KICKER_TD_OPEN_SRC = String.raw`<td(?=[\s>])(?=[^>]*font-weight:\s*bold)(?=[^>]*letter-spacing:\s*2px)(?=[^>]*text-transform:\s*uppercase)[^>]*>`;
 
-export function extractLinks(html: string): LinkEntry[] {
+/**
+ * #17496: o HTML do Kit grava o `&` do href escapado (`&amp;utm_medium=email`);
+ * sem decodificar, os UTMs saem da chave de `baseUrl()` e o clique não casa.
+ * DESLIGADO até o editor aprovar: ligar muda o CTR por categoria que o perfil
+ * de audiência e a afinidade usam na pontuação. Depois de ligar, rodar `--full`.
+ */
+export const DECODIFICAR_HREF = false;
+
+export function extractLinks(
+  html: string,
+  { decodificarHref = DECODIFICAR_HREF }: { decodificarHref?: boolean } = {},
+): LinkEntry[] {
   const entries: LinkEntry[] = [];
   const seen = new Set<string>();
 
@@ -291,7 +302,8 @@ export function extractLinks(html: string): LinkEntry[] {
   function tryPushAnchor(attrs: string, innerHtml: string, absoluteIdx: number): void {
     const hrefMatch = attrs.match(/href=["']([^"']+)["']/i);
     if (!hrefMatch) return;
-    const rawUrl = hrefMatch[1].trim();
+    const href = hrefMatch[1].trim();
+    const rawUrl = decodificarHref ? href.replace(/&(?:amp|#38|#x26);/gi, '&') : href;
     if (!rawUrl || rawUrl.startsWith('mailto:') || rawUrl.startsWith('#')) return;
     if (!isEditorial(rawUrl)) return;
 
@@ -434,6 +446,25 @@ export function matchClick(bu: string, clicks: any[]): ClickStat {
   if (fuzzy.length > 0) return sum(fuzzy);
 
   return zero;
+}
+
+/**
+ * Cliques de cada link de UMA edição. Segunda tentativa (#17496): link com UTM
+ * na chave, sem nenhuma linha própria, fica com as linhas de clique sem UTM do
+ * mesmo endereço, só se ele for o único link da edição ali. Com dois blocos no
+ * endereço (#7182) não há como saber de quem é o clique.
+ */
+export function matchLinks(links: ReadonlyArray<{ baseUrl: string }>, clicks: any[]): ClickStat[] {
+  const endereco = (u: string) => u.split('?')[0];
+  const chave = (u: string) => endereco(u).replace(/^https?:\/\//, '').replace(/\/$/, '').toLowerCase();
+  const linksNoEndereco = new Map<string, number>();
+  for (const l of links) linksNoEndereco.set(chave(l.baseUrl), (linksNoEndereco.get(chave(l.baseUrl)) ?? 0) + 1);
+  return links.map((l) => {
+    const direto = matchClick(l.baseUrl, clicks);
+    const achou = direto.verified_clicks + direto.unique_verified_clicks + direto.unique_clicks > 0;
+    if (achou || !l.baseUrl.includes('?') || linksNoEndereco.get(chave(l.baseUrl)) !== 1) return direto;
+    return matchClick(endereco(l.baseUrl), clicks);
+  });
 }
 
 // ─── CSV helpers ──────────────────────────────────────────────────────────────
@@ -612,9 +643,10 @@ function main() {
     if (!html) { skipped++; continue; }
 
     const links = extractLinks(html);
+    const clickStats = matchLinks(links, clicks);
 
-    for (const link of links) {
-      const clickStat = matchClick(link.baseUrl, clicks);
+    for (const [i, link] of links.entries()) {
+      const clickStat = clickStats[i];
       // #4834: unique_opens=0 é denominador AUSENTE, não uma taxa medida de 0%
       // — gravar "0.00" fazia esses 79 rows (post sem `unique_opens` populado)
       // indistinguíveis de um link real com CTR zero. Downstream já trata
