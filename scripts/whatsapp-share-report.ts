@@ -20,6 +20,7 @@
  * Env: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_WORKERS_TOKEN, CURSOS_KV_NAMESPACE_ID.
  * Exit: 0 ok; 1 sem leitura do KV; 2 tabela parcial (CSV ou store ausente, "?").
  */
+import { descontarCsv } from "./lib/desconto-cliques-automaticos.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import Papa from "papaparse";
@@ -259,7 +260,7 @@ async function main(): Promise<number> {
 
   const root = resolve(import.meta.dirname, "..");
   const csvPath = values["csv"] ?? resolve(root, "data/link-ctr-table.csv");
-  const clicks = existsSync(csvPath) ? clicksByEdition(readFileSync(csvPath, "utf8")) : null;
+  const clicks = existsSync(csvPath) ? clicksByEdition(descontarCsv(readFileSync(csvPath, "utf8"))) : null;
   if (!clicks) console.error(`[whatsapp-share-report] ${csvPath} ausente: cliques como "?".`);
   const store = readSignups(values["db"] ?? DEFAULT_DB_PATH);
   if (!store) console.error('[whatsapp-share-report] store de assinantes ausente ou ilegível: cadastros como "?".');

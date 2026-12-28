@@ -61,6 +61,7 @@
  * do gate sai com exit 2; sem ela, só avisa (a prévia pré-gate é legítima).
  */
 
+import { criarDesconto } from "./lib/desconto-cliques-automaticos.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { dirname } from "node:path";
@@ -164,7 +165,10 @@ function readEdition(date: string, editionsRootDir: string): EditionRead {
 export function loadUnifiedPostsForRanking(beehiivPostsDir: string, kitBroadcastsDir: string) {
   const beehiiv = existsSync(beehiivPostsDir) ? loadUnifiedBeehiivCache(beehiivPostsDir) : [];
   const kit = loadKitCache(kitBroadcastsDir);
-  return filterPublicEditionsWithWarning(mergeEditionsByDate(beehiiv, kit), "select-linkedin-weekly");
+  const desconto = criarDesconto();
+  const posts = desconto.posts(filterPublicEditionsWithWarning(mergeEditionsByDate(beehiiv, kit), "select-linkedin-weekly"));
+  console.error(desconto.resumo());
+  return posts;
 }
 
 /**

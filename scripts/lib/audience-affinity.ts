@@ -25,6 +25,7 @@
  *   }
  */
 
+import { descontarCsv } from "./desconto-cliques-automaticos.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { mtimeMs } from "./mtime.ts";
@@ -248,7 +249,7 @@ export function loadAudienceSignals(root?: string): AudienceSignals {
 
   if (existsSync(ctrPath)) {
     try {
-      const csv = readFileSync(ctrPath, "utf8");
+      const csv = descontarCsv(readFileSync(ctrPath, "utf8"));
       const parsed = parseCtrFromCsv(csv);
       if (parsed) {
         // Compute average CTR across all categories

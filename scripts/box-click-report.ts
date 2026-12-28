@@ -62,6 +62,7 @@ import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/cli-args.ts";
+import { criarDesconto, type CargaDesconto } from "./lib/desconto-cliques-automaticos.ts";
 import { listEditions } from "./lib/edition-utils.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import {
@@ -548,10 +549,14 @@ export function renderMarkdownTable(rows: RankingRow[]): string {
 export function loadUnifiedPostsCache(
   beehiivDir: string = POSTS_DIR,
   kitDir: string = DEFAULT_KIT_BROADCASTS_DIR,
+  opts: { desconto?: CargaDesconto; avisar?: (linha: string) => void } = {},
 ): PostCacheLike[] {
   const beehiiv = existsSync(beehiivDir) ? loadBeehiivCache(beehiivDir) : [];
   const kit = loadKitCache(kitDir); // já fail-soft — diretório ausente vira []
-  return mergeEditionsByDate(beehiiv, kit);
+  const desconto = criarDesconto(opts.desconto);
+  const posts = desconto.posts(mergeEditionsByDate(beehiiv, kit));
+  (opts.avisar ?? ((l) => console.error(l)))(desconto.resumo());
+  return posts;
 }
 
 function main(): void {
@@ -573,7 +578,8 @@ function main(): void {
   const dirsByAammdd = enumerateEditionDirs(EDITIONS_DIR);
   const aammddList = listEditions(EDITIONS_DIR).slice(0, lastN);
   const snippets = loadSnippets();
-  const posts = loadUnifiedPostsCache();
+  let resumoDesconto = "";
+  const posts = loadUnifiedPostsCache(undefined, undefined, { avisar: (l) => (resumoDesconto = l) });
 
   const readReviewedMd = (aammdd: string): string | null => {
     const dir = dirsByAammdd.get(aammdd);
@@ -596,6 +602,7 @@ function main(): void {
 
   console.log(`# Recomendação de boxes de divulgação — últimas ${aammddList.length} edições varridas\n`);
   console.log(renderMarkdownTable(rows));
+  console.log(`\n${resumoDesconto}`);
   const zeroWarning = formatAllZeroClicksWarning(rows.filter((r) => r.editions_appeared > 0).map((r) => r.total_unique_verified_clicks));
   if (zeroWarning) console.log(`\n${zeroWarning}`);
 

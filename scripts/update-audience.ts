@@ -31,6 +31,7 @@
  * via /diaria-atualiza-audiencia (quando há survey nova).
  */
 
+import { descontarCsv } from "./lib/desconto-cliques-automaticos.ts";
 import { readFileSync, writeFileSync, existsSync, copyFileSync, mkdirSync, readdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -501,7 +502,7 @@ export function parseCtrFromCsv(csv: string, today: Date = new Date()): CtrParse
 
 function parseCtr(ctrCsvPath: string = CTR_CSV): CtrParseResult | null {
   if (!existsSync(ctrCsvPath)) return null;
-  return parseCtrFromCsv(readFileSync(ctrCsvPath, "utf8"));
+  return parseCtrFromCsv(descontarCsv(readFileSync(ctrCsvPath, "utf8")));
 }
 
 // ─── Archive guard (#4366) ─────────────────────────────────────────────────────

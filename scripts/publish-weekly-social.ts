@@ -203,6 +203,7 @@
  * Output: appends em `data/weekly/{saturday}/06-weekly-published.json`.
  */
 
+import { criarDesconto } from "./lib/desconto-cliques-automaticos.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
 
@@ -695,7 +696,10 @@ export async function resolveWeeklyImageUrls(
 export function loadUnifiedPostsForRanking(beehiivPostsDir: string, kitBroadcastsDir: string) {
   const beehiiv = existsSync(beehiivPostsDir) ? loadUnifiedBeehiivCache(beehiivPostsDir) : [];
   const kit = loadKitCache(kitBroadcastsDir);
-  return filterPublicEditionsWithWarning(mergeEditionsByDate(beehiiv, kit), "publish-weekly-social");
+  const desconto = criarDesconto();
+  const posts = desconto.posts(filterPublicEditionsWithWarning(mergeEditionsByDate(beehiiv, kit), "publish-weekly-social"));
+  console.error(desconto.resumo());
+  return posts;
 }
 
 /** Lê `data/beehiiv-cache/posts/*.json` (cache local, populado por `scripts/beehiiv-sync.ts` + MCP `list_post_clicks`). Beehiiv-only de propósito — ver docstring de `loadUnifiedPostsForRanking` acima. */

@@ -125,7 +125,7 @@ Saída (`summarizeLeitores`):
 
 ## Clique de verificador automático de e-mail (#17332, medido em 28/12/2026)
 
-Verificador de link de e-mail corporativo pode clicar nos links da edição logo depois do envio, e o Kit registra como clique do assinante. **Esta seção só mede: `leitor-v1` e o cálculo do CTR não mudaram.**
+Verificador de link de e-mail corporativo pode clicar nos links da edição logo depois do envio, e o Kit registra como clique do assinante. **Decisão do editor (28/12/2026): descontar esses cliques só nas análises de clique por link.** `leitor-v1`, a contagem de leitores, o CTR da base e a série histórica não mudam (ver "Decisão e desconto", abaixo).
 
 ### Método
 
@@ -176,12 +176,27 @@ No clique **por link** o peso é outro. Os 8 somam 5.269 pares (assinante, link 
 - Só Kit: Beehiiv e Brevo entram no `leitor-v1`, mas não têm essa medida.
 - Não foi medido o efeito no CAC por leitor, por canal, nem na ordenação dos links por clique.
 
-### Recomendação (pendente do editor)
+### Decisão e desconto
 
-1. **Clique por link:** tirar os marcados das análises que somam ou comparam cliques por link. É onde a distorção é grande (ao menos um terço).
-2. **`leitor-v1`:** manter como está. O efeito é de 7 leitores (1,5%). Se o editor quiser tirá-los, a regra de versionamento acima pede um `leitor-v2`, sem recalcular o histórico.
-3. **CTR:** ao citar, informar que os marcados respondem por cerca de 0,4 ponto do CTR da base e 0,6 ponto do CTR por edição.
-4. Usar o nível intermediário e refazer a lista a cada medição, sem lista fixa de endereços ou domínios no repo.
+Medição: 7 a 8 de 1.316 assinantes, que respondem por pelo menos 34% dos cliques por link. Decisão do editor em 28/12/2026 (#17332): descontar **só nas análises de clique por link**.
+
+**Por que a definição de leitor não muda:** tirar os marcados mexe em 7 leitores (1,5%), a marcação é indício e não prova, e tirá-los pediria um `leitor-v2` que quebra a comparação com a série. Por link o peso é de ao menos um terço, e é ali que ele distorce o ranking.
+
+**Como funciona** (`scripts/lib/desconto-cliques-automaticos.ts`):
+
+- `medir-cliques-automaticos.ts --fetch --cache <arquivo> --gravar-desconto` grava `data/diaria-subscribers/desconto-cliques-automaticos.json`: por edição e URL, quantos marcados clicaram. Nenhum id ou e-mail. Usa o nível intermediário, refeito a cada medição. Com horário faltando em qualquer consulta, não grava.
+- Quem agrega cliques por link subtrai essas contagens na leitura. Os caches e o `link-ctr-table.csv` ficam crus.
+- Cada saída diz quantos assinantes e cliques foram descontados. Artefato ausente, edição do Kit fora dele e envio da Beehiiv aparecem como **não descontados**, nunca como zero.
+
+| Desconta | Não desconta |
+|---|---|
+| Ranking das caixas (`box-click-report.ts`, `select-boxes-by-clicks.ts`) | `leitor-v1`, contagem de leitores e CTR da base (`leitor.ts`, `leitor-store.ts`) |
+| Use Melhor e Radar do mensal (`monthly-click-sections.ts`) | Arquivo `link-ctr-table.csv` (`build-link-ctr.ts`) |
+| Seleções semanais (`select-linkedin-weekly.ts`, que o `weekly-shared-selection.ts` usa, `prep-weekly-twitter.ts`, `publish-weekly-social.ts`) | Pergunta de frequência (conta pessoas, não cliques) |
+| Leitura do CSV em `update-audience.ts`, `lib/audience-affinity.ts`, `build-diaria-dashboard-data.ts`, `whatsapp-share-report.ts` | `analyze-h4.ts`, `analyze-scorer-impact.ts`, `check-calibration-regression.ts` (estudos e linha de base) |
+| Amostra do viral score (`calibrate-viral-score.ts`) | Painéis da Brevo e `kit-provider-split.ts` (sem a medida) |
+
+**O desconto é um piso:** só alcança os cliques que o store capturou por link (10.209 de 15.445 na medição). Edição nova só é descontada depois de uma nova medição, que hoje é manual.
 
 ## Mapa de origem recuperada (`scripts/build-origem-map.ts`)
 

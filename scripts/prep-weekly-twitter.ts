@@ -57,6 +57,7 @@
  * no MESMO `06-weekly-published.json` dos outros 3 canais).
  */
 
+import { criarDesconto } from "./lib/desconto-cliques-automaticos.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
 
@@ -149,7 +150,10 @@ export async function buildTwitterWeeklyPost(
 export function loadUnifiedPostsForRanking(beehiivPostsDir: string, kitBroadcastsDir: string) {
   const beehiiv = existsSync(beehiivPostsDir) ? loadUnifiedBeehiivCache(beehiivPostsDir) : [];
   const kit = loadKitCache(kitBroadcastsDir);
-  return filterPublicEditionsWithWarning(mergeEditionsByDate(beehiiv, kit), "prep-weekly-twitter");
+  const desconto = criarDesconto();
+  const posts = desconto.posts(filterPublicEditionsWithWarning(mergeEditionsByDate(beehiiv, kit), "prep-weekly-twitter"));
+  console.error(desconto.resumo());
+  return posts;
 }
 
 /**

@@ -7,6 +7,10 @@
  *
  *   npx tsx scripts/medir-cliques-automaticos.ts [--db P] [--cache P] [--fetch]
  *     [--kit-cache DIR] [--env-root DIR] [--timing-edicoes 20] [--controle 30] [--json]
+ *     [--gravar-desconto] [--desconto-path P]
+ *
+ * `--gravar-desconto` grava o artefato (só contagens por edição e URL) que as
+ * análises de clique por link leem. Recusa se faltar horário de alguma consulta.
  *
  * Os cliques únicos por link do Kit (denominador conservador) vêm de
  * `clicks[].unique_clicks` em `data/kit-cache/broadcasts/{id}.json`, cópia de
@@ -45,23 +49,27 @@ import { buildCanonicalEdicaoMapFromEvents } from "./lib/diaria-subscribers-edic
 import {
   avaliarNivel,
   distribuirRapidos,
+  marcar,
   NIVEIS,
   RECEBIDAS_MIN,
   type PessoaCliques,
   type ResultadoNivel,
 } from "./lib/cliques-automaticos.ts";
+import { DEFAULT_DESCONTO_PATH, montarDesconto } from "./lib/desconto-cliques-automaticos.ts";
 
 const DEFAULT_KIT_CACHE = resolve(dirname(fileURLToPath(import.meta.url)), "..", "data/kit-cache/broadcasts");
 
 export const CLI_SPEC: CliSpec = {
   script: "scripts/medir-cliques-automaticos.ts",
-  booleans: ["fetch", "json"],
-  values: ["db", "cache", "kit-cache", "env-root", "timing-edicoes", "controle"],
+  booleans: ["fetch", "json", "gravar-desconto"],
+  values: ["db", "cache", "kit-cache", "env-root", "timing-edicoes", "controle", "desconto-path"],
   numeric: ["timing-edicoes", "controle"],
 };
 
 /** Edição diária: broadcast com 10+ URLs clicadas (avisos e reenvios têm 1 ou 2). */
 export const URLS_MIN_EDICAO = 10;
+/** Nível recomendado em `docs/definicao-leitor.md`. */
+export const NIVEL_DO_DESCONTO = "intermediario";
 
 export interface Coleta {
   pessoas: PessoaCliques[];
@@ -178,6 +186,23 @@ export function somarCliquesKit(dir: string, edicoes: readonly string[]) {
   return { cliques, semCache };
 }
 
+/** Um registro por (edição, URL, assinante) com clique no store. */
+export function cliquesPorAssinante(db: DatabaseSync) {
+  return db
+    .prepare(
+      `SELECT DISTINCT edicao, url, CAST(subscriber_id AS TEXT) AS key FROM event
+       WHERE platform='kit' AND type='click' AND url IS NOT NULL`,
+    )
+    .all() as { edicao: string; url: string; key: string }[];
+}
+
+/** Horário faltando em qualquer consulta = lista de marcados incompleta. */
+export function motivoParaNaoGravar(consultas: readonly Consulta[], cache: Record<string, number | null>): string | null {
+  if (consultas.length === 0) return "nenhuma consulta de horário a fazer";
+  const faltam = consultas.filter((q) => !(q.chave in cache)).length;
+  return faltam > 0 ? `${faltam} de ${consultas.length} consulta(s) sem horário (rodar com --fetch)` : null;
+}
+
 export interface Consulta {
   /** `idDoKit:edição`. */
   chave: string;
@@ -232,6 +257,7 @@ async function main(): Promise<void> {
   }
   const db = new DatabaseSync(getStringArg(argv, "db") ?? DEFAULT_DB_PATH, { readOnly: true });
   const c = coletar(db);
+  const cliques = hasFlag(argv, "gravar-desconto") ? cliquesPorAssinante(db) : [];
   db.close();
   const amostra = selecionarAmostra(c.pessoas, getIntArg(argv, "controle", { min: 0 }) ?? 30);
   const recentes = new Set(c.edicoes.slice(-(getIntArg(argv, "timing-edicoes", { min: 1 }) ?? 20)));
@@ -271,6 +297,28 @@ async function main(): Promise<void> {
     console.error(`[cliques-automaticos] ${horarios.falhas} consulta(s) falharam; 1ª: ${horarios.primeiraFalha}`);
     // Tudo falhou (chave, rede): o resultado não vale.
     if (horarios.falhas === horarios.chamadas) process.exitCode = 1;
+  }
+
+  if (hasFlag(argv, "gravar-desconto")) {
+    const motivo = motivoParaNaoGravar(consultas, cache);
+    if (motivo) {
+      console.error(`[cliques-automaticos] desconto NÃO gravado: ${motivo}.`);
+      process.exitCode = 1;
+    } else {
+      const nivel = NIVEIS.find((n) => n.nome === NIVEL_DO_DESCONTO)!;
+      const artefato = montarDesconto({
+        geradoEm: new Date().toISOString(),
+        nivel: nivel.nome,
+        marcados: marcar(c.pessoas, nivel),
+        datas: c.datas,
+        cliques,
+      });
+      const destino = getStringArg(argv, "desconto-path") ?? DEFAULT_DESCONTO_PATH;
+      writeFileAtomic(destino, JSON.stringify(artefato));
+      console.error(
+        `[cliques-automaticos] desconto gravado: ${artefato.assinantes_marcados} assinante(s), ${c.datas.size} edição(ões).`,
+      );
+    }
   }
 
   const niveis: ResultadoNivel[] = NIVEIS.map((n) => avaliarNivel(c.pessoas, c.edicoes, n));
