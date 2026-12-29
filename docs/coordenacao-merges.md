@@ -15,6 +15,31 @@ Só quando o editor **designa**, na conversa da própria sessão, UMA sessão in
 5. Prioridade de fila é do editor; sem indicação, ordem de chegada.
 6. PR sem dono vivo (ex.: do cron do contínuo com o merger parado) pode ser **adotada** pela coordenadora ou por quem ela indicar: aplica o review pendente, resolve os threads, e mergeia pelo mesmo caminho.
 
+## Pedido de merge pelo registro (#17816)
+
+O sinal "PR #N pronta" por `SendMessage` fica retido quando as duas sessões usam modos de permissão diferentes: o harness espera o editor aprovar na tela da outra, e a mensagem expira (28 e 29/12/2026, no `300`). O pedido também pode ser gravado no `session-registry`, que não depende de mensagem entre sessões. Muda só o canal: o guard do #5716 continua igual, o pedido **não autoriza nada** e a concessão continua sendo o `grant-merge`, escopada à PR.
+
+Quem pede (a sessão bloqueada), com o SHA completo do HEAD revisado:
+
+```bash
+npx tsx scripts/lib/session-registry.ts request-merge --pr N --sha SHA40 [--repo owner/name]
+```
+
+A coordenadora consulta no laço de merge dela (junto da varredura do passo 2):
+
+```bash
+npx tsx scripts/lib/session-registry.ts merge-requests
+```
+
+A saída é um JSON com os pedidos das últimas 24h. Cada pendente é conferido contra o HEAD atual da PR: SHA diferente ou PR fora de `OPEN` vira `invalid`, com o motivo, e a sessão pede de novo. `headChecked: false` num pendente quer dizer que o `gh` não respondeu: não conceder sem conferir. Para cada pendente conferido, depois das verificações do passo 3:
+
+- **conceder:** `grant-merge --kind {overnight|develop} --granted-to {requestedBy} --pr N --repo {repo}` (marca o pedido como `granted` se o SHA pedido ainda é o HEAD; senão vira `invalid`, com aviso);
+- **recusar:** `refuse-merge-request --pr N --repo {repo} --reason "motivo" [--requested-by {requestedBy}]`.
+
+Cada pendente conferido sai com os dois comandos prontos em `comandos`, já com o `--repo` do pedido.
+
+Quem pediu lê a resposta com o mesmo `merge-requests` e, concedido, segue a ordem de sempre (`check-merge-grant`, `merge-lock-acquire --pr N`, merge, `merge-lock-release --pr N`). Entre máquinas o pedido viaja pelo sync do Drive, como o resto de `data/sessions/`.
+
 ## Razão adição:remoção (#7113, defeito 1 da #7292)
 
 A coordenadora é quem emite `round_diff_stats` desta rodada — é ela quem enxerga o começo e o fim, as demais sessões só têm a própria PR. Mesma proeminência que `/diaria-overnight`/`/diaria-develop` já dão a isso (ver as respectivas `SKILL.md`, seção "Razão adição:remoção"): antes desta seção existir, uma rodada coordenada de sessão interativa não emitia o evento — a série de 7d só via metade do trabalho real do repo (achado ao vivo: comentário 2 da #7292, rodada de 03/09/2026, 14 PRs/+5.042/−140, medida à mão porque não apareceu em nenhum `run-log.jsonl`).
