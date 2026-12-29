@@ -22,7 +22,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
@@ -136,7 +136,8 @@ async function main(): Promise<number | void> {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "d1-locks-setup.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   void runCli(main, {
     onError: (e) => console.error(`[d1-locks-setup] erro: ${(e as Error).message}`),
   });

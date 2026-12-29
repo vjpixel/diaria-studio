@@ -26,7 +26,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { isMainModule, getStringArg, hasFlag } from "./lib/cli-args.ts";
+import { isMainModule, getStringArg, hasFlag, refuseDryRun } from "./lib/cli-args.ts";
 import { loadResolvedFacebookPages } from "./lib/facebook-pages.ts";
 import { monthlyDir, requireMonthlyCycleArg } from "./lib/mensal/monthly-paths.ts";
 import { readApoiadoresState } from "./lib/mensal/monthly-apoiadores-state.ts";
@@ -219,7 +219,8 @@ function main(): void {
   console.log(`OK — canal "${channelArg}" gravado como "${statusArg}" em ${statePath}.`);
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "mark-retrospectiva-channel.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   try {
     main();
   } catch (e) {

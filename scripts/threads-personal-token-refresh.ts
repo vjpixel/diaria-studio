@@ -32,7 +32,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
@@ -79,6 +79,7 @@ async function main(): Promise<number> {
   return r.exitCode;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "threads-personal-token-refresh.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   runCli(main, { onError: (e) => console.error(`${LOG_PREFIX} erro:`, e) });
 }

@@ -114,7 +114,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tryStageRunInProcess } from "./lib/stage-run-inprocess.ts";
 import { enableSentinelInProcess, registerHaltBannerInProcess, registerStage2LocalClisInProcess } from "./stage-run-inprocess-handlers.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { CLARICE_NORMAL_DEADLINE_MS, resolveClariceStage2DeadlineForEdition, type ClariceStage2Deadline } from "./lib/clarice-stage2-deadline.ts";
 import { emitStepTimings, StepTimingRecorder } from "./lib/runner-step-timings.ts";
@@ -1623,7 +1623,8 @@ function runStage2Phase(opts: Stage2RunOptions, deps: Stage2RunDeps): Stage2RunR
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "stage-2-run.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const argv = process.argv.slice(2);
   // #14599: o sentinel roda no mesmo processo só nas fases que o chamam
   // (assert do pre-dispatch, write do post-gate).

@@ -98,7 +98,7 @@
  *   npx tsx scripts/send-monthly-apoiadores.ts --cycle 2607-08 --mark-sent  # confirma envio manual já feito
  */
 import { requireMonthlyCycleArg, monthlyDir as resolveMonthlyDir } from "./lib/mensal/monthly-paths.ts";
-import { hasFlag } from "./lib/cli-args.ts";
+import { hasFlag, refuseDryRun } from "./lib/cli-args.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { renderMonthlyApoiadoresKitEmail } from "./render-monthly-apoiadores-kit.ts";
 import {
@@ -282,7 +282,8 @@ async function main(): Promise<void> {
   );
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "send-monthly-apoiadores.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(`[send-monthly-apoiadores] ${(e as Error).message}`);
     process.exit(1);

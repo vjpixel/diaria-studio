@@ -106,7 +106,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveImageGeneratorsInUse, resolveImageLastResort, type ImageGeneratorConfig } from "./lib/image-backends.ts"; // #16125
 import { existsSync, readFileSync } from "node:fs";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 
 // Mesma disciplina do #4983 — carregar .env ANTES de qualquer outro código.
@@ -1132,7 +1132,8 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
 // CLI
 // ---------------------------------------------------------------------------
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "stage-3-run.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const deps = productionDeps(ROOT);
   runStage3(process.argv.slice(2), deps).then((r) => {
     console.log(JSON.stringify(r, null, 2));

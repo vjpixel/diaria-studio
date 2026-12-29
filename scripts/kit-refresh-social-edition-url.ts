@@ -75,7 +75,7 @@ import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { getBroadcast } from "./lib/kit-client.ts";
 import { readPublishedState } from "./publish-newsletter-kit.ts";
 import {
@@ -375,7 +375,8 @@ export async function main(rootDirOverride?: string): Promise<void> {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "kit-refresh-social-edition-url.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     process.stderr.write(
       `[kit-refresh-social-edition-url] erro fatal: ${e instanceof Error ? e.stack ?? e.message : String(e)}\n`,

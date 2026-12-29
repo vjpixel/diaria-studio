@@ -34,7 +34,7 @@
  * (review do #11455): o JSON sai sempre, com as falhas resumidas em `detail`.
  */
 import { spawnSync } from "node:child_process";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 
 export type UpdateBranchOutcome =
   | "accepted"
@@ -147,7 +147,8 @@ export function waitForHeadChange(
   return { outcome: "timeout", headAfter, readErrors };
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "gh-pr-update-branch.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   try {
     const { values, flags } = parseArgs(process.argv.slice(2));
     const pr = Number(values.pr);

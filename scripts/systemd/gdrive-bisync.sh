@@ -138,6 +138,19 @@ for a in "$@"; do
   set -- "$@" "$a"
 done
 
+# `RCLONE_DRY_RUN` no ambiente faz o rclone simular sem este script saber, e a
+# rodada carimbaria sucesso (#17747). Recusa em vez de limpar: quem exportou a
+# variável pode estar esperando um ensaio.
+if [ "$DRY_RUN" -eq 0 ]; then
+  case "${RCLONE_DRY_RUN:-}" in
+    ''|0|f|F|false|FALSE|False) ;;
+    *)
+      echo "gdrive-bisync: RCLONE_DRY_RUN=$RCLONE_DRY_RUN no ambiente recusado — para simular passe --dry-run. Nada foi feito (#17747)" >&2
+      exit 2
+      ;;
+  esac
+fi
+
 # Grava um carimbo de forma atômica (tmp + mv). Falha de escrita só avisa:
 # o carimbo é sinal pro alarme, nunca motivo pra mudar o exit do sync.
 stamp() {
