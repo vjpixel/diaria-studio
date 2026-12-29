@@ -69,8 +69,9 @@ export function toClaudeEnvelope(stdout: string): { envelope: string; ok: boolea
   const why = [error, r?.finished_reason, denied && `negado: ${JSON.stringify(denied)}`].filter(Boolean).join(" | ");
   const reason = ok ? "" : `agy ${r?.status ?? "sem resultado"}${why ? `: ${why}` : ""}`.slice(0, 600);
   const u = r?.usage ?? {};
+  // `input_tokens` do `agy` já vem sem o cache, como no Claude (#17652: passo com 2.420 de entrada e 10.691 de cache).
   const cached = u.cache_read_tokens ?? 0;
-  const usage = { input_tokens: Math.max(0, (u.input_tokens ?? 0) - cached), cache_read_input_tokens: cached, output_tokens: u.output_tokens ?? 0 };
+  const usage = { input_tokens: u.input_tokens ?? 0, cache_read_input_tokens: cached, output_tokens: u.output_tokens ?? 0 };
   const envelope = JSON.stringify({
     type: "result", subtype: ok ? "success" : "error", is_error: !ok, result: r?.response || reason,
     ...(ok ? {} : { terminal_reason: reason }),
