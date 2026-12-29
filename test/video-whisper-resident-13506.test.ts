@@ -13,6 +13,10 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { CLOCK_OFFSET_ENV, parseClockOffsetMs } from "../scripts/lib/test-suite-preload.mjs";
+
+/** #17822: o Python lê o relógio real, também quando a suíte roda adiantada. */
+const pythonNow = () => (Date.now() - parseClockOffsetMs(process.env[CLOCK_OFFSET_ENV])) / 1000;
 
 const HELPER = resolve("scripts/video/transcribe_words.py");
 
@@ -187,7 +191,7 @@ describe("#13506 transcribe_words.py residente", { skip: PY ? false : "sem pytho
   it("residente vivo mas parado no load (heartbeat velho): não espera o WAIT inteiro, cai na carga local (#13530 review)", () => {
     const env = fakeEnv();
     // pid vivo (o do próprio teste, como no Windows antes do OpenProcess) e ready:false com heartbeat recente que ninguém renova
-    const now = Date.now() / 1000;
+    const now = pythonNow();
     writeFileSync(env.state, JSON.stringify({ pid: process.pid, ready: false, at: now, hb: now, model: "large-v3-turbo", device_req: "cpu", helper: helperFingerprint() }));
     const t0 = Date.now();
     const r = run(env, [], { DIARIA_WHISPER_RESIDENT_WAIT_S: "60", DIARIA_WHISPER_RESIDENT_HEARTBEAT_STALE_S: "2" });
@@ -223,7 +227,7 @@ describe("#13506 transcribe_words.py residente", { skip: PY ? false : "sem pytho
 
   it("estado de load com heartbeat já vencido na entrada: é tratado como morto e sobe um residente novo", () => {
     const env = fakeEnv();
-    const old = Date.now() / 1000 - 120;
+    const old = pythonNow() - 120;
     writeFileSync(env.state, JSON.stringify({ pid: process.pid, ready: false, at: old, hb: old, model: "large-v3-turbo", device_req: "cpu", helper: helperFingerprint() }));
     const r = run(env, []);
     assert.equal(r.status, 0, r.stderr);

@@ -24,6 +24,18 @@ cada parágrafo.
 
 ---
 
+## Suíte com relógio adiantado (GitHub Actions, #17822)
+
+`.github/workflows/weekly-clock-shift.yml`, sábado 07:23 UTC: roda a suíte nos 4
+shards com o relógio 30 dias à frente (`DIARIA_TEST_CLOCK_OFFSET_DAYS`, lido por
+`scripts/lib/test-suite-preload.mjs`) e, havendo teste falho, abre ou comenta uma
+issue `alarm` + `alarm-acao` P2 (`scripts/clock-shift-suite-alarm.ts`). Não é
+task do `300`: fica fora dele pela memória. Vermelho sem resumo da suíte (runner,
+npm, travamento) não abre issue. Ensaio do alarme: `gh workflow run
+weekly-clock-shift.yml -f plant_failure=true`.
+
+---
+
 ## Onde agendar: no `300` (#16570)
 
 Todo agendamento roda no `300`, nunca no app do Claude do Neo (que só roda com o

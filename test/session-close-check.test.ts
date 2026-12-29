@@ -486,7 +486,9 @@ describe("#15507 branchAtSessionStart", () => {
   it("lê o formato real do git reflog", () => {
     const dir = mkdtempSync(join(tmpdir(), "close-check-reflog-"));
     try {
-      const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+      // #17822: o git não é Node; a data vem daqui para valer no relógio adiantado.
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_COMMITTER_DATE: new Date().toISOString() } });
       git("init", "-q", "-b", "main");
       git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
       const before = Date.now() - 5_000;
