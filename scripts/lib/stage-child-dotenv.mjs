@@ -7,8 +7,8 @@
  * que o systemd leu. Aqui o valor vem do parser do dotenv, que pode divergir do
  * `EnvironmentFile=` (docs/systemd-env-divergence.md).
  */
-import { realpathSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { appendFileSync, realpathSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "dotenv";
 
@@ -26,14 +26,34 @@ export function loadDotenvForScript(entry, { root = ROOT, env = process.env } = 
     }
     return process.platform === "win32" ? full.toLowerCase() : full;
   };
-  if (!norm(entry).startsWith(join(norm(root), "scripts") + sep)) return false;
+  const scripts = join(norm(root), "scripts");
+  if (!norm(entry).startsWith(scripts + sep)) return false;
   const envFile = join(root, ".env");
   const result = config({ path: envFile, override: false, processEnv: env, quiet: true });
   // Só stderr (o stdout dos scripts é JSON) e só o código do erro, nunca valores.
   if (result.error) {
     process.stderr.write(`[stage-child-dotenv] .env não carregado (${result.error.code ?? "erro"}): ${envFile}\n`);
+    recordFailure(env, result.error.code ?? "erro", relative(scripts, norm(entry)));
+  } else if (Object.keys(result.parsed ?? {}).length === 0) {
+    // Arquivo vazio não é erro para o dotenv, mas o script fica sem chave do mesmo jeito.
+    recordFailure(env, "VAZIO", relative(scripts, norm(entry)));
   }
   return !result.error;
+}
+
+/**
+ * #17769: o stderr acima se perde quando o stage termina bem; o runner lê este
+ * arquivo (ver `stage-child-env.ts`). Nunca valor nem nome de chave. Uma linha
+ * por `append`, porque vários processos gravam ao mesmo tempo.
+ */
+function recordFailure(env, code, script) {
+  const file = env.DIARIA_DOTENV_FAILURE_FILE;
+  if (!file) return;
+  try {
+    appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), code, script: script.replaceAll("\\", "/") })}\n`);
+  } catch {
+    // diagnóstico nunca derruba o script
+  }
 }
 
 loadDotenvForScript(process.argv[1]);
