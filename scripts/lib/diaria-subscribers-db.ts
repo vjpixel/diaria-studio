@@ -576,7 +576,7 @@ export function migrateEventColumns(db: DatabaseSync): void {
  * Infixo do caminho de trabalho de um rebuild atômico do store. O `.db` em
  * construção (e os sidecars `-wal`/`-shm` que o SQLite criar pra ele) vive no
  * MESMO diretório do store definitivo — `rename` entre filesystems distintos
- * falha (EXDEV) e `data/` pode ser um mount próprio (OneDrive/rclone), então
+ * falha (EXDEV) e `data/` pode ser um mount próprio (Google Drive/rclone), então
  * o tmp NÃO pode ser `os.tmpdir()`.
  */
 const REBUILD_TMP_INFIX = ".rebuild-tmp-";
@@ -588,8 +588,8 @@ const REBUILD_TMP_INFIX = ".rebuild-tmp-";
  *
  * **Motivação (#7187):** o `--reset` do builder
  * (`diaria-subscribers-ingest-beehiiv.ts`, #7181) apagava o `.db` e recriava
- * no lugar. Entre máquinas (o store é sincronizado via OneDrive), a DELEÇÃO
- * se propagava antes da recriação terminar: a outra máquina ficava sem store
+ * no lugar. Entre máquinas (o store sincroniza pelo Google Drive; na época,
+ * OneDrive), a DELEÇÃO se propagava antes da recriação terminar: a outra máquina ficava sem store
  * nenhum — só os sidecars `-wal`/`-shm` órfãos, estado inválido (um
  * consumidor local falha, ou pior, tenta abrir banco a partir de sidecars que
  * não correspondem a arquivo nenhum). O `-wal` observado com mtime anterior à

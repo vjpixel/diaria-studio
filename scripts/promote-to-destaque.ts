@@ -290,7 +290,7 @@ function jsonContent(data: unknown): string {
   return JSON.stringify(data, null, 2) + "\n";
 }
 
-/** #9188: escrita verificada (OneDrive) de um JSON avulso. */
+/** #9188: escrita verificada (`data/` sincronizado) de um JSON avulso. */
 function writeJson(path: string, data: unknown): void {
   writeFilesVerified([{ path, content: jsonContent(data) }], "promote-to-destaque");
 }

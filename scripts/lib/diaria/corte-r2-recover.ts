@@ -4,7 +4,7 @@
  * O timer do corte avulso (`scripts/shorts-corte-timer.ts`, no 300) exige o
  * vídeo e a capa do corte na pasta `data/cortes/{slug}/` para conferir o
  * sha256 contra o "pode publicar" (#11912). Os arquivos chegam ao 300 pelo
- * OneDrive, e em 08/11/2026 o mp4 de 93 MB do corte `modelos-chatgpt-261108`
+ * sync de `data/` (Google Drive; na época, OneDrive), e em 08/11/2026 o mp4 de 93 MB do corte `modelos-chatgpt-261108`
  * não chegou: o `corte.json`, a capa e o registro sincronizaram, o vídeo não,
  * e Instagram, LinkedIn e Threads pessoais ficaram ~1h50 atrasados (alarmes
  * `missing-video`, contorno manual por scp).

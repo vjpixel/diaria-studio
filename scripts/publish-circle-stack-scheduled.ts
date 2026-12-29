@@ -308,7 +308,7 @@ export interface CyclePaths {
 }
 
 function readIfExists(path: string): string | null {
-  // #12554: arquivo offline no OneDrive sai com o caminho, não só `UNKNOWN`.
+  // #12554: arquivo só na nuvem (offline) sai com o caminho, não só `UNKNOWN`.
   return existsSync(path) ? readUtf8WithContext(path) : null;
 }
 
