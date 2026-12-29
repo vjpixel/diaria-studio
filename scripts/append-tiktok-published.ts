@@ -14,6 +14,7 @@
  *     [--scheduled-at 2026-12-07T18:00:00-03:00] \
  *     [--url https://www.tiktok.com/@diar.ia.br/photo/...] \
  *     [--reason "erro da Buffer"] \
+ *     [--manual]   (#17796: só com send_unknown; entregue ao editor, sem Buffer)
  *     [--carousel-format atual|desenho|video|video_parado]   (#16582: o que de fato foi enviado)
  *
  * `scheduled` exige `--buffer-post-id` (o id do `create_post`); `failed` e
@@ -28,16 +29,19 @@
  * recusado.
  */
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
-import { appendSocialPosts, keepSentCarouselFormat, type PostEntry } from "./lib/social-published-store.ts";
+import { appendSocialPosts, keepManualFlag, keepSentCarouselFormat, type PostEntry } from "./lib/social-published-store.ts";
 import { isTikTokPostUrl } from "./lib/tiktok-carousel.ts";
 import { SOCIAL_CAROUSEL_FORMATS } from "./lib/narrative-carousel.ts"; // #16582
 
 const VALID_STATUSES = new Set(["scheduled", "published", "failed", "send_unknown"]);
 
-export function buildTikTokEntry(values: Record<string, string | undefined>): { ok: true; entry: PostEntry } | { ok: false; error: string } {
+export function buildTikTokEntry(values: Record<string, string | undefined>, flags: ReadonlySet<string> = new Set()): { ok: true; entry: PostEntry } | { ok: false; error: string } {
   const { destaque, status, url, reason } = values;
   const bufferId = values["buffer-post-id"];
   const carouselFormat = values["carousel-format"];
+  if (values["manual"] !== undefined || (flags.has("manual") && status !== "send_unknown")) {
+    return { ok: false, error: "--manual não leva valor e só vale com --status send_unknown" };
+  }
   if (!destaque || !status) return { ok: false, error: "--destaque e --status são obrigatórios" };
   if (!VALID_STATUSES.has(status)) return { ok: false, error: `--status inválido: ${status}. Use: ${[...VALID_STATUSES].join(", ")}` };
   if (status === "scheduled" && !bufferId) return { ok: false, error: "--status scheduled exige --buffer-post-id (id do create_post)" };
@@ -60,23 +64,24 @@ export function buildTikTokEntry(values: Record<string, string | undefined>): { 
       ...(reason ? { reason } : {}),
       ...(bufferId ? { buffer_post_id: bufferId } : {}),
       ...(carouselFormat ? { carousel_format: carouselFormat } : {}),
+      ...(flags.has("manual") ? { manual: true } : {}),
     },
   };
 }
 
 function main() {
-  const { values } = parseArgs(process.argv.slice(2));
+  const { values, flags } = parseArgs(process.argv.slice(2));
   const publishedPath = values["published-path"];
   if (!publishedPath) {
     console.error("ERRO: --published-path é obrigatório.");
     process.exit(1);
   }
-  const built = buildTikTokEntry(values);
+  const built = buildTikTokEntry(values, flags);
   if (!built.ok) {
     console.error(`ERRO: ${built.error}`);
     process.exit(1);
   }
-  appendSocialPosts(publishedPath, [keepSentCarouselFormat(publishedPath, built.entry)]);
+  appendSocialPosts(publishedPath, [keepManualFlag(publishedPath, keepSentCarouselFormat(publishedPath, built.entry))]);
   console.log(`OK tiktok/${built.entry.destaque} — ${built.entry.status} — gravado em ${publishedPath}`);
 }
 

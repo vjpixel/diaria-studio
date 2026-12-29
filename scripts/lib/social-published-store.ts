@@ -198,6 +198,28 @@ export function keepSentCarouselFormat(publishedPath: string, entry: PostEntry):
 }
 
 /**
+ * #17796: post entregue ao editor para postar à mão (`--manual` nos `append-*`).
+ * `list_posts` da Buffer não o enxerga, então a ausência lá não libera `failed`.
+ * O texto do `reason` só vale para entrada gravada antes do campo; casa frouxo
+ * porque o erro seguro aqui é perguntar ao editor.
+ */
+export function isHandedToEditor(entry: PostEntry): boolean {
+  return entry.manual === true || /entregue\s+(ao|para\s+o)\s+editor/i.test(String(entry.reason ?? ""));
+}
+
+/**
+ * #17796: regravar `send_unknown` sem `--manual` ("agendei") não pode apagar a
+ * marca. Outro status encerra a entrega: `failed` libera um novo envio.
+ */
+export function keepManualFlag(publishedPath: string, entry: PostEntry): PostEntry {
+  if (entry.status !== "send_unknown" || entry.manual || !existsSync(publishedPath)) return entry;
+  const held = readSocialPublished(publishedPath).posts.some(
+    (p) => p.platform === entry.platform && p.destaque === entry.destaque && p.status === "send_unknown" && isHandedToEditor(p),
+  );
+  return held ? { ...entry, manual: true } : entry;
+}
+
+/**
  * Reescreve a lista de posts sob o mesmo lock do append (#12375): `transform`
  * recebe os posts atuais e devolve a lista nova (remover/marcar entradas, o
  * que o upsert de `appendSocialPosts` não faz). Arquivo ausente = lista vazia.

@@ -15,6 +15,7 @@
  *     [--buffer-post-id 6a668bb2ecad4329a917a05f] \
  *     [--scheduled-at 2026-07-27T10:00:00-03:00] \
  *     [--reason "texto excede 280 chars"] \
+ *     [--manual]   (#17796: só com send_unknown; entregue ao editor, sem Buffer)
  *     [--carousel-format atual|desenho|video|video_parado]   (#16582: o que de fato foi enviado)
  *
  * `--status` ∈ {published, scheduled, draft, failed, send_unknown}.
@@ -36,14 +37,14 @@
  * os demais canais (que sempre gravam o horário agendado, nunca `null`).
  */
 
-import { appendSocialPosts, keepSentCarouselFormat, PostEntry } from "./lib/social-published-store.ts";
+import { appendSocialPosts, keepManualFlag, keepSentCarouselFormat, PostEntry } from "./lib/social-published-store.ts";
 import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { SOCIAL_CAROUSEL_FORMATS } from "./lib/narrative-carousel.ts"; // #16582
 
 const VALID_STATUSES = new Set(["published", "scheduled", "draft", "failed", "send_unknown"]);
 
 function main() {
-  const { values } = parseArgs(expandFileArgs(process.argv.slice(2), ["url", "reason"]));
+  const { values, flags } = parseArgs(expandFileArgs(process.argv.slice(2), ["url", "reason"]));
   const publishedPath = values["published-path"];
   const destaque = values["destaque"];
   const status = values["status"];
@@ -65,6 +66,12 @@ function main() {
   }
   if (status === "send_unknown" && (!values["reason"] || !values["scheduled-at"])) {
     console.error("ERRO: --status send_unknown exige --reason e --scheduled-at (o dueAt usado na conferência com list_posts).");
+    process.exit(1);
+  }
+
+  // #17796: `--manual texto` cairia em `values` e a marca sumiria em silêncio.
+  if (values["manual"] !== undefined || (flags.has("manual") && status !== "send_unknown")) {
+    console.error("ERRO: --manual não leva valor e só vale com --status send_unknown.");
     process.exit(1);
   }
 
@@ -91,9 +98,10 @@ function main() {
     ...(values["reason"] ? { reason: values["reason"] } : {}),
     ...(values["buffer-post-id"] ? { buffer_post_id: values["buffer-post-id"] } : {}),
     ...(carouselFormat ? { carousel_format: carouselFormat } : {}),
+    ...(flags.has("manual") ? { manual: true } : {}),
   };
 
-  appendSocialPosts(publishedPath, [keepSentCarouselFormat(publishedPath, entry)]);
+  appendSocialPosts(publishedPath, [keepManualFlag(publishedPath, keepSentCarouselFormat(publishedPath, entry))]);
   console.log(`OK twitter/${destaque} — ${status} — gravado em ${publishedPath}`);
 }
 
