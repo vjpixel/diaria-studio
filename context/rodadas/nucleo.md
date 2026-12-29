@@ -234,7 +234,7 @@ comentar o que falta e gravar `status: "retida-para-editor"` no plano (terminal)
 Exit 1: a label não entrou; repetir e, persistindo, pôr `<!-- retido-para-editor -->`
 no corpo com `--body-file`. Está retida quando `check-pr-retido-gate.ts` sai 1.
 
-**Pedidos de outras sessões (#17816).** Antes de cada merge ou trem, e antes de ficar ociosa: `npx tsx scripts/lib/session-registry.ts merge-requests`. Com `headChecked: true`, conferir colisão e gates da PR e rodar o comando de `comandos` (`docs/coordenacao-merges.md`).
+**Pedidos de outras sessões (#17816).** Antes de cada merge ou trem, e antes de ficar ociosa: `npx tsx scripts/lib/session-registry.ts merge-requests`. Com `headChecked: true`, conferir colisão e gates da PR e conceder ou recusar pelos `comandos` (`docs/coordenacao-merges.md`).
 
 **Duas ou mais prontas no studio:** trem.
 `npx tsx scripts/run-merge-train.ts --session-id {ID} --kind {K} --prs A,B --resolve-low-severity-threads --report {dir}/report.md`.
