@@ -130,16 +130,16 @@ export function findBrainImages(home) {
       .map((name) => path.join(brain, dir.name, name)));
 }
 
+/** Pasta de conversa no `brain/`; toda conversa vista tinha registro próprio. */
+const CONVERSATION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const KNOWN_IMAGE_ARGS = ['AspectRatio', 'ImageName', 'ImagePaths', 'Prompt'];
+
 /**
  * #16501: arquivos que o gerador recebeu em `ImagePaths`, lidos do registro que o
  * `agy` grava no HOME descartável, inclusive o dos subagentes. O `deny` não barra
  * essa leitura. `complete: false` = nada a conferir ou conferência parcial: registro
  * ausente, ilegível, com linha cortada, ou argumento que não conhecemos.
  */
-/** Pasta de conversa no `brain/`; toda conversa vista tinha registro próprio. */
-const CONVERSATION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const KNOWN_IMAGE_ARGS = ['AspectRatio', 'ImageName', 'ImagePaths', 'Prompt'];
-
 export function readGeneratorImagePaths(home) {
   const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
   const used = [];

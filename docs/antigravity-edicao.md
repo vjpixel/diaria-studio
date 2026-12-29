@@ -38,6 +38,9 @@ etapa na skill `-agy`. Sem a flag: `DIARIA_EDITION_BACKEND`, depois
 `platform.config.json` → `edition_backend`, depois `claude`. O preflight usa
 `agy usage --json`: para sem login ou sem cota do Gemini e avisa cota baixa.
 
+Depende do porte das skills `-agy` (epic #17569): sem a skill, a etapa para em
+"skill do agy não existe". A edição agendada recusa `agy` até o piloto #17579.
+
 O guard prefixa os comandos com `CLAUDE_CODE_SESSION_ID` (o id da conversa, ou o
 do runner) e `DIARIA_EDITION_BACKEND=agy`: sentinela, fronteira de publicação,
 runner e rodízio do carrossel seguem o `agy` sem flag.

@@ -109,24 +109,6 @@ export function normalizeNewsletterForComparison(md: string): string {
     .trim() + "\n";
 }
 
-/** Título (texto do link) da 1ª linha `**[...](...)**` de cada DESTAQUE N. */
-export function extractDestaqueTitles(md: string): Map<number, string> {
-  const titles = new Map<number, string>();
-  let current: number | null = null;
-  for (const line of md.split("\n")) {
-    const header = sectionHeaderName(line);
-    if (header) {
-      const m = header.match(/^DESTAQUE (\d+)$/);
-      current = m ? Number(m[1]) : null;
-      continue;
-    }
-    if (current === null || titles.has(current)) continue;
-    const t = line.trim().match(/^\*\*\[(.+?)\]\(/);
-    if (t) titles.set(current, t[1].trim());
-  }
-  return titles;
-}
-
 /** Nº de linhas de título (`**[...](...)**`) no bloco logo após cada cabeçalho DESTAQUE N. */
 export function countTitleOptions(md: string): Map<number, number> {
   const counts = new Map<number, number>();

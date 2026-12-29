@@ -268,8 +268,8 @@ API, veio depois e está em "Referência da API"):
 - UTMs registradas em `utm-registry.ts` (`UTM_EMITTERS`): `instagram` /
   `nextags` / `captacao-comentario` (link de cadastro da DM) e `instagram` /
   `nextags` / `edicao-chatbot` (mensagem "edição").
-- Links para colar no painel da NexTags: `nextagsCaptureLink()` e
-  `nextagsEditionLink()`.
+- Os dois links foram colados no painel da NexTags; desde o cancelamento
+  (#17594) nenhuma função os gera (#17785), só o registro das UTMs fica.
 
 O que continua com o editor: configurar a automação no painel (palavra-chave,
 texto da DM, posts), colar os dois links acima e decidir manter ou cancelar até
