@@ -34,8 +34,6 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
   "scripts/distill-prompt-corrections.ts": "ferramenta manual, fora de stage",
   "scripts/diagnose-claude-auth.ts": "só `claude auth status`, sem prompt",
   "scripts/check-video-env.ts": "só `codex --version`, sem prompt",
-  "scripts/run-edition-stages.ts":
-    "aqui só `claude auth status`; a etapa sai pelo `edition-stage-runner.ts`, com `stageChildEnv`",
   "scripts/edicao-agendada/run-scheduled-edicao.ts":
     "aqui só `claude auth status`; a etapa sai pelo `edition-stage-runner.ts`, com `stageChildEnv`",
 };

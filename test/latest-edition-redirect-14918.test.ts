@@ -18,8 +18,6 @@ import {
   isLatestEditionPath,
   latestEditionClickCounterKey,
   latestEditionClickSource,
-  nextagsCaptureLink,
-  nextagsEditionLink,
   parseLatestEditionLink,
 } from "../scripts/lib/shared/latest-edition-redirect.ts";
 import { UTM_EMITTERS } from "../scripts/lib/shared/utm-registry.ts";
@@ -78,11 +76,14 @@ describe("#14918 miolo puro", () => {
   });
 });
 
+/** Link que a mensagem "edição" da NexTags entregou; DMs já enviadas seguem com ele (#17785). */
+const EDITION_MESSAGE_LINK = "https://diar.ia.br/edicao?utm_source=instagram&utm_medium=nextags&utm_campaign=edicao-chatbot";
+
 describe("#14918 Worker /edicao", () => {
   it("GET → 302 pra edição mais recente do feed, com UTM, e conta o clique por rede", async () => {
     const counters: Record<string, string> = {};
     const day = brtDayKey(); // #14980: o contador usa o dia BRT
-    const res = await worker.fetch(new Request(nextagsEditionLink()), workerEnv(new Response(FEED), counters));
+    const res = await worker.fetch(new Request(EDITION_MESSAGE_LINK), workerEnv(new Response(FEED), counters));
     assert.equal(res.status, 302);
     const loc = new URL(res.headers.get("Location") ?? "");
     assert.equal(loc.origin + loc.pathname, `https://diar.ia.br/p/${SLUG}`);
@@ -120,13 +121,6 @@ describe("#14918 registry de UTMs", () => {
     assert.ok(!captacao.noSignupExpected);
   });
 
-  it("nextagsCaptureLink aponta pra home com a UTM de captação", () => {
-    const u = new URL(nextagsCaptureLink());
-    assert.equal(u.origin + u.pathname, "https://diar.ia.br/");
-    assert.equal(u.searchParams.get("utm_medium"), "nextags");
-    assert.equal(u.searchParams.get("utm_campaign"), "captacao-comentario");
-  });
-
   it("o formulário da home grava a UTM do link (campos hidden preenchidos pela query)", () => {
     const html = readFileSync(resolve(ROOT, "workers/site/public/index.html"), "utf8");
     for (const f of ["utm_source", "utm_medium", "utm_campaign"]) assert.match(html, new RegExp(`name="${f}"`));
@@ -139,7 +133,7 @@ describe("#14980 contador de /edicao por dia BRT", () => {
     mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-08T02:30:00Z") });
     try {
       const counters: Record<string, string> = {};
-      const res = await worker.fetch(new Request(nextagsEditionLink()), workerEnv(new Response(FEED), counters));
+      const res = await worker.fetch(new Request(EDITION_MESSAGE_LINK), workerEnv(new Response(FEED), counters));
       assert.equal(res.status, 302);
       assert.equal(counters[latestEditionClickCounterKey("instagram", "2026-12-07")], "1");
       assert.equal(counters[latestEditionClickCounterKey("instagram", "2026-12-08")], undefined);
