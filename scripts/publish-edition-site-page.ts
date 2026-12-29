@@ -176,7 +176,8 @@
 * #8359/#8390), agora restrito a 1 slug (ver docstring de `runBackfill`
 * pra por que — rodar as ~270 páginas do acervo a cada publicação diária
 * seria I/O desperdiçado; desde o #17756 ele também reescreve a nav das
- * edições vizinhas, que entram no mesmo commit); (2) `gen-archive-index.ts` `main()` importado e
+ * edições vizinhas, que entram no mesmo commit, sem apontar "Próxima" para
+ * edição com data futura: isso fica com o `regen-home.yml`); (2) `gen-archive-index.ts` `main()` importado e
 * chamado em processo (nunca subprocesso) contra o MESMO sitemap/pages-dir
 * já atualizados — regenera o índice inteiro (barato, ~9 páginas com
 * `ARCHIVE_INDEX_PAGE_SIZE=30`), incluindo a poda de páginas órfãs e a
@@ -2670,6 +2671,8 @@ export function productionDeps(
   // ainda pendente, delega na hora ao waiter em background — o dispatch da
   // Etapa 5 não fica 2min parado esperando um CI que leva ~12min.
   syncWaitMs: number = SITE_PAGE_CI_SYNC_WAIT_MS,
+  // #17756: "hoje" em BRT pro corte da nav, injetável pra teste.
+  todayBrt?: string,
 ): PublishPageDeps {
   // #11673: com `worktreeDir`, a página, o sitemap, a home, o backfill e a
   // limpeza do slug velho escrevem DENTRO do worktree de publicação, criado
@@ -2772,7 +2775,7 @@ export function productionDeps(
         const sitemapXml = readFileSync(sitemapAbsPath, "utf8");
         // `onlySlug` (#8645): restringe o backfill a ESTA página (e à nav das
         // vizinhas, #17756), ver docstring de `runBackfill`.
-        const result = runBackfill(pagesDirAbs, sitemapXml, { onlySlug: slug });
+        const result = runBackfill(pagesDirAbs, sitemapXml, { onlySlug: slug, todayBrt });
         seoImageAdded = result.jsonLdImageChanged > 0;
         neighborPaths = result.neighborsChanged.map((s) => ["workers", "site", "public", "p", s].join("/"));
       } catch (e) {

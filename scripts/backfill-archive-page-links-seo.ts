@@ -50,7 +50,9 @@
  * já gravadas; serve pra qualquer mudança futura de marcação da nav.
  *
  * `--sync-nav-only` (#17756): só acerta quem é vizinho de quem (ordem da data
- * de publicação), sem os outros backfills.
+ * de publicação), sem os outros backfills. O `regen-home.yml` roda este modo
+ * às 06:00 BRT: nenhuma página ganha "Próxima" para edição com data futura em
+ * BRT (mesmo corte da home, #7686).
  *
  * `--dek-items-only` (#13324): só grava as `<meta name="dek-item">` (D2/D3)
  * que a home lê para mostrar a linha fina em bullets (`backfillDekItems`).
@@ -74,7 +76,7 @@ import {
 } from "./lib/site-archive-page-backfill.ts";
 import { backfillDekItems } from "./lib/site-destaque-anchors.ts";
 import { archiveUrlForSlug, type ArchiveNeighbor } from "./lib/site-archive-pages.ts";
-import { resolveEditorialDate } from "./lib/site-home-page.ts";
+import { brtDateString, isFutureEditorialDate, resolveEditorialDate } from "./lib/site-home-page.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_PAGES_DIR = resolve(ROOT, "workers", "site", "public", "p");
@@ -188,7 +190,8 @@ export interface BackfillRunResult {
  * publicada seria I/O desperdiçado (~270 leituras de arquivo por
  * publicação diária, a esmagadora maioria já convergida pelos marcadores
  * de idempotência) — `onlySlug` aplica o backfill só na página alvo e
- * acerta a nav das 2 vizinhas por data (#17756). Todas as páginas são LIDAS,
+ * acerta a nav das vizinhas por data: a seguinte e as duas anteriores (a
+ * segunda cobre um regen que não rodou) (#17756). Todas as páginas são LIDAS,
  * para montar a cadeia. `pagesFound`/`pagesMissing` no resultado refletem só
  * o slug pedido nesse modo.
  */
@@ -200,6 +203,8 @@ export function runBackfill(
     readPage?: (path: string) => string;
     writePage?: (path: string, html: string) => void;
     onlySlug?: string;
+    /** #17756: "hoje" em BRT, injetável pra teste. */
+    todayBrt?: string;
   } = {},
 ): BackfillRunResult {
   const readPage = opts.readPage ?? ((p: string) => readFileSync(p, "utf8"));
@@ -230,7 +235,7 @@ export function runBackfill(
     };
   }
 
-  const chain = readChain(order, pagePath, readPage);
+  const chain = readChain(order, pagePath, readPage, opts.todayBrt);
   const lastmodBySlug = new Map(order.map((e) => [e.slug, e.lastmod]));
 
   let changed = 0;
@@ -263,17 +268,15 @@ export function runBackfill(
     }
   }
 
-  // #17756: a publicação de uma edição muda o "Próxima" da anterior (e, numa
-  // republicação com slug novo, os links das duas vizinhas). Nelas, só a nav.
+  // #17756: nas vizinhas, só a nav. A anterior só ganha "Próxima" se a data da
+  // edição publicada já chegou; senão quem põe é o `regen-home.yml`.
   const neighborsChanged: string[] = [];
   if (onlySlug !== undefined) {
-    const own = chain.neighborsOf(onlySlug);
-    for (const neighbor of [own.prev, own.next]) {
-      if (!neighbor) continue;
-      const p = pagePath(neighbor.slug);
-      const result = syncArchiveNav(readPage(p), chain.neighborsOf(neighbor.slug));
+    for (const slug of chain.around(onlySlug)) {
+      const p = pagePath(slug);
+      const result = syncArchiveNav(readPage(p), chain.neighborsOf(slug));
       if (!result.changed) continue;
-      neighborsChanged.push(neighbor.slug);
+      neighborsChanged.push(slug);
       if (!opts.dryRun) writePage(p, result.html);
     }
   }
@@ -297,12 +300,14 @@ export function runBackfill(
 
 /**
  * #17756 — a cadeia de edições (páginas do sitemap que existem em disco e têm
- * data), com os vizinhos de cada uma já com título.
+ * data), com os vizinhos de cada uma já com título. `next` com data futura em
+ * BRT fica de fora: o título só aparece na página anterior no dia do envio.
  */
 function readChain(
   order: readonly SitemapPageEntry[],
   pagePath: (slug: string) => string,
   readPage: (path: string) => string,
+  todayBrt: string = brtDateString(),
 ) {
   const htmlBySlug = new Map<string, string>();
   const titleBySlug = new Map<string, string>();
@@ -324,6 +329,7 @@ function readChain(
   }
   const chain = orderByPublishDate(dated, (slug) => readArchiveNavSlugs(htmlBySlug.get(slug)!));
   const indexBySlug = new Map(chain.map((slug, i) => [slug, i]));
+  const dateBySlug = new Map(dated.map((d) => [d.slug, d.date]));
   const neighbor = (slug: string | undefined): ArchiveNeighbor | undefined =>
     slug === undefined ? undefined : { slug, title: titleBySlug.get(slug)! };
   return {
@@ -332,7 +338,15 @@ function readChain(
     neighborsOf(slug: string): { prev?: ArchiveNeighbor; next?: ArchiveNeighbor } {
       const i = indexBySlug.get(slug);
       if (i === undefined) return {};
-      return { prev: neighbor(chain[i - 1]), next: neighbor(chain[i + 1]) };
+      const next = chain[i + 1];
+      const future = next !== undefined && isFutureEditorialDate(dateBySlug.get(next)!, todayBrt);
+      return { prev: neighbor(chain[i - 1]), next: neighbor(future ? undefined : next) };
+    },
+    /** Páginas cuja nav a publicação de `slug` pode mudar. */
+    around(slug: string): string[] {
+      const i = indexBySlug.get(slug);
+      if (i === undefined) return [];
+      return [chain[i - 2], chain[i - 1], chain[i + 1]].filter((s) => s !== undefined);
     },
   };
 }
@@ -344,10 +358,10 @@ function readChain(
 export function runSyncNav(
   pagesDir: string,
   sitemapXml: string,
-  opts: { dryRun?: boolean } = {},
+  opts: { dryRun?: boolean; todayBrt?: string } = {},
 ): { scanned: number; changed: number; undated: string[] } {
   const pagePath = (slug: string) => join(pagesDir, slug, "index.html");
-  const chain = readChain(parseSitemapPageEntries(sitemapXml), pagePath, (p) => readFileSync(p, "utf8"));
+  const chain = readChain(parseSitemapPageEntries(sitemapXml), pagePath, (p) => readFileSync(p, "utf8"), opts.todayBrt);
   let changed = 0;
   for (const slug of chain.titleBySlug.keys()) {
     const result = syncArchiveNav(readFileSync(pagePath(slug), "utf8"), chain.neighborsOf(slug));
