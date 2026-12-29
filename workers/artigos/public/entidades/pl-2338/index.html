@@ -345,6 +345,11 @@
             for (var j = 0; status && j < blocks.length; j++) {
               if (blocks[j] !== status) blocks[j].style.display = "none";
             }
+            if (status && status.focus) {
+              status.setAttribute("tabindex", "-1");
+              status.focus({ preventScroll: true });
+              if (document.activeElement === status) status.setAttribute("aria-live", "off");
+            }
             if (status && status.scrollIntoView) status.scrollIntoView({ behavior: "smooth", block: "center" });
           } else if (r.status === 429) {
             setStatus("Muitas tentativas. Tente de novo mais tarde.", false);
