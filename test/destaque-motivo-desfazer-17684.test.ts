@@ -5,7 +5,7 @@
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -224,5 +224,46 @@ describe("motivo da troca no gate 4 (#17684)", () => {
     );
     assert.equal(run("destaque-change-reason.ts", dir, ["--record", "--answers", "talvez"]).status, 2);
     assert.throws(() => parseReasonAnswers("3=fraca", 2), /fora de 1\.\.2/);
+  });
+});
+
+describe("--dry-run=1 recusado nos demais scripts de destaque (#17698)", () => {
+  const cli = (script: string, args: string[]) =>
+    spawnSync(process.execPath, ["--import", "tsx", resolve(ROOT, "scripts", script), ...args], { encoding: "utf8", cwd: ROOT });
+
+  function assertRefused(script: string, dir: string, args: string[]): void {
+    const before = tree(dir);
+    const r = cli(script, args);
+    assert.deepEqual(tree(dir), before, `${script} gravou: ${r.stderr}`);
+    assert.equal(r.status, 2, `${script}: ${r.stderr}`);
+    assert.match(r.stderr, /--dry-run recusado/);
+  }
+
+  it("promote-to-destaque", () => {
+    const dir = makeEdition();
+    const path = join(dir, "_internal", "01-approved.json");
+    const data = JSON.parse(readFileSync(path, "utf8")) as { highlights: unknown[] };
+    data.highlights.pop(); // promover só vale em edição com 2 destaques
+    writeFileSync(path, JSON.stringify(data, null, 2) + "\n");
+    writeFileSync(join(dir, "_internal", "01-approved-capped.json"), JSON.stringify(data, null, 2) + "\n");
+    writeFileSync(join(dir, "02-reviewed.md"), md(["a", "b"]));
+    assertRefused("promote-to-destaque.ts", dir, ["--edition-dir", dir, "--url", url("r"), "--position", "3", "--dry-run=1"]);
+  });
+
+  it("reserve-destaque", () => {
+    const root = mkdtempSync(join(tmp, "editions-"));
+    const from = join(root, "261229");
+    mkdirSync(root, { recursive: true });
+    cpSync(makeEdition(), from, { recursive: true });
+    assertRefused("reserve-destaque.ts", root, [
+      "--from", "261229", "--dest", "d1", "--to", "261230", "--position", "1", "--editions-root", root, "--dry-run=1",
+    ]);
+  });
+
+  it("swap-destaque-link", () => {
+    const dir = makeEdition();
+    assertRefused("swap-destaque-link.ts", dir, [
+      "--edition", "261229", "--edition-dir", dir, "--destaque", "d1", "--url", url("novo"), "--skip-verify", "--dry-run=1",
+    ]);
   });
 });
