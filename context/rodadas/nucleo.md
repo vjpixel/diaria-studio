@@ -268,7 +268,7 @@ sempre com `--pr`. Nunca mandar alguém se registrar como coordenadora.
 - **`## Escrita pendente em data/` no corpo da PR.** Depois do merge, nunca antes: `npx tsx scripts/register-pending-data-writes.ts --pr N --dry-run`, e aplicar no checkout principal, com Edit, cada linha aceita. No trem, ler cada PR original. Anotar na unidade `escrita data/: aplicada` ou `pendente` com o motivo; sem isso ela não está concluída.
 - **`requer agent-eval:` no corpo, ou check `Check agent-eval gate` vermelho.** No worktree da PR: `npx tsx scripts/run-agent-eval-for-pr.ts --pr N --live`. Regressão: não mergear. A label é do script, nunca à mão. Eval que não rodou é pendência no relatório.
 - **Ausência de arquivo em `data/`** não prova que a task não rodou: `npx tsx scripts/check-replicated-absence.ts --file {caminho}`, ou conferir na máquina que executa.
-- **Superfície tocada** (e-mail, site, Studio, DM): conferência que só dá depois do merge ou do deploy (skills `diaria-verify-*`) é do coordenador. O que não foi conferido entra no relatório como não verificado.
+- **Superfície tocada** (e-mail, site, Studio): conferência que só dá depois do merge ou do deploy (skills `diaria-verify-*`) é do coordenador. O que não foi conferido entra no relatório como não verificado.
 - **Arquivo que o editor possa ter editado:** só edição cirúrgica.
 
 ## 7. Review consolidado

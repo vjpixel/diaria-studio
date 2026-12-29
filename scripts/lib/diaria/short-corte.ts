@@ -59,7 +59,7 @@ export interface CorteSpec {
   /**
    * #15310: vídeo próprio por destino (id do destino → caminho, no formato de
    * `video`). A série "IA em 1 minuto" tem uma versão por rede, com finais
-   * diferentes (YouTube "o link tá nos comentários", Instagram "Comenta AULA",
+   * diferentes (YouTube "o link tá nos comentários", Instagram "Comenta AULA" (sem automação de DM desde a #17594),
    * TikTok sem CTA). Destino sem chave usa `video`. Gravado por
    * `--video-for DESTINO=ARQUIVO[,DESTINO=ARQUIVO]`. Mudar é queda `content`
    * do "pode publicar", e o sha256 de cada um entra na impressão digital

@@ -36,7 +36,11 @@ export interface SerieCta {
   texto: string;
   url: string;
   valido_ate: string | null;
-  /** Palavra do "Comente X" da legenda do Instagram (automação de DM da @vjpixel). */
+  /**
+   * Palavra do "Comente X" da legenda do Instagram. Só preencher com automação de
+   * DM ativa (sem nenhuma desde a #17594; o ManyChat da #15347 pode voltar).
+   * `null` = a legenda manda para o link da bio.
+   */
   palavra_instagram: string | null;
 }
 
@@ -752,7 +756,7 @@ export function planVerticalTrio(input: {
         ? [`sem versão própria, aceitas no vídeo ${cfg.rede_padrao}: ${missing.filter((r) => r !== cfg.rede_padrao).join(", ")} (destinos ${Object.entries(cfg.versoes).filter(([, r]) => missing.includes(r)).map(([d]) => d).join(", ")})`]
         : []),
       ...("instagram" in cfg.versoes && !input.cta?.palavra_instagram
-        ? ["a versão Instagram termina com \"Comenta {PALAVRA}\", e este vertical não tem cta.palavra_instagram: pegar a palavra da fala ou do editor no gate"]
+        ? ["Instagram sem automação de DM (#17594): a legenda manda para o link da bio; se o final do vídeo dessa versão fala \"Comenta\", avisar o editor no gate (não bloqueia)"]
         : []),
       ...(input.extraAvisos ?? []),
     ],

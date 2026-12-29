@@ -5,8 +5,8 @@
  * (`/p/{slug}`). Nasceu da integração com a NexTags AI (caso de uso 2 da
  * #14918, opção A de `docs/nextags-ai-integracao.md`): a mensagem pronta do
  * chatbot do Instagram ("edição") aponta sempre para este link e nunca precisa
- * ser atualizada, nem acopla a pipeline diária a um fornecedor que pode ser
- * cancelado em 03/01/2027. Serve também a qualquer outra superfície que
+ * ser atualizada. A NexTags foi cancelada (28/12/2026, #17594); a rota fica
+ * porque DMs já enviadas usam o link. Serve também a qualquer outra superfície que
  * precise de "a edição de hoje" num link estável (bio, resposta automática).
  *
  * Miolo PURO, sem I/O, importado pelo Worker do apex (`workers/site/src/index.ts`).
@@ -98,16 +98,6 @@ function withUtm(base: URL, utm: { source: string; medium: string; campaign: str
 /** Link da mensagem pronta "edição" do chatbot: `https://diar.ia.br/edicao?utm_source=instagram&utm_medium=nextags&utm_campaign=edicao-chatbot`. */
 export function nextagsEditionLink(origin = "https://diar.ia.br"): string {
   return withUtm(new URL(LATEST_EDITION_PATH, origin), NEXTAGS_EDICAO_UTM);
-}
-
-/**
- * #14980: permalink `https://diar.ia.br/p/{slug}` com a UTM da mensagem
- * "edição" do chatbot, para o valor que `scripts/nextags-set-edition.ts` grava
- * no campo de conta da NexTags (opção B). Sem ela, o clique pelo link direto
- * caía fora do emissor `instagram-nextags-edicao-14918`.
- */
-export function nextagsEditionPermalink(permalink: string): string {
-  return withUtm(new URL(permalink), NEXTAGS_EDICAO_UTM);
 }
 
 /** Link de cadastro da DM de captação: a home com a UTM do chatbot (o formulário de sempre grava a origem no Kit). */

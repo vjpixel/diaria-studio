@@ -1292,7 +1292,7 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     campaignPattern: NEXTAGS_EDICAO_UTM.campaign,
     originFile: "scripts/lib/shared/latest-edition-redirect.ts",
     description:
-      "Link fixo diar.ia.br/edicao (#14918) na mensagem pronta do chatbot: redireciona à página da edição mais recente. Leva à edição, não ao cadastro. O link direto /p/{slug} que `nextags-set-edition.ts` grava no campo de conta (opção B) leva a mesma UTM (`nextagsEditionPermalink`, #14980).",
+      "Link fixo diar.ia.br/edicao (#14918) na mensagem pronta do chatbot: redireciona à página da edição mais recente. Leva à edição, não ao cadastro. O link direto /p/{slug} gravado no campo de conta da NexTags até 28/12/2026 (#14980, #17594) leva a mesma UTM.",
     status: "ativo" as const,
     noSignupExpected: true as const,
   },

@@ -91,10 +91,6 @@ Antes de 19/01/2027 (ação do editor, não automática):
    `data_access_expires_at` no futuro.
 4. Registrar a nova data aqui e na #15902.
 
-Depois de publicar, criar **separadamente** a automação NexTags daquele post
-(memória operacional `nextags-automacao-por-post`). O registro fica com
-`nextags: pending_manual_setup`; publicar não cria nem confirma essa automação.
-Configurar o post pelo permalink e a palavra da legenda (por exemplo QUIZ/AULA),
-com URL de destino contendo o `utm_content` exclusivo informado neste comando.
-Conferir a entrega e registrar a conclusão operacional separadamente. Esta rota
-não automatiza regras NexTags no Chrome e não modifica UTMs da legenda.
+Não há automação de DM por post (NexTags cancelada em 28/12/2026, #17594): a
+legenda manda para o link da bio, sem pedir comentário com palavra. Esta rota
+não modifica UTMs da legenda.

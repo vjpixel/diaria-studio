@@ -72,7 +72,7 @@ Depois, `git status`: o que foi regenerado vai no `git add`.
 
 **Superfície com conferência própria** (skills em `.claude/skills/`): e-mail
 (`diaria-verify-email`), Workers e site (`diaria-verify-site`), Studio
-(`diaria-verify-studio`), DM (`diaria-verify-dm`). Fazer o que dá antes do merge
+(`diaria-verify-studio`). Fazer o que dá antes do merge
 e escrever no corpo da PR o que ficou "não verificado" e por quê.
 
 ## Commit e push
