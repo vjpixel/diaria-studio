@@ -898,7 +898,9 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
         details: { failed: failedIdx.map((i) => runs[i]!.outcome) },
       });
       for (const i of failedIdx) {
-        const retry = await runJob({ ...specs[i], args: retryArgs(specs[i].args).filter((a) => a !== "--no-last-resort") });
+        // #17783: `--serial-retry` manda o Codex rodar sozinho na máquina antes da API paga.
+        const args = [...retryArgs(specs[i].args).filter((a) => a !== "--no-last-resort"), "--serial-retry"];
+        const retry = await runJob({ ...specs[i], args });
         runs[i] = { result: retry.result, outcome: { ...retry.outcome, retriedSerially: true } };
       }
       imageJobsOut = collectOutcomes();
