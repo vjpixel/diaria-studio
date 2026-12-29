@@ -46,6 +46,8 @@ const EFFORTS = ["low", "medium", "high"];
 /** Modelos em ordem de tentativa; o seguinte só entra se a cota do anterior acabar. */
 export function agyModelsFor(agent: string, effort?: string): string[] {
   const e = effort === undefined ? "medium" : EFFORTS.includes(effort) ? effort : "high";
+  // #17577: no Gemini o fact-checker listou 21 afirmações contra 31 no Claude Code.
+  if (agent === "fact-checker") return [`${GEMINI}-high`];
   return CLAUDE_AGENTS.has(agent) ? [`${CLAUDE}-${e}`, `${GEMINI}-${e}`] : [`${GEMINI}-${e}`];
 }
 

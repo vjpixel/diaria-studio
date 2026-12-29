@@ -93,7 +93,8 @@ test("leitura, shell e rede ficam negados; -p por último", () => {
 });
 
 test("modelos: só o destaque usa o Claude do agy", () => {
-  assert.deepEqual(agyModelsFor("fact-checker", "medium"), ["gemini-4-neon-medium"]);
+  assert.deepEqual(agyModelsFor("fact-checker", "medium"), ["gemini-4-neon-high"]);
+  assert.deepEqual(agyModelsFor("scorer", "medium"), ["gemini-4-neon-medium"]);
   assert.deepEqual(agyModelsFor("writer-destaque", "xhigh"), ["claude-sonnet-5-5-high", "gemini-4-neon-high"]);
 });
 

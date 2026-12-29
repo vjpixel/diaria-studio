@@ -74,7 +74,7 @@
  *     [--skip-existing]     # pula destaques já em 06-social-published.json (default: true)
  *     [--no-skip-existing]  # força re-inclusão
  *
- * Output (stdout, JSON): { enabled, published_path, posts: [{destaque, text, dueAt, imageUrl, altText, images}], skipped: [...], to_check: [{destaque, dueAt, channelId}], skipped_image: [...] }
+ * Output (stdout, JSON): { enabled, published_path, posts: [{destaque, text, dueAt, imageUrl, altText, images}], skipped: [...], to_check: [{destaque, dueAt, channelId, manual?}], skipped_image: [...] }
  * `posts` é a lista que o orchestrator deve efetivamente postar via Buffer MCP
  * (`mode: "customScheduled"`, `dueAt` = `post.dueAt`; quando `images` não é
  * vazio, subir cada `url` com `upload_asset` (antes do `create_post`, #15539) e passar `assets: post.images.map(({altText}, i) => ({ image: { id: assetIds[i], metadata: { altText } } }))`
@@ -184,8 +184,9 @@ export interface PrepResult {
    * #16735: entries do X em `send_unknown`, a conferir com `list_posts` antes
    * de qualquer novo `create_post` (`docs/x-send-unknown.md`). Vem do store,
    * então aparece mesmo com `posts` vazio. Vazio com `--no-skip-existing`.
+   * `manual`: entregue ao editor; `list_posts` não o enxerga e não decide nada.
    */
-  to_check: Array<{ destaque: string; dueAt: string | null; channelId: string | null }>;
+  to_check: Array<{ destaque: string; dueAt: string | null; channelId: string | null; manual?: true }>;
   /** #4264: destaques com post normal mas sem imagem resolvida — motivo aqui, nunca em `skipped`. */
   skipped_image: Array<{ destaque: string; reason: string }>;
   /**
@@ -387,7 +388,12 @@ export function prepTwitterPosts(
   const toCheck: PrepResult["to_check"] = skipExisting
     ? readSocialPublished(publishedPath)
         .posts.filter((p) => p.platform === "twitter" && p.status === "send_unknown")
-        .map((p) => ({ destaque: p.destaque, dueAt: p.scheduled_at ?? null, channelId }))
+        .map((p) => ({
+          destaque: p.destaque,
+          dueAt: p.scheduled_at ?? null,
+          channelId,
+          ...(String(p.reason ?? "").startsWith("entregue ao editor") ? { manual: true as const } : {}),
+        }))
     : [];
 
   if (destaques.length === 0) {

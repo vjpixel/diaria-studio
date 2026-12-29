@@ -19,7 +19,7 @@ As skills deste projeto têm o sufixo `-agy` e leem o playbook original em `.cla
 | `Skill("humanizador")` | a skill `humanizador-agy` |
 | `TaskCreate`, `TaskUpdate`, `TaskList` | não existem; pule |
 | `mcp__clarice__*` | `npx tsx scripts/clarice-correct.ts` |
-| Gmail, Claude in Chrome e outro `mcp__*` | não existem; siga o que a skill `-agy` disser ou informe o passo ao editor |
+| Gmail, Claude in Chrome, Buffer e outro `mcp__*` | seção "Conectores que não existem aqui" |
 | `run_in_background` | `run_command` comum, esperando terminar com `manage_task` (`status`) |
 
 ## Despachar um agente
@@ -32,8 +32,15 @@ O agente roda sem disco nem shell: os arquivos de entrada vão no comando e os d
 
 Saída 0 é sucesso. Saída 4 é cota esgotada: pare e avise o editor. Saída 3 é erro de preparo (o agente não rodou): corrija o comando ou avise o editor, sem repetir igual. Outro código é falha do agente: siga a regra de falha do playbook. `--out` só grava dentro de `data/`. Toda linha `[aviso]` vai no resumo ao editor.
 
+## Conectores que não existem aqui
+
+- **Gmail, ler:** falha de CI por `gh run list`; respostas de assinantes por `capture-subscriber-replies.ts`; e-mail de teste por `fetch-test-email.ts`.
+- **Gmail, rascunho** (`create_draft`): `npx tsx scripts/gmail-reply.ts --message-id ID --body-file ARQ --from ALIAS`, com o alias de `reply_to` do `platform.config.json`. Sem `--send`: enviar é do editor.
+- **Navegador:** o `agy` não tem. Todo passo de navegador vai para o editor, com link e texto prontos.
+- **Buffer:** `call_mcp_tool` no servidor `buffer`, se configurado (`docs/antigravity-edicao.md`).
+
 ## Limites que não mudam
 
-- Um gate humano só passa com resposta do editor em `ask_question`. Sem resposta, ou se a pergunta falhar, pare. Silêncio nunca é aprovação.
+- Um gate humano só passa com resposta do editor em `ask_question` ou em texto na conversa. Sem resposta, ou se a pergunta falhar, pare. Silêncio nunca é aprovação.
 - Nunca leia arquivo de credencial, nunca compre créditos de IA e nunca contorne uma negação do guard.
 - Uma ação negada é relatada ao editor, não refeita por outro caminho.
