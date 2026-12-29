@@ -210,6 +210,11 @@ async function runJob(job: YouTubeCommentJob, jobDir: string | null, deps: YouTu
 /** Aviso de falha que não passa pelo desfecho normal (job ilegível, exceção). */
 async function alarmBrokenJob(jobDir: string, motivo: string, detail: string, deps: YouTubeCommentCliDeps): Promise<boolean> {
   try {
+    deps.loadEnv(); // credenciais do e-mail; se quebrar, a issue ainda abre
+  } catch (e) {
+    deps.log(`[aviso] .env não carregado: ${(e as Error).message}`);
+  }
+  try {
     const r = await deps.notify({
       severity: "urgente",
       fingerprint: `${basename(jobDir)}:${motivo}`,
@@ -244,7 +249,6 @@ async function runFromTimer(jobDir: string, deps: YouTubeCommentCliDeps): Promis
     const detail = `youtube-post-comment: ${(e as Error).message}`;
     deps.log(detail);
     if (ownDir && hasUnitFile(jobDir, deps)) {
-      deps.loadEnv();
       // A pasta fica para conferência; só o timer sai.
       if (await alarmBrokenJob(jobDir, "job-invalido", detail, deps)) disarmTimerUnits(unitOfJobDir(jobDir), deps);
     }
