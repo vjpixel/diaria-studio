@@ -1,0 +1,35 @@
+# Edição no Antigravity (`agy`) (#17569)
+
+O Claude Code segue como padrão. As skills `-agy` rodam o mesmo playbook na
+assinatura do Google, sem chave de API paga e com os créditos de IA desligados
+nos despachos.
+
+| Peça | Onde |
+|---|---|
+| Regras e troca de ferramentas | `.agents/rules/diaria.md` |
+| Skills `-agy` (geradas) | `scripts/agy-skills.json` + `npx tsx scripts/generate-agy-skills.ts` |
+| Guard de segredos e hooks do projeto | `.agents/hooks.json`, `.agents/hooks/guard.mjs` |
+| Despacho de agente | `scripts/agy-agent.ts`, `scripts/lib/agy-agent-call.ts` |
+
+## Abrir a sessão
+
+Use `agy --mode accept-edits`. O modo `auto`, padrão em conta pessoal, liga o
+sandbox do terminal: lá não há rede e o Git Bash nem inicia (código
+-1073741502). Fora do sandbox, quem protege credenciais e aplica os hooks do
+projeto é o guard, então confira com `/hooks` que `diaria-guard` está ativo.
+
+## Guard
+
+Traduz cada chamada para o formato do Claude Code e roda os hooks `PreToolUse`
+de `.claude/settings.json`. Hook que quebra no `agy` libera a ação, por isso o
+guard responde `deny` em qualquer erro próprio. Limite: se o `node` não existir
+no PATH, o guard não roda e nada é bloqueado.
+
+Medido em 28/12/2026 (agy 1.6.4, Windows), com um arquivo-isca de nome
+`.env.isca`: leitura pela ferramenta e pelo shell negadas.
+
+## Modelos e cota
+
+Claude Sonnet 5.5 só no `writer-destaque`, com Gemini 4 de reserva; Gemini 4
+nos demais. Uma edição inteira no Claude do `agy` não cabe na cota. Números na
+#17570.

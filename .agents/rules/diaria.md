@@ -1,0 +1,39 @@
+---
+trigger: always_on
+---
+
+# diar.ia.br no Antigravity
+
+As regras do projeto estão em `CLAUDE.md`. Leia o arquivo inteiro antes da primeira ação: ele vale aqui como no Claude Code. Responda sempre em português.
+
+As skills deste projeto têm o sufixo `-agy` e leem o playbook original em `.claude/skills/` e `.claude/agents/`. Esses arquivos falam do Claude Code; siga-os com as trocas abaixo.
+
+| No playbook | Aqui |
+|---|---|
+| `/diaria-X` (skill com versão `-agy`) | `/diaria-X-agy`; sem versão `-agy`, só informe o comando ao editor |
+| `Read`, `Write`, `Edit` | `read_file`, `write_file`, `edit_file` |
+| `Bash` | `run_command`, com o comando bash como está escrito (o guard o leva ao Git Bash no Windows) |
+| `Agent(subagent_type: X)` | `npx tsx scripts/agy-agent.ts --agent X ...` (seção abaixo). Nunca `invoke_subagent` nem `define_subagent` |
+| `AskUserQuestion` | `ask_question` |
+| `WebSearch`, `WebFetch` | `search_web` |
+| `Skill("humanizador")` | a skill `humanizador-agy` |
+| `TaskCreate`, `TaskUpdate`, `TaskList` | não existem; pule |
+| `mcp__clarice__*` | `npx tsx scripts/clarice-correct.ts` |
+| Gmail, Claude in Chrome e outro `mcp__*` | não existem; siga o que a skill `-agy` disser ou informe o passo ao editor |
+| `run_in_background` | `run_command` comum, esperando terminar com `manage_task` (`status`) |
+
+## Despachar um agente
+
+O agente roda sem disco nem shell: os arquivos de entrada vão no comando e os de saída voltam por ele.
+
+1. Grave o prompt do agente (os `params` e o `detail` do despacho) num arquivo em `{EDIR}/_internal/`, com o nome `agy-{agente}-{n}.txt`.
+2. Rode `npx tsx scripts/agy-agent.ts --agent X --input-file ARQ --read ENTRADA --out SAIDA`. Repita `--read` para cada arquivo que o prompt cita e `--out` para cada arquivo que o agente grava. O contexto fixo do agente (`context/*`) já entra sozinho.
+3. Agentes que o playbook manda despachar juntos rodam no mesmo comando, com `&` em cada um e `wait` no fim. Confira a saída de cada um.
+
+Saída 0 é sucesso. Saída 4 é cota esgotada: pare e avise o editor. Outro código é falha do agente: siga a regra de falha do playbook. Aviso `[aviso] cota do modelo principal esgotada` vai no resumo ao editor.
+
+## Limites que não mudam
+
+- Um gate humano só passa com resposta do editor em `ask_question`. Sem resposta, ou se a pergunta falhar, pare. Silêncio nunca é aprovação.
+- Nunca leia arquivo de credencial, nunca compre créditos de IA e nunca contorne uma negação do guard.
+- Uma ação negada é relatada ao editor, não refeita por outro caminho.
