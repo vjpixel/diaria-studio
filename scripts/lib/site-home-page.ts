@@ -29,6 +29,7 @@ import { stripHtmlBasic } from "./strip-html.ts";
 import { escHtml } from "./html-escape.ts";
 import { parseSitemap, type SitemapEntry } from "./sitemap-parse.ts";
 import { HUB_META } from "./shared/hub-meta.ts";
+import { signupSuccessCollapseJs } from "./shared/signup-success-js.ts";
 import { COLORS } from "./shared/design-tokens.ts";
 import { WORDMARK_DISPLAY_SEGMENTS } from "./shared/brand-wordmark.ts";
 import { GEO_AUTHOR } from "./shared/geo-faq.ts";
@@ -1320,13 +1321,8 @@ export function signupFormScript(): string {
               ${pushSignupConversionEventJs("email", "r.body.event_id")}
               form.reset();
               setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
-              // #6979 achado 4: mesmo tratamento de sucesso de /assinar —
-              // desabilita E esconde os campos, não só o botão.
-              var fields = form.querySelectorAll("input, button");
-              for (var i = 0; i < fields.length; i++) {
-                fields[i].disabled = true;
-                fields[i].style.display = "none";
-              }
+              // #6979 achado 4: mesmo tratamento de sucesso de /assinar.
+              ${signupSuccessCollapseJs()}
             } else if (r.status === 429) {
               setStatus("Muitas tentativas. Tente de novo mais tarde.", false);
               if (btn) btn.disabled = false;

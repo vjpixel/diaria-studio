@@ -15,7 +15,7 @@
 
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, copyFileSync, rmSync, closeSync, openSync, unlinkSync, renameSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, copyFileSync, rmSync, closeSync, openSync, unlinkSync, renameSync, existsSync, symlinkSync, utimesSync } from "node:fs";
 import { spawnSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -39,7 +39,272 @@ import {
   isLinkedWorktree,
   findGitRootNoSpawn,
   machineTag,
+  dispatchBeacon,
+  buildBeaconJob,
+  confirmBeacon,
+  isUnderDataLink,
+  sweepBeaconTmp,
+  writeBeacon,
+  MAX_SENT_PATH_BYTES,
 } from "../.claude/hooks/session-beacon.mjs";
+import { acquireInflightSlot, MAX_IN_FLIGHT, spawnDetachedNode } from "../.claude/hooks/lib/hook-run-log.mjs";
+
+describe("#17681: freio do lançamento no processo do hook", () => {
+  const job = { sessionId: "freio", branch: "b", newPaths: [] as string[], verb: null as string | null };
+
+  /** Roda `calls` em sequência num tmpdir isolado e devolve quantos filhos subiram. */
+  function launches(calls: Array<[typeof job, number]>, spoil?: (stampFile: string) => void): number {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "beacon-freio-"));
+    let count = 0;
+    try {
+      for (const [j, nowMs] of calls) {
+        dispatchBeacon(j, { tmpRoot, nowMs, launch: () => (++count, process.pid), write: () => {} });
+        const stamps = join(tmpRoot, "diaria-beacon-stamp");
+        for (const name of readdirSync(stamps)) spoil?.(join(stamps, name));
+      }
+      return count;
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }
+
+  const t = 1_000_000;
+
+  it("duas chamadas seguidas sem novidade lançam um filho só", () => {
+    assert.equal(launches([[job, t], [job, t + 100]]), 1);
+  });
+
+  it("caminho novo, verbo, outra branch ou intervalo vencido lançam de novo", () => {
+    assert.equal(launches([[job, t], [{ ...job, newPaths: ["a.ts"] }, t + 100]]), 2);
+    assert.equal(launches([[job, t], [{ ...job, verb: "commit" }, t + 100]]), 2);
+    assert.equal(launches([[job, t], [{ ...job, branch: "outra" }, t + 100]]), 2);
+    assert.equal(launches([[job, t], [job, t + MIN_WRITE_INTERVAL_MS]]), 2);
+  });
+
+  it("carimbo ilegível lança", () => {
+    assert.equal(launches([[job, t], [job, t + 100]], (f) => writeFileSync(f, "{")), 2);
+  });
+});
+
+/** Tmpdir do hook com o filho substituído: guarda cada job enviado e cada aviso. */
+function fakeDispatch(pid: number | null = process.pid) {
+  const tmpRoot = mkdtempSync(join(tmpdir(), "beacon-17681-"));
+  after(() => rmSync(tmpRoot, { recursive: true, force: true }));
+  const sent: Array<{ newPaths: string[]; committedPaths: string[]; dispatchMs: number }> = [];
+  const warnings: string[] = [];
+  const call = (nowMs: number, over: Record<string, unknown> = {}) =>
+    dispatchBeacon(
+      { sessionId: "s1", branch: "b", newPaths: [], verb: null, ...over },
+      {
+        tmpRoot,
+        nowMs,
+        launch: (args: string[]) => (sent.push(JSON.parse(args[2])), pid),
+        write: (s: string) => warnings.push(JSON.parse(s).systemMessage),
+      },
+    );
+  const inflight = () => readdirSync(join(tmpRoot, "diaria-beacon-inflight"));
+  return { tmpRoot, sent, warnings, call, inflight };
+}
+
+/** Pid de um processo que já saiu. */
+const deadPid = () => spawnSync(process.execPath, ["-e", ""], { windowsHide: true }).pid;
+
+describe("#17681: teto de filhos em voo", () => {
+  function fill(pid: number, ageMs: number): { dir: string; now: number } {
+    const dir = mkdtempSync(join(tmpdir(), "inflight-17681-"));
+    after(() => rmSync(dir, { recursive: true, force: true }));
+    const now = Date.now();
+    const then = new Date(now - ageMs);
+    for (let i = 0; i < MAX_IN_FLIGHT; i++) {
+      writeFileSync(join(dir, `m${i}`), String(pid));
+      utimesSync(join(dir, `m${i}`), then, then);
+    }
+    return { dir, now };
+  }
+
+  it("marcador de filho vivo segura a vaga mesmo velho de horas", () => {
+    const { dir, now } = fill(process.pid, 3 * 60 * 60 * 1000);
+    assert.equal(acquireInflightSlot(dir, now), null);
+  });
+
+  it("filho morto libera a vaga; idade só recolhe pid vivo depois de 7 dias", () => {
+    const dead = fill(deadPid(), 0);
+    assert.equal(typeof acquireInflightSlot(dead.dir, dead.now), "string");
+    assert.equal(readdirSync(dead.dir).length, 1);
+    const ancient = fill(process.pid, 8 * 24 * 60 * 60 * 1000);
+    assert.equal(typeof acquireInflightSlot(ancient.dir, ancient.now), "string");
+  });
+
+  it("no teto não lança e avisa uma vez", () => {
+    const d = fakeDispatch();
+    for (let i = 0; i <= MAX_IN_FLIGHT + 1; i++) d.call(1000 + i, { verb: "push" });
+    assert.equal(d.sent.length, MAX_IN_FLIGHT);
+    assert.equal(d.warnings.length, 1);
+    assert.match(d.warnings[0], /presas em data/);
+  });
+
+  it("falha assíncrona do spawn não conta como lançamento", () => {
+    assert.equal(spawnDetachedNode([], { execPath: join(tmpdir(), "nao-existe-17681") }), null);
+    const d = fakeDispatch(null);
+    d.call(1000);
+    d.call(1100);
+    assert.equal(d.sent.length, 2, "sem freio: retenta");
+    assert.deepEqual(d.inflight(), [], "sem marcador órfão");
+    assert.equal(d.warnings.length, 1);
+  });
+});
+
+describe("#17681: caminhos sem confirmação", () => {
+  it("vão juntos no lançamento seguinte e saem depois de confirmados", () => {
+    const d = fakeDispatch();
+    d.call(1000, { newPaths: ["a.ts"] });
+    d.call(2000, { newPaths: ["b.ts"] });
+    assert.deepEqual(d.sent[1].newPaths, ["a.ts", "b.ts"]);
+    confirmBeacon("s1", undefined, 2000, d.tmpRoot);
+    d.call(3000, { newPaths: ["c.ts"] });
+    assert.deepEqual(d.sent[2].newPaths, ["c.ts"]);
+  });
+
+  it("caminho anterior a um commit não volta como não-commitado", () => {
+    const d = fakeDispatch();
+    d.call(1000, { newPaths: ["a.ts"] });
+    d.call(2000, { verb: "commit" });
+    d.call(3000, { newPaths: ["b.ts"] });
+    for (const sent of d.sent.slice(1)) assert.ok(!sent.newPaths.includes("a.ts"));
+    assert.deepEqual(d.sent[2].committedPaths, ["a.ts"]);
+
+    const base = { kind: "interactive", machineTag: "m", sessionId: "s", branch: "b", pid: 1 };
+    const record = buildBeaconRecord(null, {
+      ...base, newPaths: ["b.ts"], committedPaths: ["a.ts"], verb: null, nowIso: "2026-12-29T10:00:00.000Z",
+    });
+    assert.deepEqual(record?.touched_paths, ["a.ts", "b.ts"]);
+    assert.deepEqual(record?.dirty_paths, ["b.ts"]);
+  });
+
+  it("avisa depois de 10 min, repete no máximo a cada 10 min e volta em novo episódio", () => {
+    const d = fakeDispatch();
+    const min = 60 * 1000;
+    d.call(min);
+    d.call(9 * min);
+    assert.equal(d.warnings.length, 0);
+    d.call(12 * min);
+    d.call(13 * min);
+    assert.equal(d.warnings.length, 1);
+    assert.match(d.warnings[0], /sem confirmação/);
+    d.call(23 * min);
+    assert.equal(d.warnings.length, 2);
+
+    confirmBeacon("s1", undefined, 23 * min, d.tmpRoot);
+    d.call(24 * min);
+    d.call(30 * min);
+    assert.equal(d.warnings.length, 2);
+    d.call(36 * min);
+    assert.equal(d.warnings.length, 3);
+  });
+
+  it("confirmado em dia não avisa, mesmo depois de horas parado", () => {
+    const d = fakeDispatch();
+    d.call(1000);
+    confirmBeacon("s1", undefined, 1000, d.tmpRoot);
+    d.call(5 * 60 * 60 * 1000);
+    assert.equal(d.warnings.length, 0);
+  });
+});
+
+describe("#17681: cwd dentro de data/", () => {
+  it("corta por texto, pelo link e pelo alvo, sem subir a partir de lá", () => {
+    const base = mkdtempSync(join(tmpdir(), "cwd-data-17681-"));
+    after(() => rmSync(base, { recursive: true, force: true }));
+    const repo = join(base, "repo");
+    const drive = join(base, "drive");
+    // Um `.git` no alvo denuncia quem subir a árvore a partir de dentro dele.
+    mkdirSync(join(drive, ".git"), { recursive: true });
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    mkdirSync(join(repo, ".claude", "hooks"), { recursive: true });
+    symlinkSync(drive, join(repo, "data"), "junction");
+
+    for (const cwd of [join(repo, "data"), join(repo, "data", "x"), drive, join(drive, "x")]) {
+      assert.equal(isUnderDataLink(cwd, repo), true, cwd);
+      const job = buildBeaconJob({ session_id: "s", cwd, tool_name: "Bash" }, join(repo, ".claude", "hooks"));
+      assert.equal(job?.cwdRoot, repo, cwd);
+    }
+    assert.equal(isUnderDataLink(join(repo, "database"), repo), false);
+    assert.equal(isUnderDataLink(repo, repo), false);
+    // Caso comum (cwd no repo): nem o link `data` é lido.
+    const readlink = () => assert.fail("não deveria ler o link");
+    assert.equal(isUnderDataLink(join(repo, "scripts"), repo, { readlink }), false);
+    assert.equal(isUnderDataLink(join(repo, "data", "x"), repo, { readlink }), true);
+  });
+});
+
+describe("#17681: data/ ausente, dois repos e tamanho do envio", () => {
+  const job = (root: string) => ({
+    sessionId: "s-wb", cwdRoot: root, mainRoot: root, branch: null, newPaths: ["a.ts"], committedPaths: [],
+    verb: null, nowIso: new Date().toISOString(), pid: 1,
+  });
+
+  it("link data quebrado não conta como gravado; repo sem data/ conta", () => {
+    const root = mkdtempSync(join(tmpdir(), "data-quebrado-17681-"));
+    after(() => rmSync(root, { recursive: true, force: true }));
+    assert.equal(writeBeacon(job(root)), true);
+    symlinkSync(join(root, "nao-montado"), join(root, "data"), "junction");
+    assert.equal(writeBeacon(job(root)), false);
+  });
+
+  it("caminho pendente de um repo não vai para o de outro nem é confirmado por ele", () => {
+    const d = fakeDispatch();
+    d.call(1000, { mainRoot: "/repo-a", newPaths: ["a.ts"] });
+    d.call(2000, { mainRoot: "/repo-b", newPaths: ["b.ts"] });
+    assert.deepEqual(d.sent[1].newPaths, ["b.ts"]);
+    confirmBeacon("s1", "/repo-b", 2000, d.tmpRoot);
+    d.call(3000, { mainRoot: "/repo-a", newPaths: ["c.ts"] });
+    assert.deepEqual(d.sent[2].newPaths, ["a.ts", "c.ts"]);
+  });
+
+  it("limita o envio por bytes e manda o resto depois da confirmação", () => {
+    const d = fakeDispatch();
+    const paths = Array.from({ length: 150 }, (_, i) => `scripts/${"x".repeat(200)}-${i}.ts`);
+    d.call(1000, { newPaths: paths });
+    const first = d.sent[0].newPaths;
+    assert.ok(first.length > 0 && first.length < paths.length);
+    assert.ok(Buffer.byteLength(JSON.stringify(first)) <= MAX_SENT_PATH_BYTES + 2);
+    confirmBeacon("s1", undefined, 1000, d.tmpRoot);
+    d.call(10_000);
+    assert.equal(d.sent[1].newPaths[0], paths[first.length]);
+    confirmBeacon("s1", undefined, 10_000, d.tmpRoot);
+    d.call(20_000);
+    assert.deepEqual([...first, ...d.sent[1].newPaths, ...d.sent[2].newPaths], paths);
+  });
+});
+
+describe("#17681: estado local e relógio", () => {
+  it("limpa estado de sessão com mais de 7 dias, no máximo uma vez por dia", () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "sweep-17681-"));
+    after(() => rmSync(tmpRoot, { recursive: true, force: true }));
+    mkdirSync(join(tmpRoot, "diaria-beacon-stamp"));
+    const old = join(tmpRoot, "diaria-beacon-stamp", "velha");
+    const fresh = join(tmpRoot, "diaria-beacon-stamp", "nova");
+    const marker = join(tmpRoot, "diaria-beacon-skipped-velha");
+    for (const f of [old, fresh, marker]) writeFileSync(f, "");
+    const then = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    for (const f of [old, marker]) utimesSync(f, then, then);
+    sweepBeaconTmp(tmpRoot);
+    assert.deepEqual([old, fresh, marker].map((f) => existsSync(f)), [false, true, false]);
+    writeFileSync(old, "");
+    utimesSync(old, then, then);
+    sweepBeaconTmp(tmpRoot);
+    assert.equal(existsSync(old), true);
+  });
+
+  it("lastHeartbeat no futuro não congela o registro", () => {
+    const base = { kind: "interactive", machineTag: "m", sessionId: "s", branch: "b", pid: 1, newPaths: [] };
+    const previous = {
+      lastHeartbeat: "2026-12-30T10:00:00.000Z", branch: "b", touched_paths: [], dirty_paths: [],
+    };
+    const record = buildBeaconRecord(previous, { ...base, verb: null, nowIso: "2026-12-29T10:00:00.000Z" });
+    assert.equal(record?.lastHeartbeat, "2026-12-29T10:00:00.000Z");
+  });
+});
 
 describe("statIsDirectory não usa require() morto em .mjs puro ESM (#6322 achado 1)", () => {
   it("o hook não chama require() no caminho quente de statIsDirectory", () => {
