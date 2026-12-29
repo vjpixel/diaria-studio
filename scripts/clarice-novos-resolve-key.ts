@@ -6,16 +6,53 @@
  * hoje da skill `/diaria-clarice-novos`: `novos-{AAMMDD}`, com sufixo
  * `-2`/`-3`… se a skill já rodou (e criou campanha) mais de uma vez no
  * mesmo dia — lê as keys já existentes em `{ciclo}/segments/group-campaigns.json`
- * (mesmo arquivo que `clarice-schedule-group.ts --create` escreve).
+ * (mesmo arquivo que `clarice-schedule-group.ts --create` escreve) e nas cópias
+ * de conflito dele ao lado (#17687). Arquivo ou cópia ilegível/inválido = exit 1
+ * sem key: num envio, na dúvida não se reusa key.
  *
  * Uso:
  *   npx tsx scripts/clarice-novos-resolve-key.ts --cycle 2606-07 --date 260730
  */
-import { readFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { getArg, isMainModule } from "./lib/cli-args.ts";
 import { clariceSegmentsDir } from "./lib/clarice-paths.ts";
 import { resolveNovosKey } from "./lib/clarice-novos-state.ts";
+import { conflictChainOriginalName, conflictCopyBelongsToStem } from "./lib/sync-conflict-copy.ts";
+
+/**
+ * Keys de `campaignsPath` mais as das cópias de conflito dele. O bisync pode
+ * renomear as DUAS versões (#13404), então as cópias contam mesmo sem o
+ * original. `_conflitos-*` não é lido. Lança se algo não puder ser lido.
+ */
+export function readExistingNovosKeys(campaignsPath: string): string[] {
+  const dir = dirname(campaignsPath);
+  const base = basename(campaignsPath);
+  const ext = extname(base);
+  const stem = base.slice(0, base.length - ext.length);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error(`não consegui listar ${dir}: ${String(e)}`);
+  }
+  const keys: string[] = [];
+  for (const name of names) {
+    const original = conflictChainOriginalName(name) ?? name;
+    if (original !== base && !conflictCopyBelongsToStem(original, stem, ext)) continue;
+    const path = join(dir, name);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(path, "utf8"));
+    } catch (e) {
+      throw new Error(`${path} ilegível ou com JSON inválido: ${String(e)}`);
+    }
+    if (!Array.isArray(parsed)) throw new Error(`${path} não é uma lista de campanhas.`);
+    for (const c of parsed as Array<{ key?: string } | null>) if (c?.key) keys.push(c.key);
+  }
+  return keys;
+}
 
 export function main(argv: string[] = process.argv.slice(2)): void {
   const cycle = getArg(argv, "cycle");
@@ -26,16 +63,16 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   }
   const dataRootArg = getArg(argv, "data-root") || undefined;
   const campaignsPath = resolve(clariceSegmentsDir(cycle, dataRootArg), "group-campaigns.json");
-  let existingKeys: string[] = [];
-  if (existsSync(campaignsPath)) {
-    try {
-      const parsed = JSON.parse(readFileSync(campaignsPath, "utf8")) as Array<{ key?: string }>;
-      if (Array.isArray(parsed)) existingKeys = parsed.map((c) => c.key ?? "").filter(Boolean);
-    } catch {
-      // JSON corrompido — trata como "nenhuma key existente" (fail-safe: pior
-      // caso é reusar uma key que na verdade já existe, mas --create já tem
-      // seu próprio guard idempotente/#3354 pra esse cenário).
-    }
+  let existingKeys: string[];
+  try {
+    existingKeys = readExistingNovosKeys(campaignsPath);
+  } catch (e) {
+    console.error(
+      `❌ key não resolvida (nada de reusar key às cegas, #17687): ${(e as Error).message} — ` +
+        `confira o arquivo (keys que só existam nele), corrija-o ou mova-o para _conflitos-AAMMDD/ e rode de novo.`,
+    );
+    process.exitCode = 1;
+    return;
   }
   const key = resolveNovosKey(existingKeys, date);
   console.error(`✓ key resolvida: ${key}`);

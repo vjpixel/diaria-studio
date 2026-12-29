@@ -1407,6 +1407,11 @@ describe("detectSafeBackupConflictFiles (#4900 item c)", () => {
     assert.deepEqual(files, ["history-300-safeBackup-0001.jsonl"]);
   });
 
+  it("detecta cópias .conflictN do rclone bisync (#17687)", () => {
+    const files = detectSafeBackupConflictFiles(["history.jsonl", "history.jsonl.conflict1", "history.jsonl.conflict12"]);
+    assert.deepEqual(files, ["history.jsonl.conflict1", "history.jsonl.conflict12"]);
+  });
+
   it("lista sem conflito -> array vazio", () => {
     assert.deepEqual(detectSafeBackupConflictFiles(["history.jsonl", "staleness-alarm-state.json"]), []);
   });
