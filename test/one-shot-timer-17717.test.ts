@@ -15,7 +15,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { main, type OneShotCliDeps } from "../scripts/one-shot-timer.ts";
-import { parseOneShotCommand, ONE_SHOT_CLAIM_FILE, type ChildResult } from "../scripts/lib/diaria/one-shot-timer.ts";
+import { parseOneShotCommand, hasUnconfirmedSend, ONE_SHOT_CLAIM_FILE, type ChildResult } from "../scripts/lib/diaria/one-shot-timer.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const NOW = Date.parse("2030-10-15T12:00:00Z");
@@ -167,6 +167,20 @@ describe("#17717: rodar", () => {
         assert.ok(existsSync(h.jobDir), "o job fica para o editor conferir");
       },
       { results: [{ started: true, code: 1 }] },
+    );
+  });
+
+  it("exit 0 com send_unknown alarma e não dá o envio por feito", async () => {
+    assert.equal(hasUnconfirmedSend(JSON.stringify({ summary: { published: 1, unknown: 1 } }, null, 2)), true);
+    assert.equal(hasUnconfirmedSend(JSON.stringify({ summary: { unknown: 0 } }, null, 2)), false);
+    await withHarness(
+      async (h) => {
+        await arm(h);
+        h.clock.now = AT_MS;
+        assert.equal(await run(h), 1);
+        assert.deepEqual(h.alarms.map((a) => a.fingerprint), [`${UNIT}:sem-confirmacao`]);
+      },
+      { results: [{ started: true, code: 0, unconfirmed: true }] },
     );
   });
 

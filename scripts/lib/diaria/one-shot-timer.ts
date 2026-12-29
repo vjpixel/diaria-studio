@@ -205,6 +205,13 @@ export interface ChildResult {
   started: boolean;
   code: number | null;
   error?: string;
+  /** Exit 0 com envio sem confirmação (`hasUnconfirmedSend`). */
+  unconfirmed?: boolean;
+}
+
+/** `publish-shorts.ts` sai 0 com `send_unknown`; o único sinal é `summary.unknown` no stdout. */
+export function hasUnconfirmedSend(stdout: string): boolean {
+  return /"summary":\s*\{[^{}]*"unknown":\s*[1-9]/.test(stdout);
 }
 
 export interface RunOneShotDeps extends OneShotUnitDeps {
@@ -277,6 +284,9 @@ export async function runOneShotJob(jobDir: string, deps: RunOneShotDeps): Promi
   }
   for (;;) {
     const r = deps.run(job.command);
+    if (r.started && r.code === 0 && r.unconfirmed) {
+      return fail(jobDir, job, "sem-confirmacao", `O comando terminou, mas há envio sem confirmação (send_unknown): confira a conta antes de qualquer novo envio.\n\nComando: ${cmd}`, deps);
+    }
     if (r.started && r.code === 0) {
       writeFileSync(join(jobDir, ONE_SHOT_CLOSED_FILE), "ok\n");
       disarmOneShot(unit, deps);
