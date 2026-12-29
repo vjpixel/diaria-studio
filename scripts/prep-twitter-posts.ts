@@ -184,8 +184,8 @@ export interface PrepResult {
    * #16735: entries do X em `send_unknown`, a conferir com `list_posts` antes
    * de qualquer novo `create_post` (`docs/x-send-unknown.md`). Vem do store,
    * então aparece mesmo com `posts` vazio. Vazio com `--no-skip-existing`.
+   * `manual`: entregue ao editor; `list_posts` não o enxerga e não decide nada.
    */
-  /** `manual`: o envio foi entregue ao editor; `list_posts` não o enxerga e não decide nada. */
   to_check: Array<{ destaque: string; dueAt: string | null; channelId: string | null; manual?: true }>;
   /** #4264: destaques com post normal mas sem imagem resolvida — motivo aqui, nunca em `skipped`. */
   skipped_image: Array<{ destaque: string; reason: string }>;

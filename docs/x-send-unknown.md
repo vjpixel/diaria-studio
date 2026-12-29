@@ -9,7 +9,7 @@ Regra para todo fluxo que cria post no X pela Buffer (Etapa 5 §5c-3b, Etapa 6, 
 
 ## Entregue ao editor
 
-Entrada de `to_check` com `manual: true` (o `reason` começa com `entregue ao editor`, usado quando não há Buffer): **não usar `list_posts`**, que não vê o que foi postado direto no X. Perguntar ao editor se postou ou agendou e manter `send_unknown` até a resposta; só o "não" dele libera `failed`.
+Entrada de `to_check` com `manual: true` (o `reason` começa com `entregue ao editor`, usado quando não há Buffer): **não usar `list_posts`**, que não vê o que foi postado direto no X. Perguntar ao editor se postou ou agendou e manter `send_unknown` até a resposta; só o "não" dele libera `failed`. "Postei" vira `--status published` (com `--url`, se ele passar); "agendei" segue `send_unknown` até o post sair.
 
 ## O que conferir
 
