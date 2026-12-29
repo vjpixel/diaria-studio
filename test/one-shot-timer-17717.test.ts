@@ -10,7 +10,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -351,6 +351,71 @@ describe("#17717: rodar", () => {
       await arm(h);
       assert.equal(await main(["--cancel", "--job", h.jobDir], h.deps), 0);
       assert.deepEqual([units(h), existsSync(h.jobDir)], [[], false]);
+    });
+  });
+
+  it("#17802: `total` do summary não é envio incompleto; `draft` é", () => {
+    const out = (summary: object) => JSON.stringify({ summary }, null, 2);
+    assert.equal(hasIncompleteSend(out({ total: 3, draft: 0, scheduled: 3, failed: 0, send_unknown: 0 })), false);
+    assert.equal(hasIncompleteSend(out({ total: 3, draft: 1, scheduled: 2, failed: 0, send_unknown: 0 })), true);
+    assert.equal(hasIncompleteSend(out({ rescheduled: 2, skipped: 0, failed: 0 })), false);
+  });
+
+  it("#17802: claimed vazio e recente é dono gravando; vazio antigo é dono morto", async () => {
+    await withHarness(async (h) => {
+      await arm(h);
+      const path = join(h.jobDir, ONE_SHOT_CLAIM_FILE);
+      writeFileSync(path, "");
+      h.clock.now = AT_MS;
+      utimesSync(path, new Date(AT_MS), new Date(AT_MS));
+      assert.equal(await run(h), 0);
+      assert.deepEqual([h.ran.length, h.alarms.length, units(h).length], [0, 0, 2]);
+      h.clock.now = AT_MS + 120_000;
+      assert.equal(await run(h), 0);
+      assert.deepEqual(h.alarms.map((a) => a.fingerprint), [`${UNIT}:desfecho-desconhecido`]);
+    });
+  });
+
+  it("#17802: a limpeza tira a pasta do nome do job antes de apagar", async () => {
+    await withHarness(async (h) => {
+      await arm(h);
+      h.clock.now = AT_MS;
+      let seen = false;
+      h.deps.removeTree = () => {
+        seen = true;
+        assert.equal(existsSync(h.jobDir), false);
+      };
+      assert.equal(await run(h), 0);
+      assert.ok(seen);
+      assert.equal(await run(h), 0);
+      assert.equal(h.ran.length, 1);
+    });
+  });
+
+  it("#17802: pasta que some entre a leitura e a marca não vira execução nem alarme", async () => {
+    await withHarness(async (h) => {
+      await arm(h);
+      let calls = 0;
+      h.deps.now = () => {
+        // 2ª leitura do relógio = checagem do prazo, logo antes do `claimed`.
+        if (++calls === 2) renameSync(h.jobDir, `${h.jobDir}.removendo`);
+        return new Date(AT_MS);
+      };
+      assert.equal(await run(h), 0);
+      assert.deepEqual([h.ran.length, h.alarms.length], [0, 0]);
+    });
+  });
+
+  it("#17802: exceção no --run alarma em vez de derrubar o wrapper", async () => {
+    await withHarness(async (h) => {
+      await arm(h);
+      h.clock.now = AT_MS;
+      h.deps.run = () => {
+        throw new Error("spawn quebrou");
+      };
+      assert.equal(await run(h), 0);
+      assert.deepEqual(h.alarms.map((a) => a.fingerprint), [`${UNIT}:excecao`]);
+      assert.deepEqual(units(h), []);
     });
   });
 });

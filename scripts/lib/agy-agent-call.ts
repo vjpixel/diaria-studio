@@ -7,6 +7,7 @@
  * e perderíamos modelo e effort por agente. Embutir também garante a leitura do
  * contexto obrigatório, que no Claude Code depende de um hook.
  */
+import { redactDenialSecrets } from "./redact-secrets.ts";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -250,7 +251,7 @@ export function parseAgentRun(r: AgyRun): { files: { path: string; content: stri
   if (r.error?.code === "ENOENT") throw new AgyAgentError(`agy não encontrado no PATH: ${r.error.message}`, false, true);
   const res = findAgyResult(r.stdout);
   if (r.error || r.status !== 0 || res?.status !== "SUCCESS") {
-    const why = [r.error?.message, res?.status, res?.error && (typeof res.error === "string" ? res.error : JSON.stringify(res.error)), r.stderr.trim()].filter(Boolean).join(" | ").slice(0, 600);
+    const why = redactDenialSecrets([r.error?.message, res?.status, res?.error && (typeof res.error === "string" ? res.error : JSON.stringify(res.error)), r.stderr.trim()].filter(Boolean).join(" | ")).slice(0, 600);
     // Só o erro do próprio agy classifica; timeout e login nunca são cota.
     const cause = res?.error ? JSON.stringify(res.error) : r.stderr;
     const quota = !r.error && !/authentication|log ?in/i.test(cause) && QUOTA.test(cause);

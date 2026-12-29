@@ -101,6 +101,7 @@ import {
   type ImageGeneratorCheck,
 } from "./lib/image-generator-availability.ts";
 import {
+  AUTH_FAILURE_RE,
   STAGE_PLAN,
   runEditionStages,
   formatStagesSummary,
@@ -228,20 +229,17 @@ export function claudeAuthPreflight(
   return { error: null, warning: null };
 }
 
-/** Assinatura de falha de autenticação no `failureTail` de um stage. */
-const AUTH_FAILURE_RE = /Failed to authenticate|OAuth (session|token)[^|]*expired|authentication_error|invalid[_ ]grant/i;
-
 /**
  * #10597: o caso que o preflight não vê (token expirado com `loggedIn: true`).
  * Quando o stage falhou com a assinatura de auth, devolve a dica acionável
  * para o resumo; `null` caso contrário.
  */
 export function authFailureHint(
-  outcomes: ReadonlyArray<{ status: string; failureTail?: string }>,
+  outcomes: ReadonlyArray<{ status: string; failureTail?: string; authFailure?: boolean }>,
   claudeBin: string,
 ): string | null {
   const failed = outcomes.find((o) => o.status === "failed");
-  if (!failed?.failureTail || !AUTH_FAILURE_RE.test(failed.failureTail)) return null;
+  if (!failed || !(failed.authFailure || AUTH_FAILURE_RE.test(failed.failureTail ?? ""))) return null;
   return `o stage falhou por autenticação do CLI, não por conteúdo da edição — ${loginHint(claudeBin)}.`;
 }
 
