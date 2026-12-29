@@ -884,6 +884,17 @@ export const YOUTUBE_DESTAQUE_SHORT_UTM = {
 } as const;
 
 /**
+ * Post de imagens do @diariabr (#16839, teste de 10 edições), publicado à mão pelo Chrome.
+ * Campanha `post-{AAMMDD}-{peca}`, com `peca` = `d1`, `d2`, `d3` ou `um`. Placeholders do
+ * registro em minúsculas: `campaignPatternToRegExp` só substitui `{[a-z]+}`.
+ */
+export const YOUTUBE_POST_UTM = {
+  source: "youtube",
+  medium: "post",
+  campaignPattern: "post-{aammdd}-{peca}",
+} as const;
+
+/**
  * Link contextual do hub temático DENTRO do corpo do destaque (#4907) —
  * direção newsletter → hub, emitido só quando as manchetes do dia casam
  * `HUB_KEYWORD_PATTERNS` de um dos hubs existentes
@@ -1936,6 +1947,17 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     originFile: "scripts/publish-destaque-short.ts",
     description:
       "Short com o vídeo do destaque do dia (#16582). Separa o clique dele do horizontal (utm_campaign={AAMMDD}).",
+    status: "ativo",
+  },
+  {
+    id: "youtube-post-imagens",
+    label: "Post de imagens do YouTube (@diariabr)",
+    source: YOUTUBE_POST_UTM.source,
+    medium: YOUTUBE_POST_UTM.medium,
+    campaignPattern: YOUTUBE_POST_UTM.campaignPattern,
+    originFile: "scripts/lib/shared/utm-registry.ts",
+    description:
+      "Link da edição na legenda do post de imagens do @diariabr (#16839), montado e publicado à mão pelo Chrome: utm_campaign=post-{AAMMDD}-{d1|d2|d3|um}.",
     status: "ativo",
   },
   {

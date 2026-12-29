@@ -110,3 +110,53 @@ describe("#16273 Threads: coleta", () => {
     assert.equal(rows.length, 1);
   });
 });
+
+describe("#16273 Threads: de onde vem o id do post", () => {
+  const realFetch = globalThis.fetch;
+  const names = ["THREADS_ACCESS_TOKEN", "DIARIA_LINKEDIN_CRON_URL", "DIARIA_LINKEDIN_CRON_TOKEN"] as const;
+  const previous = names.map((n) => process.env[n]);
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    names.forEach((n, i) => (previous[i] === undefined ? delete process.env[n] : (process.env[n] = previous[i])));
+  });
+
+  /** `fired` = `post_id` que o Worker devolve por chave; chave ausente = registro expirado. */
+  async function collect(post: Record<string, unknown>, fired: Record<string, string> = {}) {
+    process.env.THREADS_ACCESS_TOKEN = "t";
+    process.env.DIARIA_LINKEDIN_CRON_URL = "https://worker.test";
+    process.env.DIARIA_LINKEDIN_CRON_TOKEN = "w";
+    const root = mkdtempSync(join(tmpdir(), "thr-id-"));
+    const dir = join(root, "2612", "261224", "_internal");
+    mkdirSync(join(dir, "carrossel"), { recursive: true });
+    writeFileSync(join(dir, "carrossel", "plano.json"), "{}");
+    const full_ = { platform: "threads", destaque: "d1", status: "published", url: null, scheduled_at: "2026-01-05T15:00:00Z", carousel_format: "desenho", ...post };
+    writeFileSync(join(dir, "06-social-published.json"), JSON.stringify({ posts: [full_] }));
+    globalThis.fetch = (async (u: string) => {
+      const url = new URL(String(u));
+      if (url.host === "worker.test") {
+        const id = fired[url.searchParams.get("key") ?? ""];
+        return new Response(JSON.stringify({ items: id ? [{ post_id: id }] : [] }));
+      }
+      return new Response(JSON.stringify(url.pathname.endsWith("/insights") ? insights(full) : media));
+    }) as typeof fetch;
+    const rows: RotationMeasurement[] = [];
+    const failed = await measureThreads("261224", rows, join(root, "m.jsonl"), root);
+    return { failed, ids: rows.map((r) => r.media_id) };
+  }
+
+  it("threads_media_id, depois /fired, depois platform_post_id", async () => {
+    const all = { threads_media_id: "do-publish", worker_queue_key: "k", platform_post_id: "do-feed" };
+    assert.deepEqual(await collect(all, { k: "do-envio" }), { failed: 0, ids: ["do-publish"] });
+    assert.deepEqual(await collect({ worker_queue_key: "k", platform_post_id: "do-feed" }, { k: "do-envio" }), { failed: 0, ids: ["do-envio"] });
+    assert.deepEqual(await collect({ worker_queue_key: "k", platform_post_id: "do-feed" }), { failed: 0, ids: ["do-feed"] });
+    assert.deepEqual(await collect({ worker_queue_key: "k" }), { failed: 1, ids: [] });
+  });
+
+  it("send_unknown só é medido com o id do próprio envio, e sem ele não conta como falha", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const unknown = { status: "send_unknown", worker_queue_key: "k", platform_post_id: "do-feed" };
+    assert.deepEqual(await collect(unknown, { k: "do-envio" }), { failed: 0, ids: ["do-envio"] });
+    assert.deepEqual(await collect(unknown), { failed: 0, ids: [] });
+    assert.match(String(warn.mock.calls.at(-1)!.arguments[0]), /send_unknown/);
+  });
+});
