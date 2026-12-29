@@ -35,7 +35,9 @@ def dura(k):
 
 
 def duracao(cenas):
-    """Segundos do vídeo. O teto do Reels é conferido antes, em `carrossel-narrativo.ts`."""
+    """Segundos do vídeo. Sem chamador em produção: a fixture `test/fixtures/video-unico-16273.py` a usa
+    para provar que o total do Python é o mesmo do `videoSeconds` do TS (34,5 s com 5 cenas).
+    O teto do Reels é conferido em `carrossel-narrativo.ts`."""
     return sum(dura(k) for k in range(cenas)) + FECHO
 
 

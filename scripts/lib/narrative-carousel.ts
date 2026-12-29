@@ -18,7 +18,7 @@ export const NARRATIVE_MANIFEST = "_internal/carrossel-narrativo.json";
 /** Slides ao todo, com o convite no fim (decisão do editor na #16273). */
 export const NARRATIVE_MIN_SLIDES = 6;
 export const NARRATIVE_MAX_SLIDES = 10;
-/** Vídeo único, em segundos (iguais a CAPA, CARD, FECHO e TETO de `scripts/carrossel/video_unico.py`). */
+/** Vídeo único, em segundos (iguais a CAPA, CARD e FECHO de `scripts/carrossel/video_unico.py`). */
 export const VIDEO_SECONDS = { capa: 4, card: 6.5, convite: 4.5 } as const;
 export const videoSeconds = (cenas: number): number => VIDEO_SECONDS.capa + (cenas - 1) * VIDEO_SECONDS.card + VIDEO_SECONDS.convite;
 /**
