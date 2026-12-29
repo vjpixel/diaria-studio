@@ -520,6 +520,10 @@ export function main(
       failureTail: (e as Error).message,
     });
   }
+  // #17769: não muda o exit; sem a linha no schedule log o aviso some.
+  for (const warning of runResult.dotenvWarnings ?? []) {
+    writeScheduleLog(dataDir, `WARN  edition=${aammdd} reason=dotenv-nao-carregado ${warning}`);
+  }
   const failedStage = runResult.failedStage;
   const tail = runResult.outcomes.find((o) => o.status === "failed")?.failureTail ?? "";
   // Aviso de fim do login (#14435): stderr de todos os stages (sucesso
