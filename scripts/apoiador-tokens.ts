@@ -38,6 +38,7 @@
  * Uso:
  *   npx tsx scripts/apoiador-tokens.ts           # dry-run: lista quem receberia token
  *   npx tsx scripts/apoiador-tokens.ts --push
+ *   npx tsx scripts/apoiador-tokens.ts --help    # só o uso, sem ler nada (#17806)
  *
  * Env (só no --push): POLL_SECRET (o mesmo do voto, com domínio próprio
  * `apoiador:`), CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_WORKERS_TOKEN, KIT_API_KEY.
@@ -45,12 +46,12 @@
  * criados no Kit: o Kit descarta campo desconhecido em silêncio (#9663), então o
  * `--push` recusa se algum não aparece em `GET /v4/custom_fields` (#16023).
  *
- * Exit: 0 ok · 1 falha em algum assinante / erro fatal · 2 guard (campo, segredo).
+ * Exit: 0 ok · 1 falha em algum assinante / erro fatal · 2 guard (campo, segredo) ou argumento recusado.
  */
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
+import { applyCliAction, hasFlag, isMainModule, refuseDryRun, type CliSpec } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { kitFetch } from "./lib/kit-client.ts";
 import { fetchKitCustomFieldKeys } from "./lib/kit-worker-custom-fields-guard.ts";
@@ -87,6 +88,18 @@ import { splitForgotten } from "./lib/lgpd-forget-ledger.ts";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[apoiador-tokens]";
 const log = (msg: string) => process.stderr.write(`${LOG_PREFIX} ${msg}\n`);
+
+const CLI_SPEC: CliSpec = {
+  script: "scripts/apoiador-tokens.ts",
+  booleans: ["push", "dry-run"],
+  errorExit: 2,
+  usage: [
+    "uso: npx tsx scripts/apoiador-tokens.ts [--push | --dry-run] [--help | -h]",
+    "",
+    "Sem --push (ou com --dry-run) só lista quem receberia token: lê o Kit e não grava nada.",
+    "Com --push grava as entradas nos KVs e os dois campos de token no Kit.",
+  ].join("\n"),
+};
 
 export class ApoiadorTokensError extends Error {}
 
@@ -224,6 +237,12 @@ export async function writeApoiadorTokens(
 }
 
 export async function main(rootDir: string = ROOT): Promise<void> {
+  // #17806: antes do .env, do Kit e de qualquer arquivo.
+  const cliExit = applyCliAction(process.argv.slice(2), CLI_SPEC);
+  if (cliExit !== null) {
+    process.exitCode = cliExit;
+    return;
+  }
   loadProjectEnv(rootDir);
   const push = hasFlag(process.argv.slice(2), "push");
 

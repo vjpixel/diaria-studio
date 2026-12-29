@@ -47,6 +47,8 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   CODEX_HOME: "variável do próprio Codex CLI (default ~/.codex)",
   CLAUDE_CONFIG_DIR: "variável do próprio CLI claude (default ~/.claude), lida pelo alarme de versão (#16599)",
   XDG_CACHE_HOME: "sistema (padrão XDG; default ~/.cache), cache local do access token do Google (#16190)",
+  XDG_CONFIG_HOME: "sistema (padrão XDG; default ~/.config), pasta das unidades systemd do usuário (#17717)",
+  XDG_DATA_HOME: "sistema (padrão XDG; default ~/.local/share), pasta dos carimbos de timer do systemd (#17717)",
   // Harness do Claude Code e hooks deste repo.
   CLAUDE_CODE_EXECPATH: "harness do Claude Code",
   CLAUDE_CODE_SESSION_ID: "harness do Claude Code",

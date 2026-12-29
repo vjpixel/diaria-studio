@@ -13,6 +13,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { InvariantRule, InvariantViolation } from "./types.ts";
 import { checkSyncCodeMarker } from "../sync-code-marker.ts"; // #8690
+import { isHandedToEditor, type PostEntry } from "../social-published-store.ts"; // #17796
 import { checkPublicImagesMd5MatchesLocal } from "../public-images-md5-check.ts"; // #11252
 import { checkPendingResearch, PENDING_RESEARCH_FILENAME } from "../pending-research.ts";
 import { loadDoc } from "../stage-status.ts";
@@ -458,12 +459,27 @@ function checkSocialPublishedComplete(editionDir: string): InvariantViolation[] 
   // #11105 — envio ambíguo (#11076): o post PODE ter saído. Não é "failed" (não
   // se refaz às cegas) e sumia de todo aviso — `published: 0, failed: 0`.
   const sendUnknown = posts.filter((p) => p.status === "send_unknown");
-  if (sendUnknown.length > 0) {
-    const ids = sendUnknown.map((p) => `${p.platform ?? "?"}/${p.destaque ?? "?"}`).join(", ");
+  const idsOf = (list: typeof posts) => list.map((p) => `${p.platform ?? "?"}/${p.destaque ?? "?"}`).join(", ");
+  // #17796: o que foi entregue ao editor não aparece no `list_posts`.
+  const handed = sendUnknown.filter((p) => isHandedToEditor(p as PostEntry));
+  if (handed.length > 0) {
     violations.push({
       rule: "social-published-send-unknown",
       message:
-        `06-social-published.json tem ${sendUnknown.length} post(s) com envio ambíguo (status=send_unknown: ${ids}) — ` +
+        `06-social-published.json tem ${handed.length} post(s) entregues ao editor sem confirmação (status=send_unknown: ${idsOf(handed)}) — ` +
+        `perguntar ao editor se postou ou agendou, sem usar list_posts; só o "não" dele libera failed (docs/x-send-unknown.md).`,
+      source_issue: "#17796",
+      severity: "warning",
+      file: path,
+    });
+  }
+  const ambiguous = sendUnknown.filter((p) => !handed.includes(p));
+  if (ambiguous.length > 0) {
+    const ids = idsOf(ambiguous);
+    violations.push({
+      rule: "social-published-send-unknown",
+      message:
+        `06-social-published.json tem ${ambiguous.length} post(s) com envio ambíguo (status=send_unknown: ${ids}) — ` +
         `conferir o perfil na rede; o que não saiu se refaz só daquele post (Threads: publish-threads.ts --retry {d}; LinkedIn: trocar a entry para failed e re-rodar publish-linkedin.ts; X/TikTok: conferir com list_posts da Buffer, mesmo canal e dueAt, e regravar scheduled com o id ou failed; YouTube: conferir o canal no YouTube Studio e corrigir a entry: se o Short subiu, regravar scheduled ou published com youtube_video_id e url; se não subiu, trocar para failed e re-rodar publish-destaque-short.ts).`,
       source_issue: "#11105",
       severity: "warning",
