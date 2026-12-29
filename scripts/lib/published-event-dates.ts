@@ -62,9 +62,9 @@ export const EVENT_DATE_EXCEPTIONS: readonly EventDateException[] = [
   {
     page: "/produto/delegueclaude",
     escondido: {
-      apos: "2026-12-21",
+      apos: "2027-01-16",
       atributo: "data-bonus",
-      requer: { path: "/produto/delegueclaude/script.js", padrao: /BONUS_ATE = Date\.parse\("2026-12-21/ },
+      requer: { path: "/produto/delegueclaude/script.js", padrao: /BONUS_ATE = Date\.parse\("2027-01-16/ },
     },
     motivo: "script.js remove os blocos [data-bonus] depois de BONUS_ATE",
   },
