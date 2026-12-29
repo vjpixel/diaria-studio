@@ -279,8 +279,8 @@ function bashRuleBody(rule: string): string | null {
  *   (`Bash(ls *)` casa `ls`, não casa `lsof`).
  *
  * Não modela separação de comando composto (`&&`, `|`) nem o strip de wrappers
- * (`timeout`) e de env vars "seguras": os comandos canônicos são simples e o
- * único prefixo de env (`NODE_TEST_SNAPSHOTS=1`) tem regra literal própria.
+ * (`timeout`) e de env vars "seguras": os comandos canônicos são simples e
+ * nenhum usa prefixo de env.
  */
 export function bashRuleMatches(rule: string, command: string): boolean {
   let body = bashRuleBody(rule);

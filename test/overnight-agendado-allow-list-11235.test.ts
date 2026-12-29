@@ -146,6 +146,14 @@ describe("allow list do overnight agendado (#11235)", () => {
     }
   });
 
+  it("o que o hook block-tsx-test-direct barra não tem regra no allow list (#17865)", async () => {
+    const { commandRunsTsxTest } = await import(pathToFileURL(resolve(REPO_ROOT, ".claude/hooks/block-tsx-test-direct.mjs")).href);
+    for (const command of ["npx tsx --test test/a.test.ts", "NODE_TEST_SNAPSHOTS=1 npx tsx --test test/a.test.ts"]) {
+      assert.equal(commandRunsTsxTest(command), true, `o hook deixou de barrar '${command}'`);
+      assert.equal(findMatchingBashRule(allow, command), null, `'${command}' voltou ao allow list, mas o hook o barra`);
+    }
+  });
+
   it("nenhuma regra libera os comandos-sonda proibidos", () => {
     assert.ok(!allow.includes("Bash"), "`Bash` sem padrão libera tudo");
     for (const probe of OVERNIGHT_FORBIDDEN_BASH_PROBES) {
