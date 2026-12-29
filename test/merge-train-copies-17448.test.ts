@@ -172,7 +172,7 @@ describe("cleanupIntegrationBranch de dentro de um worktree (#17873)", () => {
 
       const warnings: string[] = [];
       const runner: TrainRunner = {
-        ...createRealTrainRunner(),
+        ...createRealTrainRunner(main),
         exec: (_cmd, args) =>
           args[0] === "worktree" && args[1] === "remove"
             ? { ok: false, stdout: "", stderr: "falha parcial" }
@@ -189,7 +189,10 @@ describe("cleanupIntegrationBranch de dentro de um worktree (#17873)", () => {
         process.chdir(previous);
       }
 
-      assert.equal(existsSync(join(main, "data", "worktree-rescue")), true, warnings.join("\n"));
+      const rescueRoot = join(main, "data", "worktree-rescue");
+      assert.equal(existsSync(rescueRoot), true, warnings.join("\n"));
+      const saved = readdirSync(rescueRoot, { recursive: true }).map(String);
+      assert.ok(saved.some((f) => basename(f) === "so-aqui.txt"), saved.join(", "));
       assert.equal(existsSync(join(linked, "data", "worktree-rescue")), false);
       assert.equal(existsSync(leftover), false);
     }));
