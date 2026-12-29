@@ -600,7 +600,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: PhaseCl
     } catch (e) {
       problems.push(`registro do vertical ilegível, envio não verificável: ${(e as Error).message}`);
     }
-    for (const d of sendUnknown) problems.push(`vertical ${d}: envio sem confirmação (send_unknown), pode ter saído ou não — conferir na rede e dizer ao editor; NÃO reenviar`);
+    for (const d of sendUnknown) problems.push(`vertical ${d}: envio sem confirmação (send_unknown), pode ter saído ou não — conferir na rede e dizer ao editor; se saiu, npx tsx scripts/publish-shorts.ts ${a.aammdd} --mark ${d}='URL do post'; NÃO reenviar`);
     const cortes = unconfirmedCorteSends(deps.cortesDir, a.aammdd);
     problems.push(...cortes.problems);
     sendUnknown.push(...cortes.sendUnknown);
