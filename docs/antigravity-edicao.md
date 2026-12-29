@@ -33,6 +33,9 @@ O `agy -p` 1.6.4, com `--mode auto --sandbox`, não tem ferramenta de abrir URL
 (medido em 29/12/2026, com e sem `read_url(*)` liberado): os agentes têm só
 `search_web`. O `fact-checker` confere pelas fontes salvas passadas com `--read`.
 
+A busca devolve links de redirecionamento do Google; `agy-agent.ts` troca cada um
+pelo endereço real e avisa os que não resolver (`scripts/lib/grounding-links.ts`).
+
 ## Guard
 
 O filtro de segredo olha o texto do comando: `printenv` ou `grep -r` amplo passam.

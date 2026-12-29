@@ -14,6 +14,7 @@ import { createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./an
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
 import { runForwardingSignals } from "./tree-kill-signals.ts";
 import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
+import { resolveGroundingLinks, type HeadFn } from "./grounding-links.ts";
 
 /** Repo próprio, clonado no perfil (docs/setup.md), fora deste checkout. */
 const HUMANIZADOR = "~/.claude/skills/humanizador/SKILL.md";
@@ -337,7 +338,7 @@ function prepareCall(c: AgyAgentCall, warn: (m: string) => void) {
 
 const asPrep = (e: unknown) => (e instanceof AgyAgentError ? e : new AgyAgentError((e as Error).message, false, true));
 
-export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): Promise<AgyAgentResult> {
+export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec, head?: HeadFn): Promise<AgyAgentResult> {
   const warnings: string[] = [];
   // Sai na hora, e não só no resultado: vale também quando a chamada falha depois.
   const warn = (m: string) => { warnings.push(m); console.error(`[aviso] ${m}`); };
@@ -355,8 +356,10 @@ export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): P
       const r = parseAgentRun(run);
       if (run.stderr.trim()) warn(`stderr do agy (${model}) numa chamada com sucesso: ${run.stderr.trim().slice(0, 600)}`);
       const matched = matchOutputs(r.files, outs);
-      writeOutputs([...matched].map(([out, content]) => ({ abs: targets.get(out)!, content })));
-      return { reply: r.reply, model, fellBack: i > 0, written: [...matched.keys()], usage: r.usage, seconds: r.seconds, warnings };
+      const { texts: [reply, ...contents], unresolved } = await resolveGroundingLinks([r.reply, ...matched.values()], head);
+      if (unresolved.length) warn(`${unresolved.length} link(s) da busca sem o endereço real; descarte ou procure a fonte: ${unresolved.join(" ").slice(0, 600)}`);
+      writeOutputs([...matched.keys()].map((out, n) => ({ abs: targets.get(out)!, content: contents[n] })));
+      return { reply, model, fellBack: i > 0, written: [...matched.keys()], usage: r.usage, seconds: r.seconds, warnings };
     } catch (e) {
       last = e;
       // Só cota troca de modelo: erro de conteúdo ou de login não melhora na reserva.
