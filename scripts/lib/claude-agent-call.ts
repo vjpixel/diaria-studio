@@ -67,6 +67,8 @@ function askAgyAgent(agent: string, input: string, opts: AgentCallOptions): stri
       { cwd: opts.rootDir, env: restrictedChildEnv(opts.env ?? process.env), encoding: "utf8", timeout: opts.timeoutMs * 2 + 60_000, windowsHide: true },
     );
     if (r.status !== 0) throw new AgentCallError(`${agent}: ${String(r.stderr || r.error?.message || `agy saiu ${r.status}`).trim().slice(-600)}`);
+    // Avisos (ferramenta negada, modelo reserva) saem no stderr do filho, que está capturado aqui (#17652).
+    if (r.stderr?.trim()) console.error(r.stderr.trim().replace(/^/gm, `${agent}: `));
     try {
       return (JSON.parse(String(r.stdout).trim().split("\n").at(-1)!) as { reply: string }).reply;
     } catch (e) {

@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findAgyResult, type AgyUsage } from "./agy-agent-call.ts";
+import { failedTools, findAgyResult, type AgyUsage } from "./agy-agent-call.ts";
 import { restrictedChildEnv, STAGE_ALLOWED_SECRETS } from "./stage-child-env.ts";
 import { NOT_FOUND, TIMED_OUT } from "./tree-kill-exec.mjs";
 
@@ -59,6 +59,9 @@ export function toAgyArgs(claudeArgs: readonly string[]): { args: string[]; prom
   };
 }
 
+/** Negação por regra do `agy` e pelo guard do projeto, como saíram do agy 1.6.5 (#17652). `EACCES` comum fica de fora. */
+const DENIAL = /^(?:permission check failed for|tool call denied by pre-tool hook:)/i;
+
 /** Resultado do `agy` no formato de `claude --output-format json`. Custo zero: a assinatura não cobra por chamada. */
 export function toClaudeEnvelope(stdout: string): { envelope: string; ok: boolean; reason: string } {
   const r = findAgyResult(stdout) as { status?: string; response?: string; error?: unknown; num_turns?: number; usage?: AgyUsage; finished_reason?: string; denied_actions?: unknown } | undefined;
@@ -66,15 +69,18 @@ export function toClaudeEnvelope(stdout: string): { envelope: string; ok: boolea
   const error = typeof r?.error === "string" ? r.error : r?.error ? JSON.stringify(r.error) : "";
   // `finished_reason` e `denied_actions` são opcionais: só enriquecem a causa e o registro.
   const denied = Array.isArray(r?.denied_actions) && r.denied_actions.length ? r.denied_actions : undefined;
+  // Fora do `why`, que vai para o disco sem tarja: a mensagem cita o comando inteiro, e o resumo da etapa a tarja (#13909).
+  const denials = [...(denied ?? []), ...failedTools(stdout).filter((f) => DENIAL.test(f.reason))];
   const why = [error, r?.finished_reason, denied && `negado: ${JSON.stringify(denied)}`].filter(Boolean).join(" | ");
   const reason = ok ? "" : `agy ${r?.status ?? "sem resultado"}${why ? `: ${why}` : ""}`.slice(0, 600);
   const u = r?.usage ?? {};
+  // `input_tokens` do `agy` já vem sem o cache, como no Claude (#17652: passo com 2.420 de entrada e 10.691 de cache).
   const cached = u.cache_read_tokens ?? 0;
-  const usage = { input_tokens: Math.max(0, (u.input_tokens ?? 0) - cached), cache_read_input_tokens: cached, output_tokens: u.output_tokens ?? 0 };
+  const usage = { input_tokens: u.input_tokens ?? 0, cache_read_input_tokens: cached, output_tokens: u.output_tokens ?? 0 };
   const envelope = JSON.stringify({
     type: "result", subtype: ok ? "success" : "error", is_error: !ok, result: r?.response || reason,
     ...(ok ? {} : { terminal_reason: reason }),
-    ...(denied ? { permission_denials: denied } : {}),
+    ...(denials.length ? { permission_denials: denials } : {}),
     num_turns: r?.num_turns, total_cost_usd: 0,
     usage,
     // O `result` do `agy` não nomeia o modelo: vai o que a etapa pediu, só a sessão coordenadora.

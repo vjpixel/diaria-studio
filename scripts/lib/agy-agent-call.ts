@@ -229,6 +229,19 @@ export function findAgyResult(stdout: string): RawResult | undefined {
   return found;
 }
 
+/** Ferramentas que falharam ou foram negadas: a chamada sai com SUCCESS e stderr vazio, o rastro é o passo com `ERROR` (#17652). */
+export function failedTools(stdout: string): { tool_name: string; reason: string }[] {
+  const found: { tool_name: string; reason: string }[] = [];
+  for (const line of stdout.split("\n")) {
+    if (!line.includes('"ERROR"')) continue;
+    try {
+      const s = (JSON.parse(line) as { step_update?: { state?: string; step_type?: string; tool_name?: string; tool_info?: { error?: { message?: string } } } })?.step_update;
+      if (s?.state === "ERROR" && s.step_type === "tool") found.push({ tool_name: s.tool_name ?? "ferramenta", reason: (s.tool_info?.error?.message ?? "sem causa").replace(/\s+/g, " ") });
+    } catch { /* linha parcial */ }
+  }
+  return found;
+}
+
 const QUOTA = /quota|rate.?limit|resource.?exhausted|\b429\b|usage limit|limit reached/i;
 
 export function parseAgentRun(r: AgyRun): { files: { path: string; content: string }[]; reply: string; usage: AgyUsage; seconds: number } {
@@ -334,9 +347,11 @@ export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): P
   for (const [i, model] of models.entries()) {
     try {
       const run = await exec(buildAgyArgs(model, timeoutMs), input, { timeoutMs, images }).catch((e) => { throw asPrep(e); });
+      // Antes do parse: a ferramenta negada pode ser a causa da resposta inválida.
+      const failed = failedTools(run.stdout).map((f) => `${f.tool_name}: ${f.reason}`);
+      if (failed.length) warn(`${failed.length} chamada(s) de ferramenta falharam no agy (${model}); o agente pode ter respondido sem elas: ${failed.join(" | ").slice(0, 600)}`);
       const r = parseAgentRun(run);
-      // Ferramenta negada no `agy -p` sai com sucesso: o stderr é o único rastro.
-      if (run.stderr.trim()) warn(`stderr do agy (${model}) numa chamada com sucesso; o agente pode ter rodado sem alguma ferramenta, como a busca na web: ${run.stderr.trim().slice(0, 600)}`);
+      if (run.stderr.trim()) warn(`stderr do agy (${model}) numa chamada com sucesso: ${run.stderr.trim().slice(0, 600)}`);
       const matched = matchOutputs(r.files, outs);
       writeOutputs([...matched].map(([out, content]) => ({ abs: targets.get(out)!, content })));
       return { reply: r.reply, model, fellBack: i > 0, written: [...matched.keys()], usage: r.usage, seconds: r.seconds, warnings };
