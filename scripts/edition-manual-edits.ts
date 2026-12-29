@@ -10,7 +10,7 @@
  *
  * | Gate | Comparação | Conta como modificação |
  * |---|---|---|
- * | `stage1` | `01-categorized.json` × `01-approved.json` | no gate humano do Stage 1: destaque trocado/promovido/cortado e pool; depois do Stage 2: item de pool cortado/adicionado/movido |
+ * | `stage1` | `01-categorized.json` × `01-approved.json` | no gate humano do Stage 1: destaque trocado/promovido/cortado e pool; depois do Stage 2: item de pool cortado/adicionado/movido (adicionado que não está no texto final não conta, #17695) |
  * | `destaques` | destaques da saída da pipeline (baseline da newsletter, ou `02-draft.md`) × `02-reviewed.md`, POR URL | `destaque-swap`/`-cut`/`-promote`, e `destaque-reorder` (ordem relativa dos mantidos mudou) |
  * | `newsletter` | baseline (snapshot `stage2-post-gate` ou reconstruído) × `02-reviewed.md` | qualquer linha de texto adicionada/removida, por seção, destaque POR URL (#17680); caixa de divulgação vai pra `boxes`; destaque rebaixado pro pool e texto de destaque trocado são cascata |
  * | `titles` | `02-title-picks.json` (escolha do `title-picker`, ligada ao destaque pela URL) × título final | destaque MANTIDO com título ≠ o escolhido pela pipeline, ou poda manual (sem pick) |
@@ -101,6 +101,7 @@ import {
   findIncludedItems,
   destaqueUrlKey,
   isCorrectedUrl,
+  linkTargets,
   matchDestaquesByUrl,
   normalizeItemUrl,
   normalizeNewsletterForComparison,
@@ -261,6 +262,24 @@ function splitDemoted(gate: GateResult, demoted: ReadonlySet<string>): GateResul
   const is = (c: ManualChange) => c.kind === "pool-add" && c.url !== undefined && demoted.has(destaqueUrlKey(c.url));
   const cascades = gate.changes.filter(is);
   if (cascades.length === 0) return gate;
+  return { ...gate, changes: gate.changes.filter((c) => !is(c)), cascades: [...(gate.cascades ?? []), ...cascades] };
+}
+
+/**
+ * #17695: `pool-add` de item que não está no `02-reviewed.md` final não conta.
+ * O `remove-pool-item.ts` tira o item do texto e deixa o `01-approved.json`
+ * intacto (#8121). Sem texto final pra comparar, continua contando.
+ */
+function splitAbsent(gate: GateResult, finalMd: string | null): GateResult {
+  if (finalMd === null) return gate;
+  const links = [...linkTargets(finalMd)];
+  // `includes`: URL com parênteses, que o `linkTargets` corta.
+  const present = (url: string) =>
+    finalMd.includes(`](${url})`) || links.some((l) => destaqueUrlKey(l) === destaqueUrlKey(url) || isCorrectedUrl(l, url));
+  const is = (c: ManualChange) => c.kind === "pool-add" && c.url !== undefined && !present(c.url);
+  const gone = gate.changes.filter(is);
+  if (gone.length === 0) return gate;
+  const cascades = gone.map((c) => ({ ...c, detail: `${c.detail} (fora do 02-reviewed.md final)` }));
   return { ...gate, changes: gate.changes.filter((c) => !is(c)), cascades: [...(gate.cascades ?? []), ...cascades] };
 }
 
@@ -867,9 +886,12 @@ export function computeEditionManualEdits(editionDir: string, edition: string, o
           demoted,
         });
   const gates: Record<GateName, GateResult> = {
-    stage1: splitDemoted(
-      stage1Gate(editionDir, health, snapshotApproved, pipeline?.destaques ?? null, countCuts, snapshots.get("02-reviewed.md")),
-      demoted,
+    stage1: splitAbsent(
+      splitDemoted(
+        stage1Gate(editionDir, health, snapshotApproved, pipeline?.destaques ?? null, countCuts, snapshots.get("02-reviewed.md")),
+        demoted,
+      ),
+      finalMd,
     ),
     destaques: finalMd === null ? unmeasured("02-reviewed.md ausente") : destaquesGate(editionDir, pipeline, finalDestaques, match),
     newsletter: newsletter.gate,

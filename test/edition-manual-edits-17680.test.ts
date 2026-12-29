@@ -108,8 +108,20 @@ describe("métrica de edições manuais — texto de destaque trocado (#17680)",
       md: destaque(1, "alfa") + destaque(2, "bravo") + destaque(3, "charlie") + radar(["r", "s"]),
       approved: approved(["alfa", "bravo", "charlie"], ["r"]),
     };
-    const r = measure(withMissing, { md: withMissing.md, approved: approved(["alfa", "bravo", "charlie"], ["r", "s", "novo"]) });
+    const md = destaque(1, "alfa") + destaque(2, "bravo") + destaque(3, "charlie") + radar(["r", "s", "novo"]);
+    const r = measure(withMissing, { md, approved: approved(["alfa", "bravo", "charlie"], ["r", "s", "novo"]) });
     assert.deepEqual(changes(r, "stage1"), ["Item adicionado a RADAR: Item novo"]);
     assert.deepEqual(details(r.gates.stage1.cascades), ["Item adicionado a RADAR: Item s (já estava na newsletter do Stage 2)"]);
+  });
+
+  it("pool-add de item incluído e depois retirado não conta; mantido conta (#17695)", () => {
+    const after = (pool: string[]): Side => ({
+      md: destaque(1, "alfa") + destaque(2, "bravo") + destaque(3, "charlie") + radar(pool),
+      approved: approved(["alfa", "bravo", "charlie"], ["r", "novo"]),
+    });
+    const removed = measure(base, after(["r"]));
+    assert.deepEqual(changes(removed, "stage1"), []);
+    assert.deepEqual(details(removed.gates.stage1.cascades), ["Item adicionado a RADAR: Item novo (fora do 02-reviewed.md final)"]);
+    assert.deepEqual(changes(measure(base, after(["r", "novo"])), "stage1"), ["Item adicionado a RADAR: Item novo"]);
   });
 });
