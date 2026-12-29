@@ -58,9 +58,11 @@ import {
 } from "./lib/alarm-issues.ts";
 import { formatRatio } from "./lib/diff-line-stats.ts";
 import { readRunLogText, runLogExists } from "./lib/run-log-segments.ts";
+import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 
 const LOG_PREFIX = "[round-diff-stats-report]";
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// #17819: de um worktree, `data/` é o do checkout principal.
+const ROOT = resolveMainCheckoutRoot(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const ALARM_STATE_PATH = resolve(ROOT, "data", ".round-diff-stats-alarm-issues.json");
 const ALARM_CHECK = "round-diff-ratio";
 const ALARM_FINGERPRINT = "round-diff-ratio-7d-threshold";

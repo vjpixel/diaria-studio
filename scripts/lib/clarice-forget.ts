@@ -67,7 +67,7 @@ export interface LedgerRead {
  * Cópias de conflito (#13607): o ledger fica em `data/` (Drive) e é escrito
  * por duas máquinas. Quando as duas acrescentam linhas antes do sync, o
  * rclone bisync deixa `forget-requests.jsonl.conflictN` (às vezes renomeando
- * também o original, que some), e o OneDrive deixa `-safeBackup-`. Como o
+ * também o original, que some), e o OneDrive (sync até a #12359) deixava `-safeBackup-`. Como o
  * ledger é append-only e cada linha é um pedido, a união de todas as cópias
  * é a leitura certa: um pedido que só sobreviveu numa cópia continua sendo
  * um pedido. Por padrão as cópias entram (com as mesmas regras de leitura:

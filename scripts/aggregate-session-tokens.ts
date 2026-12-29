@@ -86,6 +86,7 @@ import { resolveRunLogPath } from "./lib/run-log.ts";
 import { editionsRoot } from "./lib/edition-paths.ts";
 import { aggregateCosts } from "./aggregate-costs.ts";
 import { readRunLogLines } from "./lib/run-log-segments.ts";
+import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 refuseDryRunEntrypoint(import.meta.url, "aggregate-session-tokens.ts"); // #17821
 
 // ---------------------------------------------------------------------------
@@ -655,7 +656,7 @@ function main(): void {
   const alarmPct = values["alarm-pct"] ? Number(values["alarm-pct"]) : 50;
 
   const summary = buildSessionTokensSummary({
-    rootDir: ROOT,
+    rootDir: resolveMainCheckoutRoot(ROOT), // #17819
     since: values.since,
     until: values.until,
     alarmPct: Number.isFinite(alarmPct) ? alarmPct : 50,
@@ -668,7 +669,7 @@ function main(): void {
 
   const md = formatSessionTokensSummary(summary);
   if (values.out) {
-    const outPath = resolve(ROOT, values.out);
+    const outPath = resolve(values.out.startsWith("data/") ? resolveMainCheckoutRoot(ROOT) : ROOT, values.out);
     writeFileSync(outPath, md, "utf8");
     console.log(`✓ session tokens summary gravado em ${outPath}`);
   } else {

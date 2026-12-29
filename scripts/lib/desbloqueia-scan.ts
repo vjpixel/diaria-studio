@@ -173,6 +173,7 @@ import {
   latestAcaoAdiadaFor,
   latestDecisionFor,
   latestExecutionBlockFor,
+  parseAcaoAdiadaMarkers,
   parseExecutionBlockMarkers,
   type AcaoAdiada,
   type ExecutionBlock,
@@ -183,7 +184,7 @@ import { isTrustedCommentAuthor } from "./trusted-comment-author.ts";
 import { parseDependsOn } from "./issue-depends-on.ts";
 import { hasRouteOrigem, parseRouteIssueMarkerAtStart } from "./issue-route.ts";
 import type { ItemAuthor } from "./trusted-item-author.ts";
-import type { GithubClaimMarker } from "./github-claim-marker.ts";
+import { isClaimLifecycleComment, type GithubClaimMarker } from "./github-claim-marker.ts";
 
 export type DesbloqueioStatus =
   | "ja-destravada"
@@ -341,6 +342,13 @@ export interface DesbloqueioCandidate {
    * para `acaoAdiada` (status), não para este sinal.
    */
   jaRoteadaDesdeDecisao: boolean;
+  /**
+   * #17828 — só em `ja-destravada` e `acao-adiada` (0 nos demais status):
+   * quantos comentários com conteúdo vêm depois do último marcador
+   * (decisão, bloqueio, adiamento) e do último `route-issue`. Maior que 0 =
+   * ler antes de pular; não muda o status nem vira pergunta.
+   */
+  comentariosPosteriores: number;
 }
 
 /** #12546 — o último comentário da thread, como o CLI o lê do `gh`. */
@@ -550,6 +558,7 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
       commentsFetchError: input.commentsFetchError,
       semMudancaDesdeUltimaRevisao: false,
       jaRoteadaDesdeDecisao: false,
+      comentariosPosteriores: 0,
     };
   }
 
@@ -657,6 +666,8 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
     commentsFetchError: null,
     semMudancaDesdeUltimaRevisao: semMudanca,
     jaRoteadaDesdeDecisao,
+    comentariosPosteriores:
+      status === "ja-destravada" || status === "acao-adiada" ? contarComentariosPosteriores(input.comments) : 0,
   };
 }
 
@@ -686,6 +697,31 @@ function ultimaRota(comments: readonly string[]): string | null {
     if (t !== null) return t;
   }
   return null;
+}
+
+/** #17828 — ver `DesbloqueioCandidate.comentariosPosteriores`. `comments` já
+ * chega filtrado por autor confiável, por isso `confiavel: true`. */
+function contarComentariosPosteriores(comments: readonly string[]): number {
+  let marco = -1;
+  comments.forEach((body, i) => {
+    if (
+      parseRouteIssueMarkerAtStart(body) !== null ||
+      parseDecisionMarkers([body]).length > 0 ||
+      parseExecutionBlockMarkers([body]).length > 0 ||
+      parseAcaoAdiadaMarkers([body]).length > 0
+    ) {
+      marco = i;
+    }
+  });
+  if (marco < 0) return 0;
+  return comments
+    .slice(marco + 1)
+    .filter(
+      (body) =>
+        !isClaimLifecycleComment(body) &&
+        !isComentarioSemTrabalho({ body, confiavel: true }) &&
+        !body.trimStart().startsWith(REVISAO_COMMENT_PREFIX),
+    ).length;
 }
 
 /**

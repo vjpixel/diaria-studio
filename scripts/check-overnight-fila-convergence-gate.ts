@@ -21,6 +21,9 @@
  *
  * ## O que faz
  *
+ * Cada varredura executada soma 1 em `rescans_done` no plan.json (#17819):
+ * contador de observabilidade, nenhuma lógica de parada o lê (#5272).
+ *
  * Reusa a MESMA lógica pura de convergência que a Fase 2 já usa
  * (`checkConvergenceScan`/`findMissingConvergenceIssues`,
  * `scripts/lib/state-changed-tracker.ts`) e o MESMO fetch fail-soft
@@ -63,11 +66,12 @@ import {
   type PlanWithGoal,
 } from "./lib/state-changed-tracker.ts";
 import { fetchOpenIssuesForConvergence, scanForeignConvergence } from "./check-state-changed-pending.ts";
+import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
 refuseDryRunEntrypoint(import.meta.url, "check-overnight-fila-convergence-gate.ts"); // #17821
 
 if (isMainModule(import.meta.url)) {
   const { values } = parseArgs(process.argv.slice(2));
-  const planPath = values.plan;
+  const planPath = values.plan ? resolveAgainstMainCheckout(values.plan) : undefined; // #17819
   if (!planPath) {
     console.error("[check-overnight-fila-convergence-gate] uso: --plan {path}");
     process.exit(2);
@@ -115,6 +119,7 @@ if (isMainModule(import.meta.url)) {
     convergence.novas_encontradas + foreign.missing.length,
     undefined,
     foreign.notScanned,
+    { countRescan: true },
   );
   if (foreign.notScanned.length > 0) {
     console.error(

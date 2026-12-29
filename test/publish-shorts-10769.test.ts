@@ -351,7 +351,8 @@ describe("#10769 --mark", () => {
     assert.deepEqual(parseMarkArg("youtube_shorts=https://youtube.com/shorts/x"), { destination: "youtube_shorts", url: "https://youtube.com/shorts/x" });
     // #10893: instagram passou a aceitar --mark (vira passo guiado acima do teto de duração da API).
     assert.deepEqual(parseMarkArg("instagram=https://instagram.com/reel/x"), { destination: "instagram", url: "https://instagram.com/reel/x" });
-    assert.throws(() => parseMarkArg("facebook:diaria=https://x"), /DESTINO=URL|destinos guiados/);
+    assert.equal(parseMarkArg("facebook:diaria=https://x").destination, "facebook:diaria");
+    assert.throws(() => parseMarkArg("facebook:=https://x"), /DESTINO=URL/);
     assert.throws(() => parseMarkArg("youtube_short=https://x"), /destinos guiados/);
     assert.throws(() => parseMarkArg("youtube_shorts=nao-e-url"), /http/);
   });

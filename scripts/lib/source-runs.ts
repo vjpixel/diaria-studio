@@ -476,8 +476,8 @@ export function loadHealth(healthPath: string): HealthFile {
 
 export function saveHealth(healthPath: string, health: HealthFile): void {
   mkdirSync(dirname(healthPath), { recursive: true });
-  // #1269: usar writeFileAtomic (com retry em EPERM no Windows + OneDrive
-  // race). Antes usava renameSync direto, crashava intermitente em test runs.
+  // #1269: usar writeFileAtomic (com retry em EPERM no Windows + race do
+  // sync de data/). Antes usava renameSync direto, crashava intermitente em test runs.
   writeFileAtomic(healthPath, JSON.stringify(health, null, 2) + "\n");
 }
 

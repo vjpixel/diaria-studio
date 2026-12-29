@@ -114,6 +114,7 @@ describe("o plano cobre todo store com e-mail", () => {
       emailVerifyCooldownKey: "",
       magicLinkRecipientKey: "",
       clariceClassKey: "", // cache de cupons do painel: store retido `painel-cupons`
+      kitUnsubPrefix: "", // só consulta `event` local; o `external_event_id` gravado é limpo por lgpd-local.ts
     };
     assert.deepEqual([...names].filter((n) => !remote.includes(n in covered ? covered[n] : `${n}(`)), []);
   });
