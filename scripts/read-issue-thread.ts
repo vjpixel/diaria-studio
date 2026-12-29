@@ -19,6 +19,10 @@
  *
  * Uso:
  *   npx tsx scripts/read-issue-thread.ts --issue N [--repo owner/name] [--json]
+ *     [--plan data/develop/{AAMMDD}/plan.json]
+ *
+ * `--plan` registra a leitura em `plan.threads_lidas` (#17883), depois de
+ * imprimir a thread; falha de leitura não registra nada.
  *
  * Saída: texto legível (default) ou JSON (`--json`). Cada comentário traz o
  * `author_association`; comentário de autor sem vínculo (fora de
@@ -27,13 +31,17 @@
  * issue de autor sem vínculo saem marcados do mesmo jeito (#16365).
  *
  * Exit: 0 = thread lida; 1 = falha de leitura (nunca tratar como "sem
- * comentários"); 2 = uso inválido.
+ * comentários"); 2 = uso inválido; 3 = thread lida, mas o registro no
+ * `--plan` falhou.
  */
 import { spawnSync } from "node:child_process";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { isTrustedCommentAuthor } from "./lib/trusted-comment-author.ts";
 import { AUTHOR_ACCEPTED_LABEL, isTrustedItemAuthor, itemAuthorFromRest } from "./lib/trusted-item-author.ts";
 import { COMMENTS_JQ, parseCommentLines, type ThreadComment } from "./lib/issue-comments.ts";
+import { recordThreadRead } from "./lib/develop-thread-read.ts";
+import { updatePlan } from "./plan-record-merge.ts";
+import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
 
 export { COMMENTS_JQ, parseCommentLines, type ThreadComment };
 
@@ -173,8 +181,8 @@ export function formatIssueThread(t: IssueThread): string {
 if (isMainModule(import.meta.url)) {
   const { values, flags } = parseArgs(process.argv.slice(2));
   const issue = Number(values.issue);
-  if (!values.issue || !Number.isInteger(issue) || issue <= 0) {
-    console.error("uso: npx tsx scripts/read-issue-thread.ts --issue N [--repo owner/name] [--json]");
+  if (!values.issue || !Number.isInteger(issue) || issue <= 0 || flags.has("plan")) {
+    console.error("uso: npx tsx scripts/read-issue-thread.ts --issue N [--repo owner/name] [--json] [--plan plan.json]");
     process.exitCode = 2;
   } else {
     const res = readIssueThread(issue, { repo: values.repo });
@@ -183,6 +191,16 @@ if (isMainModule(import.meta.url)) {
       process.exitCode = 1;
     } else {
       process.stdout.write(flags.has("json") ? JSON.stringify(res.thread, null, 2) + "\n" : formatIssueThread(res.thread));
+      if (values.plan) {
+        try {
+          updatePlan(resolveAgainstMainCheckout(values.plan), (plan) => {
+            recordThreadRead(plan, issue, values.repo, new Date().toISOString());
+          });
+        } catch (e) {
+          console.error(`read-issue-thread: leitura NÃO registrada em ${values.plan}: ${(e as Error).message}`);
+          process.exitCode = 3;
+        }
+      }
     }
   }
 }

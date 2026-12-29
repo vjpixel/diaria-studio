@@ -59,7 +59,7 @@ describe("check-round-closing-gates (#16653)", () => {
   it("todos ok: exit 0 e resumo completo", () => {
     const r = run(["--plan", plan, "--kind", "develop"], fakeExec());
     assert.equal(r.code, 0);
-    assert.match(r.out, /resumo: 11 ok, 0 falta, 0 aviso, 0 não verificado/);
+    assert.match(r.out, /resumo: 12 ok, 0 falta, 0 aviso, 0 não verificado/);
     assert.doesNotMatch(r.out, /ATENÇÃO/);
   });
 
