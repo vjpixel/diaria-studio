@@ -6,6 +6,10 @@
  * equivale a ele: não avisa divergência nem adota o valor do dotenv nas chaves
  * que o systemd leu. Aqui o valor vem do parser do dotenv, que pode divergir do
  * `EnvironmentFile=` (docs/systemd-env-divergence.md).
+ *
+ * #17776: com `DIARIA_DOTENV_WORKTREES=1` (a cadeia noturna), script em
+ * `.claude/worktrees/<nome>/scripts/` também lê o `.env` deste checkout,
+ * porque o worktree não tem `.env` próprio.
  */
 import { appendFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -27,6 +31,14 @@ const NO_DOTENV = new Set(["lib/tree-kill-exec.mjs", "agent-cost-hook.mjs"]);
  */
 const INLINE_CODE = /^(-e|-p|-pe|--eval|--print)(=|$)/;
 
+/** Caminho de `entry` relativo à pasta `scripts/` que o contém, ou `null` se não está numa aceita. */
+function scriptPath(root, entry, worktrees) {
+  const parts = relative(root, entry).split(sep);
+  const inWorktree = worktrees && parts[0] === ".claude" && parts[1] === "worktrees";
+  const rest = inWorktree ? parts.slice(3) : parts;
+  return rest[0] === "scripts" && rest.length > 1 ? rest.slice(1).join("/") : null;
+}
+
 export function loadDotenvForScript(entry, { root = ROOT, env = process.env, execArgv = process.execArgv } = {}) {
   if (!entry || env.DIARIA_TEST_SUITE || env.NODE_TEST_CONTEXT) return false;
   if (execArgv.some((a) => INLINE_CODE.test(a))) return false;
@@ -40,19 +52,19 @@ export function loadDotenvForScript(entry, { root = ROOT, env = process.env, exe
     }
     return process.platform === "win32" ? full.toLowerCase() : full;
   };
-  const scripts = join(norm(root), "scripts");
-  if (!norm(entry).startsWith(scripts + sep)) return false;
-  if (NO_DOTENV.has(relative(scripts, norm(entry)).replaceAll("\\", "/").toLowerCase())) return false;
+  const inScripts = scriptPath(norm(root), norm(entry), env.DIARIA_DOTENV_WORKTREES === "1");
+  if (inScripts === null) return false;
+  if (NO_DOTENV.has(inScripts.toLowerCase())) return false;
   const envFile = join(root, ".env");
   const result = config({ path: envFile, override: false, processEnv: env, quiet: true });
   // Só stderr (o stdout dos scripts é JSON) e só o código do erro, nunca valores.
   if (result.error) {
     process.stderr.write(`[stage-child-dotenv] .env não carregado (${result.error.code ?? "erro"}): ${envFile}\n`);
-    recordFailure(env, result.error.code ?? "erro", relative(scripts, norm(entry)));
+    recordFailure(env, result.error.code ?? "erro", inScripts);
   } else if (Object.keys(result.parsed ?? {}).length === 0) {
     // Arquivo vazio não é erro para o dotenv, mas o script fica sem chave do mesmo jeito.
     process.stderr.write(`[stage-child-dotenv] .env não carregado (VAZIO): ${envFile}\n`);
-    recordFailure(env, "VAZIO", relative(scripts, norm(entry)));
+    recordFailure(env, "VAZIO", inScripts);
   }
   return !result.error;
 }

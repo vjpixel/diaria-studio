@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findAgyResult, type AgyUsage } from "./agy-agent-call.ts";
-import { restrictedChildEnv } from "./stage-child-env.ts";
+import { restrictedChildEnv, STAGE_ALLOWED_SECRETS } from "./stage-child-env.ts";
 import { NOT_FOUND, TIMED_OUT } from "./tree-kill-exec.mjs";
 
 /** Coordena a etapa. Gemini: a cota do Claude no `agy` só cobre os destaques (#17570). */
@@ -179,7 +179,9 @@ export function createAgyStageExec(run: Exec = execWithTreeKill(), exists: (p: s
     // Sem a skill portada o modelo improvisaria com escrita e shell liberados.
     const skill = join(String(opts.cwd ?? process.cwd()), prompt.match(/\(([^)]+SKILL\.md)\)/)![1]);
     if (!exists(skill)) throw Object.assign(new Error(`skill do agy não existe: ${skill}`), { status: 1, stdout: "", stderr: "" });
-    const env = { ...(opts.env as NodeJS.ProcessEnv), ...(sessionId ? { [AGY_SESSION_ENV]: sessionId } : {}), [AGY_DENY_ENV]: JSON.stringify(deny) };
+    // Filtrar aqui também (#17776): não depender do `env` que o chamador montou.
+    const base = restrictedChildEnv((opts.env ?? {}) as NodeJS.ProcessEnv, STAGE_ALLOWED_SECRETS);
+    const env = { ...base, ...(sessionId ? { [AGY_SESSION_ENV]: sessionId } : {}), [AGY_DENY_ENV]: JSON.stringify(deny) };
     let stdout: string;
     try {
       stdout = String(run("agy", args, {
