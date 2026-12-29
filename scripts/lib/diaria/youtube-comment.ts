@@ -2,9 +2,9 @@
  * scripts/lib/diaria/youtube-comment.ts (#15227, item c)
  *
  * Comentário do episódio no YouTube ("link nos comentários") sem depender do
- * editor no horário: um timer único no 300 (`systemd-run --user
- * --on-calendar`) roda `scripts/youtube-post-comment.ts --run --job DIR` no
- * horário de publicação, que confere o canal e o vídeo PÚBLICO, não duplica
+ * editor no horário: um timer único no 300 (unidades `--user` gravadas em disco,
+ * para sobreviver a um reboot, #17802) roda
+ * `scripts/youtube-post-comment.ts --run --job DIR` no horário de publicação, que confere o canal e o vídeo PÚBLICO, não duplica
  * comentário igual já postado pelo canal, faz `commentThreads.insert` (escopo
  * `youtube.force-ssl`) e tenta de novo a cada 5 min por 1 h.
  *
@@ -22,12 +22,10 @@
  * Episódio #1 (`v1AC7xEk8CY`) rodou com um script avulso no scratchpad; este
  * módulo é a versão do repo, com vídeo, texto e horário como argumentos.
  *
- * Tudo que fala com rede/disco/systemd entra por `deps` (testes sem rede).
+ * Tudo que fala com rede/disco entra por `deps` (testes sem rede); as unidades
+ * são montadas e armadas pelo script.
  */
 
-// #15326: só `posix` — o argv do `systemd-run` roda no 300 (Linux), seja qual
-// for a máquina que monta; `path.join` no Windows (Neo) gerava `\repo\scripts\…`.
-import { posix } from "node:path";
 import {
   YOUTUBE_API_BASE,
   assertExpectedChannel,
@@ -139,37 +137,13 @@ export function utcStamp(isoUtc: string): string {
 }
 
 /**
- * Pure: argumentos do `systemd-run` que arma o timer único. O node é o
- * mesmo que armou (`process.execPath`) e o cwd é o repo, para o `--import
- * tsx` e o `.env` resolverem como numa rodada manual.
- *
- * #15246: o `PATH` de quem armou vai para a unit (`--setenv`). O gerenciador
- * `systemd --user` sobe com um PATH mínimo, e o `notifyEditor` chama o `gh`
- * para abrir a issue do `urgente`: sem o PATH do shell, um `gh` fora de
- * `/usr/bin` (ex.: `~/.local/bin`) não seria achado e o alarme de falha
- * sumiria.
+ * Pure (#17802): job cujo timer só rodou depois da janela (300 desligado no
+ * horário) ganha uma janela nova: comentário atrasado ainda serve, e a
+ * tentativa confere antes se ele já existe.
  */
-export function buildSystemdRunArgs(input: { job: YouTubeCommentJob; jobDir: string; root: string; nodePath: string; path?: string }): string[] {
-  const unit = `diaria-${youtubeCommentJobName(input.job)}`;
-  const path = input.path?.trim();
-  return [
-    "--user",
-    `--unit=${unit}`,
-    `--description=diar.ia.br: comentário do YouTube em ${input.job.video_id} (#15227)`,
-    `--on-calendar=${systemdOnCalendarUtc(input.job.at)}`,
-    "--timer-property=AccuracySec=30s",
-    "--timer-property=Persistent=true",
-    `--working-directory=${input.root}`,
-    ...(path ? [`--setenv=PATH=${path}`] : []),
-    "--",
-    input.nodePath,
-    "--import",
-    "tsx",
-    posix.join(input.root, "scripts", "youtube-post-comment.ts"),
-    "--run",
-    "--job",
-    input.jobDir,
-  ];
+export function lateYouTubeCommentJob(job: YouTubeCommentJob, now: Date): YouTubeCommentJob {
+  if (now.getTime() + YT_COMMENT_RETRY_INTERVAL_MS <= Date.parse(job.deadline)) return job;
+  return { ...job, deadline: new Date(now.getTime() + YT_COMMENT_WINDOW_MS).toISOString() };
 }
 
 /** Desfecho de uma tentativa. */

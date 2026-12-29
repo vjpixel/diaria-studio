@@ -344,7 +344,8 @@ export function resolveCliAction(argv: readonly string[], spec: CliSpec): CliAct
   if (flagTokens.includes("--")) {
     return { kind: "error", message: "argumento(s) inesperado(s): --" };
   }
-  if (flagTokens.includes("-h") || flagTokens.includes("--help")) return { kind: "help" };
+  // #17809: `--h` era aceito como booleano e o script rodava de verdade.
+  if (["-h", "--h", "--help"].some((h) => flagTokens.includes(h))) return { kind: "help" };
 
   const parsed = parseArgs(list);
   const extra = [...parsed.positional];

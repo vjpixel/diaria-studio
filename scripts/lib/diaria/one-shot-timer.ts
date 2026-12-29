@@ -3,7 +3,9 @@
  *
  * Timer one-shot que roda um `npx tsx scripts/...` do checkout num horário
  * marcado, com alarme de falha e sobrevivendo a reboot. CLI em
- * `scripts/one-shot-timer.ts`.
+ * `scripts/one-shot-timer.ts`. As primitivas de unidade persistente
+ * (`buildTimerUnits`, `armTimerUnits`, `disarmTimerUnits`) também servem o
+ * comentário do YouTube (`scripts/youtube-post-comment.ts`, #17802).
  *
  * Armadilhas que o desenho cobre:
  * - `systemd-run` cria unidade transitória em `$XDG_RUNTIME_DIR/systemd/transient`
@@ -18,9 +20,12 @@
  *   o `KillMode=control-group` do serviço os mata (num `--run` à mão, não).
  */
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
 import { basename, join, sep } from "node:path";
 import { writeFileAtomic } from "../atomic-write.ts";
+import { redactDenialSecrets } from "../redact-secrets.ts";
 import { YT_COMMENT_RETRY_INTERVAL_MS, YT_COMMENT_WINDOW_MS, scheduledAtError, systemdOnCalendarUtc, utcStamp } from "./youtube-comment.ts";
 
 export const ONE_SHOT_RETRY_INTERVAL_MS = YT_COMMENT_RETRY_INTERVAL_MS;
@@ -35,6 +40,8 @@ export const ONE_SHOT_JOB_FILE = "job.json";
 export const ONE_SHOT_CLAIM_FILE = "claimed";
 /** Desfecho já entregue (sucesso ou alarme): o job não faz mais nada. */
 export const ONE_SHOT_CLOSED_FILE = "closed";
+/** `claimed` vazio mais novo que isto é de quem ainda está gravando, não de dono morto (#17802). */
+export const CLAIM_WRITING_GRACE_MS = 60_000;
 
 const UNIT_RE = /^diaria-oneshot-[a-z0-9][a-z0-9_-]{0,59}-\d{8}-\d{6}Z$/;
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,59}$/;
@@ -114,16 +121,13 @@ function unitQuote(value: string, exec: boolean): string {
   return `"${exec ? v.replaceAll("$", "$$$$") : v}"`;
 }
 
-/** Pure: as duas unidades. O comando agendado fica só no job.json, nunca aqui. */
-export function buildOneShotUnits(input: { job: OneShotJob; jobDir: string; root: string; nodePath: string; path?: string }): { service: string; timer: string } {
-  const { job } = input;
-  const exec = [input.nodePath, "--import", "tsx", `${input.root}/scripts/one-shot-timer.ts`, "--run", "--job", input.jobDir];
-  const description = `diar.ia.br: one-shot ${job.unit.slice(ONE_SHOT_PREFIX.length)} (#17717)`;
+/** Pure: as duas unidades de um timer one-shot persistente (`--user`). */
+export function buildTimerUnits(input: { description: string; at: string; root: string; exec: string[]; path?: string }): { service: string; timer: string } {
   const path = input.path?.trim();
   return {
     service: [
       "[Unit]",
-      `Description=${description}`,
+      `Description=${input.description}`,
       "",
       "[Service]",
       "Type=oneshot",
@@ -133,15 +137,15 @@ export function buildOneShotUnits(input: { job: OneShotJob; jobDir: string; root
       `WorkingDirectory=${input.root.replaceAll("%", "%%")}`,
       // O gerenciador `--user` sobe com PATH mínimo e o alarme chama o `gh` (#15246).
       ...(path ? [`Environment=${unitQuote(`PATH=${path}`, false)}`] : []),
-      `ExecStart=${exec.map((a) => unitQuote(a, true)).join(" ")}`,
+      `ExecStart=${input.exec.map((a) => unitQuote(a, true)).join(" ")}`,
       "",
     ].join("\n"),
     timer: [
       "[Unit]",
-      `Description=${description} (timer)`,
+      `Description=${input.description} (timer)`,
       "",
       "[Timer]",
-      `OnCalendar=${systemdOnCalendarUtc(job.at)}`,
+      `OnCalendar=${systemdOnCalendarUtc(input.at)}`,
       "OnStartupSec=2min",
       "AccuracySec=30s",
       "Persistent=true",
@@ -151,6 +155,18 @@ export function buildOneShotUnits(input: { job: OneShotJob; jobDir: string; root
       "",
     ].join("\n"),
   };
+}
+
+/** Pure: as duas unidades. O comando agendado fica só no job.json, nunca aqui. */
+export function buildOneShotUnits(input: { job: OneShotJob; jobDir: string; root: string; nodePath: string; path?: string }): { service: string; timer: string } {
+  const { job } = input;
+  return buildTimerUnits({
+    description: `diar.ia.br: one-shot ${job.unit.slice(ONE_SHOT_PREFIX.length)} (#17717)`,
+    at: job.at,
+    root: input.root,
+    path: input.path,
+    exec: [input.nodePath, "--import", "tsx", `${input.root}/scripts/one-shot-timer.ts`, "--run", "--job", input.jobDir],
+  });
 }
 
 export interface SystemctlResult {
@@ -164,11 +180,88 @@ export interface OneShotUnitDeps {
   stampDir: string;
   systemctl: (args: string[]) => SystemctlResult;
   log: (line: string) => void;
+  /** Só para teste; default `rmSync` recursivo. */
+  removeTree?: (dir: string) => void;
+}
+
+/** O que os timers usam da máquina. */
+export interface TimerHostDeps extends OneShotUnitDeps {
+  platform: NodeJS.Platform;
+  nodePath: string;
+  path?: string;
+  /** `false` = o gerenciador `--user` morre no logout e não volta no boot. */
+  lingerEnabled: () => boolean;
+  now: () => Date;
+  sleep: (ms: number) => Promise<void>;
+  pid: number;
+  bootId: () => string;
+  pidAlive: (pid: number) => boolean;
+}
+
+export function defaultTimerHostDeps(log: (line: string) => void = (l) => console.error(l)): TimerHostDeps {
+  return {
+    platform: process.platform,
+    unitsDir: join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user"),
+    stampDir: join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "systemd", "timers"),
+    nodePath: process.execPath,
+    path: process.env.PATH,
+    log,
+    now: () => new Date(),
+    sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
+    systemctl: (args) => {
+      const r = spawnSync("systemctl", ["--user", ...args], { encoding: "utf8" });
+      return r.status === 0 ? { ok: true } : { ok: false, error: (r.stderr || r.error?.message || `exit ${r.status}`).trim() };
+    },
+    lingerEnabled: () => spawnSync("loginctl", ["show-user", userInfo().username, "-p", "Linger"], { encoding: "utf8" }).stdout?.trim() === "Linger=yes",
+    pid: process.pid,
+    bootId: () => {
+      try {
+        return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+      } catch {
+        return "";
+      }
+    },
+    pidAlive: (pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (e) {
+        return (e as NodeJS.ErrnoException).code === "EPERM";
+      }
+    },
+  };
+}
+
+/**
+ * Apaga a pasta do job. Renomeia antes: o `rm` recursivo apaga arquivo a
+ * arquivo, e um 2º `--run` que visse o `job.json` sem o `claimed`/`closed`
+ * executaria de novo (#17802).
+ */
+export function removeJobDir(jobDir: string, deps: Pick<OneShotUnitDeps, "removeTree" | "log">): void {
+  const remove = deps.removeTree ?? ((d: string) => rmSync(d, { recursive: true, force: true }));
+  let target = jobDir;
+  try {
+    renameSync(jobDir, `${jobDir}.removendo`);
+    target = `${jobDir}.removendo`;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    deps.log(`[aviso] não renomeei ${jobDir}: ${(e as Error).message}`);
+  }
+  try {
+    remove(target);
+  } catch (e) {
+    deps.log(`[aviso] não apaguei ${target}: ${(e as Error).message}`);
+  }
 }
 
 /** Desarma e apaga as unidades. Fail-soft: sobra é barrada pelo `closed`/`claimed` do job. */
 export function disarmOneShot(unit: string, deps: OneShotUnitDeps): void {
   if (!UNIT_RE.test(unit)) return;
+  disarmTimerUnits(unit, deps);
+}
+
+/** Desarmar sem a trava de nome do one-shot: quem chama valida o `unit`. */
+export function disarmTimerUnits(unit: string, deps: OneShotUnitDeps): void {
   const off = deps.systemctl(["disable", "--now", `${unit}.timer`]);
   if (!off.ok) deps.log(`[aviso] não desativei ${unit}.timer: ${off.error ?? "?"}`);
   for (const f of [join(deps.unitsDir, `${unit}.timer`), join(deps.unitsDir, `${unit}.service`), join(deps.stampDir, `stamp-${unit}.timer`)]) {
@@ -187,22 +280,29 @@ export function armOneShot(
   input: { job: OneShotJob; jobDir: string; units: { service: string; timer: string } },
   deps: OneShotUnitDeps,
 ): { ok: true } | { ok: false; error: string } {
-  const { job, jobDir, units } = input;
+  return armTimerUnits({ ...input, unit: input.job.unit, jobFile: ONE_SHOT_JOB_FILE }, deps);
+}
+
+export function armTimerUnits(
+  input: { unit: string; jobDir: string; jobFile: string; job: object; units: { service: string; timer: string } },
+  deps: OneShotUnitDeps,
+): { ok: true } | { ok: false; error: string } {
+  const { unit, jobDir, units } = input;
   if (existsSync(jobDir)) return { ok: false, error: `já há job com este nome e horário em ${jobDir} (nada armado)` };
   try {
     mkdirSync(jobDir, { recursive: true });
     mkdirSync(deps.unitsDir, { recursive: true });
     // O job vem antes: `OnStartupSec` dispara o serviço já na ativação.
-    writeFileAtomic(join(jobDir, ONE_SHOT_JOB_FILE), JSON.stringify(job, null, 2) + "\n");
-    writeFileAtomic(join(deps.unitsDir, `${job.unit}.service`), units.service);
-    writeFileAtomic(join(deps.unitsDir, `${job.unit}.timer`), units.timer);
-    for (const args of [["daemon-reload"], ["enable", "--now", `${job.unit}.timer`]]) {
+    writeFileAtomic(join(jobDir, input.jobFile), JSON.stringify(input.job, null, 2) + "\n");
+    writeFileAtomic(join(deps.unitsDir, `${unit}.service`), units.service);
+    writeFileAtomic(join(deps.unitsDir, `${unit}.timer`), units.timer);
+    for (const args of [["daemon-reload"], ["enable", "--now", `${unit}.timer`]]) {
       const r = deps.systemctl(args);
       if (!r.ok) throw new Error(`systemctl --user ${args.join(" ")}: ${r.error ?? "falhou"}`);
     }
     return { ok: true };
   } catch (e) {
-    disarmOneShot(job.unit, deps);
+    disarmTimerUnits(unit, deps);
     rmSync(jobDir, { recursive: true, force: true });
     return { ok: false, error: (e as Error).message };
   }
@@ -219,8 +319,11 @@ export interface ChildResult {
   timedOut?: boolean;
 }
 
-/** Contadores do `summary` que significam "saiu". Qualquer outro acima de zero alarma. */
-const SENT_SUMMARY_KEYS = new Set(["published", "scheduled"]);
+/**
+ * Contadores do `summary` que não alarmam: os que significam "saiu" e o `total`
+ * dos publicadores de redes (#17802), que soma os demais. `draft` alarma.
+ */
+const SENT_SUMMARY_KEYS = new Set(["published", "scheduled", "total"]);
 
 /**
  * `publish-shorts.ts` sai 0 com `send_unknown`, destino pulado, pendente, guiado
@@ -243,9 +346,13 @@ export interface OneShotClaim {
   boot: string;
 }
 
-export function claimOwnerAlive(jobDir: string, deps: Pick<RunOneShotDeps, "bootId" | "pidAlive">): boolean {
+export function claimOwnerAlive(jobDir: string, deps: Pick<RunOneShotDeps, "bootId" | "pidAlive" | "now">): boolean {
   try {
-    const c = JSON.parse(readFileSync(join(jobDir, ONE_SHOT_CLAIM_FILE), "utf8")) as Partial<OneShotClaim>;
+    const path = join(jobDir, ONE_SHOT_CLAIM_FILE);
+    const raw = readFileSync(path, "utf8");
+    // `wx` cria o arquivo e só depois escreve: vazio e recente é dono gravando.
+    if (!raw.trim()) return Math.abs(deps.now().getTime() - statSync(path).mtimeMs) < CLAIM_WRITING_GRACE_MS;
+    const c = JSON.parse(raw) as Partial<OneShotClaim>;
     // O boot entra porque o PID se repete depois de um reboot.
     return typeof c.pid === "number" && c.boot === deps.bootId() && deps.pidAlive(c.pid);
   } catch {
@@ -292,6 +399,22 @@ async function fail(jobDir: string, job: Pick<OneShotJob, "unit">, motivo: strin
   return 0;
 }
 
+/** Exceção que derrubaria o wrapper sem o alarme próprio (#17802). Devolve o exit code. */
+export async function failOneShotOnException(jobDir: string, error: unknown, deps: RunOneShotDeps): Promise<number> {
+  const unit = basename(jobDir);
+  const message = redactDenialSecrets(error instanceof Error ? error.message : String(error));
+  if (!UNIT_RE.test(unit)) {
+    deps.log(`[erro] ${message}`);
+    return 1;
+  }
+  try {
+    return await fail(jobDir, { unit }, "excecao", `O timer quebrou antes de registrar o desfecho (${message}). Não se sabe se o comando rodou: confira o que saiu antes de rodar de novo.`, deps);
+  } catch (e) {
+    deps.log(`[erro] não fechei o job depois da exceção: ${(e as Error).message}`);
+    return 1;
+  }
+}
+
 /** O que o timer roda. Devolve o exit code do serviço. */
 export async function runOneShotJob(jobDir: string, deps: RunOneShotDeps): Promise<number> {
   const unit = basename(jobDir);
@@ -334,6 +457,8 @@ export async function runOneShotJob(jobDir: string, deps: RunOneShotDeps): Promi
     writeFileSync(join(jobDir, ONE_SHOT_CLAIM_FILE), JSON.stringify({ pid: deps.pid, boot: deps.bootId() } satisfies OneShotClaim), { flag: "wx" });
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return claimed();
+    // Pasta renomeada pela limpeza de outra execução que acabou de concluir.
+    if ((e as NodeJS.ErrnoException).code === "ENOENT" && !existsSync(jobDir)) return 0;
     return fail(jobDir, job, "nao-iniciou", `Não gravei a marca de execução (${(e as Error).message}); o comando NÃO foi executado.\n\nComando: ${cmd}`, deps);
   }
   for (;;) {
@@ -347,7 +472,7 @@ export async function runOneShotJob(jobDir: string, deps: RunOneShotDeps): Promi
     if (r.started && r.code === 0) {
       writeFileSync(join(jobDir, ONE_SHOT_CLOSED_FILE), "ok\n");
       disarmOneShot(unit, deps);
-      rmSync(jobDir, { recursive: true, force: true });
+      removeJobDir(jobDir, deps);
       deps.log(`[ok] ${cmd}`);
       return 0;
     }
