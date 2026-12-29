@@ -36,7 +36,7 @@
  * genérica, não `isAnonymousWebIdentity`.
  */
 
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 
 import worker, { type Env } from "../workers/poll/src/index.ts";
@@ -48,7 +48,12 @@ import {
   ROUNDS_PLAYED_COOKIE,
 } from "../workers/poll/src/web-gate.ts";
 import { legacySessionCookie } from "./_helpers/legacy-session-cookie.ts";
+import { LEGACY_SESSION_COOKIE_ACCEPT_UNTIL } from "../scripts/lib/shared/session-cookie.ts";
 import { makeTrackedKv } from "./_helpers/make-tracked-kv.ts";
+
+// O Worker não recebe `now`: sem fixar, a janela do cookie antigo fecha no relógio real (#17780).
+const insideLegacyWindow = (t: TestContext) =>
+  t.mock.method(Date, "now", () => Date.parse(LEGACY_SESSION_COOKIE_ACCEPT_UNTIL) - 86_400_000);
 
 const makeEnv = (overrides: Partial<Env> = {}): Env & { POLL: ReturnType<typeof makeTrackedKv> } => ({
   POLL: makeTrackedKv(),
@@ -81,7 +86,8 @@ describe("#4121: readWebSession — marcador pending/confirmed embutido no paylo
     assert.deepEqual(session, { email: "a@b.com", pending: false });
   });
 
-  it("cookie sem contexto (pré-#16374) → vale como pending, nunca confirmed", async () => {
+  it("cookie sem contexto (pré-#16374) → vale como pending, nunca confirmed", async (t) => {
+    insideLegacyWindow(t);
     // Assinatura sem contexto (#16374), e-mail cru sem o prefixo do #4121.
     const legacyValue = legacySessionCookie("s", "legado@example.com", 3600);
     const session = await readWebSession("s", `${WEB_SESSION_COOKIE}=${encodeURIComponent(legacyValue)}`);
@@ -177,7 +183,8 @@ describe("#4121: GET /vote?brand=web — override de identidade só com sessão 
     assert.ok(!env.POLL._map.has(`web:vote:260701:${VALID_EMAIL}`));
   });
 
-  it("cookie sem contexto (pré-#16374) → não sobrepõe o token anônimo (vale como pending)", async () => {
+  it("cookie sem contexto (pré-#16374) → não sobrepõe o token anônimo (vale como pending)", async (t) => {
+    insideLegacyWindow(t);
     const env = makeEnv();
     const legacyValue = legacySessionCookie("cookie-secret", "legado@example.com", 3600);
     const res = await worker.fetch(
