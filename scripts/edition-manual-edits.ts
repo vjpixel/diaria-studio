@@ -12,7 +12,7 @@
  * |---|---|---|
  * | `stage1` | `01-categorized.json` × `01-approved.json` | no gate humano do Stage 1: destaque trocado/promovido/cortado e pool; depois do Stage 2: item de pool cortado/adicionado/movido |
  * | `destaques` | destaques da saída da pipeline (baseline da newsletter, ou `02-draft.md`) × `02-reviewed.md`, POR URL | `destaque-swap`/`-cut`/`-promote`, e `destaque-reorder` (ordem relativa dos mantidos mudou) |
- * | `newsletter` | baseline (snapshot `stage2-post-gate` ou reconstruído) × `02-reviewed.md` | qualquer linha de texto adicionada/removida, por seção; caixa de divulgação vai pra `boxes` e destaque rebaixado pro pool é cascata (#17639) |
+ * | `newsletter` | baseline (snapshot `stage2-post-gate` ou reconstruído) × `02-reviewed.md` | qualquer linha de texto adicionada/removida, por seção, destaque POR URL (#17680); caixa de divulgação vai pra `boxes`; destaque rebaixado pro pool e texto de destaque trocado são cascata |
  * | `titles` | `02-title-picks.json` (escolha do `title-picker`, ligada ao destaque pela URL) × título final | destaque MANTIDO com título ≠ o escolhido pela pipeline, ou poda manual (sem pick) |
  * | `social` | snapshot `stage2-post-gate/03-social.md` × `03-social.md`, por (bloco, seção), destaque POR URL (#9754) | qualquer linha de texto de seção mantida; texto (e `dN-cards`) de destaque trocado e o post `um` de item que saiu do USE MELHOR são cascata |
  * | `images` | mtime das artes × `completed_at` do sentinel do Stage 3 | arte/recorte regerado depois do Stage 3 de destaque mantido na mesma posição |
@@ -89,6 +89,7 @@ import {
   type BaselineHealth,
 } from "./lib/editor-request-snapshots.ts";
 import {
+  alignDestaqueBlocks,
   applyAutofixReplacements,
   applyIntentionalError,
   diffBySection,
@@ -154,9 +155,9 @@ export interface GateResult {
   baseline?: "snapshot" | "reconstructed" | "draft" | "categorized" | "title-picks" | "stage3-sentinel";
   changes: ManualChange[];
   /**
-   * #9647: mudança que é consequência de outra já contada (título/arte/cards
-   * de destaque trocado, destaque rebaixado pro pool, post `um` de item que
-   * saiu). Fica fora de `changes`.
+   * #9647: mudança que é consequência de outra já contada (título/texto/arte/
+   * cards de destaque trocado, destaque rebaixado pro pool, post `um` de item
+   * que saiu) ou reparo do pipeline (#17680). Fica fora de `changes`.
    */
   cascades?: ManualChange[];
   /** #9641: cortes vistos por este gate e tirados de `changes` (só sem `countCuts`). */
@@ -269,8 +270,9 @@ function stage1Gate(
   snapshotApproved: string | undefined,
   pipelineDestaques: readonly DestaqueEntry[] | null,
   countCuts: boolean,
+  snapshotMd: string | undefined,
 ): GateResult {
-  return splitCuts(stage1GateRaw(editionDir, health, snapshotApproved, pipelineDestaques), countCuts);
+  return splitCuts(stage1GateRaw(editionDir, health, snapshotApproved, pipelineDestaques, snapshotMd), countCuts);
 }
 
 /**
@@ -288,6 +290,7 @@ function stage1GateRaw(
   health: BaselineHealth,
   snapshotApproved: string | undefined,
   pipelineDestaques: readonly DestaqueEntry[] | null,
+  snapshotMd: string | undefined,
 ): GateResult {
   const categorized = readJson(join(editionDir, "_internal", "01-categorized.json"));
   const approvedRaw = existsSync(join(editionDir, "_internal", "01-approved.json"))
@@ -322,8 +325,22 @@ function stage1GateRaw(
       changes.push(...toChanges(classifyStage1DestaqueDiff(categorized, ref)), ...toChanges(classifyPoolDiff(categorized, ref)));
     }
     // Movimentações do POOL depois do Stage 2 (destaques: gate `destaques`).
-    if (atStage2) changes.push(...toChanges(classifyPoolDiff(atStage2, approved)));
-    return { status: "measured", baseline: "snapshot", changes };
+    const cascades: ManualChange[] = [];
+    if (atStage2) {
+      // #17680: item que já estava no pool da newsletter do Stage 2 e só faltava
+      // no `01-approved.json` foi reparo do pipeline, não inclusão do editor.
+      const delivered = new Set(
+        extractNewsletterItems(snapshotMd ?? "")
+          .filter((it) => isPoolSection(it.section))
+          .map((it) => destaqueUrlKey(it.url)),
+      );
+      for (const c of toChanges(classifyPoolDiff(atStage2, approved))) {
+        const repaired = c.kind === "pool-add" && c.url !== undefined && delivered.has(destaqueUrlKey(c.url));
+        if (repaired) cascades.push({ ...c, detail: `${c.detail} (já estava na newsletter do Stage 2)` });
+        else changes.push(c);
+      }
+    }
+    return { status: "measured", baseline: "snapshot", changes, ...(cascades.length > 0 ? { cascades } : {}) };
   }
 
   // Sem baseline confiável. Sob auto-aprovação não há decisão do editor no
@@ -433,7 +450,17 @@ function newsletterGate(
   const baseline = opts.countCuts
     ? before.md
     : removeCutItemBlocks(before.md, new Set(cutItems.map((c) => c.url)), sectionNames(final));
-  const changes = diffBySection(baseline, final).map((c) => ({
+  // #17680: o texto do destaque trocado é a troca já contada em `destaques`.
+  // Só o diff de texto usa os blocos alinhados; cortes e inclusões, não.
+  const aligned = alignDestaqueBlocks(baseline, final);
+  cascades.push(
+    ...aligned.cascades.map((c) => ({
+      kind: "text-edit",
+      detail: `DESTAQUE ${c.position}: texto de destaque ${c.side} (cascata de destaque-swap)`,
+      url: c.url,
+    })),
+  );
+  const changes = diffBySection(aligned.baseline, aligned.final).map((c) => ({
     kind: "text-edit",
     detail: `${c.section}: +${c.added}/-${c.removed}${c.sample_added[0] ? ` (ex.: "${c.sample_added[0]}")` : ""}`,
     ...(c.first_added ? { line: c.first_added } : {}),
@@ -840,7 +867,10 @@ export function computeEditionManualEdits(editionDir: string, edition: string, o
           demoted,
         });
   const gates: Record<GateName, GateResult> = {
-    stage1: splitDemoted(stage1Gate(editionDir, health, snapshotApproved, pipeline?.destaques ?? null, countCuts), demoted),
+    stage1: splitDemoted(
+      stage1Gate(editionDir, health, snapshotApproved, pipeline?.destaques ?? null, countCuts, snapshots.get("02-reviewed.md")),
+      demoted,
+    ),
     destaques: finalMd === null ? unmeasured("02-reviewed.md ausente") : destaquesGate(editionDir, pipeline, finalDestaques, match),
     newsletter: newsletter.gate,
     titles: finalMd === null ? unmeasured("02-reviewed.md ausente") : titlesGate(editionDir, finalDestaques, pipeline?.destaques ?? null, match),
