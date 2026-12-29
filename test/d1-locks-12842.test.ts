@@ -21,6 +21,7 @@ import {
   type D1Client,
 } from "../scripts/lib/d1-locks.ts";
 import { createFakeD1, failingD1 } from "./_helpers/fake-d1.ts";
+import { realNowMs } from "./_helpers/real-clock.ts";
 
 const T0 = 1_800_000_000_000;
 const TTL = 2 * 60 * 1000;
@@ -91,7 +92,7 @@ describe("d1AcquireLock — exclusão", () => {
     const d1 = createFakeD1();
     const r = await d1AcquireLock(d1, "n", "A", TTL);
     assert.ok(r.ok && r.value.acquired);
-    const delta = Math.abs(r.value.current!.acquiredAt - Date.now());
+    const delta = Math.abs(r.value.current!.acquiredAt - realNowMs()); // `now` do SQLite
     assert.ok(delta < 5000, `acquired_at fora do relógio: delta ${delta}`);
     const read = await d1ReadLock(d1, "n");
     assert.ok(read.ok);
