@@ -22,6 +22,7 @@ import {
   getSubscriberTimeline,
   findSubscriberIdsByEmail,
   findSubscriberIdByAlias,
+  ensureSubscriber,
   getSubscriptionsForSubscriber,
   getAttributesForSubscriber,
   getStoreCounts,
@@ -662,6 +663,7 @@ describe("ingestKitRoster — variantes de Gmail do mesmo endereço (#17829)", (
   });
 
   it("a linha de subscription sai do id ativo, em qualquer ordem, sem regravar unsub", () => {
+    // O id cancelado grava o próprio unsub uma vez; a linha segue ativa.
     const cancelled = { ...plus, state: "cancelled" };
     for (const roster of [[base, cancelled], [cancelled, base]]) {
       const db = openDiariaSubscribersDb(":memory:");
@@ -671,10 +673,94 @@ describe("ingestKitRoster — variantes de Gmail do mesmo endereço (#17829)", (
       const [sub] = getSubscriptionsForSubscriber(db, id);
       assert.equal(sub.status, "active");
       assert.equal(sub.exited_at, null);
+      assert.equal(sub.entered_at, base.created_at);
+      assert.equal(getStoreCounts(db).subscribers, 1);
       assert.equal(second.unsubEvents.newEvents, 0);
-      assert.equal(getSubscriberTimeline(db, id).filter((e) => e.type === "unsub").length, 0);
+      assert.equal(getSubscriberTimeline(db, id).filter((e) => e.type === "unsub").length, 1);
       db.close();
     }
+  });
+
+  const unsubs = (db: ReturnType<typeof openDiariaSubscribersDb>) =>
+    db
+      .prepare("SELECT external_event_id AS id FROM event WHERE type = 'unsub' ORDER BY id")
+      .all()
+      .map((r) => (r as { id: string }).id);
+  const run = (db: ReturnType<typeof openDiariaSubscribersDb>, day: string, roster: KitSubscriberSummary[]) =>
+    ingestKitRoster(db, roster, `2026-09-${day}T04:00:00.000Z`);
+
+  it("cada grafia que sai grava o próprio unsub, uma vez, com o seu e-mail e a sua data", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    run(db, "10", [base, plus]);
+    run(db, "11", [base, { ...plus, state: "cancelled" }]);
+    run(db, "12", [{ ...base, state: "cancelled" }, { ...plus, state: "cancelled" }]);
+    run(db, "13", [{ ...base, state: "cancelled" }, { ...plus, state: "cancelled" }]);
+    assert.deepEqual(unsubs(db), [
+      `${plus.email_address}:unsub:cancelled:2026-09-11`,
+      `${base.email_address}:unsub:cancelled:2026-09-12`,
+    ]);
+    db.close();
+  });
+
+  it("sair, voltar e sair de novo grava 2 eventos", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    run(db, "10", [{ ...base, state: "cancelled" }]);
+    run(db, "11", [base]);
+    run(db, "12", [{ ...base, state: "cancelled" }]);
+    run(db, "13", [{ ...base, state: "cancelled" }]);
+    assert.equal(unsubs(db).length, 2);
+    db.close();
+  });
+
+  it("saída registrada sem evento não ganha unsub com a data de hoje", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    run(db, "10", [{ ...base, state: "cancelled" }]);
+    db.prepare("DELETE FROM event WHERE type = 'unsub'").run();
+    run(db, "11", [{ ...base, state: "cancelled" }]);
+    assert.deepEqual(unsubs(db), []);
+    db.close();
+  });
+
+  it("grafia nova inactive não desfaz o cancelamento; uma ativa desfaz", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    const cancelled = { ...base, state: "cancelled" };
+    run(db, "10", [cancelled]);
+    run(db, "11", [cancelled, { ...plus, state: "inactive" }]);
+    const [id] = findSubscriberIdsByEmail(db, base.email_address);
+    assert.equal(getSubscriptionsForSubscriber(db, id)[0].status, "cancelled");
+    run(db, "12", [cancelled, plus]);
+    const [after] = getSubscriptionsForSubscriber(db, id);
+    assert.equal(after.status, "active");
+    assert.equal(after.exited_at, null);
+    assert.equal(after.entered_at, base.created_at);
+    db.close();
+  });
+
+  it("o agrupamento não depende da ordem do roster", () => {
+    // Mesmo endereço com 2 ids (separados) e uma grafia a mais: processada
+    // fora de ordem, ela entraria no 1º id antes de o 2º existir.
+    const again = { ...base, id: 3, created_at: "2026-09-01T12:00:00.000Z" };
+    const counts = [
+      [base, again, plus],
+      [base, plus, again],
+      [plus, again, base],
+    ].map((roster) => {
+      const db = openDiariaSubscribersDb(":memory:");
+      run(db, "10", roster);
+      const n = getStoreCounts(db).subscribers;
+      db.close();
+      return n;
+    });
+    assert.deepEqual(counts, [3, 3, 3]);
+  });
+
+  it("com 2 candidatos canônicos, a grafia nova não escolhe entre eles", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    const a = ensureSubscriber(db, "kit", "1", base.email_address);
+    const b = ensureSubscriber(db, "kit", "2", base.email_address);
+    const c = ensureSubscriber(db, "kit", "3", plus.email_address);
+    assert.equal(new Set([a, b, c]).size, 3);
+    db.close();
   });
 
   it("fora do Gmail, +tag continua sendo outro endereço", () => {

@@ -274,8 +274,9 @@ export interface SubscriberEvent {
   /** Edição/broadcast associado ao evento, quando aplicável. */
   edicao?: string | null;
   url?: string | null;
-  /** Refinamento opcional de `type` — hoje só "hard"/"soft" para
-   *  type="bounce" (Brevo, #7203). Ver comentário da coluna `subtype` em
+  /** Refinamento opcional de `type` — "hard"/"soft" para type="bounce"
+   *  (Brevo, #7203) e, em type="unsub" do Kit, "reativado" (saída encerrada,
+   *  `closeKitUnsubs`, #17829). Ver comentário da coluna `subtype` em
    *  `SCHEMA`. */
   subtype?: string | null;
   /** ISO 8601. */
@@ -918,6 +919,40 @@ function withoutForgotten(db: DatabaseSync, text: string): string {
   const { guard } = forgetStateOf(db);
   if (guard.size === 0) return text;
   return replaceEmails(text, (email, raw) => (guard.isForgotten(email) ? guard.tokenFor(email) : raw));
+}
+
+/** Prefixo dos eventos `unsub` de uma grafia, como `recordEvent` o gravou. */
+function kitUnsubPrefix(db: DatabaseSync, email: string): string {
+  return withoutForgotten(db, `${email}:unsub:`);
+}
+
+/**
+ * #17829: já há saída em aberto desta grafia para o cadastro iniciado em
+ * `since`? Evento anterior a `since` é de cadastro apagado e refeito.
+ */
+export function hasOpenKitUnsub(db: DatabaseSync, subscriberId: number, email: string, since: string | null): boolean {
+  const prefix = kitUnsubPrefix(db, email);
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM event
+          WHERE subscriber_id = ? AND platform = 'kit' AND type = 'unsub' AND subtype IS NULL
+            AND substr(external_event_id, 1, length(?)) = ?
+            AND (? IS NULL OR julianday(ts) >= julianday(?))
+          LIMIT 1`,
+      )
+      .get(subscriberId, prefix, prefix, since, since) !== undefined
+  );
+}
+
+/** #17829: a grafia voltou a estar ativa; a próxima saída é um evento novo. */
+export function closeKitUnsubs(db: DatabaseSync, subscriberId: number, email: string): void {
+  const prefix = kitUnsubPrefix(db, email);
+  db.prepare(
+    `UPDATE event SET subtype = 'reativado'
+      WHERE subscriber_id = ? AND platform = 'kit' AND type = 'unsub' AND subtype IS NULL
+        AND substr(external_event_id, 1, length(?)) = ?`,
+  ).run(subscriberId, prefix, prefix);
 }
 
 /** Identidade sem o endereço de quem pediu exclusão, para quem grava alias. */
