@@ -16,82 +16,7 @@ import {
 } from "../scripts/lib/shared/curadoria-page.ts";
 import { renderSubscribeCta, renderSubscribeCtaScript } from "../scripts/build-livros-page.ts";
 import { inlineSignupScript, renderInlineSignupFormBlock } from "../workers/poll/src/jogar.ts";
-
-const VOID = new Set(["input", "br", "img", "meta", "link", "hr"]);
-
-class El {
-  children: El[] = [];
-  style: { display?: string } = {};
-  disabled = false;
-  checked = true;
-  hidden = false;
-  textContent = "";
-  value = "";
-  parent?: El;
-  listeners: Record<string, (ev: unknown) => void> = {};
-  constructor(
-    readonly tag: string,
-    readonly attrs: Record<string, string>,
-  ) {
-    if (attrs.value !== undefined) this.value = attrs.value;
-    if (attrs.name === "email") this.value = "teste@example.com";
-    if (attrs.name === "name") this.value = "Teste";
-  }
-  get className(): string {
-    return this.attrs.class ?? "";
-  }
-  set className(v: string) {
-    this.attrs.class = v;
-  }
-  getAttribute(n: string): string | null {
-    return this.attrs[n] ?? null;
-  }
-  addEventListener(type: string, fn: (ev: unknown) => void): void {
-    this.listeners[type] = fn;
-  }
-  reset(): void {}
-  scrollIntoView(): void {}
-  all(): El[] {
-    return this.children.flatMap((c) => [c, ...c.all()]);
-  }
-  matches(sel: string): boolean {
-    const m = /^([a-z]*)((?:[.#][\w-]+)*)((?:\[[\w-]+="[^"]*"\])*)$/.exec(sel.trim());
-    if (!m) return false;
-    const [, tag, idsClasses, attrs] = m;
-    if (tag && tag !== this.tag) return false;
-    for (const t of idsClasses.match(/[.#][\w-]+/g) ?? []) {
-      const ok = t[0] === "#" ? this.attrs.id === t.slice(1) : this.className.split(" ").includes(t.slice(1));
-      if (!ok) return false;
-    }
-    return [...attrs.matchAll(/\[([\w-]+)="([^"]*)"\]/g)].every(([, k, v]) => this.attrs[k] === v);
-  }
-  querySelectorAll(sel: string): El[] {
-    return this.all().filter((el) => sel.split(",").some((s) => el.matches(s)));
-  }
-  querySelector(sel: string): El | null {
-    return this.querySelectorAll(sel)[0] ?? null;
-  }
-}
-
-function parseForm(html: string): El {
-  const markup = /<form\b[\s\S]*?<\/form>/.exec(html)?.[0];
-  assert.ok(markup, "markup sem <form>");
-  const root = new El("#root", {});
-  let cur = root;
-  for (const [, close, tag, rawAttrs] of markup.matchAll(/<(\/?)([a-z][a-z0-9]*)\b([^>]*)>/g)) {
-    if (close) {
-      cur = cur.parent ?? root;
-      continue;
-    }
-    const attrs: Record<string, string> = {};
-    for (const [, k, v] of rawAttrs.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) attrs[k] = v ?? "";
-    const el = new El(tag, attrs);
-    el.parent = cur;
-    cur.children.push(el);
-    if (!VOID.has(tag)) cur = el;
-  }
-  return root.children[0];
-}
+import { El, parseForm } from "./_helpers/signup-mini-dom.ts";
 
 async function submit(page: string, script: string, status: number) {
   const form = parseForm(page);
@@ -107,7 +32,12 @@ async function submit(page: string, script: string, status: number) {
     getElementById: (id: string) => root.querySelector(`#${id}`),
     querySelector: (s: string) => root.querySelector(s),
     addEventListener() {},
+    get activeElement() {
+      return El.focused;
+    },
   };
+  El.focused = null;
+  El.scrolled = null;
   const window: Record<string, unknown> = { fetch, location: { search: "", hostname: "diar.ia.br" } };
   vm.runInNewContext(body, {
     window,
@@ -155,6 +85,16 @@ describe("estado de sucesso dos formulários de cadastro (#17707)", () => {
       assert.match(visible[0].textContent, /Pronto!/);
     });
 
+    it(`${name}: sucesso leva o foco e a rolagem até a mensagem, sem anúncio duplo (#17714)`, async () => {
+      const form = await submit(page, script, 200);
+      const status = form.querySelector('[role="status"]');
+      assert.equal(El.focused, status);
+      assert.equal(El.scrolled, status);
+      assert.equal(status?.getAttribute("aria-live"), "off");
+      assert.equal(status?.style.outline, "none");
+      assert.equal(form.querySelector('button[type="submit"]')?.style.outline, undefined);
+    });
+
     it(`${name}: erro mantém o formulário inteiro`, async () => {
       const form = await submit(page, script, 500);
       assert.deepEqual(
@@ -163,6 +103,7 @@ describe("estado de sucesso dos formulários de cadastro (#17707)", () => {
       );
       assert.equal(form.querySelector('button[type="submit"]')?.disabled, false);
       assert.match(form.querySelector('[role="status"]')?.className ?? "", /status err$/);
+      assert.equal(El.focused, null);
     });
   }
 });
