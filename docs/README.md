@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (221 arquivos)
+## Índice (217 arquivos)
 
-### `docs/` (205)
+### `docs/` (201)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -28,8 +28,6 @@
 | [`agent-migration-triage.md`](./agent-migration-triage.md) | Triagem: agentes LLM → scripts TS determinísticos (#1094) | Decisão por agente atual em `.claude/agents/`, com follow-ups concretos. Substitui (consolida) as análises prévias em `archive/llm-ts-migration-analysis.md` e… |
 | [`ai-crawlers-policy.md`](./ai-crawlers-policy.md) | Crawlers de IA ficam liberados nas nossas superfícies | Movido do `CLAUDE.md` (#6935 PR 2 — curadoria do teto de bytes). Enforcement real é a config de zona da Cloudflare + os `robots.txt` servidos pelos Workers de… |
 | [`antigravity-edicao.md`](./antigravity-edicao.md) | Edição no Antigravity (`agy`) (#17569) | O Claude Code segue como padrão. As skills `-agy` rodam o mesmo playbook na assinatura do Google, sem chave de API paga e com os créditos de IA desligados nos… |
-| [`antigravity-image.md`](./antigravity-image.md) | Backend de imagem Antigravity (#16011) | `image_generator: "antigravity"` usa `antigravity.model` e `antigravity.timeout_seconds`. `antigravity.fallback` configura um único fallback (o fallback do… |
-| [`antigravity-image.md`](./antigravity-image.md) | Backend de imagem Antigravity (#16011) | `image_generator: "antigravity"` usa `antigravity.model` e `antigravity.timeout_seconds`. `antigravity.fallback` configura um único fallback (o fallback do… |
 | [`antigravity-image.md`](./antigravity-image.md) | Backend de imagem Antigravity (#16011) | `image_generator: "antigravity"` usa `antigravity.model` e `antigravity.timeout_seconds`. `antigravity.fallback` configura um único fallback (o fallback do… |
 | [`apex-cutover-rollback.md`](./apex-cutover-rollback.md) | Plano de rollback do cutover do apex `diar.ia.br` (#467) | Preparado em 25/08/2026, antes de qualquer ação. Existe porque a capacidade central do cutover — `custom_domain = true` no apex depois que a Beehiiv soltar o… |
 | [`apex-cutover-status-5125.md`](./apex-cutover-status-5125.md) | Verificação do cutover do apex — #5125 |  |
@@ -74,8 +72,6 @@
 | [`claude-md-uso-e-sessoes.md`](./claude-md-uso-e-sessoes.md) | Como usar e sessões (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
 | [`claude-pilot-design.md`](./claude-pilot-design.md) | Piloto: newsletter focada em Claude (Anthropic ecossistema) — Design (#60) | Versão: draft 2026-05-08 · Owner: Pixel · Status: pre-launch experiment design |
 | [`claude-session-version-drift-alarm-setup.md`](./claude-session-version-drift-alarm-setup.md) | Alarme de drift de versão em sessão Claude Code de vida longa | Isto é um alarme SEM POLÍTICA (opção 3 do #6927, decisão do editor). Ele não reinicia sessão nenhuma, não desliga o auto-update, e não escolhe entre as duas… |
-| [`codex-image-setup.md`](./codex-image-setup.md) | Codex como gerador de imagens (#9088) | O Codex CLI é a reserva do `agy` na geração de imagens (#17651; era o principal desde #16277). Ele usa a assinatura ChatGPT, sem cobrança por uso (princípio… |
-| [`codex-image-setup.md`](./codex-image-setup.md) | Codex como gerador de imagens (#9088) | O Codex CLI é a reserva do `agy` na geração de imagens (#17651; era o principal desde #16277). Ele usa a assinatura ChatGPT, sem cobrança por uso (princípio… |
 | [`codex-image-setup.md`](./codex-image-setup.md) | Codex como gerador de imagens (#9088) | O Codex CLI é a reserva do `agy` na geração de imagens (#17651; era o principal desde #16277). Ele usa a assinatura ChatGPT, sem cobrança por uso (princípio… |
 | [`cohorts-schedule.md`](./cohorts-schedule.md) | Agendamento do crawl de coortes de engajamento (#2426, só v2 desde #9330) | A tabela de Coortes de engajamento do clarice-dashboard é um snapshot pré-computado: o dashboard só lê o KV (`cohorts:engagement`); quem popula é… |
 | [`comfyui-setup.md`](./comfyui-setup.md) | ComfyUI Setup — diar.ia.br Studio | Guia para instalar e configurar o ComfyUI com LoRA Van Gogh impasto para geração das imagens da newsletter. |
