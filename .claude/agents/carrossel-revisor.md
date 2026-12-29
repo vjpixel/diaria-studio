@@ -29,7 +29,7 @@ Percorra os 16 painéis em ordem e compare cada um com o anterior. Reprove quand
 5. a quantidade está errada: conte os objetos que a cena manda contar, painel por painel;
 6. a câmera muda de lugar ou de distância;
 7. em algum painel, cabeça, chapéu, rosto ou objeto da ação entra na área do texto. Na reescrita, afaste a câmera e peça figuras e objetos abaixo dela, com fundo vazio e escuro em cima;
-8. em algum painel, o objeto da ação ou a mão que age sai pela borda de baixo ou encosta nela. A folha já vem com o recorte do pé do quadro final: o que não aparece nela não aparece no vídeo. Se a CENA avisar que a folha é crua, conte os 6% de baixo de cada painel como cortados. Na reescrita, peça o objeto da ação inteiro, com margem livre abaixo dele.
+8. o corte da borda de baixo esconde a ação em algum painel: a parte que se move, a mão que age ou o que é preciso ver para entender a cena fica fora do quadro (ex.: o livro que está sendo aberto some pela borda e sobra só uma faixa). Base, pés ou lateral de objeto apoiado no chão ou na mesa podem encostar na borda ou sair por ela. A folha já vem com o recorte do pé do quadro final: o que não aparece nela não aparece no vídeo. Na reescrita, peça a ação inteira à vista, com margem livre abaixo dela.
 
 ## Formato `desenho`: uma pintura só
 

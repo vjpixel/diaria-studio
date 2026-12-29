@@ -9,7 +9,7 @@
  * Uso, um passo por vez (cada um pula o que já está pronto):
  *   npx tsx scripts/carrossel-narrativo.ts personagens --dir DIR [--refazer]   (gera a `referencia` da spec)
  *   npx tsx scripts/carrossel-narrativo.ts roteiro --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4]
- *   npx tsx scripts/carrossel-narrativo.ts revisao --dir DIR [--cenas …]   (grava `revisao-N.jpg`, o que o revisor vê)
+ *   npx tsx scripts/carrossel-narrativo.ts revisao --dir DIR [--cenas …]   (grava `revisao-N.jpg`, o que o revisor vê; folha recusada descarta o roteiro)
  *   npx tsx scripts/carrossel-narrativo.ts pintar  --dir DIR [--cenas …] [--refazer] [--paralelo 4]
  *   npx tsx scripts/carrossel-narrativo.ts montar  --dir DIR [--cenas …] [--cta CTA.jpg] [--python EXE]
  *   npx tsx scripts/carrossel-narrativo.ts juntar  --dir DIR   (só `"formato": "video"`: os slides viram um vídeo)
@@ -457,29 +457,26 @@ export function collectSlides(dir: string, cenas: NarrativeScene[], acceptWarnin
 
 /** Exit do `revisao` do pintura.py (RECUSADA) quando a folha não serve; ambiente quebrado sai com outro código. */
 export const SHEET_REFUSED = 3;
-const rawSheetNote = (n: number) => `cena ${n}: folha crua no revisor, sem o recorte do pé`;
-/** Cenas em que o passo `revisao` mandou a folha crua, lidas da saída dele. */
-export const rawSheetScenes = (output: string): Set<number> =>
-  new Set([...output.matchAll(/^cena (\d+): folha crua no revisor/gm)].map((m) => Number(m[1])));
 
 /**
- * Folha que o revisor vê: recortada como o quadro final, ou a crua no `desenho` e quando o pintura.py recusa a folha.
- * Outra falha (Python ou OpenCV) sobe: o revisor não aprova uma imagem que não é a do vídeo (#17653).
+ * Grava a folha que o revisor vê: recortada como o quadro final, ou como está no `desenho`. `false` = o pintura.py
+ * recusou a folha, que não dá para pintar nem montar. Outra falha (Python ou OpenCV) sobe (#17653).
  */
-export async function writeReviewSheet(sheet: string, out: string, n: number, still: boolean, run: (args: string[]) => Promise<string | void>): Promise<void> {
-  // `desenho` é uma pintura parada: vai como está.
-  if (!still) {
-    try {
-      const avisos = await run(["revisao", sheet, out]);
-      if (avisos) console.warn(`cena ${n}: ${avisos}`);
-      return;
-    } catch (e) {
-      if ((e as { pyExit?: number }).pyExit !== SHEET_REFUSED) throw e;
-      // O `pintar` acusa o mesmo erro, se o revisor deixar a folha passar.
-      console.warn(`cena ${n}: ${(e as Error).message}\n${rawSheetNote(n)}`);
-    }
+export async function writeReviewSheet(sheet: string, out: string, n: number, still: boolean, run: (args: string[]) => Promise<string | void>): Promise<boolean> {
+  // `desenho` é uma pintura parada.
+  if (still) {
+    await sharp(sheet).resize(1600).jpeg({ quality: 85 }).toFile(out);
+    return true;
   }
-  await sharp(sheet).resize(1600).jpeg({ quality: 85 }).toFile(out);
+  try {
+    const avisos = await run(["revisao", sheet, out]);
+    if (avisos) console.warn(`cena ${n}: ${avisos}`);
+    return true;
+  } catch (e) {
+    if ((e as { pyExit?: number }).pyExit !== SHEET_REFUSED) throw e;
+    console.warn(`cena ${n}: ${(e as Error).message}; roteiro descartado`);
+    return false;
+  }
 }
 
 async function upload(dir: string, spec: NarrativeSpec, editionDir: string, acceptWarnings: boolean): Promise<number> {
@@ -596,7 +593,11 @@ async function main(): Promise<number> {
   const storyboardHash = (n: number) => sha(ENQUADRAMENTO, readFileSync(at(`roteiro-${n}.jpg`)));
 
   if (step === "revisao") {
-    for (const n of scenes) await writeReviewSheet(at(`roteiro-${n}.jpg`), at(`revisao-${n}.jpg`), n, still, (args) => runPython(python(), args));
+    for (const n of scenes) {
+      const [sheet, out] = [at(`roteiro-${n}.jpg`), at(`revisao-${n}.jpg`)];
+      // Sem o roteiro, o `roteiro` gera outro; o `produce` conta a ausência como reprovação.
+      if (!(await writeReviewSheet(sheet, out, n, still, (args) => runPython(python(), args)))) [sheet, out].forEach((f) => rmSync(f, { force: true }));
+    }
     return 0;
   }
 

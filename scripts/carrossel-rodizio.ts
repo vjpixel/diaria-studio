@@ -29,7 +29,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, openSync, readFile
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cleanFramesDir, collectSlides, collectVideo, rawSheetScenes, renderTextBase, slideRecordPath, textBottom } from "./carrossel-narrativo.ts";
+import { cleanFramesDir, collectSlides, collectVideo, renderTextBase, slideRecordPath, textBottom } from "./carrossel-narrativo.ts";
 import {
   FULL_ROTATION_EDITIONS,
   formatRotationReport,
@@ -206,25 +206,22 @@ export function coverTitleProblem(ed: string, item: { destaque: string; id: stri
   }
 }
 
-/** Igual a PE_FOLGA em pintura.py: a folha recortada do revisor vem sem essa fração do pé. */
+/** Igual a PE_FOLGA em pintura.py: a folha do revisor no `video` vem sem essa fração do pé. */
 export const PE_FOLGA = 0.06;
 
 /**
  * Quanto do alto da PINTURA o texto real do slide cobre, em %, com 30 px de folga. A montagem corta a
  * pintura: `composeStill` tira 3% de cada lado; `pintura.py` amplia 7% a partir do pé (ou de um pouco acima, se falta
- * pintura no pé, o que só afasta as figuras do texto).
+ * pintura no pé, o que só afasta as figuras do texto). No `video` a conta é sobre a folha do revisor, sem PE_FOLGA.
  */
-export async function textZonePct(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number, formato: CarouselFormat, cropped = true): Promise<number> {
+export async function textZonePct(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number, formato: CarouselFormat): Promise<number> {
   const t = ((await textBottom(scene, n)) + 30) / 1350;
-  return Math.ceil(100 * (formato === "desenho" ? 0.03 + t * 0.94 : (t + 0.07) / 1.07 / (cropped ? 1 - PE_FOLGA : 1)));
+  return Math.ceil(100 * (formato === "desenho" ? 0.03 + t * 0.94 : (t + 0.07) / 1.07 / (1 - PE_FOLGA)));
 }
 
 /** O que o revisor precisa saber do pé da folha que recebe (#17653). */
-export function sheetNote(formato: CarouselFormat, cropped: boolean): string {
-  if (formato === "desenho") return "";
-  return cropped
-    ? "folha: já recortada no pé como o quadro final; confira a borda de baixo de cada painel\n"
-    : "folha: crua, sem o recorte do pé; o quadro final perde os 6% de baixo de cada painel\n";
+export function sheetNote(formato: CarouselFormat): string {
+  return formato === "desenho" ? "" : `folha: já sem os ${Math.round(PE_FOLGA * 100)}% do pé, como o quadro final; confira a borda de baixo de cada painel\n`;
 }
 
 /** Problemas do texto dos slides que o script consegue ver sozinho. */
@@ -346,6 +343,62 @@ const warnedSlides = (dir: string) =>
     .filter((s) => s.avisos);
 const slideWarnings = (dir: string) => [...meaningWarnings(dir), ...warnedSlides(dir).map((a) => `slide ${a.n}: ${a.avisos}`)];
 
+export interface ReviewDeps {
+  paint: (...args: string[]) => void;
+  narrativo: (...args: string[]) => unknown;
+  ask: typeof askAgent;
+  step: (s: string) => void;
+}
+
+/** Roteiros e revisão até todas as cenas passarem, ou MAX_REVIEW_ROUNDS. */
+export async function reviewStoryboards(dir: string, formato: CarouselFormat, { paint, narrativo, ask, step }: ReviewDeps): Promise<void> {
+  const specFile = join(dir, "spec.json");
+  const reviewed = join(dir, "revisao.json");
+  let pending = readJson<number[]>(reviewed) ?? parseNarrativeSpec(readJson(specFile)).cenas.map((_, k) => k + 1);
+  for (let round = 1; pending.length; round++) {
+    step(`roteiros das cenas ${pending.join(", ")} (rodada ${round})`);
+    paint("roteiro", "--dir", dir, "--cenas", pending.join(","));
+    const spec = parseNarrativeSpec(readJson(specFile));
+    narrativo("revisao", "--dir", dir, "--cenas", pending.join(","));
+    // O passo `revisao` descarta o roteiro que o pintura.py recusa: reprovado sem gastar o revisor.
+    const refused = pending.filter((n) => !existsSync(join(dir, `roteiro-${n}.jpg`)));
+    const seen = pending.filter((n) => !refused.includes(n));
+    let verdict: ReviewReply["cenas"] = [];
+    if (seen.length) {
+      const zones = new Map<number, number>();
+      for (const n of seen) zones.set(n, await textZonePct(spec.cenas[n - 1], n, formato));
+      const review = () => parseReview(
+        ask<ReviewReply>(
+          "carrossel-revisor",
+          `FORMATO: ${paintingFormat(formato)}\nPERSONAGENS: ${spec.personagens}\nREFERENCIA: personagens.jpg\n\n` + seen.map((n) => `CENA ${n}: arquivo revisao-${n}.jpg\ntexto: cobre os ${zones.get(n)}% de cima\n${sheetNote(formato)}elenco: ${spec.cenas[n - 1].elenco}\ncena: ${spec.cenas[n - 1].cena}`).join("\n\n"),
+          dir,
+          ["Read"],
+        ),
+        seen,
+      );
+      try {
+        verdict = review();
+      } catch (e) {
+        if (e instanceof AgentCallError) throw e;
+        console.warn(`revisor: ${(e as Error).message}; perguntando de novo`);
+        verdict = review();
+      }
+    }
+    const bad = verdict.filter((v) => !v.ok);
+    for (const v of bad) {
+      spec.cenas[v.n - 1] = { ...spec.cenas[v.n - 1], cena: v.cena!, elenco: v.elenco?.trim() || spec.cenas[v.n - 1].elenco };
+      rmSync(join(dir, `roteiro-${v.n}.jpg`), { force: true });
+    }
+    if (bad.length) writeJson(specFile, spec);
+    const failed = [...refused.map((n) => ({ n, problema: "folha recusada pelo pintura.py" })), ...bad];
+    for (const v of failed) console.log(`cena ${v.n} reprovada: ${v.problema}`);
+    pending = failed.map((v) => v.n);
+    writeJson(reviewed, pending);
+    // Só depois de trocar a descrição e apagar a imagem: a retomada não pode reavaliar a mesma imagem reprovada.
+    if (failed.length && round >= MAX_REVIEW_ROUNDS) throw new Error(`roteiro reprovado ${round} vezes: ${failed.map((v) => `cena ${v.n} (${v.problema})`).join("; ")}`);
+  }
+}
+
 export async function produce(ed: string, id: string): Promise<number> {
   const item = currentItems(ed).find((i) => i.id === id);
   if (!item || item.formato === "atual") throw new Error(`--item: ${id} não está no plano da edição`);
@@ -373,44 +426,7 @@ export async function produce(ed: string, id: string): Promise<number> {
     step("desenhando os personagens");
     paint("personagens", "--dir", dir);
 
-    const reviewed = join(dir, "revisao.json");
-    let pending = readJson<number[]>(reviewed) ?? parseNarrativeSpec(readJson(specFile)).cenas.map((_, k) => k + 1);
-    for (let round = 1; pending.length; round++) {
-      step(`roteiros das cenas ${pending.join(", ")} (rodada ${round})`);
-      paint("roteiro", "--dir", dir, "--cenas", pending.join(","));
-      const spec = parseNarrativeSpec(readJson(specFile));
-      const raw = rawSheetScenes(narrativo("revisao", "--dir", dir, "--cenas", pending.join(",")));
-      const zones = new Map<number, number>();
-      for (const n of pending) zones.set(n, await textZonePct(spec.cenas[n - 1], n, item.formato, !raw.has(n)));
-      const review = () => parseReview(
-        askAgent<ReviewReply>(
-          "carrossel-revisor",
-          `FORMATO: ${paintingFormat(item.formato)}\nPERSONAGENS: ${spec.personagens}\nREFERENCIA: personagens.jpg\n\n` + pending.map((n) => `CENA ${n}: arquivo revisao-${n}.jpg\ntexto: cobre os ${zones.get(n)}% de cima\n${sheetNote(item.formato, !raw.has(n))}elenco: ${spec.cenas[n - 1].elenco}\ncena: ${spec.cenas[n - 1].cena}`).join("\n\n"),
-          dir,
-          ["Read"],
-        ),
-        pending,
-      );
-      let verdict: ReviewReply["cenas"];
-      try {
-        verdict = review();
-      } catch (e) {
-        if (e instanceof AgentCallError) throw e;
-        console.warn(`revisor: ${(e as Error).message}; perguntando de novo`);
-        verdict = review();
-      }
-      const bad = verdict.filter((v) => !v.ok);
-      for (const v of bad) console.log(`cena ${v.n} reprovada: ${v.problema}`);
-      for (const v of bad) {
-        spec.cenas[v.n - 1] = { ...spec.cenas[v.n - 1], cena: v.cena!, elenco: v.elenco?.trim() || spec.cenas[v.n - 1].elenco };
-        rmSync(join(dir, `roteiro-${v.n}.jpg`), { force: true });
-      }
-      if (bad.length) writeJson(specFile, spec);
-      pending = bad.map((v) => v.n);
-      writeJson(reviewed, pending);
-      // Só depois de trocar a descrição e apagar a imagem: a retomada não pode reavaliar a mesma imagem reprovada.
-      if (bad.length && round >= MAX_REVIEW_ROUNDS) throw new Error(`roteiro reprovado ${round} vezes: ${bad.map((v) => `cena ${v.n} (${v.problema})`).join("; ")}`);
-    }
+    await reviewStoryboards(dir, item.formato, { paint, narrativo, ask: askAgent, step });
 
     const total = parseNarrativeSpec(readJson(specFile)).cenas.length;
     step(item.formato === "desenho" ? "montando os slides" : "pintando os quadros");
@@ -556,7 +572,7 @@ export function preview(ed: string): number {
     const collected = collectSlides(i.dir, spec.cenas, true, spec.formato);
     const stale = coverTitleProblem(ed, i);
     if (stale) console.warn(`[aviso] ${stale}`);
-    const head = `<h2>${i.destaque.toUpperCase()}: ${FORMAT_LABELS[i.formato]}</h2><p>${esc(spec.cenas[0].titulo)}</p>` + [...(stale ? [stale] : []), ...meaningWarnings(i.dir)].map((a) => `<p><strong>Atenção:</strong> ${esc(a)}</p>`).join("");
+    const head = `<h2>${i.destaque.toUpperCase()}: ${FORMAT_LABELS[i.formato]}</h2><p>${esc(spec.cenas[0].titulo)}</p>` + [...(stale ? [stale] : []), ...slideWarnings(i.dir)].map((a) => `<p><strong>Atenção:</strong> ${esc(a)}</p>`).join("");
     const hashes: Record<string, string> = {};
     // Hash da cópia: é o que a prévia mostra.
     const show = (src: string, name: string) => {

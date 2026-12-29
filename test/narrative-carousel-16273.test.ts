@@ -338,6 +338,13 @@ describe("#16273 produção", () => {
     assert.match(r.out, /No module named 'cv2'/);
     assert.ok(!existsSync(join(r.dir, "revisao-1.jpg")));
   });
+  it("#17653: folha recusada no passo `revisao` da CLI apaga o roteiro, e não grava folha", { skip: noShell }, () => {
+    const r = cli("revisao", 'echo "o enquadramento muda demais" >&2; exit 3');
+    assert.equal(r.status, 0, r.out);
+    assert.ok(!existsSync(join(r.dir, "roteiro-1.jpg")));
+    assert.ok(!existsSync(join(r.dir, "revisao-1.jpg")));
+    assert.match(r.out, /roteiro descartado/);
+  });
   it("#17653: pintura feita sobre o enquadramento anterior não monta em silêncio", { skip: noShell }, () => {
     // O hash antigo: só o roteiro, sem o enquadramento.
     const h = (b: string | Buffer) => createHash("sha256").update(b);
