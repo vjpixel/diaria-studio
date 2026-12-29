@@ -56,7 +56,7 @@ function chainProblems(
     seen.add(slug);
     const { navs, prev, next }: Nav = nav.get(slug)!;
     if (navs !== 1 || prev.length > 1 || next.length > 1) problems.push(`nav malformada: ${slug}`);
-    const before = prev[0];
+    const before: string | undefined = prev[0];
     if (before) {
       if (date.get(before)! > date.get(slug)!) problems.push(`"Anterior" de ${slug} é mais nova`);
       const back = nav.get(before)?.next[0];
