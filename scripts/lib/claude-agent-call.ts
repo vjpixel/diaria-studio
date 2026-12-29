@@ -53,7 +53,7 @@ function askAgyAgent(agent: string, input: string, opts: AgentCallOptions): stri
     writeFileSync(file, input);
     const cited = opts.tools.includes("Read") ? [...new Set(imageNames(input))] : [];
     // Nome que só aparece dentro de URL não é pedido de anexo: não avisa (#17727).
-    const asked = new Set(imageNames(input.replace(/(?::\/\/|\bwww\.)\S*/gi, " ")));
+    const asked = new Set(imageNames(input.replace(/(?::\/\/|\bwww\.)[^\s"'<>()[\]{},;|`]*/gi, " ")));
     const absent = cited.filter((n) => !existsSync(join(opts.cwd, n)));
     const missing = absent.filter((n) => asked.has(n));
     if (missing.length) console.error(`[aviso] ${agent}: imagem citada não existe em ${opts.cwd} e não foi anexada: ${missing.join(", ")}`);

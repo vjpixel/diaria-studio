@@ -149,6 +149,10 @@ test("aviso de imagem ignora nome que só aparece dentro de URL", () => {
   err.mock.restore();
   assert.equal(err.mock.callCount(), 1);
   assert.match(String(err.mock.calls[0].arguments[0]), /revisao-1\.jpg/);
+  const again = mock.method(console, "error", () => {});
+  askProjectAgent("carrossel-revisor", '{"u":"https://x.com/a.png","f":"revisao-2.jpg"}', opts);
+  again.mock.restore();
+  assert.match(String(again.mock.calls[0]?.arguments[0]), /revisao-2\.jpg/);
   const started = performance.now();
   askProjectAgent("carrossel-revisor", "a.".repeat(40_000), opts);
   assert.ok(performance.now() - started < 3_000);
