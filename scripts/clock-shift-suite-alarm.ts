@@ -11,7 +11,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { applyCliAction, getArg, hasFlag, isMainModule, type CliSpec } from "./lib/cli-args.ts";
+import { applyCliAction, getArg, getIntArg, hasFlag, isMainModule, type CliSpec } from "./lib/cli-args.ts";
 import {
   ALARM_ACTION_LABEL,
   defaultAlarmGhRun,
@@ -138,7 +138,7 @@ export function raiseAlarm(finding: AlarmFinding, cwd: string, run: GhRunFn = de
   return 0;
 }
 
-const CLI_SPEC: CliSpec = {
+export const CLI_SPEC: CliSpec = {
   script: "scripts/clock-shift-suite-alarm.ts",
   booleans: ["dry-run"],
   values: ["logs", "offset", "run-url", "shards"],
@@ -153,7 +153,7 @@ function main(): number {
   const runUrl = getArg(argv, "run-url") || "(run local)";
   const findings = [
     buildFinding(results, getArg(argv, "offset") || "30", runUrl),
-    buildIncompleteFinding(results, Number(getArg(argv, "shards") || "4"), runUrl),
+    buildIncompleteFinding(results, getIntArg(argv, "shards", { min: 1 }) ?? 4, runUrl),
   ].filter((f) => f !== null);
   console.log(`[clock-shift] ${results.length} log(s), ${findings.length} achado(s)`);
   if (hasFlag(argv, "dry-run")) {
