@@ -146,7 +146,7 @@ export function trackTempDir(dir, { rm, retryMs = 2000 } = {}) {
 }
 
 const HOME_PREFIX = 'agy-home-';
-/** Idade desde a criação (o mtime da raiz não muda depois); o maior timeout do `agy` é de minutos. */
+/** Idade pelo mtime da raiz, que só muda quando algo é criado ou apagado direto nela; o maior timeout do `agy` é de minutos. */
 const STALE_HOME_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -175,7 +175,7 @@ export function sweepStaleHomes({ tmpDir = os.tmpdir(), now = Date.now() } = {})
 export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs, tmpDir } = {}) {
   const realHome = env.HOME || env.USERPROFILE || os.homedir();
   // A suíte não apaga nada da pasta temporária real; o teste passa a sua.
-  if (tmpDir || !process.env.NODE_TEST_CONTEXT) sweepStaleHomes({ tmpDir });
+  if (tmpDir || !(process.env.NODE_TEST_CONTEXT || process.env.DIARIA_TEST_SUITE)) sweepStaleHomes({ tmpDir });
   const home = fs.mkdtempSync(path.join(tmpDir ?? os.tmpdir(), HOME_PREFIX));
   const cleanup = trackTempDir(home, { rm, retryMs });
   try {
