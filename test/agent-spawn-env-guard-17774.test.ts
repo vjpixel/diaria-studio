@@ -3,7 +3,9 @@
  * herança para um CLI de modelo (#17771). Guard de conjunto, por arquivo: quem
  * abre `claude`, `agy` ou `codex` chama um dos filtros de ambiente, ou está em
  * `EXCEPTIONS` com o motivo. Heurística de texto: não segue binário guardado em
- * variável fora dos helpers abaixo, nem shell script.
+ * variável fora dos helpers abaixo, nem shell script. Também não vê o CLI
+ * aberto por `bash -c "claude …"`, `timeout … claude`, `npx claude`/`npx codex`
+ * ou caminho absoluto literal (`spawn("/usr/bin/claude", …)`).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -21,7 +23,8 @@ const OPENS_AGENT_CLI: readonly RegExp[] = [
   /\bcallClaudeCli\b/,
   /(?<!function )\bcodexCandidatePaths\s*\(/,
 ];
-const FILTERS_ENV = /\b(?:restrictedChildEnv|stageChildEnv|sanitizedEnv|sanitizedCodexEnv)\s*\(/;
+/** Só chamada: a definição de uma função com o nome do filtro não conta (#17776). */
+const FILTERS_ENV = /(?<!function )\b(?:restrictedChildEnv|stageChildEnv|sanitizedEnv|sanitizedCodexEnv)\s*\(/;
 
 /** Caminho relativo à raiz → por que este arquivo pode não filtrar. */
 const EXCEPTIONS: Readonly<Record<string, string>> = {
@@ -29,15 +32,12 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "wrapper: tira só a auth da API (`claudeCliEnv`); cada chamador de `callClaudeCli` entra neste guard",
   "scripts/lib/holistic-critique.ts": "só `distill-prompt-corrections.ts` chama, manual e fora de stage",
   "scripts/distill-prompt-corrections.ts": "ferramenta manual, fora de stage",
-  "scripts/lib/prompt-regression-eval.ts": "eval de prompt (CI e manual), fora de stage",
   "scripts/diagnose-claude-auth.ts": "só `claude auth status`, sem prompt",
   "scripts/check-video-env.ts": "só `codex --version`, sem prompt",
   "scripts/run-edition-stages.ts":
     "aqui só `claude auth status`; a etapa sai pelo `edition-stage-runner.ts`, com `stageChildEnv`",
   "scripts/edicao-agendada/run-scheduled-edicao.ts":
     "aqui só `claude auth status`; a etapa sai pelo `edition-stage-runner.ts`, com `stageChildEnv`",
-  "scripts/overnight/run-nightly-chain.ts": "rodada overnight agendada, fora de stage",
-  "scripts/weekly-cleanup.ts": "fora de stage, e tira os segredos com `stripSecretEnv` (`lib/weekly-cleanup.ts`)",
 };
 
 /** Sem as linhas que são só comentário: citar um filtro não é chamá-lo. */
@@ -91,6 +91,9 @@ describe("spawn de claude/agy/codex filtra o ambiente (#17774)", () => {
       "scripts/lib/geo-codex-provider.ts",
       "scripts/lib/preflight-external-locks.ts",
       "scripts/lib/topic-agy.ts",
+      "scripts/lib/prompt-regression-eval.ts",
+      "scripts/overnight/run-nightly-chain.ts",
+      "scripts/weekly-cleanup.ts",
     ]) {
       assert.ok(opensAgentCli(scriptFiles.get(file) ?? ""), `${file} não foi detectado`);
     }
@@ -104,6 +107,7 @@ describe("spawn de claude/agy/codex filtra o ambiente (#17774)", () => {
       'import { resolveClaudeBin } from "./lib/resolve-claude-bin.ts";',
       "const call = opts.call ?? callClaudeCli;",
       '// restrictedChildEnv(env) citado não vale\nspawnSync("claude", args);',
+      'function restrictedChildEnv(env) { return env; }\nspawnSync("claude", args);',
     ]) {
       const found = problems(new Map([["scripts/novo.ts", source]]), {});
       assert.equal(found.length, 1, source);

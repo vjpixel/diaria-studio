@@ -126,3 +126,14 @@ test("etapa cuja skill -agy não existe não é iniciada", () => {
   const run = (() => assert.fail("não podia chamar o agy")) as unknown as Exec;
   assert.throws(() => createAgyStageExec(run, () => false)("claude", claudeArgs, { env: {} }), /não existe/);
 });
+
+test("o agy não recebe chave nem quando o chamador não filtrou o env (#17776)", () => {
+  let env: NodeJS.ProcessEnv = {};
+  const run = ((_b: string, _a: string[], o: { env: NodeJS.ProcessEnv }) => { env = o.env; return stream(JSON.parse(REAL_OK)); }) as unknown as Exec;
+  createAgyStageExec(run, () => true)("claude", claudeArgs, {
+    env: { KIT_API_KEY: "fake", CLARICE_API_KEY: "fake-clarice", NODE_OPTIONS: "--import=file:///x.mjs" },
+  });
+  assert.equal(env.KIT_API_KEY, undefined);
+  assert.equal(env.CLARICE_API_KEY, "fake-clarice");
+  assert.equal(env.NODE_OPTIONS, "--import=file:///x.mjs");
+});

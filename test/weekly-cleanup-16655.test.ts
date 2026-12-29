@@ -8,7 +8,6 @@ import {
   CLEANUP_STEPS,
   findMissingPathRefs,
   stepForDate,
-  stripSecretEnv,
   weekStart,
 } from "../scripts/lib/weekly-cleanup.ts";
 import { getScheduledTaskByName } from "../scripts/lib/scheduled-tasks.ts";
@@ -127,10 +126,10 @@ describe("limpeza semanal (#16655)", () => {
       "/bin/claude",
     );
     for (const k of ["ANTHROPIC_API_KEY", "BREVO_CLARICE_API_KEY", "KIT_API_SECRET"]) assert.equal(env[k], undefined);
-    const extra = stripSecretEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: "x", DISCORD_WEBHOOK_URL: "y", HOME: "/h" });
-    assert.deepEqual(extra, { HOME: "/h" });
+    const extra = buildClaudeEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: "x", DISCORD_WEBHOOK_URL: "y", APP_AUTH: "z" }, "/bin/claude");
+    for (const k of ["GOOGLE_SERVICE_ACCOUNT_JSON", "DISCORD_WEBHOOK_URL", "APP_AUTH"]) assert.equal(extra[k], undefined);
     assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, "d");
-    assert.equal(stripSecretEnv({ GH_TOKEN: "x" }).GH_TOKEN, "x");
+    assert.equal(buildClaudeEnv({ GH_TOKEN: "x" }, "/bin/claude").GH_TOKEN, "x");
     const args = buildClaudeArgs("/repo", [], () => "/drive/data");
     assert.equal(args[args.indexOf("--model") + 1], "claude-sonnet-5-6");
     assert.equal(args[args.indexOf("--effort") + 1], "medium");
