@@ -17,9 +17,10 @@ const KILL_GRACE_MS = 10_000;
 const TEXT_CHARS = 260;
 /**
  * Limites contra descarte em massa (erro do modelo ou título com instrução): o
- * lote real medido teve grupos de até 4 e removeu 7% do bucket.
+ * lote real medido removeu 7% do bucket. Fato muito coberto passa de 8 links
+ * (#17676: 9 na 261123), e recusar o grupo derruba a edição toda para o Jaccard.
  */
-const MAX_GROUP_SIZE = 8;
+const MAX_GROUP_SIZE = 16;
 const MAX_REMOVED_FRACTION = 1 / 3;
 /** Em bucket pequeno a fração não diz nada: 3 artigos podem ser o mesmo fato. */
 const ALWAYS_ALLOWED_REMOVALS = 2;

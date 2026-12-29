@@ -19,8 +19,9 @@
  *
  * Ranking intra-cluster:
  *   1. Fonte cadastrada (discovered_source=false) antes de discovered.
- *   2. Score maior primeiro (se presente).
- *   3. Ordem original como desempate final.
+ *   2. Título real antes de placeholder (`(newsletter:X)`).
+ *   3. Score maior primeiro (se presente).
+ *   4. Ordem original como desempate final.
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -32,6 +33,8 @@ import { normalizeCategorizedBuckets } from "./lib/categorized-buckets.ts"; // #
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { isOfficialLancamentoUrl } from "./lib/launch-heuristics.ts"; // #8722
+import { toClusterSource, type ClusterArticle, type ClusterSource } from "./lib/cluster-sources.ts"; // #17676
+import { registrableDomain } from "./lib/registrable-domain.ts";
 import { groupTopicsWithAgy } from "./lib/topic-agy.ts"; // #16604
 import { isNonDescriptiveTitle } from "./lib/placeholder-title-guard.ts"; // #10440, #10929
 
@@ -294,7 +297,7 @@ export function clusterArticles(
 /**
  * Dentro de cada cluster, rankeia por: submissão do editor (entre duas, a de
  * página acessível, #17580) > domínio oficial
- * (#8722) > fonte cadastrada > discovered, score maior > menor, ordem
+ * (#8722) > fonte cadastrada > discovered, título real > placeholder, score maior > menor, ordem
  * original como desempate.
  *
  * #8722: o `top_url` é o único membro que segue pro scoring. Sem os dois
@@ -321,6 +324,8 @@ export function rankWithinCluster(members: Article[]): Article[] {
       const xDisc = x.a.discovered_source ? 1 : 0;
       const yDisc = y.a.discovered_source ? 1 : 0;
       if (xDisc !== yDisc) return xDisc - yDisc;
+      const untitled = (a: Article): number => (isPlaceholderTitle(a.title ?? "") ? 1 : 0);
+      if (untitled(x.a) !== untitled(y.a)) return untitled(x.a) - untitled(y.a);
       const xScore = typeof x.a.score === "number" ? x.a.score : -Infinity;
       const yScore = typeof y.a.score === "number" ? y.a.score : -Infinity;
       if (xScore !== yScore) return yScore - xScore;
@@ -342,6 +347,26 @@ function keepEditorAlternates(top: Article, losers: Article[]): Article {
 }
 
 /**
+ * #17676: os links dobrados viram `cluster_sources` do vencedor, que é o que o
+ * bônus de cobertura conta. Um por veículo: outra página do mesmo site não é
+ * mais uma fonte cobrindo o fato.
+ */
+function keepCoverage(top: Article, losers: Article[]): Article {
+  const sourcesOf = (a: Article): ClusterSource[] =>
+    Array.isArray(a.cluster_sources) ? (a.cluster_sources as ClusterSource[]) : [];
+  const own = sourcesOf(top);
+  const outlet = (url: string): string => registrableDomain(url) ?? url;
+  const seen = new Set([top.url, ...own.map((s) => s.url)].map(outlet));
+  const added: ClusterSource[] = [];
+  for (const s of losers.flatMap((a) => [toClusterSource(a as ClusterArticle), ...sourcesOf(a)])) {
+    if (seen.has(outlet(s.url))) continue;
+    seen.add(outlet(s.url));
+    added.push(s);
+  }
+  return added.length > 0 ? { ...top, cluster_sources: [...own, ...added] } : top;
+}
+
+/**
  * Aplica cluster + ranking a um bucket, retornando só os "top" de cada
  * cluster + a metadata dos clusters (com runners-up pra rastreabilidade).
  */
@@ -354,7 +379,7 @@ export function clusterBucket(
   const clusterMeta: Cluster[] = [];
   for (const c of agyGroups ? mergeWithJaccard(articles, agyGroups, threshold) : clusterArticles(articles, threshold)) {
     const ranked = rankWithinCluster(c.members);
-    kept.push(keepEditorAlternates(ranked[0], ranked.slice(1)));
+    kept.push(keepCoverage(keepEditorAlternates(ranked[0], ranked.slice(1)), ranked.slice(1)));
     if (ranked.length > 1) {
       const sim = Number(c.similarityMin.toFixed(3));
       clusterMeta.push({
