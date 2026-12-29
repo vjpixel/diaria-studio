@@ -128,6 +128,9 @@ describe("#16865: close-stale-regen-prs.sh", { skip: FAKE_GH_SKIP_WIN32 }, () =>
 
 describe("#17760: check-regen-pages.sh", { skip: process.platform === "win32" }, () => {
   const P = "workers/site/public/p";
+  const pagina = (i: number, nav: string, corpo = "corpo") =>
+    `<body><nav class="dnav">menu</nav><nav class="archive-nav" x="1">${nav}\n</nav>` +
+    `${`<p>${corpo} ${i}</p>\n`.repeat(20)}<nav>rodapé</nav></body>\n`;
   /** Base com 12 páginas; `mudar` age sobre ela e o script lê o índice staged. */
   function check(mudar: (p: string) => void) {
     const dir = mkdtempSync(join(tmpdir(), "pages-17760-"));
@@ -136,7 +139,7 @@ describe("#17760: check-regen-pages.sh", { skip: process.platform === "win32" },
       git("init", "-q");
       for (let i = 0; i < 12; i++) {
         mkdirSync(join(dir, P, `e${i}`), { recursive: true });
-        writeFileSync(join(dir, P, `e${i}`, "index.html"), `pagina ${i}\n`.repeat(20));
+        writeFileSync(join(dir, P, `e${i}`, "index.html"), pagina(i, "velha"));
       }
       git("add", "-A");
       git("commit", "-qm", "base");
@@ -149,7 +152,7 @@ describe("#17760: check-regen-pages.sh", { skip: process.platform === "win32" },
     }
   }
   const touch = (n: number) => (p: string) => {
-    for (let i = 0; i < n; i++) writeFileSync(join(p, `e${i}`, "index.html"), "nova nav\n");
+    for (let i = 0; i < n; i++) writeFileSync(join(p, `e${i}`, "index.html"), pagina(i, "nova"));
   };
 
   it("aceita nada, 1, 2 e 10 páginas modificadas; o resto do patch não conta", () => {
@@ -158,6 +161,10 @@ describe("#17760: check-regen-pages.sh", { skip: process.platform === "win32" },
   });
 
   const recusados: [string, (p: string) => void, RegExp][] = [
+    ["corpo alterado", (p) => writeFileSync(join(p, "e0/index.html"), pagina(0, "nova", "outro")), /fora do bloco/],
+    ["texto depois da nav", (p) => writeFileSync(join(p, "e0/index.html"), pagina(0, "velha") + "<script>x</script>\n"), /fora do bloco/],
+    ["2ª nav de edições", (p) => writeFileSync(join(p, "e0/index.html"), pagina(0, "velha") + '<nav class="archive-nav">y</nav>\n'), /fora do bloco/],
+    ["quebra final a mais", (p) => writeFileSync(join(p, "e0/index.html"), pagina(0, "velha") + "\n"), /fora do bloco/],
     ["11 páginas", touch(11), /11 páginas/],
     ["página nova", (p) => { mkdirSync(join(p, "nova")); writeFileSync(join(p, "nova/index.html"), "x\n"); }, /nova/],
     ["página apagada", (p) => rmSync(join(p, "e0/index.html")), /e0/],

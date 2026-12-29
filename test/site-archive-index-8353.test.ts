@@ -15,7 +15,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { describe, it } from "node:test";
+import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,6 +38,7 @@ import {
   resolveLastArchiveRegenTimestamp,
   createPagePublishedAtResolver,
   isAfter,
+  requiredEditionDay,
 } from "../scripts/lib/site-archive-index.ts";
 import {
   brtDateString,
@@ -49,6 +50,8 @@ import {
 import { findStaleIndexPages, main as genArchiveIndexMain } from "../scripts/gen-archive-index.ts";
 import { matchArchiveSlug } from "../workers/site/src/index.ts";
 import { parseSitemap } from "../scripts/lib/fetch-sitemap.ts";
+import { parse as parseYaml } from "yaml";
+import { archiveRequirement } from "./_helpers/archive-requirement.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC_DIR = resolve(ROOT, "workers", "site", "public");
@@ -258,16 +261,19 @@ describe("artefato commitado — /archive não é mais 404 (#8353 item 2)", () =
     const entry = sitemapEntries.find((e) => e.loc === loc);
     return entry ? resolveEditorialDate(entry, readPageHtml) : null;
   };
-  const lastRegenAt = resolveLastArchiveRegenTimestamp(ROOT);
+  const { today, requiredDay, lastRegenAt } = archiveRequirement(ROOT);
   const resolvePublishedAt = createPagePublishedAtResolver(ROOT);
   // #15942: só as edições que o índice já deve conter (sem a de amanhã).
   const indexableCount = countIndexableEditions(
     editionLocs,
     resolveDate,
-    brtDateString(),
+    requiredDay,
     lastRegenAt,
     resolvePublishedAt,
   );
+  // #17760: entre 00:00 e 07:00 o índice PODE já ter a edição de hoje, e então
+  // uma página a mais: exigir `indexableCount`, procurar até `maxCount`.
+  const maxCount = countIndexableEditions(editionLocs, resolveDate, today);
 
   it("public/archive/index.html existe (a rota que respondia 404)", () => {
     assert.ok(
@@ -317,8 +323,9 @@ describe("artefato commitado — /archive não é mais 404 (#8353 item 2)", () =
    */
   it("cada edição do sitemap é linkada por exatamente 1 página do índice", () => {
     const linked = new Map<string, number>();
-    const total = archiveIndexPageCount(indexableCount, ARCHIVE_INDEX_PAGE_SIZE);
+    const total = archiveIndexPageCount(maxCount, ARCHIVE_INDEX_PAGE_SIZE);
     for (let page = 1; page <= total; page++) {
+      if (!existsSync(join(PUBLIC_DIR, archiveIndexFilePath(page)))) continue; // exigidas: teste acima
       const html = readFileSync(join(PUBLIC_DIR, archiveIndexFilePath(page)), "utf8");
       for (const loc of editionLocs) {
         if (html.includes(`href="${loc}"`)) linked.set(loc, (linked.get(loc) ?? 0) + 1);
@@ -328,7 +335,7 @@ describe("artefato commitado — /archive não é mais 404 (#8353 item 2)", () =
       editionLocs,
       resolveDate,
       (loc) => linked.get(loc) ?? 0,
-      brtDateString(),
+      requiredDay,
       lastRegenAt,
       resolvePublishedAt,
     );
@@ -343,7 +350,7 @@ describe("artefato commitado — /archive não é mais 404 (#8353 item 2)", () =
   });
 
   it("página fora do range NÃO existe em disco e não é confundida com /p/{slug}", () => {
-    const beyond = archiveIndexPageCount(indexableCount, ARCHIVE_INDEX_PAGE_SIZE) + 1;
+    const beyond = archiveIndexPageCount(maxCount, ARCHIVE_INDEX_PAGE_SIZE) + 1;
     assert.equal(
       existsSync(join(PUBLIC_DIR, archiveIndexFilePath(beyond))),
       false,
@@ -916,58 +923,97 @@ describe("countIndexableEditions — fronteira de página com a edição de aman
   });
 });
 
-describe("#17760 — página de amanhã no mesmo commit do índice (regen do dia falhou)", () => {
+describe("#17760 — a edição do dia só é exigida a partir das 07:00 BRT", () => {
   const PUBLIC = "workers/site/public";
   const loc = (slug: string) => `https://diar.ia.br/p/${slug}`;
-  const dates: Record<string, string> = { passada: "2026-12-28", amanha: "2026-12-29" };
+  const dates: Record<string, string> = { ontem: "2026-12-28", hoje: "2026-12-29" };
   const resolveDate = (l: string) => dates[l.split("/").pop()!] ?? null;
+  const dirs: string[] = [];
+  after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
-  /** Git real: a publicação das 23:00 de 28/12 leva as duas páginas e o índice no mesmo commit. */
-  function repo() {
-    const root = mkdtempSync(join(tmpdir(), "diaria-17760-"));
-    const git = (args: string[], at?: string) => {
-      const r = spawnSync("git", args, {
-        cwd: root,
-        encoding: "utf8",
-        env: { ...process.env, ...(at ? { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } : {}) },
-      });
-      assert.equal(r.status, 0, r.stderr);
-    };
-    const commit = (files: Record<string, string>, at: string) => {
-      for (const [rel, content] of Object.entries(files)) {
-        mkdirSync(dirname(join(root, PUBLIC, rel)), { recursive: true });
-        writeFileSync(join(root, PUBLIC, rel), content, "utf8");
-      }
-      git(["add", "-A"]);
-      git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], at);
-    };
-    git(["init", "-q"]);
-    commit(
-      { "p/passada/index.html": "p", "p/amanha/index.html": "a", "archive/index.html": "sem as duas" },
-      "2026-12-28T23:00:00-03:00",
-    );
-    return { root, commit };
+  function git(cwd: string, args: string[], at?: string) {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, ...(at ? { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } : {}) },
+    });
+    assert.equal(r.status, 0, r.stderr);
   }
-
-  /** Às 02:00 de 29/12 (`today`), sem nenhuma linkada no índice. */
-  function check(root: string) {
-    const last = resolveLastArchiveRegenTimestamp(root);
-    const at = createPagePublishedAtResolver(root);
-    const locs = [loc("passada"), loc("amanha")];
-    return {
-      missing: checkArchiveIndexLinkConsistency(locs, resolveDate, () => 0, "2026-12-29", last, at).missing,
-      indexable: countIndexableEditions(locs, resolveDate, "2026-12-29", last, at),
-    };
-  }
-
-  it("tolera a de amanhã, continua reprovando a passada, e o regen seguinte encerra a tolerância", () => {
-    const { root, commit } = repo();
-    try {
-      assert.deepEqual(check(root), { missing: [loc("passada")], indexable: 1 });
-      commit({ "archive/index.html": "regen sem as duas" }, "2026-12-29T06:12:00-03:00");
-      assert.deepEqual(check(root), { missing: [loc("passada"), loc("amanha")], indexable: 2 });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+  function commit(root: string, files: Record<string, string>, at: string) {
+    for (const [rel, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, PUBLIC, rel)), { recursive: true });
+      writeFileSync(join(root, PUBLIC, rel), content, "utf8");
     }
+    git(root, ["add", "-A"]);
+    git(root, ["commit", "-qm", "x"], at);
+  }
+  function tmp() {
+    const d = mkdtempSync(join(tmpdir(), "diaria-17760-"));
+    dirs.push(d);
+    return d;
+  }
+  /** Git real: a página de hoje entra em `publishedAt`, no mesmo commit do índice. */
+  function repo(publishedAt: string) {
+    const root = tmp();
+    git(root, ["init", "-q"]);
+    commit(root, { "p/ontem/index.html": "o", "archive/index.html": "v1" }, "2026-12-27T23:00:00-03:00");
+    commit(root, { "p/hoje/index.html": "h", "archive/index.html": "v2" }, publishedAt);
+    return root;
+  }
+  /** Quem falta no índice às `now`, com `linked` já linkadas. */
+  function missing(root: string, now: string, linked: string[], env: NodeJS.ProcessEnv = {}) {
+    const { requiredDay, lastRegenAt } = archiveRequirement(root, new Date(now), env);
+    return checkArchiveIndexLinkConsistency(
+      [loc("ontem"), loc("hoje")],
+      resolveDate,
+      (l) => (linked.includes(l.split("/").pop()!) ? 1 : 0),
+      requiredDay,
+      lastRegenAt,
+      createPagePublishedAtResolver(root),
+    ).missing;
+  }
+
+  it("o corte vira às 07:00 BRT", () => {
+    assert.equal(requiredEditionDay(new Date("2026-12-29T06:59:00-03:00")), "2026-12-28");
+    assert.equal(requiredEditionDay(new Date("2026-12-29T07:00:00-03:00")), "2026-12-29");
+  });
+
+  it("merge às 23:00 ou à 01:31 com o regen falho: às 02:00 passa, às 07:30 reprova", () => {
+    for (const at of ["2026-12-28T23:00:00-03:00", "2026-12-29T01:31:00-03:00"]) {
+      const root = repo(at);
+      assert.deepEqual(missing(root, "2026-12-29T02:00:00-03:00", ["ontem"]), [], at);
+      assert.deepEqual(missing(root, "2026-12-29T07:30:00-03:00", ["ontem"]), [loc("hoje")], at);
+    }
+  });
+
+  it("edição de ontem sem link reprova já às 02:00", () => {
+    const root = repo("2026-12-28T23:00:00-03:00");
+    assert.deepEqual(missing(root, "2026-12-29T02:00:00-03:00", []), [loc("ontem")]);
+  });
+
+  it("publicação no mesmo dia depois do regen passa (#8734)", () => {
+    const root = tmp();
+    git(root, ["init", "-q"]);
+    commit(root, { "p/ontem/index.html": "o", "archive/index.html": "regen" }, "2026-12-29T06:12:00-03:00");
+    commit(root, { "p/hoje/index.html": "h" }, "2026-12-29T10:00:00-03:00");
+    assert.deepEqual(missing(root, "2026-12-29T11:00:00-03:00", ["ontem"]), []);
+  });
+
+  it("build do regen (clone raso, estrito): índice gerado sem a edição do dia reprova", () => {
+    const clone = join(tmp(), "c");
+    git(tmpdir(), ["clone", "-q", "--depth", "1", `file://${repo("2026-12-28T23:00:00-03:00")}`, clone]);
+    writeFileSync(join(clone, PUBLIC, "archive", "index.html"), "gerado agora, sem a de hoje");
+    const at = "2026-12-29T06:12:00-03:00";
+    assert.deepEqual(missing(clone, at, ["ontem"], { DIARIA_ARCHIVE_STRICT: "1" }), [loc("hoje")]);
+  });
+
+  it("o regen-home.yml liga o modo estrito no passo de testes, mesmo sem mudança", () => {
+    const wf = parseYaml(readFileSync(join(ROOT, ".github", "workflows", "regen-home.yml"), "utf8")) as {
+      jobs: { build: { steps: { run?: string; if?: string; env?: Record<string, string> }[] } };
+    };
+    const step = wf.jobs.build.steps.find((s) => s.run?.includes("test/site-archive-index-8353.test.ts"))!;
+    assert.match(step.run!, /test\/site-archive-nav-ordem-17756\.test\.ts/);
+    assert.equal(step.env?.DIARIA_ARCHIVE_STRICT, "1");
+    assert.equal(step.if, undefined);
   });
 });

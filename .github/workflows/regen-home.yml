@@ -181,7 +181,10 @@ jobs:
       - name: Testar artefatos do site antes do merge
         # #8105: falha cedo, antes de abrir a PR, nos testes que leem os
         # artefatos gerados. A suíte completa roda depois, na CI da própria PR.
-        if: steps.diff.outputs.changed == 'true'
+        # #17760: roda mesmo sem mudança (um gerador que esqueça a edição do dia
+        # pode não gerar diff) e sem tolerância: acabou de gerar.
+        env:
+          DIARIA_ARCHIVE_STRICT: "1"
         run: >-
           npx tsx --test
           test/site-home-archive-cards-7022.test.ts

@@ -50,6 +50,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { ALARM_DEADLINE_UTC_HOUR } from "./regen-home-watchdog.ts";
 import { escHtml } from "./html-escape.ts";
 import { renderAnalyticsHead, renderSeoMeta } from "./shared/seo-meta.ts";
 import { COLORS } from "./shared/design-tokens.ts";
@@ -297,6 +298,17 @@ export function createPagePublishedAtResolver(
 }
 
 /**
+ * #17760 — último dia cuja edição já tem de estar no índice e na nav: o de hoje
+ * só a partir das 07:00 BRT, quando o watchdog do regen alarma. Antes disso, a
+ * página da noite pode estar no repo com o regen ainda por rodar. É o que os
+ * testes passam como `todayBrt` às funções abaixo.
+ */
+export function requiredEditionDay(now: Date = new Date()): string {
+  const graceMs = (ALARM_DEADLINE_UTC_HOUR - 3) * 3_600_000; // BRT = UTC-3
+  return brtDateString(new Date(now.getTime() - graceMs));
+}
+
+/**
  * Consistência do índice paginado contra o sitemap (#8353 item 2, revisado
  * pelo #8688, refinado pelo #8734). Desde o #8221, o Stage 6 publica
  * `/p/{slug}` + a entrada no `sitemap.xml` na VÉSPERA do envio; a linha
@@ -343,9 +355,8 @@ export function countIndexableEditions(
 ): number {
   let n = 0;
   for (const loc of editionLocs) {
-    const date = resolveDate(loc);
-    if (isFutureEditorialDate(date, todayBrt)) continue;
-    if (isPendingRegen(date, resolvePublishedAt(loc), lastRegenAt)) continue;
+    if (isFutureEditorialDate(resolveDate(loc), todayBrt)) continue;
+    if (isAfter(resolvePublishedAt(loc), lastRegenAt)) continue;
     n++;
   }
   return n;
@@ -368,25 +379,13 @@ export function checkArchiveIndexLinkConsistency(
   for (const loc of editionLocs) {
     const date = resolveDate(loc);
     const isFuture = isFutureEditorialDate(date, todayBrt); // #8696: mesmo predicado da home
-    const pending = isPendingRegen(date, resolvePublishedAt(loc), lastRegenAt);
+    const publishedAt = resolvePublishedAt(loc);
+    const isPendingRegen = isAfter(publishedAt, lastRegenAt);
     const count = linkedCount(loc);
     if (count > 1) duplicated.push(loc);
-    else if (count === 0 && !isFuture && !pending) missing.push(loc);
+    else if (count === 0 && !isFuture && !isPendingRegen) missing.push(loc);
   }
   return { missing, duplicated };
-}
-
-/**
- * Página que o índice ainda não tem como conter: entrou depois do último commit
- * do índice (#8734), ou no MESMO commit com data editorial futura naquele
- * instante (#17760: com o regen do dia falho, a publicação da noite leva
- * `public/archive` junto da página de amanhã, que o gerador deixa fora).
- */
-export function isPendingRegen(date: string | null, publishedAt: string | null, lastRegenAt: string | null): boolean {
-  if (isAfter(publishedAt, lastRegenAt)) return true;
-  if (!publishedAt || !lastRegenAt) return false;
-  const at = Date.parse(publishedAt);
-  return at === Date.parse(lastRegenAt) && isFutureEditorialDate(date, brtDateString(new Date(at)));
 }
 
 /**

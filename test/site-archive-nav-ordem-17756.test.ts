@@ -17,10 +17,10 @@ import type { GhRunner, LockRunner } from "../scripts/publish-edition-site-page.
 import {
   checkArchiveIndexLinkConsistency,
   createPagePublishedAtResolver,
-  resolveLastArchiveRegenTimestamp,
+  requiredEditionDay,
 } from "../scripts/lib/site-archive-index.ts";
 import { ARCHIVE_NAV_NEXT_LABEL, ARCHIVE_NAV_PREV_LABEL, buildArchiveNeighborNavHtml } from "../scripts/lib/site-archive-pages.ts";
-import { brtDateString } from "../scripts/lib/site-home-page.ts";
+import { archiveRequirement } from "./_helpers/archive-requirement.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC = "workers/site/public";
@@ -52,6 +52,15 @@ function titleProblems(html: Map<string, string>): string[] {
   return problems;
 }
 
+/** #17760: entidade que `unescapeHtmlEntities` não cobre passaria crua pelos dois lados da comparação. */
+function titleEntityProblems(html: Map<string, string>): string[] {
+  return [...html].flatMap(([slug, page]) => {
+    const raw = page.match(/<title>([\s\S]*?)<\/title>/i)?.[1] ?? "";
+    const unknown = raw.match(/&(?!(?:quot|#39|lt|gt|amp);)(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi) ?? [];
+    return unknown.map((e) => `<title> de ${slug} tem a entidade ${e}`);
+  });
+}
+
 /**
  * Cadeia por "Anterior" sobre todas as edições; o "Próxima" que falta só passa
  * com a tolerância do índice do acervo (#8688/#8734): edição futura ou
@@ -63,6 +72,7 @@ function chainProblems(
   todayBrt: string,
   lastRegenAt: string | null,
   publishedAt: (loc: string) => string | null,
+  requiredDay: string = todayBrt, // #17760: o "Próxima" que falta usa este corte
 ): string[] {
   const problems: string[] = [];
   // #17760: "Próxima" nunca aponta para edição que ainda não saiu.
@@ -97,7 +107,7 @@ function chainProblems(
     [...seen].map(url),
     (loc) => date.get(loc.slice(url("").length)) ?? null,
     (loc) => (linked.has(loc.slice(url("").length)) ? 1 : 0),
-    todayBrt,
+    requiredDay,
     lastRegenAt,
     publishedAt,
   );
@@ -111,14 +121,30 @@ describe("#17756 — acervo real", () => {
       entries.map((e) => [e.slug, readFileSync(join(ROOT, PUBLIC, "p", e.slug, "index.html"), "utf8")]),
     );
     const nav = new Map([...html].map(([slug, page]) => [slug, navLinks(page)]));
+    const { today, requiredDay, lastRegenAt } = archiveRequirement(ROOT);
     const problems = chainProblems(
       nav,
       new Map(entries.map((e) => [e.slug, e.lastmod!])),
-      brtDateString(),
-      resolveLastArchiveRegenTimestamp(ROOT),
+      today,
+      lastRegenAt,
       createPagePublishedAtResolver(ROOT),
+      requiredDay,
     );
-    assert.deepEqual([...problems, ...titleProblems(html)], []);
+    assert.deepEqual([...problems, ...titleEntityProblems(html), ...titleProblems(html)], []);
+  });
+
+  // #17760: template da nav mudado sem as páginas passaria na CI e só cairia às
+  // 06:00, no teto do `check-regen-pages.sh`, segurando a home junto.
+  it("o --sync-nav-only não mudaria mais páginas que o teto do regen", () => {
+    const script = readFileSync(join(ROOT, ".github/scripts/check-regen-pages.sh"), "utf8");
+    const max = Number(script.match(/^MAX=(\d+)$/m)![1]);
+    const xml = readFileSync(join(ROOT, PUBLIC, "sitemap.xml"), "utf8");
+    const { changed } = runSyncNav(join(ROOT, PUBLIC, "p"), xml, { dryRun: true });
+    assert.ok(
+      changed <= max,
+      `${changed} páginas com a nav desatualizada (teto ${max}): rode ` +
+        "`npx tsx scripts/backfill-archive-page-links-seo.ts --sync-nav-only` e commite as páginas",
+    );
   });
 });
 
@@ -137,9 +163,12 @@ describe("#17756 — tolerância do acervo até o regen", () => {
   it("depois do regen, sem o link: reprova", () => {
     assert.deepEqual(chainProblems(pages, date, "2026-12-29", afterRegen, publishedAt), [`falta "Próxima" para ${url("c")}`]);
   });
-  it("#17760: regen falho, c entrou no commit do índice na véspera dela: passa de madrugada", () => {
+  it("#17760: regen falho, c entrou no commit do índice: passa até as 07:00", () => {
     const at = "2026-12-28T23:00:00-03:00";
-    assert.deepEqual(chainProblems(pages, date, "2026-12-29", at, () => at), []);
+    const run = (now: string) =>
+      chainProblems(pages, date, "2026-12-29", at, () => at, requiredEditionDay(new Date(now)));
+    assert.deepEqual(run("2026-12-29T02:00:00-03:00"), []);
+    assert.deepEqual(run("2026-12-29T07:30:00-03:00"), [`falta "Próxima" para ${url("c")}`]);
   });
 });
 
@@ -162,6 +191,16 @@ describe("#17760 — o teste do acervo acusa", () => {
     assert.deepEqual(titleProblems(new Map([["a", a], ["b", nav]])), []);
     assert.deepEqual(titleProblems(new Map([["a", "<title>Outro</title>"], ["b", nav]])), [
       "título do link prev de b não é o de a",
+    ]);
+  });
+});
+
+describe("#17760 — entidade no <title>", () => {
+  it("acusa a que o decodificador não cobre", () => {
+    assert.deepEqual(titleEntityProblems(new Map([["a", "<title>A &amp; &quot;B&quot; &#39; &lt;&gt; R&D</title>"]])), []);
+    assert.deepEqual(titleEntityProblems(new Map([["a", "<title>d&#x27;A &nbsp;</title>"]])), [
+      "<title> de a tem a entidade &#x27;",
+      "<title> de a tem a entidade &nbsp;",
     ]);
   });
 });
