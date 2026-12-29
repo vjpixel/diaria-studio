@@ -18,6 +18,8 @@ import { resolve } from "node:path";
 export const DEDUP_PAIRS_REL = "_internal/04-dedup-pairs.json";
 export const DEDUP_VERDICTS_REL = "_internal/04-dedup-verdicts.json";
 export const DEDUP_RESULT_REL = "_internal/04-dedup.json";
+/** #17634: vereditos já dados, por conteúdo do par. */
+export const DEDUP_CACHE_REL = "_internal/04-dedup-cache.json";
 export const DEDUP_BLOCK_PLACEHOLDER = "dedup_block";
 export const DEDUP_BLOCK_HEADER = "━━━ DEDUP ━━━━━━━━━━━━━━━━━━━━━━━━━━";
 
@@ -40,6 +42,15 @@ export interface DedupPair {
   shared: string[];
   a: DedupSide;
   b: DedupSide;
+  /** #17634: hash do conteúdo dos dois lados (texto inteiro, sem o corte de `text`). */
+  content_hash?: string;
+}
+
+/** #17634: veredito guardado por `content_hash` do par. */
+export interface CachedVerdict {
+  class: DedupClass;
+  repeats?: string;
+  recommendation?: string;
 }
 
 export interface PresetFinding {
@@ -62,7 +73,10 @@ export interface DedupPairsFile {
   study_skipped?: number;
   preset: PresetFinding[];
   preset_error: string | null;
+  /** Só os pares que o agente precisa julgar. */
   pairs: DedupPair[];
+  /** #17634: pares com veredito reaproveitado, que não vão ao agente. */
+  reused?: { count: number; findings: DedupFinding[] };
 }
 
 export interface DedupFinding {

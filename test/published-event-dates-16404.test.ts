@@ -54,10 +54,10 @@ describe("#16404 — data de evento vencida", () => {
   });
 
   it("bloco escondido por script só é ignorado enquanto o script publicado confirma a data", () => {
-    const html = page('<li data-bonus>Bônus até 21/12</li><p>Inscrições até 20/12</p>');
-    const script = new Map([["/produto/delegueclaude/script.js", 'const BONUS_ATE = Date.parse("2026-12-21T23:59:59-03:00");']]);
-    assert.deepEqual(dates(html, "/produto/delegueclaude", TODAY, script), ["2026-12-20"]);
-    assert.deepEqual(dates(html, "/produto/delegueclaude", TODAY), ["2026-12-20", "2026-12-21"]);
+    const html = page('<li data-bonus>Bônus até 16/01</li><p>Inscrições até 15/01</p>');
+    const script = new Map([["/produto/delegueclaude/script.js", 'const BONUS_ATE = Date.parse("2027-01-16T23:59:59-03:00");']]);
+    assert.deepEqual(dates(html, "/produto/delegueclaude", "2027-01-20", script), ["2027-01-15"]);
+    assert.deepEqual(dates(html, "/produto/delegueclaude", "2027-01-20"), ["2027-01-15", "2027-01-16"]);
   });
 
   it("convite do quiz trocado por AULA_FIM não acusa; sem a troca, acusa", () => {
