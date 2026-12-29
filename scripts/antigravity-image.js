@@ -134,45 +134,73 @@ export function findBrainImages(home) {
 /**
  * #16501: arquivos que o gerador recebeu em `ImagePaths`, lidos do registro que o
  * `agy` grava no HOME descartável, inclusive o dos subagentes. O `deny` não barra
- * essa leitura. `null` = nenhuma chamada do gerador no registro: não verificável.
+ * essa leitura. `complete: false` = nada a conferir ou conferência parcial: registro
+ * ausente, ilegível, com linha cortada, ou argumento que não conhecemos.
  */
+const KNOWN_IMAGE_ARGS = ['AspectRatio', 'ImageName', 'ImagePaths', 'Prompt'];
+
 export function readGeneratorImagePaths(home) {
   const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
-  if (!fs.existsSync(brain)) return null;
-  let sawCall = false;
   const used = [];
-  for (const dir of fs.readdirSync(brain)) {
-    const log = path.join(brain, dir, '.system_generated', 'logs', 'transcript_full.jsonl');
-    if (!fs.existsSync(log)) continue;
-    for (const line of fs.readFileSync(log, 'utf8').split('\n')) {
+  let sawCall = false;
+  let complete = true;
+  let dirs = [];
+  try { dirs = fs.readdirSync(brain); } catch { complete = false; }
+  for (const dir of dirs) {
+    const logs = path.join(brain, dir, '.system_generated', 'logs');
+    if (!fs.existsSync(logs)) continue;
+    let text;
+    try { text = fs.readFileSync(path.join(logs, 'transcript_full.jsonl'), 'utf8'); } catch { complete = false; continue; }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
       let entry;
-      try { entry = JSON.parse(line); } catch { continue; }
+      try { entry = JSON.parse(line); } catch { complete = false; continue; }
       if (!Array.isArray(entry?.tool_calls)) continue;
       for (const call of entry.tool_calls) {
         if (call?.name !== 'generate_image') continue;
         sawCall = true;
-        used.push(...[call.args?.ImagePaths ?? []].flat().map(String));
+        const args = call.args ?? {};
+        if (Object.keys(args).some((k) => !KNOWN_IMAGE_ARGS.includes(k))) complete = false;
+        used.push(...[args.ImagePaths ?? []].flat());
       }
     }
   }
-  return sawCall ? used : null;
+  return { used, complete: complete && sawCall };
+}
+
+/** Forma literal e forma resolvida: `/var` é link no macOS, e `TEMP` pode vir em nome 8.3 no Windows. */
+function pathForms(file) {
+  const forms = [path.resolve(file)];
+  try { forms.push(fs.realpathSync.native(file)); } catch { /* arquivo já não existe */ }
+  return forms;
+}
+
+function isInside(file, dirs) {
+  let abs = file;
+  if (typeof abs === 'string' && /^file:/i.test(abs)) {
+    try { abs = fileURLToPath(abs); } catch { return false; }
+  }
+  // `~`, `%USERPROFILE%` e relativo: o prompt só entrega caminho absoluto.
+  if (typeof abs !== 'string' || !path.isAbsolute(abs)) return false;
+  const roots = dirs.flatMap(pathForms);
+  // Toda forma tem de cair dentro: um link que aponta para fora não passa.
+  return pathForms(abs).every((form) => roots.some((root) => {
+    const rel = path.relative(root, form);
+    return rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel);
+  }));
 }
 
 /** Só valem as referências que nós copiamos e imagens desta mesma execução. */
 function assertOnlyOwnImages(home, tmp) {
-  const used = readGeneratorImagePaths(home);
-  if (used === null) {
-    console.error('ANTIGRAVITY_IMAGE_PATHS_UNVERIFIED: o registro do agy não mostra a chamada do gerador; ImagePaths não conferido (#16501)');
-    return;
-  }
-  const allowed = [tmp, path.join(home, '.gemini', 'antigravity-cli', 'brain')];
-  const inside = (file) => allowed.some((dir) => {
-    const rel = path.relative(dir, path.resolve(tmp, file));
-    return rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel);
-  });
-  const foreign = used.filter((file) => !inside(file));
+  const { used, complete } = readGeneratorImagePaths(home);
+  const dirs = [tmp, path.join(home, '.gemini', 'antigravity-cli', 'brain')];
+  const foreign = used.filter((file) => !isInside(file, dirs));
   if (foreign.length) {
-    throw new Error(`ANTIGRAVITY_FOREIGN_IMAGE: o gerador recebeu em ImagePaths arquivo de fora desta execução: ${foreign.map((f) => path.basename(f)).join(', ').slice(0, 120)}`);
+    const names = foreign.map((f) => (typeof f === 'string' ? path.basename(f) : typeof f));
+    throw new Error(`ANTIGRAVITY_FOREIGN_IMAGE: o gerador recebeu em ImagePaths arquivo de fora desta execução: ${names.join(', ').slice(0, 120)}`);
+  }
+  if (!complete) {
+    console.error('ANTIGRAVITY_IMAGE_PATHS_UNVERIFIED: registro do agy ausente, ilegível ou em formato novo; ImagePaths não conferido por inteiro (#16501)');
   }
 }
 

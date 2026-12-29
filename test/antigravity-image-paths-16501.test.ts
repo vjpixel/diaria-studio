@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import {
   buildAntigravityPrompt, generateWithAntigravity, readGeneratorImagePaths,
@@ -18,16 +19,15 @@ function writeTranscript(home: string, args: Record<string, unknown>) {
   fs.mkdirSync(logs, { recursive: true });
   fs.writeFileSync(path.join(logs, 'transcript_full.jsonl'), [
     JSON.stringify({ step_index: 0, type: 'SYSTEM_MESSAGE' }),
-    'linha cortada {',
     JSON.stringify({ type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'generate_image', args: { Prompt: 'x', ...args } }] }),
   ].join('\n'));
 }
 
-async function generate(argsFor: (home: string, cwd: string) => Record<string, unknown> | null) {
+async function generate(argsFor: (home: string, cwd: string) => Record<string, unknown> | null, extra: Record<string, unknown> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-paths-'));
   const out = path.join(dir, 'out.jpg');
   try {
-    await generateWithAntigravity(sd, out, {}, async (_args: string[], cwd: string, _ms: number, env: Record<string, string>) => {
+    await generateWithAntigravity({ ...sd, ...extra }, out, {}, async (_args: string[], cwd: string, _ms: number, env: Record<string, string>) => {
       const home = env.USERPROFILE ?? env.HOME;
       const args = argsFor(home, cwd);
       if (args) writeTranscript(home, args);
@@ -53,21 +53,55 @@ describe('#16501: ImagePaths do gerador', () => {
     await assert.rejects(generate((home) => ({ ImagePaths: [path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token')] })), /ANTIGRAVITY_FOREIGN_IMAGE/);
   });
 
-  it('referência copiada por nós e imagem da própria execução passam', async () => {
-    assert.ok(await generate((_h, cwd) => ({ ImagePaths: [path.join(cwd, 'ref0.jpg')] })));
-    assert.ok(await generate((home) => ({ ImagePaths: [path.join(brainOf(home), 'conv-1', 'farol_v2.jpg')] })));
+  it('forma que não é caminho absoluto, URI de fora e valor que não é texto são recusados', async () => {
+    const outside = pathToFileURL(path.join(os.homedir(), 'Pictures', 'isca.png')).href;
+    for (const p of [outside, '~/Pictures/isca.png', '%USERPROFILE%\\isca.png', '["/isca.png"]', { path: '/isca.png' }]) {
+      await assert.rejects(generate(() => ({ ImagePaths: [p] })), /ANTIGRAVITY_FOREIGN_IMAGE/, JSON.stringify(p));
+    }
   });
 
-  it('sem ImagePaths passa; sem registro, passa com aviso', async (t) => {
+  it('referência entregue no prompt (caminho ou file://) e imagem da própria execução passam', async (t) => {
     const warn = t.mock.method(console, 'error', () => {});
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-orig-'));
+    try {
+      const ref = path.join(dir, 'original.png');
+      await sharp({ create: { width: 32, height: 32, channels: 3, background: 'blue' } }).png().toFile(ref);
+      const extra = { reference_images: [ref] };
+      const staged = (cwd: string) => {
+        const file = path.join(cwd, 'ref0.jpg');
+        assert.ok(fs.existsSync(file));
+        return file;
+      };
+      assert.ok(await generate((_h, cwd) => ({ ImagePaths: [staged(cwd)] }), extra));
+      assert.ok(await generate((_h, cwd) => ({ ImagePaths: [pathToFileURL(staged(cwd)).href] }), extra));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    assert.ok(await generate((home) => ({ ImagePaths: [path.join(brainOf(home), 'conv-1', 'farol_v2.jpg')] })));
     assert.ok(await generate(() => ({})));
     assert.equal(warn.mock.callCount(), 0);
-    assert.ok(await generate(() => null));
-    assert.match(String(warn.mock.calls[0].arguments[0]), /ANTIGRAVITY_IMAGE_PATHS_UNVERIFIED/);
   });
 
-  it('readGeneratorImagePaths: null sem registro', () => {
-    assert.equal(readGeneratorImagePaths(path.join(os.tmpdir(), 'nao-existe-16501')), null);
+  it('registro ausente, ilegível ou com argumento desconhecido: a imagem sai, com aviso', async (t) => {
+    const warn = t.mock.method(console, 'error', () => {});
+    const unreadable = (home: string) => {
+      fs.mkdirSync(path.join(brainOf(home), 'sub-1', '.system_generated', 'logs', 'transcript_full.jsonl'), { recursive: true });
+      return null;
+    };
+    for (const [i, argsFor] of [() => null, unreadable, () => ({ image_paths: ['/isca.png'] })].entries()) {
+      assert.ok(await generate(argsFor));
+      assert.equal(warn.mock.callCount(), i + 1);
+      assert.match(String(warn.mock.calls[i].arguments[0]), /ANTIGRAVITY_IMAGE_PATHS_UNVERIFIED/);
+    }
+  });
+
+  it('readGeneratorImagePaths: linha cortada deixa a conferência parcial, sem perder os caminhos lidos', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-log-'));
+    try {
+      assert.deepEqual(readGeneratorImagePaths(home), { used: [], complete: false });
+      writeTranscript(home, { ImagePaths: ['/a.png'] });
+      assert.deepEqual(readGeneratorImagePaths(home), { used: ['/a.png'], complete: true });
+      fs.appendFileSync(path.join(brainOf(home), 'sub-1', '.system_generated', 'logs', 'transcript_full.jsonl'), '\n{"tool_ca');
+      assert.deepEqual(readGeneratorImagePaths(home), { used: ['/a.png'], complete: false });
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
   });
 });
 

@@ -165,8 +165,13 @@ Limites:
   imagem reproduzida, com o texto dela. Uma legenda maliciosa que convencesse o
   modelo a fazer isso poderia levar o conteúdo de uma imagem do disco (de
   caminho conhecido) para a imagem gerada. Não há ação de permissão documentada
-  para isso; o que sobra é o aviso no prompt e a revisão humana da imagem no
-  gate. Não foi medido se o mesmo parâmetro aceita arquivo que não é imagem.
+  para isso. Desde a #16501, o script lê no registro da execução os caminhos que
+  o gerador recebeu e recusa a imagem (`ANTIGRAVITY_FOREIGN_IMAGE`, com
+  fallback) se algum for de fora das referências copiadas e das imagens da
+  própria execução. Isso impede o uso da imagem, não a leitura. Registro
+  ausente, ilegível ou em formato novo só avisa
+  (`ANTIGRAVITY_IMAGE_PATHS_UNVERIFIED`). Não foi medido se o mesmo parâmetro
+  aceita arquivo que não é imagem.
 - `search_web` continua disponível (a documentação não lista ação de permissão
   para ela).
 - HOME isolado não impede leitura por caminho absoluto; quem impede é o `deny`.
