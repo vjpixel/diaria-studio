@@ -33,8 +33,10 @@ O `agy -p` 1.6.4, com `--mode auto --sandbox`, não tem ferramenta de abrir URL
 (medido em 29/12/2026, com e sem `read_url(*)` liberado): os agentes têm só
 `search_web`. O `fact-checker` confere pelas fontes salvas passadas com `--read`.
 
-A busca devolve links de redirecionamento do Google; `agy-agent.ts` troca cada um
-pelo endereço real e avisa os que não resolver (`scripts/lib/grounding-links.ts`).
+`source-researcher` e `discovery-searcher` são recusados por `agy-agent.ts`: os
+[termos da busca do Google](https://ai.google.dev/gemini-api/terms) proíbem colher
+links por script, e não está claro se valem no `agy`. A pesquisa usa a busca da
+Brave (`scripts/fetch-websearch-batch.ts`), a mesma do Claude Code.
 
 ## Guard
 

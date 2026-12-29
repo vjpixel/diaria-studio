@@ -17,4 +17,4 @@ Onde o playbook e esta lista divergirem, vale a lista:
 
 - Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.
 - Fase `continue` do Stage 0: passe `--mcp-chrome false --mcp-gmail false`. O check de falhas de CI (Gmail) vira `gh run list --branch master --status failure --limit 10`; em etapa sem supervisão o guard nega `gh`: registre no log que não foi checado e siga. Beehiiv: pule.
-- `source-researcher` e `discovery-searcher` buscam na web pelo próprio despacho; inclua o `site:` no prompt como o playbook manda.
+- `source-researcher` e `discovery-searcher` não rodam aqui (termos do Google), nem `search_web` para achar links. Vale só a busca da Brave que o runner faz (Path A). Se ela sair 3 (sem chave), não faça o Path B: pare e avise o editor. Nas buscas avulsas, use a saída sem resultado do playbook: 1m-ter mantém como notícia, 1m-quinquies deixa o vídeo para o editor colar o link, e a troca por fonte primária na aprovação é pulada. Liste no resumo o que ficou sem busca.

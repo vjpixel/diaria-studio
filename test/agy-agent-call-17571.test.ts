@@ -119,3 +119,11 @@ test("cota se classifica pelo erro do agy, não por ruído de login no stderr", 
   assert.equal(quota("RESOURCE_EXHAUSTED", "warning: login cache stale"), true);
   assert.equal(quota("authentication required; quota unknown", ""), false);
 });
+
+test("agente que colhe links é recusado antes de gastar cota (#17573)", async () => {
+  for (const agent of ["source-researcher", "discovery-searcher"]) {
+    let calls = 0;
+    await assert.rejects(call(fakeRoot(), async () => { calls++; return ok([]); }, { agent }), (e) => e instanceof AgyAgentError && e.prep && /fetch-websearch-batch/.test(e.message));
+    assert.equal(calls, 0);
+  }
+});

@@ -14,7 +14,6 @@ import { createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./an
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
 import { runForwardingSignals } from "./tree-kill-signals.ts";
 import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
-import { resolveGroundingLinks, type HeadFn } from "./grounding-links.ts";
 
 /** Repo próprio, clonado no perfil (docs/setup.md), fora deste checkout. */
 const HUMANIZADOR = "~/.claude/skills/humanizador/SKILL.md";
@@ -51,6 +50,14 @@ export function agyModelsFor(agent: string, effort?: string): string[] {
   if (agent === "fact-checker") return [`${GEMINI}-high`];
   return CLAUDE_AGENTS.has(agent) ? [`${CLAUDE}-${e}`, `${GEMINI}-${e}`] : [`${GEMINI}-${e}`];
 }
+
+/**
+ * Agentes que só servem para colher links. A busca do `agy` é a do Google, e os
+ * termos do "Grounding with Google Search" proíbem colher links por meio
+ * automatizado (https://ai.google.dev/gemini-api/terms, lido em 29/12/2026).
+ * Não está claro se valem no `agy`; na dúvida, não usamos (#17573).
+ */
+const LINK_COLLECTORS = new Set(["source-researcher", "discovery-searcher"]);
 
 const BLOCKED_NAME = /(^|[\\/])(\.env[^\\/]*|\.?[^\\/]*credentials[^\\/]*|\.git|[^\\/]*oauth[^\\/]*token[^\\/]*)([\\/]|$)/i;
 const READABLE = ["context/", "seed/", "data/", "docs/", ".claude/agents/", ".claude/skills/"];
@@ -312,6 +319,7 @@ async function realExec(args: string[], input: string, opts: { timeoutMs: number
 /** Tudo o que acontece antes de chamar o `agy`; falha aqui não gasta cota. */
 function prepareCall(c: AgyAgentCall, warn: (m: string) => void) {
   if (!/^[a-z0-9-]+$/.test(c.agent)) throw new Error(`nome de agente inválido: ${c.agent}`);
+  if (LINK_COLLECTORS.has(c.agent)) throw new Error(`${c.agent} não roda no agy (termos do Google, #17573): a busca é a da Brave, em scripts/fetch-websearch-batch.ts; sem ela, siga sem o resultado e avise o editor`);
   const md = (c.agentMd ?? readFileSync(join(c.root, ".claude", "agents", `${c.agent}.md`), "utf8")).replace(/\r\n/g, "\n");
   const outs = c.outs ?? [];
   const targets = new Map(outs.map((o) => [o, resolveWritable(c.root, o)]));
@@ -338,7 +346,7 @@ function prepareCall(c: AgyAgentCall, warn: (m: string) => void) {
 
 const asPrep = (e: unknown) => (e instanceof AgyAgentError ? e : new AgyAgentError((e as Error).message, false, true));
 
-export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec, head?: HeadFn): Promise<AgyAgentResult> {
+export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): Promise<AgyAgentResult> {
   const warnings: string[] = [];
   // Sai na hora, e não só no resultado: vale também quando a chamada falha depois.
   const warn = (m: string) => { warnings.push(m); console.error(`[aviso] ${m}`); };
@@ -356,10 +364,8 @@ export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec, he
       const r = parseAgentRun(run);
       if (run.stderr.trim()) warn(`stderr do agy (${model}) numa chamada com sucesso: ${run.stderr.trim().slice(0, 600)}`);
       const matched = matchOutputs(r.files, outs);
-      const { texts: [reply, ...contents], unresolved } = await resolveGroundingLinks([r.reply, ...matched.values()], head);
-      if (unresolved.length) warn(`${unresolved.length} link(s) da busca sem o endereço real; descarte ou procure a fonte: ${unresolved.join(" ").slice(0, 600)}`);
-      writeOutputs([...matched.keys()].map((out, n) => ({ abs: targets.get(out)!, content: contents[n] })));
-      return { reply, model, fellBack: i > 0, written: [...matched.keys()], usage: r.usage, seconds: r.seconds, warnings };
+      writeOutputs([...matched].map(([out, content]) => ({ abs: targets.get(out)!, content })));
+      return { reply: r.reply, model, fellBack: i > 0, written: [...matched.keys()], usage: r.usage, seconds: r.seconds, warnings };
     } catch (e) {
       last = e;
       // Só cota troca de modelo: erro de conteúdo ou de login não melhora na reserva.

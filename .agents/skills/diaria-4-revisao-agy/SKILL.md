@@ -20,3 +20,4 @@ Onde o playbook e esta lista divergirem, vale a lista:
 - `fact-checker`: passe cada arquivo de `_internal/fact-check-sources/` com `--read`.
 - Gate: só `ask_question` ou resposta em texto do editor aprova. Falha ao perguntar é parada. `--no-gates` passado pelo editor vale o que o playbook define.
 - Sem navegador: não abra nem feche abas. Mostre ao editor as URLs da prévia. O `serve-preview.ts` roda em `run_command` de segundo plano.
+- Pesquisa nova pedida no ajuste: `discovery-searcher` não roda aqui e `search_web` não serve para achar links (termos do Google). Peça o link ao editor e registre o pedido com `check-pending-research.ts`, como o playbook manda.
