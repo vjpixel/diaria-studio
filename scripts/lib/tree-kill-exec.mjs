@@ -14,6 +14,7 @@
  */
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { killGroupIfOrphaned } from "./orphan-reaper.mjs";
 import { killProcessTree, runWithTreeKill } from "./tree-kill.js";
 
 export const TIMED_OUT = "[tree-kill-exec] prazo esgotado";
@@ -30,6 +31,7 @@ async function main() {
   }
 
   let child;
+  let release = () => {};
   let stopping;
   const groupAlive = () => {
     try { process.kill(-child.pid, 0); return true; } catch { return false; }
@@ -57,10 +59,15 @@ async function main() {
     env: process.env,
     input: readFileSync(0),
     timeoutMs,
-    spawnFn: (cmd, argv, options) => (child = spawn(cmd, argv, { ...options, windowsHide: true })),
+    spawnFn: (cmd, argv, options) => {
+      child = spawn(cmd, argv, { ...options, windowsHide: true });
+      release = killGroupIfOrphaned(child);
+      return child;
+    },
     killTree: stop,
   });
   await stopping;
+  release();
   const note =
     r.error?.code === "ETIMEDOUT" ? TIMED_OUT
     : r.error?.code === "ENOENT" ? NOT_FOUND
