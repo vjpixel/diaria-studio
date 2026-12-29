@@ -191,6 +191,10 @@ O `{cycle}` sai impresso pelo Passo 1 (`weekly-shared-selection.ts`).
    - resumo dos apoiadores: `data/apoio-semanal/{S}/published.json` com
      `status: "sent"` = concluído. Outro status é ambíguo: conferir Broadcasts
      no Kit e listar como exceção no Passo 8.
+     `data/apoio-semanal/{S}/pulada.json` = fora da semana por decisão do
+     editor (#17872): não refazer rascunho (Passo 5), não levar ao gate nem
+     agendar; só listar como fora no Passo 8. Reabrir apenas a pedido dele, com
+     `publish-apoio-semanal-kit.ts --saturday {S} --reabrir`.
    Texto já escrito e já passado pelo humanizador/Clarice também é
    reaproveitado: os trilhos de cada produto (`06-summaries.json` com
    `summary_clarice`, `circle-stack-copy.json` aplicado na seleção,
@@ -498,7 +502,8 @@ mesmo endereço:
   a prévia e dá um `sha` novo (o anterior deixa de valer). O editor pode deixar
   o resumo fora da semana: rodar
   `publish-apoio-semanal-kit.ts --saturday {S} --pular` (silencia o aviso de
-  pendência), não agendar e listar no Passo 8.
+  pendência e faz o envio recusar, até um `--reabrir` a pedido dele), não
+  agendar e listar no Passo 8.
 
 **Invalidar o rascunho após ajustes:** depois de `--swap` ou `--pick` (ou `--order`),
 reexecutar a seleção e o render dos produtos afetados. Se o HTML ou título
