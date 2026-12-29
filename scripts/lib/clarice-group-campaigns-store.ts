@@ -19,10 +19,11 @@
  * Fica em `lib/` (e não em `clarice-schedule-group.ts`, onde nasceu) para o
  * guard das 05:00 não importar o grafo inteiro do script de agendamento.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { withFileLock } from "./file-lock.ts";
+import { listFileVersions } from "./file-conflict-versions.ts";
 
 /** O mínimo que a mescla precisa: a identidade de uma entrada do registro. */
 export interface GroupCampaignKeyed {
@@ -121,4 +122,86 @@ export function writeGroupCampaignsMerged(
     return absPath;
   });
   groupCampaignsBaseline.set(abs, structuredClone(current));
+}
+
+/** Leitura do disco, injetável nos testes. */
+export interface GroupCampaignsIo {
+  readdir(dir: string): string[];
+  readFile(path: string): string;
+}
+
+const NODE_GROUP_CAMPAIGNS_IO: GroupCampaignsIo = {
+  readdir: (d) => readdirSync(d),
+  readFile: (p) => readFileSync(p, "utf8"),
+};
+
+/** `entries` quando o arquivo é uma lista legível; senão `problem`, com o motivo. */
+export type GroupCampaignsVersion = { path: string; name: string; original: boolean } & (
+  | { entries: unknown[]; problem?: undefined }
+  | { entries?: undefined; problem: "unreadable" | "not-a-list"; detail: string }
+);
+
+/**
+ * O registro e as cópias de conflito dele (#17687). Falha por arquivo vem em
+ * `problem`; só a listagem da pasta lança. Arquivo que some entre listar e ler
+ * (bisync em curso) relista a pasta 1 vez.
+ */
+export function readGroupCampaignsVersions(
+  path: string,
+  io: GroupCampaignsIo = NODE_GROUP_CAMPAIGNS_IO,
+  relist = true,
+): GroupCampaignsVersion[] {
+  const out: GroupCampaignsVersion[] = [];
+  for (const file of listFileVersions(path, (d) => io.readdir(d))) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(io.readFile(file.path));
+    } catch (e) {
+      if (relist && (e as NodeJS.ErrnoException).code === "ENOENT") return readGroupCampaignsVersions(path, io, false);
+      out.push({ ...file, problem: "unreadable", detail: String(e) });
+      continue;
+    }
+    out.push(Array.isArray(parsed) ? { ...file, entries: parsed } : { ...file, problem: "not-a-list", detail: "" });
+  }
+  return out;
+}
+
+/**
+ * Avisos sobre campanha que só existe numa cópia de conflito do registro, e
+ * sobre cópia ilegível (#17767). Só AVISA: quem chama nunca decide nada com o
+ * conteúdo da cópia. Vazio sem cópia; nunca lança.
+ */
+export function groupCampaignsConflictWarnings(path: string, io: GroupCampaignsIo = NODE_GROUP_CAMPAIGNS_IO): string[] {
+  try {
+    const versions = readGroupCampaignsVersions(path, io);
+    const identity = (c: unknown): { id: string; label: string } | null => {
+      const { key, campaignId } = (c ?? {}) as Partial<GroupCampaignKeyed>;
+      if (typeof campaignId === "number") return { id: `id:${campaignId}`, label: `"${key}" (campaignId ${campaignId})` };
+      return key ? { id: `key:${key}`, label: `"${key}" (sem campaignId)` } : null;
+    };
+    const known = new Set<string>();
+    for (const v of versions) {
+      if (v.original) for (const c of v.entries ?? []) known.add(identity(c)?.id ?? "");
+    }
+    const warnings: string[] = [];
+    for (const v of versions) {
+      if (v.original) continue;
+      if (v.problem) {
+        warnings.push(`⚠️  cópia de conflito ilegível: ${v.path} — não deu pra saber se há campanha só nela. Conferir e mover para _conflitos-AAMMDD/.`);
+        continue;
+      }
+      for (const c of v.entries) {
+        const found = identity(c);
+        if (!found || known.has(found.id)) continue;
+        known.add(found.id);
+        warnings.push(
+          `⚠️  campanha ${found.label} está só na cópia de conflito ${v.path}, não em group-campaigns.json — ` +
+            "a cópia não é usada para decidir nada: conferir a campanha no painel da Brevo e reconciliar o registro.",
+        );
+      }
+    }
+    return warnings;
+  } catch (e) {
+    return [`⚠️  não deu pra procurar cópias de conflito de ${path}: ${String(e)}`];
+  }
 }

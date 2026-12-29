@@ -109,6 +109,7 @@ import {
   commitStagedDbUpdate,
   discardStagedDbUpdate,
 } from "./lib/diaria-subscribers-db.ts";
+import { dbConflictAbortMessage } from "./lib/single-writer-guard.ts";
 import { runCanonicalEdicaoBackfillFailSoft } from "./lib/diaria-subscribers-edicao-canonica.ts";
 import {
   ingestBrevoContact,
@@ -621,6 +622,13 @@ export async function main(
     return;
   }
   if (!existsSync(dbDir)) mkdirSync(dbDir, { recursive: true });
+  // #17767: escritor único, antes da cópia de trabalho e de chamar a Brevo.
+  const dbConflict = dbConflictAbortMessage(dbPath);
+  if (dbConflict) {
+    console.error(dbConflict);
+    process.exitCode = 1;
+    return;
+  }
 
   // #13649: grava numa cópia e instala no fim; o bisync não pega o `.db` no meio.
   const stage = stageDbForAtomicUpdate(dbPath);

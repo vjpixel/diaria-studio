@@ -207,6 +207,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import {
   readGroupCampaignsRaw as readGroupCampaignsRawStore,
+  groupCampaignsConflictWarnings,
   readGroupCampaignsTracked,
   withGroupCampaignsLock,
   writeGroupCampaignsMerged,
@@ -1598,6 +1599,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 
   const campaignsPath = resolve(segmentsDir, "group-campaigns.json");
   const campaigns: CampaignEntry[] = readGroupCampaigns(campaignsPath);
+  // #17767: só aviso — um --create sob a key de uma campanha que ficou na cópia a duplicaria.
+  for (const w of groupCampaignsConflictWarnings(campaignsPath)) console.error(w);
   const byKey = new Map(campaigns.map((c) => [c.key, c]));
   const existing = byKey.get(key);
 

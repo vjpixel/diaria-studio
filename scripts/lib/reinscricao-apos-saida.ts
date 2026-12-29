@@ -35,6 +35,8 @@ import { DEFAULT_DB_PATH, KIT_WEBHOOK_INGEST_SOURCE } from "./diaria-subscribers
 import { getIntArg, getStringArg } from "./cli-args.ts";
 import { appendFileWithRetry } from "./source-runs.ts";
 import { brtDayKey } from "./shared/brt.ts";
+import { conflictChainOriginalName } from "./sync-conflict-copy.ts";
+import { listFileVersions } from "./file-conflict-versions.ts";
 import {
   listSubscriberStateSnapshotDates,
   readSubscriberStateSnapshotFile,
@@ -347,7 +349,10 @@ function openStoreReadOnly(dbPath: string): DatabaseSync {
 /** Ids e e-mails reativados em lote por nós; `null` se não der pra ler tudo. */
 function readBulkReactivations(dir: string): { ids: Set<number>; emails: Set<string> } | null {
   try {
-    const files = readdirSync(dir).filter((f) => f.startsWith("reativacao-") && f.endsWith(".jsonl"));
+    // #17767: cópia de conflito conta — reativado em lote só nela não pode sair "confirmada".
+    const files = readdirSync(dir).filter(
+      (f) => f.startsWith("reativacao-") && (conflictChainOriginalName(f) ?? f).endsWith(".jsonl"),
+    );
     if (files.length === 0) return null;
     const ids = new Set<number>();
     const emails = new Set<string>();
@@ -369,16 +374,21 @@ function readBulkReactivations(dir: string): { ids: Set<number>; emails: Set<str
 const OUR_UNSUB_LOGS = ["brevo-diaria/transactional-unsubs-log.jsonl", "brevo-diaria/kit-sem-abertura-log.jsonl", "brevo-diaria/envio-brevo-orphans-log.jsonl"];
 const OUR_UNSUB_EVENTS: unknown[] = ["kit_unsubscribed", "orphan_opted_out"];
 
-/** Instantes dos descadastros feitos por nós. Arquivo ausente = nenhum; ilegível LANÇA. */
-function readOurCancellations(paths: string[], kitSubscriberId: number): number[] {
-  const out: number[] = [];
-  for (const path of paths) {
+/**
+ * Instantes dos descadastros feitos por nós, nos logs e nas cópias de conflito
+ * deles (#17767). Arquivo ausente = nenhum; qualquer versão ilegível LANÇA.
+ */
+function readOurCancellations(paths: string[], kitSubscriberId: number, relist = true): number[] {
+  const out = new Set<number>(); // o original e a cópia repetem as linhas
+  for (const { path } of paths.flatMap((p) => listFileVersions(p))) {
     let raw: string;
     try {
       raw = readFileSync(path, "utf8");
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw e;
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      // Sumiu entre listar e ler (bisync em curso): relista 1 vez.
+      if (relist) return readOurCancellations(paths, kitSubscriberId, false);
+      continue;
     }
     for (const [i, line] of raw.split("\n").entries()) {
       if (!line.trim()) continue;
@@ -392,10 +402,10 @@ function readOurCancellations(paths: string[], kitSubscriberId: number): number[
       if (!OUR_UNSUB_EVENTS.includes(rec.event) || rec.kit_subscriber_id !== kitSubscriberId) continue;
       const ms = typeof rec.ts === "string" ? Date.parse(rec.ts) : NaN;
       if (!Number.isFinite(ms)) throw new Error(`${path}: linha ${i + 1} sem ts válido`);
-      out.push(ms);
+      out.add(ms);
     }
   }
-  return out;
+  return [...out];
 }
 
 /** Cancelamentos vistos no store (roster e webhook), e nos snapshots diários; os nossos logs saem em `descadastrosNossos`. */
