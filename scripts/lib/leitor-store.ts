@@ -136,6 +136,7 @@ import {
 } from "./diaria-subscribers-db.ts";
 import { isLeitorV1, LEITOR_V1_THRESHOLDS, type LeitorInput, type LeitorThresholds } from "./leitor.ts";
 import { CROSS_PLATFORM_FLOOR_NOTE } from "./diaria-subscribers-identity-resolve.ts";
+import { loadInternalSubscriberEmails } from "./internal-subscribers.ts";
 import {
   buildCanonicalEdicaoMapFromEvents,
   nativeEdicaoKey,
@@ -636,11 +637,12 @@ export function loadK10ByEmailFromStore(
   const canonicalMap = buildCanonicalEdicaoMapFromEvents(db);
   const aliasesBySubscriber = getAllAliasesBySubscriber(db);
   const eventsBySubscriber = getAllEventsBySubscriber(db);
+  const internal = loadInternalSubscriberEmails(db);
   const out = new Map<string, K10Result>();
   for (const [subscriberId, platformSet] of getAllSubscriberPlatforms(db)) {
     if (!platforms.some((p) => platformSet.has(p))) continue;
     const aliases = aliasesBySubscriber.get(subscriberId) ?? [];
-    const email = aliases.find((a) => a.email)?.email;
+    const email = internal.get(subscriberId) ?? aliases.find((a) => a.email)?.email;
     if (!email) continue;
     const events = applyEventCutoff(eventsBySubscriber.get(subscriberId) ?? [], cutoff);
     out.set(k10EmailKey(email), computeK10FromEvents(events, aliases, caps, canonicalMap, platforms));
@@ -718,6 +720,7 @@ export function buildCacCompatibleSubscribersFromStore(
   // (1 por subscriber × plataforma × tipo) — era a raiz dos 77s/2.018
   // linhas medidos em produção.
   const eventsBySubscriber = getAllEventsBySubscriber(db);
+  const internal = loadInternalSubscriberEmails(db);
 
   const out: BeehiivBackupSubscriber[] = [];
   for (const [subscriberId, platformSet] of allPlatforms) {
@@ -725,7 +728,8 @@ export function buildCacCompatibleSubscribersFromStore(
     if (!coversAny) continue;
 
     const aliases = aliasesBySubscriber.get(subscriberId) ?? [];
-    const email = aliases.find((a) => a.email)?.email;
+    // Pessoa com QUALQUER e-mail interno/teste sai com esse (#17849).
+    const email = internal.get(subscriberId) ?? aliases.find((a) => a.email)?.email;
     if (!email) continue; // ver docstring — sem email, sem registro.
 
     const subs = subscriptionsBySubscriber.get(subscriberId) ?? [];
