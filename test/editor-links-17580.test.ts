@@ -289,3 +289,37 @@ describe("#17633 — substituto cortado depois da troca", () => {
     assert.equal(fate(files()).reason, "troca manual: outra fonte");
   });
 });
+
+describe("#17671 — assunto do e-mail só vira título depois da limpeza", () => {
+  const files = (submitted_subject: string) => {
+    const open = { ...RAW[1], title: "(inbox)", submitted_subject };
+    return {
+      "tmp-articles-raw.json": [RAW[0], open],
+      "tmp-clustered.json": { clusters },
+      "01-approved.json": { highlights: [], radar: [] },
+      "01-approved-capped.json": { highlights: [], radar: [blockedItem] },
+    };
+  };
+
+  it("tira os prefixos antes de gravar", async () => {
+    const e = edition(files("Fwd: X"));
+    try {
+      const r = await swapPoolLink(e.dir, { url: BLOCKED }, { fetchImpl });
+      assert.equal(r.to, OPEN);
+      assert.equal(e.read("01-approved-capped.json").radar[0].title, "X");
+      assert.equal(e.read("01-approved.json").radar[0].title, "X");
+    } finally {
+      e.done();
+    }
+  });
+
+  it("sem texto depois da limpeza, pede --title-file e não grava", async () => {
+    const e = edition(files("Fwd:"));
+    try {
+      await assert.rejects(() => swapPoolLink(e.dir, { url: BLOCKED }, { fetchImpl }), /--title-file/);
+      assert.equal(e.read("01-approved-capped.json").radar[0].url, BLOCKED);
+    } finally {
+      e.done();
+    }
+  });
+});
