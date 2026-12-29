@@ -103,7 +103,7 @@ describe('#16501: ImagePaths do gerador', () => {
       const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-log-'));
       try {
         writeTranscript(home, {}, call);
-        assert.deepEqual(readGeneratorImagePaths(home), { used: [], complete: false }, JSON.stringify(call));
+        assert.deepEqual(readGeneratorImagePaths(home), { used: [], calls: [], complete: false }, JSON.stringify(call));
       } finally { fs.rmSync(home, { recursive: true, force: true }); }
     }
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-log-'));
@@ -119,11 +119,11 @@ describe('#16501: ImagePaths do gerador', () => {
   it('readGeneratorImagePaths: linha cortada deixa a conferência parcial, sem perder os caminhos lidos', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-log-'));
     try {
-      assert.deepEqual(readGeneratorImagePaths(home), { used: [], complete: false });
+      assert.deepEqual(readGeneratorImagePaths(home), { used: [], calls: [], complete: false });
       writeTranscript(home, { ImagePaths: ['/a.png'] });
-      assert.deepEqual(readGeneratorImagePaths(home), { used: ['/a.png'], complete: true });
+      assert.deepEqual(readGeneratorImagePaths(home), { used: ['/a.png'], calls: [['/a.png']], complete: true });
       fs.appendFileSync(path.join(brainOf(home), 'sub-1', '.system_generated', 'logs', 'transcript_full.jsonl'), '\n{"tool_ca');
-      assert.deepEqual(readGeneratorImagePaths(home), { used: ['/a.png'], complete: false });
+      assert.deepEqual(readGeneratorImagePaths(home), { used: ['/a.png'], calls: [['/a.png']], complete: false });
     } finally { fs.rmSync(home, { recursive: true, force: true }); }
   });
 });
