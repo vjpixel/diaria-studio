@@ -18,9 +18,13 @@
  *     (`add-destaque-source.ts`) também. Um `---` DENTRO do destaque (texto de
  *     destaque depois dele) deixa a partição ambígua e o plano sai completo
  *     (#14197).
- *   - `pool`: o resto da newsletter (cabeçalho, boxes, LANÇAMENTOS, RADAR, USE
+ *   - `pool`: o resto da newsletter (cabeçalho, LANÇAMENTOS, RADAR, USE
  *     MELHOR...) + a seção `## um` do social. Os claims `"secondary"` do
- *     fact-checker (#8992, #9900) pertencem a ela.
+ *     fact-checker (#8992, #9900) pertencem a ela. O pool é incremental por
+ *     SEGMENTO (#17634): cada item das seções secundárias, o `## um` e o
+ *     `rest` (tudo o mais). Box de divulgação fica FORA do hash. Claim de item
+ *     removido ou alterado sai por script; só item novo ou alterado vai ao
+ *     agente. Claim sem dono certo, ou `rest` mudado, recheca o pool inteiro.
  *   - `global` (não é unidade a despachar): o que sobra do social fora de
  *     `d{N}`/`um` (preâmbulo, seção desconhecida). Mudou = re-check completo,
  *     porque não dá pra dizer de qual destaque é.
@@ -34,14 +38,30 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { hashContent } from "./fact-check-staleness.ts";
+import { claimStillPresent, hashContent } from "./fact-check-staleness.ts";
 import { extraSourceFileName, readExtrasManifest } from "./fact-check-extra-sources.ts";
 import { ALL_SECTION_NAMES_PATTERN, sectionHeaderRegex } from "./section-naming.ts";
-import { hasEditorNote, locateOpeningRange } from "./newsletter-parse.ts";
+import {
+  COVERAGE_COUNT_VERB_FRAGMENT,
+  hasEditorNote,
+  locateIsolatedBoxRanges,
+  locateOpeningRange,
+} from "./newsletter-parse.ts";
 import { canonicalize } from "./url-utils.ts";
 import { POOL_SOURCES_DIR, readPoolSourcesManifest } from "./diaria/pool-sources.ts";
 
 export const POOL_UNIT = "pool";
+
+/** Pedaço do pool com dono próprio para os claims `"secondary"` (#17634). */
+export interface PoolSegment {
+  /** URL do item, `um`, `rest` ou `box:{hash}`. */
+  key: string;
+  kind: "item" | "um" | "rest" | "box";
+  /** Texto + fontes. */
+  hash: string;
+  /** Texto checado: é nele que o script acha a que segmento um claim pertence. */
+  text: string;
+}
 
 export interface FactCheckUnitHashes {
   /** `d1`..`d3` + `pool` → sha256 (16 hex). */
@@ -54,6 +74,8 @@ export interface FactCheckUnitHashes {
    * conteúdo atual decide; nunca comparado entre carimbos.
    */
   ambiguous?: string;
+  /** (#17634) Ausente em carimbo antigo: o pool mudado recheca inteiro. */
+  pool_segments?: PoolSegment[];
 }
 
 /** Fonte de um destaque, só o que muda o veredito (sem `fetched_at`). */
@@ -242,6 +264,160 @@ function sourceFingerprint(n: number, src: UnitSourceInputs): string[] {
   ];
 }
 
+/** Parágrafo que é só um link: o CTA dos boxes. */
+const CTA_LINE_RE = /^(?:\*\*)?\[[^\]]+\]\(https?:\/\/\S+\)(?:\*\*)?$/;
+
+/**
+ * Tira do texto os boxes de divulgação (#17634). Só sai o bloco com CTA (link
+ * sozinho no parágrafo, ou bloco todo em negrito com link) e nenhuma linha de
+ * corpo de destaque: um `---` no meio de um destaque faz o resto dele parecer
+ * box, e texto de destaque nunca pode sair do hash.
+ */
+export function separateBoxes(md: string): { rest: string; boxes: string[] } {
+  const ranges = locateIsolatedBoxRanges(md)
+    .filter(({ start, end }) => {
+      const block = md.slice(start, end);
+      const lines = block.split("\n").map((l) => l.trim());
+      const cta =
+        lines.some((l, i) => CTA_LINE_RE.test(l) && !lines[i - 1] && !lines[i + 1]) ||
+        (/^\*\*[\s\S]+\*\*$/.test(block.trim()) && /\]\(https?:/.test(block));
+      return cta && !lines.some((l) => DESTAQUE_BODY_MARKER_RE.test(l));
+    })
+    .sort((a, b) => b.start - a.start);
+  let rest = md;
+  const boxes: string[] = [];
+  for (const { start, end } of ranges) {
+    boxes.unshift(md.slice(start, end));
+    rest = rest.slice(0, start) + rest.slice(end);
+  }
+  return { rest, boxes };
+}
+
+/** Primeira linha de um item de seção secundária: `**[título](url)**`. */
+const POOL_ITEM_RE = /^(?:\*\*)?\[.*?\]\((https?:\/\/\S+?)\)(?:\*\*)?(?:\s|$)/;
+const NON_ITEM_SECTION_RE = /(?:[ÉE]\s+IA\?|ERRO\s+INTENCIONAL)/u;
+const FOOTER_HEADER_RE = /^(?:\*\*)?[^\p{L}]*(?:SORTEIO|PARA\s+ENCERRAR|ASSINE)\b/u;
+/** Linha de contagem da intro: muda sozinha quando um item sai do pool. */
+const COUNT_LINE_RE = new RegExp(`^Para esta edição|(?:${COVERAGE_COUNT_VERB_FRAGMENT})\\D*\\d+`, "i");
+
+/** Itens das seções secundárias e o resto (sem headers, `---` e linhas vazias). */
+function splitPoolItems(poolText: string): { items: Array<{ url: string; text: string }>; rest: string[] } {
+  const items: Array<{ url: string; lines: string[] }> = [];
+  const rest: string[] = [];
+  let inItemSection = false;
+  let item: { url: string; lines: string[] } | null = null;
+  for (const line of poolText.split("\n")) {
+    const t = line.trim();
+    if (!t) continue;
+    if (SEPARATOR_RE.test(t) || FOOTER_HEADER_RE.test(t) || SECTION_HEADER_RE.test(t)) {
+      inItemSection = SECTION_HEADER_RE.test(t) && !NON_ITEM_SECTION_RE.test(t);
+      item = null;
+      if (FOOTER_HEADER_RE.test(t)) rest.push(t);
+      continue;
+    }
+    const start = inItemSection ? POOL_ITEM_RE.exec(t) : null;
+    if (start) items.push((item = { url: start[1], lines: [] }));
+    if (item) item.lines.push(t);
+    else rest.push(t);
+  }
+  return { items: items.map((i) => ({ url: i.url, text: i.lines.join("\n") })), rest };
+}
+
+function poolSegments(newsletterPool: string, boxes: string[], um: string | undefined, src: UnitSourceInputs): PoolSegment[] {
+  const seg = (key: string, kind: PoolSegment["kind"], text: string, hashed = text): PoolSegment => ({
+    key,
+    kind,
+    hash: hashContent(JSON.stringify([hashed, poolSourceFingerprint(text, src)])),
+    text,
+  });
+  const { items, rest } = splitPoolItems(newsletterPool);
+  const count = new Map<string, number>();
+  const out = items.map((i) => {
+    const n = (count.get(i.url) ?? 0) + 1;
+    count.set(i.url, n);
+    return seg(n === 1 ? i.url : `${i.url}#${n}`, "item", i.text);
+  });
+  if (um !== undefined) {
+    const text = um.split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
+    out.push(seg("um", "um", text));
+  }
+  const restHashed = rest.map((l) => (COUNT_LINE_RE.test(l) ? l.replace(/\d+/g, "N") : l)).join("\n");
+  out.push(seg("rest", "rest", rest.join("\n"), restHashed));
+  for (const b of boxes) out.push({ key: `box:${hashContent(b)}`, kind: "box", hash: hashContent(b), text: b });
+  return out;
+}
+
+/** Hash da unidade `pool`: os segmentos sem os boxes, sem depender da ordem. */
+function poolHash(segments: PoolSegment[]): string {
+  const parts = segments.filter((s) => s.kind !== "box").map((s) => `${s.key}|${s.hash}`);
+  return hashContent(JSON.stringify(parts.sort()));
+}
+
+export interface PoolDelta<T> {
+  /** Motivo para rechecar o pool inteiro; null = dá para recortar. */
+  full: string | null;
+  /** Chaves dos segmentos (item/`um`) que o agente precisa checar. */
+  recheck: string[];
+  /** Claims que seguem valendo (os de destaque passam intactos). */
+  kept: T[];
+  dropped: T[];
+}
+
+type AttributableClaim = { destaque: number | "secondary"; text?: string; context?: string };
+
+/**
+ * (#17634) Compara os segmentos checados com os atuais e decide o destino de
+ * cada claim do pool. `null` = algum lado sem segmentos (carimbo antigo).
+ * Um claim pertence aos segmentos ANTIGOS que contêm o `context` dele (mais os
+ * que contêm o `text`, se nenhum daqueles o contiver); só sobrevive quando
+ * todos eles estão intactos.
+ */
+export function poolDelta<T extends AttributableClaim>(
+  previous: FactCheckUnitHashes,
+  current: FactCheckUnitHashes,
+  claims: T[],
+): PoolDelta<T> | null {
+  const before = previous.pool_segments;
+  const after = current.pool_segments;
+  if (!before || !after) return null;
+  const poolChanged = previous.units[POOL_UNIT] !== current.units[POOL_UNIT];
+  const now = new Map(after.map((s) => [s.key, s.hash]));
+  const old = new Map(before.map((s) => [s.key, s.hash]));
+  const intact = (s: PoolSegment) => now.get(s.key) === s.hash;
+  const recheck = new Set(
+    after.filter((s) => s.kind !== "box" && old.get(s.key) !== s.hash).map((s) => s.key),
+  );
+  let full: string | null = recheck.has("rest") ? "texto do pool fora dos itens mudou" : null;
+  const kept: T[] = [];
+  const dropped: T[] = [];
+  for (const claim of claims) {
+    if (claim.destaque !== "secondary") {
+      kept.push(claim);
+      continue;
+    }
+    const has = (needle: string | undefined, s: PoolSegment) =>
+      !!needle?.trim() && claimStillPresent(needle, [s.text]);
+    const byContext = before.filter((s) => has(claim.context, s));
+    const owners = byContext.some((s) => has(claim.text, s))
+      ? byContext
+      : [...new Set([...byContext, ...before.filter((s) => has(claim.text, s))])];
+    if (byContext.length === 0) {
+      if (poolChanged) full ??= `claim sem item identificável: "${claim.text ?? ""}"`;
+      kept.push(claim);
+    } else if (owners.every(intact)) {
+      kept.push(claim);
+    } else {
+      dropped.push(claim);
+      // O mesmo trecho também está num segmento intacto: checar de novo ali.
+      for (const s of owners.filter(intact)) {
+        if (s.kind === "rest") full ??= "claim dividido entre um item mudado e o resto do pool";
+        else if (s.kind !== "box") recheck.add(s.key);
+      }
+    }
+  }
+  return { full, recheck: [...recheck].filter((k) => k !== "rest").sort(), kept, dropped };
+}
+
 /** Hash por unidade do conteúdo atual (texto + fontes de cada destaque). */
 export function computeUnitHashes(
   newsletterMd: string | null | undefined,
@@ -273,14 +449,24 @@ export function computeUnitHashes(
       JSON.stringify({ newsletter: nl[key] ?? null, social: so.units[key] ?? null, sources: sourceFingerprint(n, src) }),
     );
   }
-  units[POOL_UNIT] = hashContent(
-    JSON.stringify({
-      newsletter: nl[POOL_UNIT] ?? "",
-      social: so.units[POOL_UNIT] ?? null,
-      sources: poolSourceFingerprint(`${nl[POOL_UNIT] ?? ""}\n${so.units[POOL_UNIT] ?? ""}`, src),
-    }),
-  );
-  return { units, global: hashContent(so.global), ...(part.ambiguous ? { ambiguous: part.ambiguous } : {}) };
+  const { rest, boxes } = separateBoxes(md);
+  const segments = poolSegments(partitionNewsletter(rest).units[POOL_UNIT] ?? "", boxes, so.units[POOL_UNIT], src);
+  units[POOL_UNIT] = poolHash(segments);
+  return {
+    units,
+    global: hashContent(so.global),
+    pool_segments: segments,
+    ...(part.ambiguous ? { ambiguous: part.ambiguous } : {}),
+  };
+}
+
+/** Segmentos do JSON; descartados se não reproduzem o hash `pool` do carimbo. */
+function parsePoolSegments(raw: unknown, expected: string): PoolSegment[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const ok = raw.every((s: Partial<PoolSegment> | null) =>
+    !!s && typeof s.key === "string" && typeof s.hash === "string" && typeof s.text === "string" &&
+    ["item", "um", "rest", "box"].includes(s.kind as string));
+  return ok && poolHash(raw as PoolSegment[]) === expected ? (raw as PoolSegment[]) : undefined;
 }
 
 /** Valida o shape vindo do JSON (unknown → carimbo ou undefined). */
@@ -294,7 +480,8 @@ export function parseUnitHashes(raw: unknown): FactCheckUnitHashes | undefined {
     units[k] = v;
   }
   if (!(POOL_UNIT in units)) return undefined;
-  return { units, global: o.global };
+  const segments = parsePoolSegments(o.pool_segments, units[POOL_UNIT]);
+  return { units, global: o.global, ...(segments ? { pool_segments: segments } : {}) };
 }
 
 /** Mesmo conjunto de unidades, mesmo hash em cada uma e no `global`. */
@@ -313,6 +500,10 @@ export interface FactCheckScope {
   /** Unidades reaproveitadas do fact-check anterior (`partial`/`none`). */
   reused: string[];
   reason: string;
+  /** (#17634) Com `pool` em `units`: só estes itens do pool; ausente = o pool inteiro. */
+  pool_items?: string[];
+  /** (#17634) Claims de item removido ou alterado, que o passo 2 descarta. */
+  pool_dropped?: number;
 }
 
 /**
@@ -323,7 +514,7 @@ export interface FactCheckScope {
 export function planFactCheckScope(
   stamp: FactCheckUnitHashes | undefined,
   current: FactCheckUnitHashes,
-  opts: { hasPreviousResult: boolean; forceFull?: boolean },
+  opts: { hasPreviousResult: boolean; forceFull?: boolean; previousClaims?: AttributableClaim[] },
 ): FactCheckScope {
   const all = sortUnits(Object.keys(current.units));
   const full = (reason: string): FactCheckScope => ({ mode: "full", units: [], reused: [], reason });
@@ -336,12 +527,31 @@ export function planFactCheckScope(
   if (before.join(",") !== all.join(",")) {
     return full(`conjunto de unidades mudou (${before.join(", ")} → ${all.join(", ")})`);
   }
-  const changed = all.filter((u) => stamp.units[u] !== current.units[u]);
-  const reused = all.filter((u) => !changed.includes(u));
-  if (changed.length === 0) {
-    return { mode: "none", units: [], reused, reason: "nenhuma unidade mudou desde a última checagem" };
+  let changed = all.filter((u) => stamp.units[u] !== current.units[u]);
+  const delta = opts.previousClaims ? poolDelta(stamp, current, opts.previousClaims) : null;
+  let poolItems: string[] | undefined;
+  if (delta) {
+    changed = changed.filter((u) => u !== POOL_UNIT);
+    if (delta.full || delta.recheck.length > 0) changed = sortUnits([...changed, POOL_UNIT]);
+    if (!delta.full && delta.recheck.length > 0) poolItems = delta.recheck;
   }
-  return { mode: "partial", units: changed, reused, reason: `mudou: ${changed.join(", ")}` };
+  const reused = all.filter((u) => !changed.includes(u));
+  const dropped = delta && !delta.full && delta.dropped.length > 0 ? { pool_dropped: delta.dropped.length } : {};
+  if (changed.length === 0) {
+    const reason = "pool_dropped" in dropped || stamp.units[POOL_UNIT] !== current.units[POOL_UNIT]
+      ? "nada a checar de novo no pool (item removido ou box trocado)"
+      : "nenhuma unidade mudou desde a última checagem";
+    return { mode: "none", units: [], reused, reason, ...dropped };
+  }
+  const why = changed.includes(POOL_UNIT) && delta?.full ? ` (pool inteiro: ${delta.full})` : "";
+  return {
+    mode: "partial",
+    units: changed,
+    reused,
+    reason: `mudou: ${changed.join(", ")}${why}`,
+    ...(poolItems ? { pool_items: poolItems } : {}),
+    ...dropped,
+  };
 }
 
 /**
@@ -349,14 +559,20 @@ export function planFactCheckScope(
  * vêm SÓ do parcial (nenhum veredito velho de unidade mudada sobrevive);
  * claims das demais vêm do anterior. Claim do parcial fora do escopo é
  * descartado e devolvido em `outOfScope` (o anterior daquela unidade vale).
+ * (#17634) `keepPool`: `previous` já vem filtrado por `poolDelta`, então os
+ * claims do pool que sobraram ficam, menos os que o parcial refez.
  */
 export function mergePartialClaims<T extends { destaque: number | "secondary" }>(
   previous: T[],
   partial: T[],
   units: string[],
+  opts: { keepPool?: boolean } = {},
 ): { claims: T[]; outOfScope: T[] } {
   const scope = new Set(units);
-  const kept = previous.filter((c) => !scope.has(claimUnit(c.destaque)));
+  const id = (c: T) => JSON.stringify([(c as AttributableClaim).text, (c as AttributableClaim).context]);
+  const redone = new Set(partial.filter((c) => c.destaque === "secondary").map(id));
+  const kept = previous.filter((c) =>
+    opts.keepPool && c.destaque === "secondary" ? !redone.has(id(c)) : !scope.has(claimUnit(c.destaque)));
   const fresh = partial.filter((c) => scope.has(claimUnit(c.destaque)));
   const outOfScope = partial.filter((c) => !scope.has(claimUnit(c.destaque)));
   const indexed = [...kept, ...fresh].map((c, i) => ({ c, i }));
@@ -379,6 +595,7 @@ export function partialCoverageProblems(
   planUnits: string[],
   echoedUnits: unknown,
   partialClaims: Array<{ destaque: number | "secondary"; claim_type?: string }>,
+  poolItems?: { planned?: string[]; echoed: unknown },
 ): string[] {
   const problems: string[] = [];
   const plan = sortUnits(planUnits);
@@ -388,6 +605,13 @@ export function partialCoverageProblems(
     const echoed = sortUnits(echoedUnits as string[]);
     if (echoed.join(",") !== plan.join(",")) {
       problems.push(`\`units\` do parcial (${echoed.join(", ") || "vazio"}) não bate com o plano (${plan.join(", ")})`);
+    }
+  }
+  const planned = poolItems?.planned;
+  if (planned) {
+    const echoed = poolItems.echoed;
+    if (!Array.isArray(echoed) || [...echoed].sort().join("\n") !== [...planned].sort().join("\n")) {
+      problems.push(`\`pool_items\` do parcial não bate com o plano (${planned.join(", ")})`);
     }
   }
   const missingHeadline = plan.filter(
