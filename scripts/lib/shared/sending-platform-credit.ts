@@ -57,8 +57,10 @@
  * depósito direto via AirWallex). Por isso a saída escolhida foi a
  * condicional por canal, e não neutralizar o crédito nos dois.
  *
- * Enquanto o link do Kit não existir, a edição Kit cai no texto **neutro** —
- * some a imprecisão sem depender do cadastro no PartnerStack.
+ * Sem o link do Kit, o crédito é "enviei via Kit", sem link (#17627). Desde o
+ * #17627 o texto de origem já diz isso; a troca do texto antigo (Beehiiv)
+ * continua, porque o snippet de `data/` e as edições já stitchadas podem tê-lo.
+ * Na Brevo (diária e mensal) o crédito é sempre "enviei via Brevo".
  */
 
 /**
@@ -72,8 +74,15 @@
 export const CREDITO_BEEHIIV_RE =
   /\b(?:enviei|enviado|enviada|envio)\b[^.\n]{0,40}?\bBeehiiv\b\s*\(\s*\[[^\]]*\]\(\s*https?:\/\/(?:www\.)?beehiiv\.com[^)]*\)\s*\)/gi;
 
-/** Texto usado quando o canal é Kit e não há link de afiliado configurado. */
-export const CREDITO_NEUTRO = "enviei por e-mail";
+/** Texto usado quando o canal é Kit e não há link de afiliado configurado (#17627). */
+export const CREDITO_KIT = "enviei via Kit";
+
+/**
+ * Crédito do Kit já escrito no markdown, com ou sem link (#17627). Grupo 1 =
+ * o `([oferta](url))` quando presente. `Kit.com`/`Kit-algo` não casam.
+ */
+export const CREDITO_KIT_RE =
+  /\b(?:enviei|enviado|enviada|envio)\b[^.\n([\]]{0,40}?\bKit\b(?!-|\.\w)(\s*\(\s*\[[^\]]*\]\([^)]*\)\s*\))?/gi;
 
 /**
  * #9307: crédito de envio do digest MENSAL (Clarice News), que sai pela
@@ -96,7 +105,7 @@ export const RESIDUO_BEEHIIV_RE = /beehiiv/i;
 
 export interface CreditoOptions {
   /**
-   * Link de afiliado do Kit (PartnerStack). Vazio/ausente ⇒ texto neutro.
+   * Link de afiliado do Kit (PartnerStack). Vazio/ausente ⇒ `CREDITO_KIT`.
    * Config, não constante: entra sem mudança de código quando o editor tiver
    * a URL.
    */
@@ -120,7 +129,7 @@ function urlUtilizavel(raw: string | undefined): string | null {
 /** Monta o crédito para o canal Kit. */
 export function buildCreditoKit(opts: CreditoOptions = {}): string {
   const url = urlUtilizavel(opts.kitAffiliateUrl);
-  if (!url) return CREDITO_NEUTRO;
+  if (!url) return CREDITO_KIT;
   const oferta = opts.kitOfferText?.trim() || "conheça o Kit";
   return `enviei via Kit ([${oferta}](${url}))`;
 }
@@ -128,7 +137,8 @@ export function buildCreditoKit(opts: CreditoOptions = {}): string {
 export interface AplicarCreditoResult {
   markdown: string;
   /**
-   * `false` quando nenhum crédito da Beehiiv foi achado. **Não é o guard** —
+   * `false` quando não havia crédito a trocar (nem Beehiiv, nem, com link de
+   * afiliado, um "via Kit" sem link). **Não é o guard** —
    * é só diagnóstico. O guard de verdade é `contemResiduoBeehiiv` sobre o
    * HTML final, porque é ele que responde a pergunta que importa.
    */
@@ -136,19 +146,42 @@ export interface AplicarCreditoResult {
 }
 
 /**
- * Troca o crédito da Beehiiv pelo do Kit no markdown já stitchado.
+ * Ajusta o crédito de envio no markdown já stitchado para o canal Kit: troca o
+ * texto antigo (Beehiiv) e, havendo link de afiliado, põe a oferta no "enviei
+ * via Kit" sem link.
  *
- * Idempotente: a segunda chamada não acha a URL da Beehiiv e devolve
- * `substituido: false` com o markdown intocado.
+ * Idempotente: crédito do Kit que já tem link fica como está.
  */
 export function aplicarCreditoKit(markdown: string, opts: CreditoOptions = {}): AplicarCreditoResult {
   const credito = buildCreditoKit(opts);
   let substituido = false;
   // `replace` com regex `g` — cobre múltiplas ocorrências, se houver.
-  const out = markdown.replace(CREDITO_BEEHIIV_RE, () => {
+  let out = markdown.replace(CREDITO_BEEHIIV_RE, () => {
     substituido = true;
     return credito;
   });
+  if (credito !== CREDITO_KIT) {
+    out = out.replace(CREDITO_KIT_RE, (m: string, link: string | undefined) => {
+      if (link) return m;
+      substituido = true;
+      return credito;
+    });
+  }
+  return { markdown: out, substituido };
+}
+
+/**
+ * Crédito do canal Brevo (#17627): o que sai pela Brevo não pode dizer que foi
+ * enviado pela Beehiiv nem pelo Kit. Troca qualquer um dos dois, com ou sem
+ * link, por `CREDITO_BREVO_MENSAL` (o nome vem do mensal, #9307).
+ */
+export function aplicarCreditoBrevo(markdown: string): AplicarCreditoResult {
+  let substituido = false;
+  const trocar = () => {
+    substituido = true;
+    return CREDITO_BREVO_MENSAL;
+  };
+  const out = markdown.replace(CREDITO_BEEHIIV_RE, trocar).replace(CREDITO_KIT_RE, trocar);
   return { markdown: out, substituido };
 }
 

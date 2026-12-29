@@ -9,6 +9,9 @@
  *   npx tsx scripts/clarice-filter.ts --suggestions <in.json> --out <filtradas.json>
  *
  * --edition-dir <edição> protege trechos do autofix e verbos condicionais no Stage 4.
+ * Acento que só muda dentro de hashtag é descartado (#17635). Para sugestão sem
+ *   o `#`, o texto consultado é o de --source-text ou, sem ele, o
+ *   `03-social.md` de --edition-dir.
  * --source-text <texto> (#12794) grava também `{out}.source.json` com o sha256
  *   do texto enviado à Clarice e do filtrado, para o consumidor conferir que
  *   o filtrado é DESTE texto (`scripts/lib/clarice-source-binding.ts`).
@@ -27,7 +30,8 @@
  * o resumo `{kept, dropped, dropped_details}`. Exit 1 args inválidos, 2 I/O,
  * 3 sonda vazia (#15042).
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { isMainModule } from "./lib/cli-args.ts";
 import { readFactCheckProtection } from "./lib/fact-check-protection.ts";
 import { filterClariceSuggestions } from "./lib/diaria/clarice-suggestion-guard.ts";
@@ -122,8 +126,6 @@ function main(): void {
       process.exit(2);
     }
   }
-  const { kept, dropped } = filterClariceSuggestions(list, editionDir
-    ? { correctedTexts, protectConditional: true } : undefined);
   const sourceTextPath = arg(argv, "source-text");
   let sourceText: string | null = null;
   if (sourceTextPath) {
@@ -134,6 +136,14 @@ function main(): void {
       process.exit(2);
     }
   }
+  // #17635: texto onde conferir se o trecho sem `#` é uma hashtag.
+  let hashtagContext: string | undefined = sourceText ?? undefined;
+  if (hashtagContext === undefined && editionDir) {
+    const social = join(editionDir, "03-social.md");
+    if (existsSync(social)) hashtagContext = readFileSync(social, "utf8");
+  }
+  const { kept, dropped } = filterClariceSuggestions(list, editionDir
+    ? { correctedTexts, protectConditional: true } : undefined, hashtagContext);
   try {
     const content = JSON.stringify(kept, null, 2);
     writeFileSync(out, content, "utf8");
