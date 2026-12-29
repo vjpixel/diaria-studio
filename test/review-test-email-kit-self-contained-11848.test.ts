@@ -35,29 +35,28 @@ describe("review-test-email: Processo Kit autossuficiente (#11848)", () => {
     assert.doesNotMatch(kit, /seção 3c-guard|passo 3c\b/);
   });
 
-  it("chama ele mesmo cada lint determinístico e o helper de completude do fetch", () => {
+  it("cada lint determinístico e a completude do fetch rodam no runner que alimenta o agente (#17795)", () => {
+    const runner = readFileSync(resolve(ROOT, "scripts/run-test-email-lints.ts"), "utf8");
     for (const script of [
-      "scripts/check-fetch-completeness.ts",
-      "scripts/lint-test-email.ts",
-      "scripts/lint-test-email-structure.ts",
-      "scripts/lint-test-email-encoding.ts",
-      "scripts/lint-test-email-link-tracking.ts",
-      "scripts/lint-test-email-image-freshness.ts",
-      "scripts/lint-test-email-size.ts",
+      "lint-test-email.ts",
+      "lint-test-email-structure.ts",
+      "lint-test-email-encoding.ts",
+      "lint-test-email-link-tracking.ts",
+      "lint-test-email-image-freshness.ts",
+      "lint-test-email-size.ts",
     ]) {
-      assert.ok(kit.includes(`npx tsx ${script}`), `Processo Kit deve rodar ${script}`);
+      assert.ok(runner.includes(`"${script}"`), `o runner deve rodar ${script}`);
     }
+    assert.match(runner, /classifyFetchCompleteness\(/);
+    assert.match(kit, /### K1\. Ler o laudo dos lints/);
   });
 
-  it("carrega os guards de leitura: fail-closed, fetch truncado, decode do dump, tamanho só info:", () => {
-    assert.match(kit, /"reason": "mcp_unavailable"/);
-    assert.match(kit, /"reason": "not_found_timeout"/);
-    assert.match(kit, /NUNCA retornar `status: ok`/);
-    assert.match(kit, /"reason": "truncated_fetch"/);
+  it("carrega os guards de leitura: fail-closed, fetch truncado, lint que não rodou, decode do dump", () => {
+    assert.match(agent, /NUNCA retornar `status: ok`/);
+    assert.match(kit, /`reason: "truncated_fetch"`/);
+    assert.match(kit, /`reason: "lint_failed"`/);
+    assert.match(kit, /\*\*nunca\*\* vale como "sem achados"/);
     assert.match(kit, /info:link_decode_artifact/);
-    assert.match(kit, /todos com `info:`, nunca `email:`/);
-    assert.match(kit, /#4629 — ordem literal/);
-    assert.match(kit, /email:encoding_drop: \{codepoint\} '\{char\}' em '…\{source_context\}…'/);
   });
 
   it("o Kit cita os marcadores do leaderboard (renderer, #9247)", () => {
@@ -76,8 +75,8 @@ describe("review-test-email: Processo Beehiiv fora do prompt (#14041)", () => {
     assert.doesNotMatch(agent, /seção 3c-guard/, "Brevo e o aviso do topo remetem ao K11, não ao bloco arquivado");
   });
 
-  it("platform: beehiiv manda ler o arquivo arquivado", () => {
-    assert.match(agent, /`platform = "beehiiv"`[^\n]*docs\/archive\/review-test-email-beehiiv\.md/);
+  it("platform: beehiiv não é suportado sem shell e aponta o arquivo arquivado (#17795)", () => {
+    assert.match(agent, /`platform = "beehiiv"`[^\n]*não suportado[^\n]*docs\/archive\/review-test-email-beehiiv\.md/);
   });
 
   it("o arquivo arquivado guarda o processo inteiro", () => {

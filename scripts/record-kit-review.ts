@@ -10,7 +10,7 @@
  * Uso:
  *   npx tsx scripts/record-kit-review.ts --edition-dir data/editions/2610/261005 \
  *     --status ok|inconclusive|issues_unfixable [--attempts 0|1|2] \
- *     [--reason mcp_unavailable|not_found_timeout|truncated_fetch|ui_test_not_marked] \
+ *     [--reason mcp_unavailable|not_found_timeout|truncated_fetch|ui_test_not_marked|lint_failed] \
  *     [--issues-json '["issue 1","issue 2"]'] [--email-file <corpo do e-mail entregue>]
  *
  * `--email-file` (#10243): confere em TS que `wrong_value` de
@@ -21,6 +21,9 @@
  * `--attempts` (default 1) conta despachos do agente: `0` quando o §5f saiu
  * `inconclusive` no passo 0 sem despachar o `review-test-email` (#9885) —
  * aceito só com `--status inconclusive`.
+ *
+ * `--status ok` exige o laudo `_internal/lint-test-email-{AAMMDD}.json`
+ * (`run-test-email-lints.ts`, #17795) completo e do mesmo corpo de `--email-file`.
  *
  * Exit 1 = argumento inválido / edition-dir ausente (nada gravado).
  * Escrita verificada (`writeFilesVerified`, #9173 — `data/` vive no Google Drive).
@@ -40,6 +43,7 @@ import {
 } from "./lib/kit-review-record.ts";
 import { isIntentionalErrorPlaceholder } from "./lib/intentional-errors.ts";
 import { SENT_AFTER_SKEW_MS } from "./fetch-test-email.ts";
+import { lintReportBlocksOk } from "./lib/test-email-lint-report.ts";
 import { readSentinel, resolveSentinelEndMs } from "./lib/pipeline-state.ts";
 import { autoUpdateStageStatusOnSentinel } from "./pipeline-sentinel.ts";
 
@@ -203,6 +207,11 @@ if (isMainModule(import.meta.url)) {
           details: { intentional_error_check: res.check },
         });
       }
+    }
+    // #17795: sem o laudo dos lints deste e-mail, `ok` seria "sem achados" sem ninguém ter conferido.
+    if (args.status === "ok") {
+      const blocked = lintReportBlocksOk(editionDir, args["email-file"]);
+      if (blocked) throw new Error(`review_status=ok recusado: ${blocked} (#17795)`);
     }
     const r = recordKitReview(editionDir, {
       status: args.status,

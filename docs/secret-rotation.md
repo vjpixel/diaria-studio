@@ -23,7 +23,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 | `CLOUDFLARE_WORKERS_TOKEN` (dois tokens com o mesmo nome, ver a seção) | Doppler + `.env` (máquinas); **secret do GitHub** (só do CI) | Sem expiração nativa (até revogação) | `wrangler deploy` no CI falha com `Authentication error [code: 10000]` |
 | `BOT_APP_PRIVATE_KEY` (App `diaria-ci-pr`, #16376) | **secret do environment `bot-pr`** do GitHub | Sem expiração nativa (até revogação) | passo "Token do App" falha em `regen-home.yml`/`weekly-bug-heatmap.yml`; chave nova: Settings do App, depois `gh secret set BOT_APP_PRIVATE_KEY --env bot-pr` |
 | Beehiiv MCP OAuth | `claude.ai/settings/connectors` | Desconhecido (gerenciado pela claude.ai) | Subagentes que usam Beehiiv MCP retornam erro de auth |
-| Gmail MCP OAuth | `claude.ai/settings/connectors` | Desconhecido (gerenciado pela claude.ai) | `review-test-email` (Etapas 5/6) falha com erro de auth do Gmail MCP |
+| Gmail MCP OAuth | `claude.ai/settings/connectors` | Desconhecido (gerenciado pela claude.ai) | A busca reserva do e-mail de teste (Etapas 5/6) falha com erro de auth do Gmail MCP |
 
 ---
 
@@ -238,11 +238,11 @@ rede transitório: ler a saída, não só o código).
 
 ### Gmail MCP OAuth
 
-- **Para que serve:** leitura do e-mail de teste da newsletter pelo agent `review-test-email` (loop verify→fix das Etapas 5/6). **Não** é usado pelo drain do inbox editorial — `scripts/inbox-drain.ts` (e `/diaria-inbox`) falam com a Gmail REST API via Google OAuth (`data/.credentials.json`, seção acima), nunca MCP (#10026).
+- **Para que serve:** reserva da leitura do e-mail de teste nas Etapas 5/6: o caminho normal é `scripts/fetch-test-email.ts` (Google OAuth) e o top-level só usa o conector quando ele falha; o agent `review-test-email` só lê o arquivo (#17795). **Não** é usado pelo drain do inbox editorial — `scripts/inbox-drain.ts` (e `/diaria-inbox`) falam com a Gmail REST API via Google OAuth (`data/.credentials.json`, seção acima), nunca MCP (#10026).
 - **Onde gerar / re-conectar:** [claude.ai → Settings → Connectors](https://claude.ai/settings/connectors) → "Gmail" → reauthorize.
 - **Onde atualizar:** dentro da claude.ai.
 - **Como testar:** dentro do Claude Code, `/mcp` deve listar `claude.ai Gmail` como conectado.
-- **Sinais de expiração:** `review-test-email` retorna erro de auth nas chamadas `mcp__claude_ai_Gmail__*`.
+- **Sinais de expiração:** o top-level recebe erro de auth nas chamadas `mcp__claude_ai_Gmail__*` ao buscar o e-mail de teste.
 - **Downtime esperado:** 2-3 minutos.
 
 ---
@@ -266,7 +266,7 @@ Tabela de mapeamento erro → credencial:
 | `invalid_grant` | Google OAuth refresh_token | Re-rodar `oauth-setup.ts` e regravar o secret do Worker `infra-watchdog` (seção Google OAuth) |
 | `Gmail API error (401)` ou `reason: "auth_expired"` no inbox drain | Google OAuth refresh_token | `npx tsx scripts/check-google-token.ts`; re-rodar `oauth-setup.ts` |
 | `reason: "local_error"` (legado `gmail_mcp_error`) no inbox drain | Nenhuma — falha local (config, gravação de `data/inbox.md`/cursor) | Ler o campo `error` e corrigir a causa local |
-| Erro de auth em `mcp__claude_ai_Gmail__*` (`review-test-email`) | Gmail MCP | Re-conectar em claude.ai |
+| Erro de auth em `mcp__claude_ai_Gmail__*` (busca do e-mail de teste) | Gmail MCP | Re-conectar em claude.ai |
 | `codex-image.js` ou `antigravity-image.js` falha no Stage 3 | Login do Codex ou do `agy` | `codex login`, ou refazer o login do `agy` (`docs/codex-image-setup.md`, `docs/antigravity-image.md`) |
 | `Authentication error` em Cloudflare, em script local | `CLOUDFLARE_WORKERS_TOKEN` do `.env` (scripts da pipeline) ou `CLOUDFLARE_API_TOKEN` (`redate-edition.ts`, `d1-locks-setup.ts`, `cloudflare-image.js`) | Rotação da seção de cada um |
 | `Authentication error` em Cloudflare, no CI (`wrangler deploy`) | `CLOUDFLARE_WORKERS_TOKEN` (secret do GitHub) | Rotação seção `CLOUDFLARE_WORKERS_TOKEN` |
@@ -286,7 +286,7 @@ Tabela de mapeamento erro → credencial:
 | Cloudflare API token | Scripts manuais (`redate-edition.ts`, `d1-locks-setup.ts`) falham; nenhuma imagem depende dele | Rotacionar |
 | Clarice | Stage 2 trava no diff | Pular revisão Clarice e seguir com texto bruto do writer |
 | Beehiiv MCP | Dedup base não atualiza | Aceitar risco de repetir 1-2 links da última edição (ou aguardar) |
-| Gmail MCP | `review-test-email` não lê o e-mail de teste | Editor confere o e-mail de teste à mão na parada de agendamento (Etapa 6) |
+| Gmail MCP | Sem busca reserva do e-mail de teste se a Gmail REST também falhar | Editor confere o e-mail de teste à mão na parada de agendamento (Etapa 6) |
 
 ### 3. Aplique fallback OU rotacione a credencial
 

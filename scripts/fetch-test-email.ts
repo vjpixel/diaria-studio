@@ -2,7 +2,7 @@
 /**
  * fetch-test-email.ts (#9886)
  *
- * Busca o e-mail de teste ENTREGUE (Kit ou Beehiiv) direto pela Gmail REST
+ * Busca o e-mail de teste ENTREGUE (Kit, Beehiiv ou Brevo mensal) direto pela Gmail REST
  * API, grava o corpo HTML em `_internal/.email-body.tmp` e roda o lint de
  * tamanho entregue (`lint-test-email-size`) — tudo dentro do processo. Quem
  * chama (o top-level do Stage 5, §5f passo 0) recebe só um resumo JSON de
@@ -72,18 +72,21 @@ import { KIT_TEST_SUBJECT_PREFIX } from "./lib/shared/kit-test-broadcast.ts";
 
 const GMAIL_API = "https://www.googleapis.com/gmail/v1/users/me";
 
-export type TestEmailPlatform = "kit" | "beehiiv";
+export type TestEmailPlatform = "kit" | "beehiiv" | "brevo";
 
 /** Prefixo de assunto e remetente do test-send por ESP (mesmas queries do §5f / review-test-email). */
 const PLATFORM_QUERY: Record<TestEmailPlatform, { prefix: string; from: string; waitSeconds: number }> = {
   kit: { prefix: `${KIT_TEST_SUBJECT_PREFIX} `, from: "news.diar.ia.br", waitSeconds: 20 },
   beehiiv: { prefix: "[TEST] ", from: "beehiiv.com", waitSeconds: 15 },
+  // #17795: mensal. O remetente é o da campanha, por isso a 2ª query sai sem `from:`.
+  brevo: { prefix: "", from: "brevo.com", waitSeconds: 20 },
 };
 
 /** HTML local que o ESP recebeu — só pra contextualizar o lint de tamanho. */
 const LOCAL_HTML: Record<TestEmailPlatform, string> = {
   kit: "newsletter-final-kit.html",
   beehiiv: "newsletter-final.html",
+  brevo: "cloudflare-preview.html",
 };
 
 export const EMAIL_BODY_FILENAME = ".email-body.tmp";
@@ -110,6 +113,7 @@ export function buildTestEmailQueries(
   const safe = title.replace(/"/g, " ").replace(/\s+/g, " ").trim();
   const withPrefix = `subject:"${prefix}${safe}" from:${from} newer_than:1d`;
   const withoutPrefix = `subject:"${safe}" from:${from} newer_than:1d`;
+  if (platform === "brevo") return [withPrefix, `subject:"${safe}" newer_than:1d`];
   return platform === "kit" && opts.testMode === "ui" ? [withoutPrefix, withPrefix] : [withPrefix, withoutPrefix];
 }
 
@@ -472,10 +476,10 @@ export function parseSentAfter(raw: string | undefined): number | undefined {
 if (isMainModule(import.meta.url)) {
   const args = parseArgsSimple(expandFileArgs(process.argv.slice(2), ["title"]));
   const usage =
-    "uso: fetch-test-email.ts --edition-dir <dir> --platform kit|beehiiv --title <edition_title> " +
+    "uso: fetch-test-email.ts --edition-dir <dir> --platform kit|beehiiv|brevo --title <edition_title> " +
     "[--wait-seconds N] [--timeout-seconds N] [--sent-after <ISO>]";
   const platform = args.platform;
-  if (!args["edition-dir"] || !args.title || (platform !== "kit" && platform !== "beehiiv")) {
+  if (!args["edition-dir"] || !args.title || (platform !== "kit" && platform !== "beehiiv" && platform !== "brevo")) {
     console.error(usage);
     process.exit(2);
   }

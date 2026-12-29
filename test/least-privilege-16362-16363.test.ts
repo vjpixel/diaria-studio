@@ -25,6 +25,7 @@ const NO_SHELL = [
   "scorer-monthly",
   "research-reviewer",
   "dedup-judge",
+  "review-test-email", // #17795: lê e-mail
 ];
 
 function toolsOf(name: string): string | null {

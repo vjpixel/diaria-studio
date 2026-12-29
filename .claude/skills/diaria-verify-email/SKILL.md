@@ -36,10 +36,15 @@ agendado (08/12: o envio da Clarice das 6h saiu com o box antigo).
    ```
    Compara o HTML de cada campanha na fila com o que o reapply gravaria. Exit 0
    sem divergência, 2 diverge, 1 erro (não verificado). Precisa de `data/`.
-4. **Teste recebido**: ache no Gmail o teste **desta versão** (conector Gmail,
-   assunto e data) e rode o agent `review-test-email` (`platform` `kit` ou
-   `brevo`, com `email_file` quando o corpo já foi buscado). Teste anterior à
-   mudança não vale.
+4. **Teste recebido**: busque o teste **desta versão** antes do agent, que não
+   tem shell nem Gmail (#17795): `npx tsx scripts/fetch-test-email.ts
+   --edition-dir DIR --platform kit|brevo --title-file F --sent-after ISO`
+   (`ISO` = hora do envio do teste). No Kit, rode em seguida
+   `run-test-email-lints.ts --edition-dir DIR --email-file
+   DIR/_internal/.email-body.tmp --subject-expected-file F` e passe
+   `lint_report` ao agent. Então rode `review-test-email` (`platform` `kit` ou
+   `brevo`, com `email_file` e `email_subject`). Sem o corpo em disco, ou com
+   lint que não rodou, é "não verificado". Teste anterior à mudança não vale.
 5. Links e boxes: no corpo do teste, confira o destino e o UTM dos links
    mudados. Link com cara de quebrado no dump: seguir o guard K11 do agent.
    - No Kit, os links do teste vêm como rastreio
