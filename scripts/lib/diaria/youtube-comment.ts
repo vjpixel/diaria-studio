@@ -26,6 +26,10 @@
  * são montadas e armadas pelo script.
  */
 
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { acquireLock, releaseLock } from "../file-lock.ts";
 import {
   YOUTUBE_API_BASE,
   assertExpectedChannel,
@@ -54,6 +58,26 @@ export const YT_COMMENT_JOB_PREFIX = "yt-comment-";
 export const YT_COMMENT_JOB_FILE = "job.json";
 
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+/** Pasta dos jobs (e das travas de publicação) do comentário. */
+export const YT_COMMENT_DEFAULT_JOBS_ROOT = join(homedir(), ".local", "state", "diaria", "yt-comment-jobs");
+
+/** Seção crítica = listar e inserir: trava mais velha que isto é de processo morto. */
+const PUBLISH_LOCK_MAX_AGE_MS = 10 * 60_000;
+
+/**
+ * #17825: trava por vídeo que o timer, o `--run-now` e o timer do corte
+ * disputam antes de listar+publicar. Lança se outra execução a segura.
+ * `maxAgeMs` cobre dono morto em outro namespace de PID (sandbox do Claude Code).
+ */
+export function youtubeCommentPublishLock(dir: string = YT_COMMENT_DEFAULT_JOBS_ROOT, timeoutMs = 1_000): (videoId: string) => () => void {
+  return (videoId) => {
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, `.publish-${videoId}.lock`);
+    acquireLock(path, timeoutMs, { maxAgeMs: PUBLISH_LOCK_MAX_AGE_MS });
+    return () => releaseLock(path);
+  };
+}
 
 /** O que o timer roda, gravado em `{job_dir}/job.json`. */
 export interface YouTubeCommentJob {
@@ -157,6 +181,8 @@ export interface YouTubeCommentDeps {
   fetch: FetchLike;
   now: () => Date;
   sleep: (ms: number) => Promise<void>;
+  /** `youtubeCommentPublishLock` (#17825); toda execução real passa. */
+  lockPublish?: (videoId: string) => () => void;
 }
 
 interface CommentThreadItem {
@@ -235,19 +261,48 @@ export async function attemptYouTubeComment(deps: YouTubeCommentDeps, creds: You
   if (status.privacyStatus !== "public") {
     return { kind: "wait", reason: `vídeo ainda não público (privacy ${status.privacyStatus ?? "?"}${status.publishAt ? `, publishAt ${status.publishAt}` : ""}): vídeo privado não aceita comentário` };
   }
-  const auth = { Authorization: `Bearer ${token}` };
+  let release: (() => void) | undefined;
   try {
-    const res = await deps.fetch(`${YOUTUBE_API_BASE}/commentThreads?part=snippet&videoId=${encodeURIComponent(job.video_id)}&maxResults=100&order=time`, { headers: auth });
-    if (!res.ok) {
-      const body = await snippet(res);
-      const reason = `commentThreads.list: ${explainYouTubeUploadError(res.status, body, "reread")}`;
-      return isFatalStatus(res.status, body) ? { kind: "fatal", reason } : { kind: "wait", reason };
-    }
-    // 200 ilegível não é "nenhum comentário": postar em cima disso duplicaria.
-    const items = listedCommentThreads(await res.json().catch(() => null));
-    if (!items) return { kind: "wait", reason: "commentThreads.list: resposta 200 sem `items` legível" };
-    const own = findOwnComment(items, creds.channelId, job.text);
-    if (own) return { kind: "already", commentId: own };
+    release = deps.lockPublish?.(job.video_id);
+  } catch (e) {
+    return { kind: "wait", reason: `outra execução pode estar comentando este vídeo (trava): ${(e as Error).message}` };
+  }
+  try {
+    return await listThenInsert(deps, creds, job, token);
+  } finally {
+    release?.();
+  }
+}
+
+/**
+ * Procura o nosso comentário em TODAS as páginas (#17825) e só publica se a
+ * listagem acabou sem ele. Falha em qualquer página nunca vale como "não existe".
+ */
+async function listThenInsert(deps: YouTubeCommentDeps, creds: YouTubeCredentials, job: YouTubeCommentJob, token: string): Promise<CommentAttempt> {
+  const auth = { Authorization: `Bearer ${token}` };
+  const listUrl = `${YOUTUBE_API_BASE}/commentThreads?part=snippet&videoId=${encodeURIComponent(job.video_id)}&maxResults=100&order=time`;
+  try {
+    const seen = new Set<string>();
+    let pageToken: string | undefined;
+    do {
+      const res = await deps.fetch(pageToken ? `${listUrl}&pageToken=${encodeURIComponent(pageToken)}` : listUrl, { headers: auth });
+      if (!res.ok) {
+        const body = await snippet(res);
+        const reason = `commentThreads.list: ${explainYouTubeUploadError(res.status, body, "reread")}`;
+        return isFatalStatus(res.status, body) ? { kind: "fatal", reason } : { kind: "wait", reason };
+      }
+      // 200 ilegível não é "nenhum comentário": postar em cima disso duplicaria.
+      const json = await res.json().catch(() => null);
+      const items = listedCommentThreads(json);
+      if (!items) return { kind: "wait", reason: "commentThreads.list: resposta 200 sem `items` legível" };
+      const own = findOwnComment(items, creds.channelId, job.text);
+      if (own) return { kind: "already", commentId: own };
+      pageToken = (json as { nextPageToken?: string }).nextPageToken || undefined;
+      if (pageToken) {
+        if (seen.has(pageToken)) return { kind: "wait", reason: "commentThreads.list repetiu o nextPageToken; listagem incompleta" };
+        seen.add(pageToken);
+      }
+    } while (pageToken);
   } catch (e) {
     return { kind: "wait", reason: `sem rede para listar os comentários: ${(e as Error).message}` };
   }

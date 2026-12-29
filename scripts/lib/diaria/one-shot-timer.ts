@@ -329,10 +329,11 @@ const SENT_SUMMARY_KEYS = new Set(["published", "scheduled", "rescheduled", "tot
 /**
  * `publish-shorts.ts` sai 0 com `send_unknown`, destino pulado, pendente, guiado
  * ou só entregue à Buffer; o único sinal é o `summary` (plano) no stdout.
+ * Saída sem `summary` é resultado desconhecido (#17820), nunca sucesso.
  */
 export function hasIncompleteSend(stdout: string): boolean {
   const last = [...stdout.matchAll(/"summary":\s*(\{[^{}]*\})/g)].pop();
-  if (!last) return false;
+  if (!last) return true;
   try {
     const summary = JSON.parse(last[1]) as Record<string, unknown>;
     return Object.entries(summary).some(([k, v]) => !SENT_SUMMARY_KEYS.has(k) && typeof v === "number" && v > 0);
@@ -468,7 +469,7 @@ export async function runOneShotJob(jobDir: string, deps: RunOneShotDeps): Promi
       return fail(jobDir, job, "tempo-esgotado", `O comando iniciou, passou de ${ONE_SHOT_CHILD_TIMEOUT_MS / 3_600_000} h e foi encerrado: não se sabe o que saiu. NÃO foi repetido. Subprocessos dele morrem quando o serviço termina (num --run à mão, podem seguir rodando).\n\nComando: ${cmd}`, deps);
     }
     if (r.started && r.code === 0 && r.unconfirmed) {
-      return fail(jobDir, job, "envio-incompleto", `O comando terminou sem tudo ter saído (envio sem confirmação, destino pulado, pendente ou guiado, ou post só entregue à Buffer): veja o summary no log e confira a conta antes de qualquer novo envio.\n\nComando: ${cmd}`, deps);
+      return fail(jobDir, job, "envio-incompleto", `O comando terminou sem tudo ter saído (envio sem confirmação, destino pulado, pendente ou guiado, post só entregue à Buffer, ou saída sem summary: resultado desconhecido): veja a saída no log e confira a conta antes de qualquer novo envio.\n\nComando: ${cmd}`, deps);
     }
     if (r.started && r.code === 0) {
       writeFileSync(join(jobDir, ONE_SHOT_CLOSED_FILE), "ok\n");

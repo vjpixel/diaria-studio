@@ -63,6 +63,7 @@
  *   de retry do #11741; recusa sem registro `done` (ausente, ilegível, de
  *   outra edição ou marcador de estado incerto) e, no `run`, com `--force`
  *   no comando.
+ * - `join` (publica) sai 1 com destino do vertical em `send_unknown` (#17820).
  * - `join` sai 1 com tarefa pendente (inclusive em background), órfã sem
  *   tentativa posterior concluída, linha ilegível no JSONL ou sentinel
  *   antecipado: nenhuma fase é dada por concluída assim. Também sai 1 com a
@@ -84,6 +85,7 @@ import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import { withFileLock } from "./lib/file-lock.ts";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
 import { logEvent } from "./lib/run-log.ts";
+import { readShortsRegistry, unconfirmedShortDestinations } from "./lib/diaria/shorts-published-store.ts";
 import { buildSpawnInvocation } from "./lib/spawn-argv.ts";
 import { currentSessionId } from "./lib/session-transcript.ts";
 import {
@@ -555,9 +557,17 @@ export async function main(argv: string[] = process.argv.slice(2), deps: PhaseCl
     const cover = verticalCoverJoin(a.dir, a.aammdd, deps.now());
     if (cover.problem) problems.push(cover.problem);
     if (cover.note) deps.err(`publica-phase join: ${cover.note}`);
+    // #17820: o `publish-shorts` sai 0 com `send_unknown`; quem mostra é a leitura do registro.
+    let sendUnknown: string[] = [];
+    try {
+      sendUnknown = unconfirmedShortDestinations(readShortsRegistry(a.dir, a.aammdd));
+    } catch (e) {
+      problems.push(`registro do vertical ilegível, envio não verificável: ${(e as Error).message}`);
+    }
+    for (const d of sendUnknown) problems.push(`vertical ${d}: envio sem confirmação (send_unknown), pode ter saído ou não — conferir na rede e dizer ao editor; NÃO reenviar`);
     for (const p of problems) deps.err(`publica-phase join: ${p}`);
     const ok = problems.length === 0;
-    deps.log(JSON.stringify({ ok, parts_pending: r.partsPending, problems, vertical_cover: cover.step }, null, 2));
+    deps.log(JSON.stringify({ ok, parts_pending: r.partsPending, problems, vertical_cover: cover.step, send_unknown: sendUnknown }, null, 2));
     return ok ? 0 : 1;
   }
   if (cmd === "report") {

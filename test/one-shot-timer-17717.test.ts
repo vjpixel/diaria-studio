@@ -178,7 +178,7 @@ describe("#17717: rodar", () => {
       assert.equal(hasIncompleteSend(JSON.stringify({ summary: { published: 1, [k]: 1 } }, null, 2)), true, k);
     }
     assert.equal(hasIncompleteSend(JSON.stringify({ summary: { published: 1, scheduled: 2, unknown: 0, skipped: 0, guided: 0 } }, null, 2)), false);
-    assert.equal(hasIncompleteSend("saída sem summary"), false);
+    assert.equal(hasIncompleteSend("saída sem summary"), true); // #17820
     await withHarness(
       async (h) => {
         await arm(h);

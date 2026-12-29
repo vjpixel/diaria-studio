@@ -1351,7 +1351,7 @@ export function buildSitePagePrBody(slug: string): string {
     "",
     "**Auto-merge (#8158, revoga o #6598):** o próprio script espera o CI e mergeia " +
       "sozinho quando fica verde — o diff é sempre 100% artefato gerado por template " +
-      "(HTML, a nav das edições vizinhas e 1 linha de `sitemap.xml`), sem julgamento editorial, mesma categoria de " +
+      "(HTML, 1 linha de `sitemap.xml` e, se a data já chegou, a nav das edições vizinhas), sem julgamento editorial, mesma categoria de " +
       "isenção de review do PR-trem/PR de resgate. Se o CI não convergir a tempo ou " +
       "vier vermelho, o PR fica aberto pra revisão manual — mesmo fallback que era o " +
       "comportamento único antes do #8158.",
