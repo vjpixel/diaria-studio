@@ -4,9 +4,9 @@
  * `run-edition-stages.ts`. É aviso, nunca bloqueio.
  *
  * A detecção é a do preflight de travas externas (`checkApiKeyLocks`); aqui só
- * se traduz o resultado. "Bloqueado" é por FORMATO, como lá: o card 4:5 não
- * aceita o `agy` (#16277), então Codex fora com `agy` ok ainda derruba a
- * Etapa 3.
+ * se traduz o resultado. "Bloqueado" é por FORMATO, como lá: com o 4:5
+ * configurado no Codex, o `agy` não é reserva dele (#16277), então Codex fora
+ * com `agy` ok ainda derruba a Etapa 3.
  */
 
 import {
@@ -103,7 +103,7 @@ export function formatImageGeneratorNotice(check: ImageGeneratorCheck, aammdd: s
     `AVISO (#17260): sem gerador de imagem utilizável nesta máquina — a geração de imagem vai falhar na(s) Etapa(s) ${stages.join(" e ")}${eia}.`,
     ...check.blocking.map(formatRow),
     ...(check.available.length > 0
-      ? [`  Disponível, mas não cobre todos os formatos desta config (ex.: o card 4:5 não aceita o agy, #16277): ${check.available.join(", ")}.`]
+      ? [`  Disponível, mas não cobre todos os formatos desta config (ex.: com o card 4:5 no Codex, o agy não é reserva, #16277): ${check.available.join(", ")}.`]
       : []),
     `  O que fazer: instalar ou fazer login conforme a "Ação" acima, ou rodar a Etapa 3 em outra máquina ` +
       `(/diaria-3-imagens ${aammdd}). As Etapas 1 e 2 seguem.`,

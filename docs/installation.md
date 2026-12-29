@@ -198,8 +198,8 @@ A pipeline gera imagem só por assinatura, sem API paga (#16277). Não há chave
 
 | Uso | Gerador | Reserva |
 |---|---|---|
-| Destaque 2:1 | Codex | `agy` |
-| Card 4:5 | Codex | nenhuma |
+| Destaque 2:1 | `agy` | Codex |
+| Card 4:5 | `agy` | Codex |
 | É IA? | `agy` | Codex |
 
 1. Codex CLI: instalar e rodar `codex login` com a conta ChatGPT ([`codex-image-setup.md`](./codex-image-setup.md)).

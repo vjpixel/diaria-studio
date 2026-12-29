@@ -10,7 +10,7 @@ import { buildResizeOptions } from './gemini-image.js';
 import { ALLOWED_ENV_VARS, DENY_RULES, createIsolatedHome, sanitizedEnv, trackTempDir } from './lib/antigravity-env.js';
 import { checkAspect, parseCliArgs, runWithTreeKill } from './codex-image.js';
 
-export const DEFAULTS = { model: 'gemini-4-neon-low', timeout_seconds: 180 };
+export const DEFAULTS = { model: 'gemini-4-neon-low', timeout_seconds: 240 };
 export { ALLOWED_ENV_VARS, DENY_RULES, sanitizedEnv };
 
 /** Folga do kill externo sobre o `--print-timeout`, para o agy encerrar sozinho e dizer por quê. */

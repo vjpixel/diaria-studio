@@ -17,25 +17,36 @@ monitor GEO) segue pela API.
 | Uso | Gerador | Reserva |
 |---|---|---|
 | É IA? (`eia`) | `agy` | Codex |
-| Destaque 2:1 (`2x1`) | Codex | `agy` |
-| Card 4:5 (`4x5`) | Codex | nenhuma |
-| `1x1` e `master` (manuais) | Codex | `agy` |
+| Destaque 2:1 (`2x1`) | `agy` | Codex |
+| Card 4:5 (`4x5`) | `agy` | Codex |
+| `1x1` e `master` (manuais) | `agy` | Codex |
 
-O Codex é o padrão do 2:1 porque entrega 1774x887 (reduz para 1600x800); o
-`agy` entrega 1344x756, que vira 1344x672 e é ampliado cerca de 1,19x. No 4:5 o
-`agy` fica abaixo de 1080x1350 e não entra de reserva: falhando o Codex, a etapa
-para com erro. Os tamanhos do Codex (1774x887 no 2:1, 1122x1402 no 4:5) foram
-medidos nos PNGs de `~/.codex/generated_images/` do 300 em 22/12/2026.
+O editor passou o `agy` a principal em 28/12/2026 (#17651) para reduzir a cota
+do Codex. No teste às cegas da #17308 (7 pares por formato), a preferência deu
+empate técnico, e ele não publicaria 3 imagens do `agy` e 1 do Codex.
+
+- **Tamanho:** o `agy` entrega 1344x756 no 2:1 (ampliado cerca de 1,19x para
+  1600x800) e 864x1152 no 4:5 (1,25x para 1080x1350). O Codex entrega 1774x887
+  e 1122x1402, medidos no 300 em 22/12/2026.
+- **Cota:** em 28/12/2026, cada janela deu de 12 a 15 imagens brutas, com 9
+  aproveitáveis na melhor. Uma edição pede 7, sem refações. No 429, o Codex faz
+  as que faltam. O `agy usage` não mostra esse limite.
+- **Tempo:** uma chamada que gerou três imagens levou 160 s; por isso
+  `timeout_seconds` é 240. Somado aos 300 s do Codex de reserva, fica abaixo dos
+  10 minutos que a Etapa 3 espera pelo É IA?.
+
+Se o 4:5 voltar para o Codex, o `agy` não entra de reserva nele
+(`resolveImageFallbackForUse`).
 
 ## Gerador por uso (#16125)
 
-`image_generator` é o gerador global (`codex`). A chave opcional
+`image_generator` é o gerador global (`antigravity`). A chave opcional
 `image_generator_by_use` escolhe outro por uso e herda o global quando o uso
 não aparece:
 
 ```json
-"image_generator": "codex",
-"image_generator_by_use": { "eia": "antigravity" }
+"image_generator": "antigravity",
+"image_generator_by_use": { "4x5": "codex" }
 ```
 
 Usos válidos: `eia` (lado IA do É IA?, `eia-compose.ts`), `2x1` (hero dos

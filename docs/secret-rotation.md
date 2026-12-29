@@ -14,7 +14,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 |---|---|---|---|
 | `CLARICE_API_KEY` | env var (`.env` + shell + `claude_desktop_config.json`) | Sem expiração nativa | `mcp__clarice__correct_text` retorna 401/403 |
 | `GEMINI_API_KEY` | env var (`.env`) | Sem expiração nativa | `scripts/gemini-image.js` (só manual) retorna 401/`PERMISSION_DENIED`, tradução do É IA? falha |
-| Login Codex (ChatGPT) | `~/.codex/auth.json` por máquina | Sessão pode expirar | preflight do Stage 0 (`codex login status`, #9093) marca `expired`; `codex-image.js` falha e o fallback assume |
+| Login Codex (ChatGPT) | `~/.codex/auth.json` por máquina | Sessão pode expirar | preflight do Stage 0 (`codex login status`, #9093) marca `expired`; o `agy` segue gerando, sem reserva (#17651) |
 | Google OAuth (`refresh_token`) | `~/.config/diaria/.credentials.json` | Raramente expira (revogação manual ou 6 meses sem uso) | `google-auth.ts` retorna `invalid_grant` |
 | Facebook Page token | `~/.config/diaria/.fb-credentials.json` (`page_access_token`) | 60 dias se short-lived; nunca se long-lived com renew | `publish-facebook.ts` retorna 190 (`OAuthException`) |
 | `INSTAGRAM_ACCESS_TOKEN` | Doppler + `.env` (Neo e 300) + secret do Worker `diaria-linkedin-cron` | Sem expiração (token de usuário do sistema) | Itens `channel="instagram"` vão pra DLQ no Worker; `publish-instagram.ts` retorna 190 (`OAuthException`) |
@@ -258,8 +258,8 @@ Tabela de mapeamento erro → credencial:
 |---|---|---|
 | Facebook Page token | Posts FB não saem da janela ideal de horário | Editor publica manual via Meta Business Suite (texto + imagem `04-d{N}.jpg`) |
 | Google OAuth | Drive sync para; revisão pelo celular não funciona; inbox editorial não drena (`auth_expired`) | Continuar a edição sem sync; revisar no terminal |
-| Login Codex expirado | Destaques 2:1 caem no `agy` (`codex.fallback`) e a legenda reflete o gerador efetivo (#9095); o card 4:5 não tem reserva e o Stage 3 para com erro | `codex login` na máquina e re-rodar o Stage 3 |
-| Login do `agy` expirado | É IA? cai no Codex (`antigravity.fallback`); o 2:1 fica sem reserva | Refazer o login do `agy` (`docs/antigravity-image.md`) |
+| Login Codex expirado | As imagens ficam sem reserva: se o `agy` falhar ou esgotar a cota, o Stage 3 para com erro | `codex login` na máquina e re-rodar o Stage 3 |
+| Login do `agy` expirado | Todas as imagens caem no Codex (`antigravity.fallback`) e gastam a cota dele; a legenda reflete o gerador efetivo (#9095) | Refazer o login do `agy` (`docs/antigravity-image.md`) |
 | Gemini API key | Tradução do É IA? e monitor GEO falham; nenhuma imagem depende dela | Rotacionar |
 | Cloudflare API token | Scripts manuais (`redate-edition.ts`, `d1-locks-setup.ts`) falham; nenhuma imagem depende dele | Rotacionar |
 | Clarice | Stage 2 trava no diff | Pular revisão Clarice e seguir com texto bruto do writer |
