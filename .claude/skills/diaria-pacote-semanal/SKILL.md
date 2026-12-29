@@ -635,7 +635,8 @@ A skill termina aqui, com uma lista só:
   "abortar" no gate ou por Passo 5 parado (blast radius, tag vazia), também
   com `/diaria-claude-semanal {D}`; Claude em Dia com registro
   ambíguo ou `--send` com exit 1/3; resumo dos apoiadores não agendado, com o
-  motivo (sai com o `--send` do Passo 7 depois do sim do editor, até domingo; a
+  motivo (para sair até domingo: refazer a prévia sem `--rebuild`, mostrar ao
+  editor e, com o sim, rodar o `--send` do Passo 7 com o `sha` dela; a
   task `Diaria-Apoio-Semanal-Pendente` avisa por e-mail no sábado 18:00). Listar somente as exceções que de fato ocorreram.
 
 ### Handoff automático para o Neo sem Chrome (#13053)

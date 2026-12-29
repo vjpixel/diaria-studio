@@ -157,6 +157,12 @@ interface Draft {
 export const draftSha = (d: Pick<Draft, "subject" | "previewText" | "html">): string =>
   createHash("sha256").update(JSON.stringify([d.subject, d.previewText, d.html])).digest("hex").slice(0, 16);
 
+/** Texto visível do rascunho; desfaz as entidades que `apoio-semanal.ts` escreve. */
+function htmlToText(html: string): string {
+  const entidades: Record<string, string> = { lt: "<", gt: ">", quot: '"', "#39": "'", "#123": "{", "#125": "}", amp: "&" };
+  return html.replace(/<[^>]*>/g, "\n").replace(/&(lt|gt|quot|#39|#123|#125|amp);/g, (_, e: string) => entidades[e]);
+}
+
 /** Horário do envio: domingo 09:00 BRT ou, se já passou, daqui a 5 minutos. */
 function resolveSendAt(saturday: string, now: Date): string {
   const agendado = apoioSemanalSendAt(saturday);
@@ -175,11 +181,11 @@ function readDraft(dir: string): Draft | null {
     meta = JSON.parse(readFileSync(metaPath, "utf8"));
     html = readFileSync(htmlPath, "utf8");
   } catch (e) {
-    throw new ApoioSemanalGuardError(`rascunho ilegível em ${dir} (${(e as Error).message}).`);
+    throw new ApoioSemanalGuardError(`rascunho ilegível em ${dir} (${(e as Error).message}). Apague draft.json para montar outro.`);
   }
   const { subject, previewText, porClique, autoSha } = meta;
   if (typeof subject !== "string" || !subject.trim() || typeof previewText !== "string" || !html.trim()) {
-    throw new ApoioSemanalGuardError(`rascunho incompleto em ${dir}: faltam assunto, texto de prévia ou corpo.`);
+    throw new ApoioSemanalGuardError(`rascunho incompleto em ${dir}: faltam assunto, texto de prévia ou corpo. Apague draft.json para montar outro.`);
   }
   return { subject, previewText, porClique: porClique === true, html, autoSha };
 }
@@ -239,9 +245,10 @@ export async function runApoioSemanal(opts: ApoioSemanalRunOptions): Promise<Apo
     if (draft) {
       log("rascunho existente mantido (use --rebuild para montar outro).");
       const pares = loadWindowIntentionalErrors(join(opts.rootDir, "data/editions"), apoioSemanalWindow(saturday));
-      const { blocking, advisory } = findDraftIntentionalErrorLeaks(`${draft.subject}\n${draft.html}`, pares);
-      const achados = [...blocking, ...advisory];
-      if (achados.length > 0) log(`AVISO: ${formatIntentionalErrorAdvisory(achados, "resumo semanal")}`);
+      const texto = [draft.subject, draft.previewText, htmlToText(draft.html)].join("\n");
+      const { blocking, advisory } = findDraftIntentionalErrorLeaks(texto, pares);
+      if (advisory.length > 0) log(`AVISO: ${formatIntentionalErrorAdvisory(advisory, "resumo semanal")}`);
+      if (blocking.length > 0) throw new ApoioSemanalGuardError(formatIntentionalErrorLeaks(blocking, "resumo semanal"));
     } else {
       draft = buildDraft(opts, deps.loadPosts);
       const { html, ...meta } = { ...draft, autoSha: draftSha(draft) };
@@ -283,7 +290,7 @@ export async function runApoioSemanal(opts: ApoioSemanalRunOptions): Promise<Apo
     if (!email) throw new ApoioSemanalGuardError(`sem rascunho revisado em ${dir}: rode sem --send e leve a prévia ao editor.`);
     if (!opts.sha || opts.sha !== draftSha(email)) {
       throw new ApoioSemanalGuardError(
-        `o rascunho (sha ${draftSha(email)}) não é o que o editor aprovou (--sha ${opts.sha || "ausente"}): refaça a prévia e leve ao gate.`,
+        `o rascunho atual não é o que o editor aprovou (--sha ${opts.sha || "ausente"}): refaça a prévia e leve ao gate.`,
       );
     }
     const kit = deps.resolveKitConfig();
@@ -387,6 +394,9 @@ function assertSaturday(saturday: string): void {
 /** O editor deixou o resumo fora da semana: silencia o aviso, sem impedir um envio posterior. */
 export function pularSemana(rootDir: string, saturday: string): void {
   assertSaturday(saturday);
+  if (existsSync(join(weekDir(rootDir, saturday), "published.json"))) {
+    throw new ApoioSemanalGuardError(`a semana ${saturday} já tem registro de envio: para não sair, cancele o broadcast no Kit.`);
+  }
   mkdirSync(weekDir(rootDir, saturday), { recursive: true });
   writeFileAtomic(join(weekDir(rootDir, saturday), "pulada.json"), JSON.stringify({ at: new Date().toISOString() }) + "\n");
 }

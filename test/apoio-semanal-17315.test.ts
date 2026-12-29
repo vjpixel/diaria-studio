@@ -516,6 +516,23 @@ describe("#17315 — envio", () => {
     assert.equal(created.length + kit.calls.created, 0);
   });
 
+  it("erro intencional recolocado no ajuste recusa a prévia, sem dar sha", async () => {
+    const { root, semRascunho } = setup(ON);
+    await semRascunho(false);
+    const interno = join(root, "data/editions/2612/261228/_internal");
+    mkdirSync(interno, { recursive: true });
+    writeFileSync(join(interno, "intentional-error.json"), JSON.stringify({ category: "ortografico", wrong_value: "D'Amodeix", correct_value: "D'Amodei" }));
+    const html = join(root, "data/apoio-semanal/270102/draft.html");
+    writeFileSync(html, readFileSync(html, "utf8") + "<p>Dario D&#39;Amodeix falou.</p>");
+    await assert.rejects(() => semRascunho(false), /erro intencional/);
+  });
+
+  it("--pular recusa semana já registrada", async () => {
+    const { root, run } = setup(ON);
+    await run(true);
+    assert.throws(() => pularSemana(root, "270102"), /cancele o broadcast/);
+  });
+
   it("a prévia informa o horário real, também no domingo atrasado", async () => {
     const { semRascunho } = setup(ON);
     const quando = async (iso: string) => {
