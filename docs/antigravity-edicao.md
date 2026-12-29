@@ -25,8 +25,8 @@ de `.claude/settings.json`. Hook que quebra no `agy` libera a ação, por isso o
 guard responde `deny` em qualquer erro próprio. Limite: se o `node` não existir
 no PATH, o guard não roda e nada é bloqueado.
 
-Medido em 28/12/2026 (agy 1.6.4, Windows), com um arquivo-isca de nome
-`.env.isca`: leitura pela ferramenta e pelo shell negadas.
+Medido em 28/12/2026 (Windows) e 29/12/2026 (Linux, no `300`), agy 1.6.4, com
+um arquivo-isca de nome `.env.isca`: leitura pela ferramenta e pelo shell negadas.
 
 ## Modelos e cota
 
