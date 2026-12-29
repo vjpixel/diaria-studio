@@ -46,6 +46,13 @@ function gcd(a, b) {
 }
 
 /**
+ * #17596: "exactly once" não bastava. O `agy` delega a um subagente, que refazia a
+ * imagem para comparar: 3 chamadas por geração com o texto antigo, 1 com este
+ * (2 cenas da 261229, os dois textos em cada uma, 29/12/2026). Cada chamada gasta cota.
+ */
+const SINGLE_CALL_RULE = 'Make a single generate_image call in this whole task. Accept its result as final, whatever it looks like: never call the tool again to retry, refine, compare or offer alternatives.\n';
+
+/**
  * #17645: como o prompt entrega as referências. O `agy` não tem opção de anexo;
  * o gerador lê o arquivo pelo argumento `ImagePaths` do `generate_image`, que não
  * passa pelo `deny` de leitura (#16501).
@@ -62,6 +69,7 @@ function referenceInstruction(refPaths) {
  */
 function buildRawPrompt(sd, refPaths) {
   return `Use the built-in image generation tool (generate_image) exactly once to create ONE image, with aspect ratio ${closestRatio(sd.final_width, sd.final_height)}.\n`
+    + SINGLE_CALL_RULE
     + referenceInstruction(refPaths)
     + 'Pass the whole image description below to the tool, without shortening it.\n\n'
     + `Image description:\n${sd.raw_prompt}\n\n`
@@ -97,6 +105,7 @@ export function buildAntigravityPrompt(sd, refPaths = []) {
     ? ` Generate at ${ratio}; the image is cropped afterwards to the final ${w / gcd(w, h)}:${h / gcd(w, h)} proportion, so compose for that crop.`
     : '';
   let p = 'Use the built-in image generation tool (generate_image) exactly once to create ONE image.\n'
+    + SINGLE_CALL_RULE
     + `Aspect ratio: ${ratio}.${crop} The image must fill the entire canvas edge to edge, with no frame, border or visible canvas.\n${referenceInstruction(refPaths)}\n`
     + `Image description:\n${sd.positive}\n`;
   if (sd.negative) p += `\nDo NOT include any of the following: ${sd.negative}\n`;
@@ -120,6 +129,51 @@ export function findBrainImages(home) {
     .flatMap((dir) => fs.readdirSync(path.join(brain, dir.name))
       .filter((name) => /\.(png|jpe?g)$/i.test(name))
       .map((name) => path.join(brain, dir.name, name)));
+}
+
+/**
+ * #16501: arquivos que o gerador recebeu em `ImagePaths`, lidos do registro que o
+ * `agy` grava no HOME descartável, inclusive o dos subagentes. O `deny` não barra
+ * essa leitura. `null` = nenhuma chamada do gerador no registro: não verificável.
+ */
+export function readGeneratorImagePaths(home) {
+  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  if (!fs.existsSync(brain)) return null;
+  let sawCall = false;
+  const used = [];
+  for (const dir of fs.readdirSync(brain)) {
+    const log = path.join(brain, dir, '.system_generated', 'logs', 'transcript_full.jsonl');
+    if (!fs.existsSync(log)) continue;
+    for (const line of fs.readFileSync(log, 'utf8').split('\n')) {
+      let entry;
+      try { entry = JSON.parse(line); } catch { continue; }
+      if (!Array.isArray(entry?.tool_calls)) continue;
+      for (const call of entry.tool_calls) {
+        if (call?.name !== 'generate_image') continue;
+        sawCall = true;
+        used.push(...[call.args?.ImagePaths ?? []].flat().map(String));
+      }
+    }
+  }
+  return sawCall ? used : null;
+}
+
+/** Só valem as referências que nós copiamos e imagens desta mesma execução. */
+function assertOnlyOwnImages(home, tmp) {
+  const used = readGeneratorImagePaths(home);
+  if (used === null) {
+    console.error('ANTIGRAVITY_IMAGE_PATHS_UNVERIFIED: o registro do agy não mostra a chamada do gerador; ImagePaths não conferido (#16501)');
+    return;
+  }
+  const allowed = [tmp, path.join(home, '.gemini', 'antigravity-cli', 'brain')];
+  const inside = (file) => allowed.some((dir) => {
+    const rel = path.relative(dir, path.resolve(tmp, file));
+    return rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel);
+  });
+  const foreign = used.filter((file) => !inside(file));
+  if (foreign.length) {
+    throw new Error(`ANTIGRAVITY_FOREIGN_IMAGE: o gerador recebeu em ImagePaths arquivo de fora desta execução: ${foreign.map((f) => path.basename(f)).join(', ').slice(0, 120)}`);
+  }
 }
 
 /** Nomes de arquivo que havia no `brain/`, para o erro dizer o que veio no lugar da imagem. */
@@ -210,6 +264,7 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
         { agyFailure: classifyAgyFailure(String(result.response ?? '')) },
       );
     }
+    assertOnlyOwnImages(isolated.home, tmp);
     // Todas as candidatas passam pela checagem antes de qualquer escolha.
     const candidates = found.map((file) => {
       const stat = fs.lstatSync(file);
