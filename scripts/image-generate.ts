@@ -514,6 +514,16 @@ async function main() {
       },
     });
     effectiveGenerator = outcome.backend;
+    // #17651: só o 2:1 tem sidecar (é ele que leva legenda); aqui fica o
+    // registro de quem fez cada imagem, inclusive o card 4:5.
+    logEvent({
+      edition: editionFromOutDir(normalizedOutDir),
+      stage: 3,
+      agent: "image-generate",
+      level: "info",
+      message: `${destaque} ${ratio} gerada por ${effectiveGenerator}`,
+      details: { destaque, ratio, generator: effectiveGenerator, configured: generator },
+    }, ROOT);
   } catch (e: unknown) {
     console.error(`image-generate: ${noPaidFallbackMessage(generator, resolveImageFallbackForUse(platformCfg, imageUse))}`);
     process.exit((e as { status?: number }).status ?? 1);

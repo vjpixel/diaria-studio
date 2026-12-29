@@ -258,8 +258,8 @@ Tabela de mapeamento erro → credencial:
 |---|---|---|
 | Facebook Page token | Posts FB não saem da janela ideal de horário | Editor publica manual via Meta Business Suite (texto + imagem `04-d{N}.jpg`) |
 | Google OAuth | Drive sync para; revisão pelo celular não funciona; inbox editorial não drena (`auth_expired`) | Continuar a edição sem sync; revisar no terminal |
-| Login Codex expirado | Destaques 2:1 caem no `agy` (`codex.fallback`) e a legenda reflete o gerador efetivo (#9095); o card 4:5 não tem reserva e o Stage 3 para com erro | `codex login` na máquina e re-rodar o Stage 3 |
-| Login do `agy` expirado | É IA? cai no Codex (`antigravity.fallback`); o 2:1 fica sem reserva | Refazer o login do `agy` (`docs/antigravity-image.md`) |
+| Login Codex expirado | As imagens ficam sem reserva: se o `agy` falhar ou esgotar a cota, o Stage 3 para com erro | `codex login` na máquina e re-rodar o Stage 3 |
+| Login do `agy` expirado | Todas as imagens caem no Codex (`antigravity.fallback`) e gastam a cota dele; a legenda reflete o gerador efetivo (#9095) | Refazer o login do `agy` (`docs/antigravity-image.md`) |
 | Gemini API key | Tradução do É IA? e monitor GEO falham; nenhuma imagem depende dela | Rotacionar |
 | Cloudflare API token | Scripts manuais (`redate-edition.ts`, `d1-locks-setup.ts`) falham; nenhuma imagem depende dele | Rotacionar |
 | Clarice | Stage 2 trava no diff | Pular revisão Clarice e seguir com texto bruto do writer |

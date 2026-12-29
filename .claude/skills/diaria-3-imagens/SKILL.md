@@ -5,7 +5,7 @@ description: Roda a Etapa 3 (É IA? + imagens de destaque). Uso — `/diaria-3-i
 
 # /diaria-3-imagens
 
-Dispara a Etapa 3 da edição diar.ia.br: coleta o resultado do `eia-composer` (disparado em background na Etapa 1) e gera as 3 imagens de destaque em estilo impasto Van Gogh pelo Codex CLI (2:1 com o `agy` de reserva; card 4:5 só no Codex), sem API paga (#16277).
+Dispara a Etapa 3 da edição diar.ia.br: coleta o resultado do `eia-composer` (disparado em background na Etapa 1) e gera as 3 imagens de destaque em estilo impasto Van Gogh pelo `agy`, com o Codex de reserva (#17651), sem API paga (#16277).
 
 ## Argumentos
 
@@ -34,7 +34,7 @@ Dispara a Etapa 3 da edição diar.ia.br: coleta o resultado do `eia-composer` (
 ## Passo 0 — Task tracking setup (#904)
 
 **Defensive cleanup**: varrer `TaskList()` e marcar como `completed` qualquer task `in_progress` de Stages anteriores (`Stage 0*`, `Stage 1*`, `Stage 2*`). Em seguida, criar tasks pra esta etapa: `Stage 3a — É IA? collect/regenerate`, `Stage 3b — image generate (d1/d2/d3)`, `Stage 3c — gate humano`. Marcar `completed` quando cada passo retornar; `Stage 3c` fecha imediatamente após aprovação do gate. Detalhe completo em `.claude/agents/orchestrator.md` § "Task tracking — UI hygiene". **No-op se TaskCreate/TaskUpdate não estiver disponível**.
-- Gerador de imagem: só assinatura, nunca API paga (#16277). `platform.config.json > image_generator` é `codex` (destaques 2:1 com o `agy` de reserva; card 4:5 só Codex, sem reserva) e o É IA? sai pelo `agy` com Codex de reserva (`image_generator_by_use.eia`, #16125). Precisa do Codex CLI logado com a conta ChatGPT (`codex login`, ver `docs/codex-image-setup.md`); o preflight do Stage 0 só bloqueia quando algum uso fica sem gerador (`docs/antigravity-image.md`)
+- Gerador de imagem: só assinatura, nunca API paga (#16277). `platform.config.json > image_generator` é `antigravity` em todas as imagens, com o Codex de reserva (#17651; outro gerador por uso em `image_generator_by_use`, #16125). Precisa do `agy` logado (`docs/antigravity-image.md`) e do Codex CLI logado com a conta ChatGPT (`codex login`, ver `docs/codex-image-setup.md`); o preflight do Stage 0 só bloqueia quando algum uso fica sem gerador (`docs/antigravity-image.md`)
 - Para as imagens de destaque: `{EDIR}/_internal/02-d1-prompt.md`, `_internal/02-d2-prompt.md`, `_internal/02-d3-prompt.md` devem existir (gerados pela Etapa 2 — writer; #607)
 - (Opcional) `BEEHIIV_API_KEY` + `BEEHIIV_PUBLICATION_ID` para auto-fill de resultado do poll anterior no É IA?
 

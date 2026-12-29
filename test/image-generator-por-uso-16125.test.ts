@@ -95,12 +95,12 @@ describe("#16125 schema de platform.config.json", () => {
     assert.throws(() => parsePlatformConfig({ image_generator_by_use: { eia: "dalle" } } as never), /gerador desconhecido \\?"dalle/);
   });
 
-  it("platform.config.json vivo: É IA? pelo agy, destaques pelo Codex, nunca API paga (#16277)", () => {
+  it("platform.config.json vivo: agy em todas as imagens com o Codex de reserva, nunca API paga (#17651, #16277)", () => {
     const cfg = parsePlatformConfig(JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")));
-    assert.equal(resolveImageGenerator(cfg), "codex");
+    assert.equal(resolveImageGenerator(cfg), "antigravity");
     assert.deepEqual(
       IMAGE_USES.map((u) => [u, resolveImageGenerator(cfg, u), resolveImageFallbackForUse(cfg, u)]),
-      [["eia", "antigravity", "codex"], ["2x1", "codex", "antigravity"], ["4x5", "codex", undefined]],
+      IMAGE_USES.map((u) => [u, "antigravity", "codex"]),
     );
   });
 });

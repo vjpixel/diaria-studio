@@ -133,8 +133,8 @@ export type ExecFn = (scriptRelPath: string, args: string[]) => StepResult;
  * que roda em paralelo. Mesmo contrato de retorno. */
 export type AsyncExecFn = (scriptRelPath: string, args: string[]) => Promise<StepResult>;
 
-/** #14036: teto por `image-generate.ts`. O Codex tem 300 s próprios
- * (`codex.timeout_seconds`), o fallback outro tanto, mais a compressão. */
+/** #14036: teto por `image-generate.ts`. O principal e a reserva têm 300 s cada
+ * (`antigravity.timeout_seconds`, `codex.timeout_seconds`), mais a compressão. */
 export const IMAGE_JOB_TIMEOUT_MS = 15 * 60 * 1000;
 
 /** Resultado de `killChildTree`: `ok` = o PID do filho foi morto (ou já

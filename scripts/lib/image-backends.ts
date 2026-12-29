@@ -158,8 +158,9 @@ export function resolveImageGeneratorsInUse(cfg: ImageGeneratorConfig): ImageGen
 
 /**
  * #16125: fallback do gerador DO USO (nunca encadeia, ver `resolveImageFallback`).
- * #16277: o card 4:5 não aceita o `agy` de reserva. Ele só entrega 1K (abaixo
- * de 1080×1350), então falha do Codex no 4:5 é erro, nunca imagem ampliada.
+ * #16277: com o Codex de principal no 4:5, o `agy` não entra de reserva (só
+ * entrega 1K, abaixo de 1080×1350) e a falha é erro. Não vale para o `agy` de
+ * principal, que o editor aceitou ampliado (#17651).
  */
 export function resolveImageFallbackForUse(cfg: ImageGeneratorConfig, use?: ImageUse): ImageFallback | undefined {
   const fb = resolveImageFallback({ ...cfg, image_generator: resolveImageGenerator(cfg, use) });
