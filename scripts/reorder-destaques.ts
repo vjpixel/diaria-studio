@@ -118,7 +118,8 @@ import {
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { readDestaqueCount } from "./lib/invariant-checks/stage-3.ts";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
+import { recordUndoOnExit } from "./lib/destaque-undo-journal.ts"; // #17637
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #3491: layout flat+nested
 import {
   loadIntentionalErrorJson,
@@ -433,6 +434,8 @@ export function parseArgs(argv: string[]): CliArgs {
   // "--") → parseArgsSimple replica; por isso removemos "--dry-run" antes de
   // repassar pro parser genérico, senão ele tentaria consumir o próximo token
   // como se "--dry-run" fosse uma flag de valor.
+  // #17698: `--dry-run=1` não casa com o teste abaixo e o reorder seria gravado.
+  if (refuseDryRunValue(argv, "reorder-destaques")) process.exit(2);
   const dryRun = argv.includes("--dry-run");
   const args = parseArgsSimple(argv.filter((a) => a !== "--dry-run"));
   if (!args.edition || !args["new-order"]) {
@@ -1623,6 +1626,8 @@ function main(): void {
     console.log(JSON.stringify({ edition: args.edition, no_op: true }, null, 2));
     return;
   }
+
+  if (!args.dryRun) recordUndoOnExit(editionDir, "reorder-destaques"); // #17637
 
   const modified: FilesModified = { rewritten: [], renamed: [], removed: [] };
   // (#8679, review finding #1) Avisos não-fatais que precisam sobreviver no
