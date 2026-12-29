@@ -16,9 +16,10 @@
 
 import { statSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import { extractScoringFeatures, editionDateFromAammdd, type ScoringFeatureRow } from "./lib/scoring-features.ts";
+refuseDryRunEntrypoint(import.meta.url, "backfill-scoring-features.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

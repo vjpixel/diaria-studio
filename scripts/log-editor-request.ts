@@ -40,8 +40,9 @@
 import { appendFileSync, mkdirSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
+refuseDryRunEntrypoint(import.meta.url, "log-editor-request.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

@@ -22,9 +22,10 @@
  * Erro de leitura/escrita do plano → CLI exit 2 (nunca vira `reawait` mudo).
  */
 import { writePlanJsonAtomic } from "./plan-local-shadow.ts";
-import { isMainModule, parseArgs } from "./cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./cli-args.ts";
 import { readPlanJson } from "./plan-safe-backup.ts";
 import { resolveAgainstMainCheckout } from "./main-checkout-root.ts";
+refuseDryRunEntrypoint(import.meta.url, "lib/ci-queue-reawait.ts"); // #17821
 
 /** Exit do `wait-pr-checks.sh` pra "ainda em fila de runner" (#10578). */
 export const QUEUE_EXIT_CODE = 7;

@@ -39,11 +39,12 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { parseEditionDate } from "./compute-social-schedule.ts";
 import { appendSocialPosts, readSocialPublished, RESUME_SKIP_STATUSES, type PostEntry } from "./lib/social-published-store.ts";
 import { exceedsTikTokLead, tiktokDeferredUntil, TIKTOK_MAX_LEAD_HOURS, TIKTOK_PHOTO_MAX_IMAGES } from "./lib/tiktok-carousel.ts";
 import type { TikTokPrepPost } from "./prep-tiktok-posts.ts";
+refuseDryRunEntrypoint(import.meta.url, "prep-weekly-tiktok.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

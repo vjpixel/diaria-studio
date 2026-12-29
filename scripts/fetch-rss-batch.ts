@@ -35,7 +35,8 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fetchRss, type Article } from "./fetch-rss.ts";
 import { fetchSitemapEntries } from "./lib/fetch-sitemap.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "fetch-rss-batch.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

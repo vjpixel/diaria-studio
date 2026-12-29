@@ -27,7 +27,8 @@ import {
   ALL_SECTION_NAMES_PATTERN,
   SECTION_EMOJI_PREFIX,
 } from "./lib/section-naming.ts";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "singularize-md-sections.ts"); // #17821
 
 interface SectionMutation {
   name: string;

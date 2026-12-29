@@ -40,7 +40,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { extractUrls, canonicalize, cleanUrlTail } from "./lib/url-utils.ts";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   isTrackingUrl,
   decodeTrackerUrl,
@@ -58,6 +58,7 @@ import { unionNewsletterMentions } from "./lib/newsletter-mention-bonus.ts"; // 
 // do auto-forward antigo). Reexportado aqui pra não quebrar imports
 // existentes deste módulo (incl. test/capture-newsletter-urls.test.ts).
 import { stripHtml } from "./lib/strip-html.ts";
+refuseDryRunEntrypoint(import.meta.url, "capture-newsletter-urls.ts"); // #17821
 export { stripHtml };
 
 const ROOT = resolve(import.meta.dirname, "..");

@@ -115,7 +115,7 @@
  */
 
 import type { DatabaseSync } from "node:sqlite";
-import { isMainModule, getStringArg, hasFlag } from "./cli-args.ts";
+import { isMainModule, getStringArg, hasFlag, refuseDryRunEntrypoint } from "./cli-args.ts";
 import {
   DEFAULT_DB_PATH,
   openDiariaSubscribersDbSafe,
@@ -142,6 +142,7 @@ import {
   type EdicaoEventEntry,
 } from "./diaria-subscribers-edicao-canonica.ts";
 import type { BeehiivBackupSubscriber } from "./beehiiv-backup-snapshots.ts";
+refuseDryRunEntrypoint(import.meta.url, "lib/leitor-store.ts"); // #17821
 
 /** As plataformas da DIÁRIA — desde #7196, `PLATFORMS` do store já é
  *  exclusivamente diária (`brevo_clarice` nunca entra), então isto é hoje

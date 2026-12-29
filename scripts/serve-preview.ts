@@ -107,7 +107,7 @@ import {
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { resolve, dirname, basename, join, extname, normalize, sep } from "node:path";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { detectExecMode } from "./lib/exec-mode.ts";
 // Reusa o mecanismo de persist-to já testado de upload-html-public.ts
@@ -117,6 +117,7 @@ import { detectExecMode } from "./lib/exec-mode.ts";
 import { persistFieldToJsonFile } from "./upload-html-public.ts";
 import { isLoopbackHostHeader } from "./lib/shared/loopback-host.ts";
 import { logEvent } from "./lib/run-log.ts";
+refuseDryRunEntrypoint(import.meta.url, "serve-preview.ts"); // #17821
 
 // #3546: SEMPRE loopback — nunca 0.0.0.0, nunca exposto na rede local.
 const HOST = "127.0.0.1";

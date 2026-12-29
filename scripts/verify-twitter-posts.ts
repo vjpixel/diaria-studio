@@ -39,8 +39,9 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { applyReconciledPosts, type PostEntry, type SocialPublished } from "./lib/social-published-store.ts";
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+refuseDryRunEntrypoint(import.meta.url, "verify-twitter-posts.ts"); // #17821
 export type { PostEntry, SocialPublished };
 
 const BUFFER_GRAPHQL_URL = "https://api.buffer.com/graphql";

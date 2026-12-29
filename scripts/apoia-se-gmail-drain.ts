@@ -16,7 +16,8 @@
 
 import { resolve } from "node:path";
 import { drainApoiaSeNotifications } from "./lib/apoia-se-gmail-drain.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "apoia-se-gmail-drain.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

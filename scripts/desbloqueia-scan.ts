@@ -140,7 +140,7 @@
  */
 import { readGhRetryingTimeout, spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
 import { parseDependsOn } from "./lib/issue-depends-on.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 
 import {
   foraDoEscopoItem,
@@ -165,6 +165,7 @@ import { AUTHOR_ACCEPTED_LABEL, fetchOpenItemAuthors, type ItemAuthor } from "./
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DEFAULT_ISSUE_REPO, ISSUE_REPOS_CONFIG_ROOT, formatIssueRef, isDefaultIssueRepo, resolveRepoFlag } from "./lib/issue-repos.ts";
+refuseDryRunEntrypoint(import.meta.url, "desbloqueia-scan.ts"); // #17821
 
 /**
  * Valores de `--track`. `sem-sinal` NÃO é um `ExecTrack` — é o subconjunto de

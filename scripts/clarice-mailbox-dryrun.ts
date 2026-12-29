@@ -13,7 +13,7 @@
 
 import { allRows } from "./lib/sqlite-rows.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   openClariceDb,
   DEFAULT_DB_PATH,
@@ -26,6 +26,7 @@ import {
   computeMailboxDryrunReport,
   renderMailboxDryrunMarkdown,
 } from "./lib/clarice-mailbox-dryrun.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-mailbox-dryrun.ts"); // #17821
 
 interface RawRow {
   email: string;

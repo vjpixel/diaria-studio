@@ -21,12 +21,13 @@
  */
 
 import { existsSync } from "node:fs";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   checkOvernightPlanMotivos,
   OVERNIGHT_PULADA_MOTIVOS,
 } from "./lib/overnight-plan-motivo.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-overnight-plan-motivo.ts"); // #17821
 
 if (isMainModule(import.meta.url)) {
   const { values } = parseArgs(process.argv.slice(2));

@@ -39,9 +39,10 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "./lib/cli-args.ts";
+import { parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { TIPO_TO_EFEITO, EDICAO_EFEITOS, isTipoValido, TIPOS_VALIDOS, type EdicaoEfeito } from "./lib/ads-rolling-window.ts";
+refuseDryRunEntrypoint(import.meta.url, "ads-registrar-edicao.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_EDICOES_JSONL_PATH = resolve(ROOT, "data/aquisicao/teste-2608/edicoes.jsonl");

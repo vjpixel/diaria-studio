@@ -208,6 +208,19 @@ export function refuseDryRun(
 }
 
 /**
+ * #17821: `refuseDryRun` para o topo do módulo, logo depois dos imports: quando
+ * `importMetaUrl` é o entrypoint, sai 2 antes de qualquer efeito; importado,
+ * não faz nada. `beforeSeparator`: em wrapper, o que vem depois de `--` é do
+ * comando filho e não é conferido.
+ */
+export function refuseDryRunEntrypoint(importMetaUrl: string, script: string, opts: { beforeSeparator?: boolean } = {}): void {
+  if (!isEntrypoint(importMetaUrl)) return;
+  let argv = process.argv.slice(2);
+  if (opts.beforeSeparator && argv.includes("--")) argv = argv.slice(0, argv.indexOf("--"));
+  if (refuseDryRun(argv, script)) process.exit(2);
+}
+
+/**
  * #17300: para script COM ensaio. `--dry-run=1` e `--dry-run valor` vão para
  * `values`, não para `flags`, e `hasFlag` responde false: o script escreveria de
  * verdade. Recusa as duas formas em vez de adivinhar o que o valor quis dizer

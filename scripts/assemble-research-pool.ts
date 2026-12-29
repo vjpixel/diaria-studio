@@ -44,9 +44,10 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { decodeTextEntities } from "./lib/decode-text-entities.ts"; // #14680
+refuseDryRunEntrypoint(import.meta.url, "assemble-research-pool.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

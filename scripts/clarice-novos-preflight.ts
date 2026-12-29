@@ -30,7 +30,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { dashboardRequestInit } from "./lib/clarice-dashboard-auth.ts"; // #16360
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -50,6 +50,7 @@ import {
   type PreflightResult,
 } from "./lib/clarice-novos-preflight.ts";
 import { relinkMonthlyEditionHtml } from "./monthly-relink-to-diaria.ts"; // #16289
+refuseDryRunEntrypoint(import.meta.url, "clarice-novos-preflight.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

@@ -64,7 +64,7 @@
 
 import { resolve } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   startCascade,
   markPiece,
@@ -75,6 +75,7 @@ import {
   injectRegeneratingBadge,
   type CascadePieceName,
 } from "./lib/stage4-cascade-status.ts";
+refuseDryRunEntrypoint(import.meta.url, "stage4-cascade-status.ts"); // #17821
 
 const VALID_PIECES: CascadePieceName[] = ["image", "carousel", "social"];
 

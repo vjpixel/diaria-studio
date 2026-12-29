@@ -35,8 +35,9 @@ import { resolve, basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getPreviousEditionDate } from "./lib/edition-utils.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #3024/#3030: layout flat+nested
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import type { CategorizedJson as CanonicalCategorizedJson } from "./lib/types/categorized-json.ts";
+refuseDryRunEntrypoint(import.meta.url, "load-carry-over.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

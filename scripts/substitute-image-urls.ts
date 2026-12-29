@@ -33,8 +33,9 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mtimeMs } from "./lib/mtime.ts"; // #2316 fail-loud stale guard
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { checkNeutralHtmlWrite } from "./lib/diaria/newsletter-final-esp-guard.ts"; // #13568
+refuseDryRunEntrypoint(import.meta.url, "substitute-image-urls.ts"); // #17821
 
 // #4266: exportadas — publish-daily-brevo.ts reusa o mesmo shape do cache de
 // upload-images-public.ts (URLs públicas são ESP-agnósticas, sem reupload).

@@ -48,9 +48,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, basename } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { readBytesCapped, safeFetch } from "./lib/safe-fetch.ts";
+refuseDryRunEntrypoint(import.meta.url, "lint-test-email-image-freshness.ts"); // #17821
 
 export interface ImageFreshnessIssue {
   type: "image_stale" | "image_unreachable";

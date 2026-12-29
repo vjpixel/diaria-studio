@@ -27,7 +27,8 @@ import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { CLARICE_BASE, clariceSegmentsDir } from "./clarice-paths.ts";
-import { hasFlag, isMainModule } from "./cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunEntrypoint } from "./cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "lib/clarice-novos-run-status.ts"); // #17821
 
 /**
  * `other-error` — abortou por qualquer motivo (guard de custo MV, teto D13,

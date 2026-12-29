@@ -28,13 +28,14 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { loadContacts } from "./lib/apoio-contacts-store.ts";
 import { expectedKitSegmentsFor } from "./lib/apoio-segments-canonical-kit.ts";
 import type { ApoioSubscriberSnapshot } from "./lib/apoio-nivel-sync.ts";
 import { fetchCurrentKitState } from "./sync-apoio-nivel-kit.ts";
 import { segmentsCachePath, vinculoCachePath, type SegmentsCache, type VinculoCache } from "./lib/apoios-data.ts";
+refuseDryRunEntrypoint(import.meta.url, "sync-apoio-segments-kit.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[sync-apoio-segments-kit]";

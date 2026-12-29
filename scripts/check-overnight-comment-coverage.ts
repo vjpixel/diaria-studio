@@ -25,7 +25,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { normalizeIssues, type IssuesBearing } from "./lib/plan-issues-normalize.ts";
 import { groupPlanEntriesByRepo, labelInRepo } from "./lib/plan-issue-ref.ts";
 import { ISSUE_REPOS_CONFIG_ROOT, loadIssueRepos } from "./lib/issue-repos.ts";
@@ -42,6 +42,7 @@ import {
   type PlanIssueLike,
 } from "./lib/overnight-comment-coverage.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-overnight-comment-coverage.ts"); // #17821
 
 interface GhFetchResult<T> {
   value: T | null;

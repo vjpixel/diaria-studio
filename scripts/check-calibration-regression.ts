@@ -37,8 +37,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import Papa from "papaparse";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { computeReaderSignalDelta, isReaderRegression, type CtrRow, type ReaderSignalDelta } from "./lib/calibration-reader-signal.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-calibration-regression.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

@@ -55,10 +55,11 @@
  *       vs. cancelar assinante).
  */
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { listAllKitSubscribers, type KitSubscriberSummary } from "./lib/kit-subscribers.ts";
 import { auditKitFixtures, renderKitFixtureAuditReport } from "./lib/kit-fixture-audit.ts";
+refuseDryRunEntrypoint(import.meta.url, "audit-kit-fixtures.ts"); // #17821
 
 export interface AuditDeps {
   fetchSubscribers(config: KitConfig): Promise<KitSubscriberSummary[]>;

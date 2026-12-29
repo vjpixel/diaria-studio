@@ -15,7 +15,7 @@ import {
   MAX_CACHED_BODY_SIZE,
 } from "./lib/url-verify-cache.ts";
 import type { VerifyOptions } from "./lib/verify-options.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { extractDateFromBody } from "./lib/extract-date.ts"; // #1554 P2 — populate published_date inline
 import { extractPageSection } from "./lib/page-section.ts"; // #16640
@@ -32,6 +32,7 @@ import { guardBrowserPage } from "./lib/safe-browser.ts"; // #16379
 import { chromeLaunchOptions } from "./lib/chrome-launch.ts"; // #16379
 import { matchElement, matchTagAttrEitherOrder, matchTextElement, stripTags } from "./lib/html-linear.ts"; // #16380
 import { isVideoUrl } from "./lib/video-youtube-resolve.ts"; // #3288: fonte única — antes duplicada byte-a-byte aqui e em launch-heuristics.ts
+refuseDryRunEntrypoint(import.meta.url, "verify-accessibility.ts"); // #17821
 
 // #717 hypothesis #3: concorrência do browser fallback. Default 4 — Puppeteer
 // roda múltiplas tabs no mesmo browser sem problema; serial era ~7-8s/url ×

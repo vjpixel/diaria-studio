@@ -23,7 +23,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { stripHtmlComments } from "./merge-social-md.ts";
 import { basename, dirname, resolve } from "node:path";
 import { resolveSocialImageUrl } from "./lib/social-image-url.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #15052
 import { escHtml } from "./lib/html-escape.ts"; // #1990 follow-up
 import { toSocialPostText } from "./lib/social-post-text.ts"; // #10441 preview = texto publicado, sem negrito
@@ -51,6 +51,7 @@ import {
   planUseMelhorDispatch,
   prependUseMelhorCaptionTitle,
 } from "./lib/use-melhor-dispatch.ts"; // #10087: preview = texto publicado do `## um`; #10451: título da legenda
+refuseDryRunEntrypoint(import.meta.url, "render-social-html.ts"); // #17821
 
 export interface ImageMap {
   [key: string]: {

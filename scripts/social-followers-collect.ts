@@ -65,7 +65,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { unixSecondsToBrtDate } from "./lib/beehiiv-publish-date.ts";
 import { DEFAULT_FACEBOOK_PAGE_SLUG, loadFacebookPagesConfig, resolveFacebookPages } from "./lib/facebook-pages.ts"; // #10458
 import {
@@ -88,6 +88,7 @@ import {
 import { META_GRAPH_HOST, META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts"; // #14124
 import { defaultLinkedInApiVersion, restHeaders } from "./lib/linkedin-personal.ts";
 import { THREADS_API_BASE, THREADS_API_VERSION } from "./lib/threads-api.ts";
+refuseDryRunEntrypoint(import.meta.url, "social-followers-collect.ts"); // #17821
 
 const GRAPH_API_BASE = META_GRAPH_HOST;
 const GRAPH_API_VERSION = META_GRAPH_VERSION;

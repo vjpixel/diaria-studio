@@ -21,7 +21,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { assessPaywallPreview, type PaywallPreviewResult } from "./lib/diaria/paywall-preview.ts";
 import {
@@ -34,6 +34,7 @@ import {
   MAX_HTML_BYTES,
 } from "./lib/safe-fetch.ts";
 import { replaceTags, stripComments, stripElements, stripTags } from "./lib/html-linear.ts";
+refuseDryRunEntrypoint(import.meta.url, "fetch-source-text.ts"); // #17821
 
 export { validateUrl, isForbiddenHost };
 

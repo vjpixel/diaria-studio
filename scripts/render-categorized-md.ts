@@ -44,7 +44,7 @@ import { readEiaAnswer } from "./lib/eia-answer.ts";
 import { roundFailureStreak, type OutcomeLike } from "./lib/source-runs.ts";
 import { pluralPtBr, coverageSelPhrase } from "./lib/coverage-words.ts";
 import { apoiaSeUrlForCampaign, APOIO_UTM_CAMPAIGN_INTRO } from "./lib/canonical-urls.ts"; // #15715
-import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseArgsLib, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { DESTAQUE_ONLY_FIELD, countNewerClusterSources, formatPastPublications, readDestaqueOnlyOrigin } from "./lib/destaque-upgrade.ts"; // #13883, #15689
 import { dedupUrlKey } from "./lib/url-utils.ts"; // #15689
 import { readSourceDownloads, readSourceReadability, type SourceDownloads } from "./lib/diaria/source-readability.ts"; // #13884
@@ -66,6 +66,7 @@ import type { Article } from "./lib/types/article.ts";
 // o guard `if (!data.lancamento || !data.radar)` em main() abaixo (com
 // `process.exit(1)`, tipado `never`) preserva a mesma garantia via narrowing.
 import type { Highlight, CategorizedJson } from "./lib/types/categorized-json.ts";
+refuseDryRunEntrypoint(import.meta.url, "render-categorized-md.ts"); // #17821
 
 interface SourceHealth {
   sources: Record<

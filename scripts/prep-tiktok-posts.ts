@@ -50,7 +50,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeScheduledAt } from "./compute-social-schedule.ts";
 import { isNoVideoEdition } from "./lib/diaria/d1-no-video.ts"; // #15025: sem vídeo, sem desvio do vertical
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { assertNoScaffolding, extractDestaqueBlock, extractSection } from "./lib/extract-section.ts";
 import { parseDestaqueHeaders } from "./lint-social-md.ts";
@@ -78,6 +78,7 @@ import {
   summarizeUseMelhor,
   type UseMelhorDispatchSummary,
 } from "./lib/use-melhor-dispatch.ts";
+refuseDryRunEntrypoint(import.meta.url, "prep-tiktok-posts.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

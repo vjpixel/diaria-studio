@@ -8,6 +8,8 @@ const SOURCES_CSV = resolve(ROOT, "seed/sources.csv");
 const OUT = resolve(ROOT, "context/sources.md");
 
 import { isUseMelhorSource } from "./lib/use-melhor-sources.ts"; // #1899
+import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "sync-sources.ts"); // #17821
 
 type Source = { Nome: string; Tipo: string; URL: string; RSS?: string; topic_filter?: string; use_melhor?: string; low_cadence?: string };
 

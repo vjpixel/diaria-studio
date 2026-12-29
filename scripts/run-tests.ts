@@ -334,8 +334,9 @@ import { useRunTmpDir } from "./lib/run-tmpdir.ts";
 import { join, relative } from "node:path";
 import { createHash } from "node:crypto";
 import { listTestFiles } from "./assert-test-discovery.ts";
-import { isMainModule, getArg } from "./lib/cli-args.ts";
+import { isMainModule, getArg, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { withTestSuiteBarrier } from "./lib/test-suite-preload.mjs";
+refuseDryRunEntrypoint(import.meta.url, "run-tests.ts"); // #17821
 
 /** Batches de 150 arquivos: bem abaixo do teto de ~32767 chars do Windows
  *  mesmo com paths absolutos longos (150 × ~150 chars ≈ 22.500), com folga

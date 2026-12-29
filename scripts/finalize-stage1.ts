@@ -38,7 +38,8 @@ import { coverageBonus } from "./lib/coverage-bonus.ts"; // #3920
 import { assessSourceReadability } from "./lib/diaria/source-readability.ts"; // #12258
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "finalize-stage1.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

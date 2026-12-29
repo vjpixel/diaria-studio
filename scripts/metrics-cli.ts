@@ -24,11 +24,12 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { DEFAULT_DB_PATH, openDiariaSubscribersDb } from "./lib/diaria-subscribers-db.ts";
 import { buildAcquisitionDepsFromStore, brtDayKey } from "./lib/metrics/acquisition-store-deps.ts";
 import type { CapturaLogEntry } from "./lib/metrics/captura-log.ts";
 import { getMetric, type Janela } from "./lib/metrics/registry.ts";
+refuseDryRunEntrypoint(import.meta.url, "metrics-cli.ts"); // #17821
 
 /** Mesmo `capturaLog` de `siblingPathsForDb` (`diaria-subscribers-ingest-kit.ts`)
  *  — recomputado aqui em vez de importado para não puxar o CLI de ingestão

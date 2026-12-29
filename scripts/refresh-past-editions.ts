@@ -25,12 +25,13 @@ import { fileURLToPath } from "node:url";
 import { resolveEditionDir, enumerateEditionDirs } from "./lib/find-current-edition.ts"; // #3495: disk-aware, cobre flat+nested (mesmo fix do #3484); #3498: enumerateEditionDirs exposto pra cache de 1 varredura por populateAllFromApproved
 import { writeVoiceExcerpt } from "./lib/past-editions-voice.ts"; // #9978
 import { logEvent } from "./lib/run-log.ts"; // #3495: warn quando 01-approved.json falta numa edição que existe no disco
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { extractUrlsFromBuckets, restrictToRenderedUrls, usedUrlKey } from "./lib/approved-urls.ts"; // #1678, #9867
 import { FOOTER_DOMAINS } from "./lib/canonical-urls.ts"; // #8298: filtro de boilerplate/rodapé JÁ EXISTENTE (usado por findMismatchedUrls pro mesmo propósito) — reuso, não duplico a lista de domínios aqui
 
 import { decodeHtmlEntities } from "./lib/clean-summary.ts";
+refuseDryRunEntrypoint(import.meta.url, "refresh-past-editions.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CONFIG_PATH = resolve(ROOT, "platform.config.json");

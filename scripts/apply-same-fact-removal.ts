@@ -23,8 +23,9 @@ import { sameStorySignal } from "./lib/story-grouping.ts";
 import { isGenericListingPage, isIndexPageOfHighlight } from "./lib/index-page-dedup.ts";
 import type { StageArticle } from "./lib/apply-stage2-caps.ts";
 import { runMain } from "./lib/exit-handler.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { removeSameFactSecondary, type SameFactWarning } from "./lib/same-fact-check.ts";
+refuseDryRunEntrypoint(import.meta.url, "apply-same-fact-removal.ts"); // #17821
 
 /** #13844: compare only the final highlights with the current pool.
  * Full entries in the removal log let the editor restore them at gate 4.

@@ -44,13 +44,14 @@ import { checkTokenHealth } from "./google-auth.ts";
 import { checkCloudflareToken } from "../check-cloudflare-token.ts";
 import { loadProjectEnv } from "./env-loader.ts";
 import { redactSecrets } from "./redact-secrets.ts";
-import { hasFlag, isMainModule } from "./cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunEntrypoint } from "./cli-args.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { PAID_IMAGE_COST_USD } from "./paid-image-ledger.js";
 import { IMAGE_USES, resolveImageFallbackForUse, resolveImageGenerator, resolveImageLastResort, type ImageFallback, type ImageGeneratorName, type ImageUse } from "./image-backends.ts"; // #15090, #16125, #16277
 import { createIsolatedHome, sanitizedEnv } from "./antigravity-env.js"; // #16294
 import { sanitizedCodexEnv } from "./codex-env.js"; // #16566
 import { agyVersionNotice } from "./agy-version.ts"; // #17705
+refuseDryRunEntrypoint(import.meta.url, "lib/preflight-external-locks.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 

@@ -35,8 +35,9 @@ import sharp from "sharp";
 // #2530 review: tokens do DS canônico (fonte única, #1936) — não duplicar
 // literais de cor/fonte (há drift-test pra esse padrão; um change no DS propaga).
 import { COLORS, FONTS } from "./lib/shared/design-tokens.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
+refuseDryRunEntrypoint(import.meta.url, "gen-default-thumbnail.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_OUT = resolve(ROOT, "assets", "default-thumbnail-1200x630.png");

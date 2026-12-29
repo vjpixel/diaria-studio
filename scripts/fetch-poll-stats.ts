@@ -30,9 +30,10 @@
 
 import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { dohFetch } from "./lib/doh-fetch.ts"; // #1365 — DoH fallback pra UDP/53 broken
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #3904
+refuseDryRunEntrypoint(import.meta.url, "fetch-poll-stats.ts"); // #17821
 
 const POLL_WORKER_URL = process.env.POLL_WORKER_URL ?? DIARIA_EIA_URL;
 const MIN_RESPONSES = 5;

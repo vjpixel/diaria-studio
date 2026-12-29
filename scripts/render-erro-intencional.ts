@@ -54,7 +54,8 @@ import {
   type IntentionalErrorJson,
 } from "./lib/intentional-errors.ts";
 import { SECTION_EMOJI_PREFIX } from "./lib/section-naming.ts"; // #1836 fonte única do prefixo de emoji
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "render-erro-intencional.ts"); // #17821
 
 export const SECTION_HEADER = "**ERRO INTENCIONAL**";
 

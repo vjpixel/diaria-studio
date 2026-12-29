@@ -34,7 +34,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isSameRepoPr } from "./lib/trusted-item-author.ts";
 import { DEFAULT_ISSUE_REPO } from "./lib/issue-repos.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { spawnGhSync } from "./lib/shared/gh-run.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import {
@@ -54,6 +54,7 @@ import {
   type PrView,
   type ReconciledPr,
 } from "./lib/overnight-report-reconcile.ts";
+refuseDryRunEntrypoint(import.meta.url, "reconcile-overnight-report.ts"); // #17821
 
 export type GhJson = (args: string[]) => { ok: true; data: unknown } | { ok: false; error: string };
 

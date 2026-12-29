@@ -44,7 +44,8 @@ import {
   InvalidServiceAccountJsonError,
   parseServiceAccountJsonWithFallback,
 } from "./lib/google-ads-credentials.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "materialize-google-ads-credentials.ts"); // #17821
 
 /** Timeout do fallback `doppler secrets get` (#6704) — mesmo valor do #6630
  * pro runner de lock, mesma classe de falha: `doppler` sem sessão válida

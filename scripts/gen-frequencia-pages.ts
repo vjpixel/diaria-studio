@@ -2,8 +2,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { buildFrequenciaPageHtml, frequenciaPagePath, FREQUENCIA_OPCOES } from "./lib/pergunta-frequencia.ts";
+refuseDryRunEntrypoint(import.meta.url, "gen-frequencia-pages.ts"); // #17821
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "workers", "site", "public");
 

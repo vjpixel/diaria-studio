@@ -34,13 +34,14 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { canonicalize, readPastEditionsMd, extractPastUrlsUnbounded } from "./dedup.ts";
 // #2834: CategorizedJson/Article locais consolidados no reader canônico
 // (ver comentário em lib/types/categorized-json.ts sobre por que não é o
 // schema Zod estrito de lib/schemas/edition-state.ts).
 import type { Article } from "./lib/types/article.ts";
 import type { CategorizedJson } from "./lib/types/categorized-json.ts";
+refuseDryRunEntrypoint(import.meta.url, "dedup-evergreen-buckets.ts"); // #17821
 
 export interface EvergreenDedupResult {
   kept: CategorizedJson;
