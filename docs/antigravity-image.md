@@ -105,6 +105,8 @@ O subprocesso também recebe um HOME descartável (#16382), criado a cada
 chamada com só a credencial do `agy` (`AGY_CREDENTIAL_FILES`, link para o
 original; cópia 600 onde não dá para criar link) e apagado ao final, inclusive
 em erro e sinal; a pasta de trabalho temporária da geração segue a mesma regra.
+No Linux, sem `SSH_CONNECTION` e com token em arquivo, o subprocesso recebe um
+valor local nessa variável: sem ela o `agy` ignora o arquivo (#17753).
 A limpeza nunca derruba a geração nem o preflight: se a pasta estiver em uso, o
 script tenta por cerca de 2 s, avisa no stderr e tenta mais uma vez, por 200 ms,
 na saída do processo. Um sinal recebido durante trecho síncrono (o `agy usage`

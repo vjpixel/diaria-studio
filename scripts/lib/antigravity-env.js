@@ -150,6 +150,7 @@ export function trackTempDir(dir, { rm, retryMs = 2000 } = {}) {
 }
 
 const HOME_PREFIX = 'agy-home-';
+/** Valor local, só para o `agy` se achar em SSH (#17753). */
 export const AGY_FAKE_SSH_CONNECTION = '127.0.0.1 1 127.0.0.1 22';
 /** HOME isolado e pastas de trabalho das chamadas do `agy` (imagem, tópicos, agente, pergunta avulsa). */
 const SWEPT_PREFIXES = [HOME_PREFIX, 'antigravity-img-', 'agy-topic-', 'agy-agent-', 'agy-ask-'];

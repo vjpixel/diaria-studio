@@ -370,7 +370,7 @@ describe("sonda do agy (#16294)", () => {
       runAgyUsageStatus(((_c: string, _a: string[], o: { env: NodeJS.ProcessEnv }) => {
         env = o.env;
         return { status: 0, stdout: "", stderr: "" };
-      }) as never);
+      }) as never, { platform: "win32" });
       assert.equal(env.KIT_API_KEY, undefined);
       // #16382: fora o HOME e afins (trocados por um diretório descartável), é o
       // mesmo ambiente, com a atualização automática desligada (#17689).
