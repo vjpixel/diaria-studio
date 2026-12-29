@@ -49,6 +49,22 @@ describe("#17689 — atualizador do agy", () => {
     }
   });
 
+  it("createIsolatedHome apaga a sobra antiga antes de criar o seu", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sweep-17689-"));
+    try {
+      const stale = path.join(tmpDir, "agy-home-velha");
+      fs.mkdirSync(stale);
+      const at = new Date(Date.now() - 25 * HOUR);
+      fs.utimesSync(stale, at, at);
+      const iso = createIsolatedHome({ HOME: "/nao-existe" }, { tmpDir });
+      assert.equal(fs.existsSync(stale), false);
+      assert.equal(path.dirname(iso.home), tmpDir);
+      iso.cleanup();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("pasta temporária ilegível não derruba a chamada", () => {
     assert.doesNotThrow(() => sweepStaleHomes({ tmpDir: "/nao-existe-17689" }));
   });

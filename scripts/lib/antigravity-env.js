@@ -146,7 +146,7 @@ export function trackTempDir(dir, { rm, retryMs = 2000 } = {}) {
 }
 
 const HOME_PREFIX = 'agy-home-';
-/** Bem acima do maior timeout do `agy`: nunca alcança um HOME em uso. */
+/** Idade desde a criação (o mtime da raiz não muda depois); o maior timeout do `agy` é de minutos. */
 const STALE_HOME_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -172,10 +172,11 @@ export function sweepStaleHomes({ tmpDir = os.tmpdir(), now = Date.now() } = {})
  * permissão de criar link (Windows), cópia 600 que nunca é escrita de volta.
  * `cleanup` (de `trackTempDir`) apaga o diretório: o link, nunca o alvo.
  */
-export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs } = {}) {
+export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs, tmpDir } = {}) {
   const realHome = env.HOME || env.USERPROFILE || os.homedir();
-  sweepStaleHomes();
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), HOME_PREFIX));
+  // A suíte não apaga nada da pasta temporária real; o teste passa a sua.
+  if (tmpDir || !process.env.NODE_TEST_CONTEXT) sweepStaleHomes({ tmpDir });
+  const home = fs.mkdtempSync(path.join(tmpDir ?? os.tmpdir(), HOME_PREFIX));
   const cleanup = trackTempDir(home, { rm, retryMs });
   try {
     for (const rel of AGY_CREDENTIAL_FILES) {
