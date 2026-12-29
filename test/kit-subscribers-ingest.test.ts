@@ -7,6 +7,11 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { hashForgetEmail } from "../scripts/lib/lgpd-forget-ledger.ts";
 import {
   mapAudienceToEventType,
   buildKitEventExternalId,
@@ -710,6 +715,54 @@ describe("ingestKitRoster — variantes de Gmail do mesmo endereço (#17829)", (
     run(db, "13", [{ ...base, state: "cancelled" }]);
     assert.equal(unsubs(db).length, 2);
     db.close();
+  });
+
+  it("o mesmo id sai, volta como inactive e sai de novo: 2 eventos", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    run(db, "10", [{ ...base, state: "cancelled" }]);
+    run(db, "11", [{ ...base, state: "inactive" }]);
+    run(db, "12", [{ ...base, state: "cancelled" }]);
+    assert.equal(unsubs(db).length, 2);
+    db.close();
+  });
+
+  it("titular excluído (LGPD) com uma grafia ativa e outra cancelada: 1 unsub em 4 rodadas", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-lgpd-17829-"));
+    const ledger = join(dir, "forget-requests.jsonl");
+    const key = "chave-sintetica";
+    const saved = { key: process.env.LGPD_FORGET_KEY, path: process.env.LGPD_FORGET_LEDGER_PATH };
+    process.env.LGPD_FORGET_KEY = key;
+    process.env.LGPD_FORGET_LEDGER_PATH = ledger;
+    try {
+      writeFileSync(
+        ledger,
+        JSON.stringify({
+          v: 1,
+          hash: hashForgetEmail("leitorficticio@gmail.com", key),
+          key_id: createHmac("sha256", key).update("lgpd-forget:key-id").digest("hex").slice(0, 8),
+          requested_at: "2026-09-01",
+          source: "teste",
+        }) + "\n",
+      );
+      const db = openDiariaSubscribersDb(":memory:");
+      // Estado fundido e depois minimizado: 2 ids, sem e-mail, num subscriber.
+      db.exec("INSERT INTO subscriber (id, created_at, updated_at) VALUES (1, 'a', 'a')");
+      for (const id of ["1", "2"]) {
+        db.prepare(
+          "INSERT INTO identity_alias (subscriber_id, platform, external_id, email, created_at) VALUES (1, 'kit', ?, NULL, 'a')",
+        ).run(id);
+      }
+      for (const day of ["10", "11", "12", "13"]) run(db, day, [{ ...base, state: "cancelled" }, plus]);
+      assert.equal(unsubs(db).length, 1);
+      assert.ok(unsubs(db)[0].startsWith("lgpd:"), "evento sem o endereço");
+      db.close();
+    } finally {
+      if (saved.key === undefined) delete process.env.LGPD_FORGET_KEY;
+      else process.env.LGPD_FORGET_KEY = saved.key;
+      if (saved.path === undefined) delete process.env.LGPD_FORGET_LEDGER_PATH;
+      else process.env.LGPD_FORGET_LEDGER_PATH = saved.path;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("saída registrada sem evento não ganha unsub com a data de hoje", () => {

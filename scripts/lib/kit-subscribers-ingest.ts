@@ -437,7 +437,8 @@ function compareKitRosterEntries(a: KitSubscriberSummary, b: KitSubscriberSummar
  * linha única de `subscription` sai de um só (`compareKitRosterEntries`), com
  * `entered_at` do cadastro mais antigo. Eventos (`subscribe`, `unsub`) e
  * atributos saem de cada id; `unsub` não se repete enquanto o anterior daquela
- * grafia estiver aberto (`hasOpenKitUnsub`). O roster é processado por ordem de
+ * grafia estiver aberto (`hasOpenKitUnsub`; ela fecha ao ser vista `active` ou
+ * `inactive`). O roster é processado por ordem de
  * cadastro, então o agrupamento não depende da ordem em que a API o devolve.
  *
  * Não classifica interno/teste — mesma disciplina do resto do épico: quem
@@ -475,8 +476,12 @@ export function ingestKitRoster(
     // O representante vai por último: nos atributos repetidos, o dele vence.
     const speaks = (e: (typeof entries)[number]) => representative.get(e.subscriberId) === e.sub;
     entries.sort((a, b) => Number(speaks(a)) - Number(speaks(b)));
-    // Saída registrada sem evento (linha reconstruída por backfill): não datar
-    // um `unsub` de hoje. Lido antes de qualquer upsert desta rodada.
+    // Saída registrada sem evento (linha reconstruída por backfill): nesta
+    // rodada nenhum id do subscriber grava `unsub`, pra não datar de hoje uma
+    // saída antiga. A linha não diz qual id saiu: se outro id estiver ativo, o
+    // upsert a reescreve como ativa e, da rodada seguinte em diante, um id
+    // ainda saído grava `unsub` com a data daquela captura.
+    // Lido antes de qualquer upsert desta rodada.
     const exitedWithoutEvent = new Set<number>();
     const silentExit = db.prepare(
       `SELECT 1 FROM subscription s
@@ -511,7 +516,9 @@ export function ingestKitRoster(
       // O Kit não expõe quando a pessoa saiu, só o estado atual, repetido em
       // toda rodada; a chave do evento leva o dia da captura, então sem este
       // teste haveria um `unsub` novo por dia (#7222 finding 1).
-      if (status === "active") closeKitUnsubs(db, subscriberId, email);
+      // Fecha só o evento da própria grafia: uma grafia nova `inactive` não
+      // mexe na saída de outra.
+      if (status === "active" || status === "inactive") closeKitUnsubs(db, subscriberId, email);
       else if (exited) {
         if (exitedWithoutEvent.has(subscriberId) || hasOpenKitUnsub(db, subscriberId, email, sub.created_at ?? null)) {
           unsubKnown++;

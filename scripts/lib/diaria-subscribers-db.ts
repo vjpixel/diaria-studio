@@ -945,8 +945,13 @@ export function hasOpenKitUnsub(db: DatabaseSync, subscriberId: number, email: s
   );
 }
 
-/** #17829: a grafia voltou a estar ativa; a próxima saída é um evento novo. */
+/**
+ * #17829: a grafia voltou à base; a próxima saída é um evento novo. Não vale
+ * para quem pediu exclusão (#16384): todas as grafias viram o mesmo token, e a
+ * ativa fecharia a saída da outra, que seria regravada a cada rodada.
+ */
 export function closeKitUnsubs(db: DatabaseSync, subscriberId: number, email: string): void {
+  if (forgetStateOf(db).guard.isForgotten(email)) return;
   const prefix = kitUnsubPrefix(db, email);
   db.prepare(
     `UPDATE event SET subtype = 'reativado'
