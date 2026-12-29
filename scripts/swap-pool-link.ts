@@ -28,6 +28,7 @@ import { expandFileArgs, isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { writeFilesVerified, type VerifiedWrite } from "./lib/write-files-verified.ts";
 import { fetchSourceText } from "./fetch-source-text.ts";
 import { urlKey } from "./lib/fact-check-extra-sources.ts";
+import { titleFromSubmittedSubject } from "./enrich-inbox-articles.ts";
 import { isOfficialLancamentoUrl } from "./lib/launch-heuristics.ts";
 import { POOL_BUCKETS, prefetchPoolSources, readPoolSourcesManifest, type PoolBucket } from "./lib/diaria/pool-sources.ts";
 import { SOURCE_TEXT_MIN_WORDS } from "./lib/diaria/source-readability.ts";
@@ -189,7 +190,13 @@ export async function swapPoolLink(
   }
 
   // --title/--summary (em português, no gate) valem também para o link do editor.
-  const title = (req.title || chosen.link.title).trim();
+  // Sem título de página, `readEditorLinks` devolve o assunto cru do e-mail (#17671).
+  const { url: linkUrl, title: linkTitle, submitted_subject: subject } = chosen.link;
+  const pageTitle =
+    subject && linkTitle === subject
+      ? (titleFromSubmittedSubject({ url: linkUrl, flag: "editor_submitted", submitted_subject: subject }) ?? "")
+      : linkTitle;
+  const title = (req.title || pageTitle).trim();
   const summary = (req.summary || chosen.link.summary).trim();
   if (!title || title === chosen.link.url) throw new Error(`sem título para ${chosen.link.url}: passar --title-file`);
 

@@ -145,7 +145,9 @@ Setup único no Cloud Console (não precisa repetir por máquina):
 2. Selecionar o projeto que corresponde ao `GOOGLE_CLIENT_ID` do `.env` (o
    prefixo numérico do client_id é o project number).
 3. Em **OAuth consent screen** → editar:
-   - **App name**: `Diar.ia`
+   - **App name**: manter o que já está lá. Não usar `diar.ia.br`, que na conta
+     do editor é o app do Google Ads, de outro projeto (para revogar o acesso,
+     ver [`secret-rotation.md`](./secret-rotation.md), que não depende do nome).
    - **User support email**: `vjpixel@gmail.com` (ou email do editor)
    - **App logo** (opcional): PNG quadrado ≥120px — pode usar
      https://diar.ia.br/favicon-512.png
@@ -164,7 +166,7 @@ Validar:
 
 1. Apagar `~/.config/diaria/.credentials.json` (e `data/.credentials.json`, se ainda existir: ele volta a ser lido sem o novo)
 2. Rodar `npx tsx scripts/oauth-setup.ts`
-3. Consent screen deve mostrar **Diar.ia** (e logo, se configurado) — não
+3. Consent screen deve mostrar o nome do app (e logo, se configurado) — não
    "Projeto sem título".
 
 ---
