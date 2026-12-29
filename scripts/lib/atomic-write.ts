@@ -133,7 +133,7 @@ export function writeFileAtomic(
     }
 
     // #1269: retry rename em EPERM (Windows + race do sync de data/; na época,
-    // OneDrive). O cliente de sync segura o target file por ~100-500ms durante operações de sync; rename
+    // OneDrive). Com o OneDrive, o cliente segurava o target file por ~100-500ms durante operações de sync; rename
     // atômico falha com EPERM nesse window. 3 tentativas com exponential
     // backoff (100/500/2000ms) cobrem a maioria dos casos sem afetar perf
     // no caminho feliz (1ª tentativa quase sempre passa).
