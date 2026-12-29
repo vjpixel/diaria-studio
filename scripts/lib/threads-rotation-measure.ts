@@ -24,7 +24,7 @@ export interface ThreadsMediaNode {
 
 type Insights = { data?: Array<{ name?: string; values?: Array<{ value?: unknown }> }> };
 
-/** Pura: linha de medição de um post do Threads. Sem views, curtidas ou respostas, lança (mede depois). */
+/** Pura: linha de medição de um post do Threads. Sem views, curtidas, respostas, reposts ou citações, lança (mede depois); sem `shares`, avisa e soma 0. */
 export function toThreadsMeasurement(
   base: Pick<RotationMeasurement, "edicao" | "destaque" | "media_id" | "medido_em"> & { pedido: string; planejado: CarouselFormat | null },
   media: ThreadsMediaNode,
@@ -42,7 +42,11 @@ export function toThreadsMeasurement(
   const views = required("views");
   const likes = required("likes");
   const comments = required("replies");
-  const shares = (metric("reposts") ?? 0) + (metric("quotes") ?? 0) + (metric("shares") ?? 0);
+  const reposts = required("reposts");
+  const quotes = required("quotes");
+  const sent = metric("shares");
+  if (sent === null) console.warn(`[threads] ${base.edicao} ${base.destaque} (${base.media_id}): insights sem shares, contado como 0`);
+  const shares = reposts + quotes + (sent ?? 0);
   const { pedido, planejado, ...rest } = base;
   const kind = media.media_type;
   // Vídeo pedido que não saiu como vídeo (reserva no disparo do Worker) fica fora da comparação.

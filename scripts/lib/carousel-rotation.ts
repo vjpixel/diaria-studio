@@ -85,7 +85,7 @@ export interface RotationMeasurement {
   destaque: string;
   /**
    * Formato que de fato saiu. Fora da comparação: `animado_parado` (os vídeos falharam e saíram os
-   * slides parados), `video_parado` (idem, no Facebook) e `atual_reserva` (era a vez de outro formato, que não ficou pronto ou não foi aprovado).
+   * slides parados), `video_parado` (idem, no Facebook e no Threads) e `atual_reserva` (era a vez de outro formato, que não ficou pronto ou não foi aprovado).
    */
   formato: CarouselFormat | "animado_parado" | "atual_reserva" | "video_parado";
   media_id: string;

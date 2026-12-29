@@ -39,6 +39,19 @@ describe("#16273 Threads: medição", () => {
     assert.throws(() => toThreadsMeasurement(base, { ...media, media_type: "TEXT_POST" }, insights(full)), /inesperado/);
     assert.throws(() => toThreadsMeasurement(base, {}, insights(full)), /ausente/);
   });
+  it("sem reposts ou quotes lança, para medir depois", () => {
+    for (const k of ["reposts", "quotes"] as const) {
+      const { [k]: _, ...rest } = full;
+      assert.throws(() => toThreadsMeasurement(base, media, insights(rest)), new RegExp(`insights sem ${k}`));
+    }
+  });
+  it("sem shares mede e avisa no console", (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const { shares: _, ...rest } = full;
+    assert.equal(toThreadsMeasurement(base, media, insights(rest)).total_interactions, 9);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.match(String(warn.mock.calls[0].arguments[0]), /sem shares/);
+  });
   it("pede os campos e as métricas documentados e explica falta de escopo", async () => {
     const paths: string[] = [];
     await measureThreadsPost(async (p) => (paths.push(p), p.includes("/insights") ? insights(full) : media), "111", base);
