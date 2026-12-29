@@ -78,7 +78,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandFileArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
+import { recordUndoOnExit } from "./lib/destaque-undo-journal.ts"; // #17637
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #3491: layout flat+nested
 import { writeFilesVerified, type VerifiedWrite } from "./lib/write-files-verified.ts"; // #9173
 import { appendStage4DroppedItems, stage4DroppedItemsPath } from "./lib/stage4-dropped-items.ts"; // #10100
@@ -322,6 +323,9 @@ export function parseSwapDestaquesArgs(argv: string[]): SwapDestaquesArgs {
   let drop = false;
   let force = false;
 
+  // #17698: `--dry-run=1` não casa com o teste abaixo e a troca seria gravada.
+  if (refuseDryRunValue(argv, "swap-destaques")) process.exit(2);
+
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--dry-run") {
       dryRun = true;
@@ -530,6 +534,8 @@ function main(): void {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
+
+  recordUndoOnExit(editionDir, "swap-destaques"); // #17637
 
   // #11573: highlights originais das posições trocadas (o swap abaixo os
   // substitui IN PLACE) — o bucket de origem vai pro manifest do backup.

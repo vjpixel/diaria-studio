@@ -829,6 +829,23 @@ function pipelineDestaques(
   return ds.length > 0 ? { destaques: ds, source: "draft" } : null;
 }
 
+/**
+ * Destaques da saída da pipeline × `02-reviewed.md` atual, casados por URL, do
+ * mesmo jeito que o gate `destaques`. `null` = sem um dos lados. Para
+ * `destaque-change-reason.ts` (#17684).
+ */
+export function matchEditionDestaques(editionDir: string): DestaqueMatch | null {
+  const finalPath = join(editionDir, "02-reviewed.md");
+  if (!existsSync(finalPath)) return null;
+  const finalMd = readFileSync(finalPath, "utf8");
+  const health = assessStage2BaselineOnDisk(editionDir);
+  const snapshots = readSnapshots(editionDir, STAGE2_BASELINE_LABEL, STAGE2_SNAPSHOT_FILES);
+  const raw = newsletterBaseline(editionDir, health, snapshots.get("02-reviewed.md"), finalMd);
+  const pipeline = pipelineDestaques(editionDir, raw);
+  const final = extractDestaques(finalMd);
+  return pipeline === null || final.length === 0 ? null : matchDestaquesByUrl(pipeline.destaques, final);
+}
+
 /** Linhas do corpo do destaque `n`: até o 1º `---` (depois vem a caixa), sem o título. */
 function destaqueBodyLines(md: string, n: number): string[] {
   const lines = md.split("\n").map((l) => l.trim());

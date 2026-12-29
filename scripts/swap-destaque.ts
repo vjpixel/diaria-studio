@@ -114,6 +114,7 @@ import { planPublicImagesInvalidation, publicImagesInvalidatedWarning } from "./
 import { clearCarouselKeepArt, updateCarouselKeepArtFile } from "./lib/carousel-keep-art.ts"; // #11213
 import { invalidateStage4D1Capture } from "./lib/stage4-capture-state.ts"; // #12589
 import { destaqueCropReviewStep, destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955, #14966
+import { NO_UNDO_JOURNAL_ENV, recordUndoOnExit } from "./lib/destaque-undo-journal.ts"; // #17637
 import { lintIntroCount, replaceIntroClaimedCount } from "./lib/newsletter-count.ts"; // #9601
 import { ALL_SECTION_NAMES_PATTERN, sectionHeaderRegex } from "./lib/section-naming.ts"; // #9601
 import { extractTitlesFromMd } from "./insert-titulo-subtitulo.ts"; // #9601
@@ -1460,6 +1461,7 @@ function restoreMain(argv: string[]): void {
     console.error(`Erro: já existem no destino (use --force para sobrescrever): ${conflicts.join(", ")}`);
     process.exit(1);
   }
+  recordUndoOnExit(editionDir, "swap-destaque-restore"); // #17637
   let displacedInfo: DisplacedRestoreInfo | null = null;
   if (fromArg && !urlsMatch(backup.manifest.url, currentUrl)) {
     // Validate the backup before changing the slot. Reuse the normal swap so
@@ -1488,7 +1490,11 @@ function restoreMain(argv: string[]): void {
     try {
       childStdout = execFileSync(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url),
         "--edition", edition ?? "000000", "--edition-dir", editionDir,
-        "--promote", `${bucket}:${idx}`, "--demote", `d${position}`], { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
+        "--promote", `${bucket}:${idx}`, "--demote", `d${position}`], {
+        stdio: ["ignore", "pipe", "inherit"],
+        encoding: "utf8",
+        env: { ...process.env, [NO_UNDO_JOURNAL_ENV]: "1" }, // #17637: este processo registra o restore inteiro
+      });
     } catch (e) {
       console.error(`Erro: o swap filho do --restore --from falhou (${(e as Error).message.split("\n")[0]}); nada foi restaurado.`);
       console.error(rollbackRestoreSeed(approvedPath, seed));
@@ -1531,6 +1537,18 @@ function restoreMain(argv: string[]): void {
 }
 
 function main(): void {
+  // #17698: estes dois modos não simulam; com `--dry-run` recusam em vez de gravar.
+  const mode = process.argv.includes("--finalize-titulo")
+    ? "--finalize-titulo"
+    : hasArg(process.argv, "--restore") ? "--restore" : null;
+  if (mode) {
+    const argv = process.argv.slice(2);
+    if (refuseDryRunValue(argv, "swap-destaque")) process.exit(2);
+    if (argv.includes("--dry-run")) {
+      console.error(`[swap-destaque] ${mode} não simula: rode sem --dry-run. Nada foi feito (#17698).`);
+      process.exit(2);
+    }
+  }
   if (process.argv.includes("--finalize-titulo")) {
     finalizeTituloMain(process.argv.slice(2));
     return;
@@ -1826,6 +1844,7 @@ function main(): void {
   // -------------------------------------------------------------------------
   // EXECUTE MUTATIONS
   // -------------------------------------------------------------------------
+  recordUndoOnExit(editionDir, "swap-destaque"); // #17637
 
   // 1. Mutate 01-approved.json
   const swapResult = swapInApprovedJson(
