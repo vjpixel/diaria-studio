@@ -34,7 +34,7 @@ import {
   normalizeCustomerId,
 } from "./lib/google-ads-associate.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
-import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
+import { findUnknownFlags, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 
 /**
  * #8023 — dois escopos, espaço-separados (formato exigido pelo OAuth 2.0 do
@@ -335,7 +335,10 @@ async function associate(): Promise<void> {
 // Windows sai 127 logo depois de um `fetch`.
 const wantsAuth = process.argv.includes("--auth");
 if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "google-ads-associate-token.ts")) process.exitCode = 2; // #17747
-else runCli(() => (wantsAuth ? runConsentFlow() : associate()), {
+else if (findUnknownFlags(process.argv.slice(2), ["auth"]).length > 0) {
+  console.error("✖ Flag desconhecida: só --auth é aceita. Nada foi feito.");
+  process.exitCode = 2;
+} else runCli(() => (wantsAuth ? runConsentFlow() : associate()), {
   // Fecha o último caminho que escaparia como stack cru — rejeições do fluxo
   // de consentimento (timeout, porta ocupada, state divergente) chegam aqui.
   onError: (e) => console.error(`✖ ${e instanceof Error ? e.message : e}`),
