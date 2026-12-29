@@ -88,7 +88,7 @@
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendSocialPosts, readSocialPublished, RESUME_SKIP_STATUSES } from "./lib/social-published-store.ts";
+import { appendSocialPosts, isHandedToEditor, readSocialPublished, RESUME_SKIP_STATUSES } from "./lib/social-published-store.ts";
 import { parseDestaqueHeaders } from "./lint-social-md.ts";
 import { extractSection, extractDestaqueBlock, assertNoScaffolding } from "./lib/extract-section.ts"; // #4309 — extração do `## dN` + guard de scaffolding
 import { toSocialPostText } from "./lib/social-post-text.ts"; // #10441 — X não renderiza markdown
@@ -392,7 +392,7 @@ export function prepTwitterPosts(
           destaque: p.destaque,
           dueAt: p.scheduled_at ?? null,
           channelId,
-          ...(String(p.reason ?? "").startsWith("entregue ao editor") ? { manual: true as const } : {}),
+          ...(isHandedToEditor(p) ? { manual: true as const } : {}),
         }))
     : [];
 

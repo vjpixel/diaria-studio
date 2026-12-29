@@ -75,13 +75,18 @@ export function youtubeCommentInputError(input: { videoId: string; text: string;
   if (!input.text.trim()) return "texto do comentário vazio";
   const n = Array.from(input.text).length;
   if (n > YT_COMMENT_MAX_CHARS) return `texto do comentário passou de ${YT_COMMENT_MAX_CHARS} caracteres (${n})`;
-  const atMs = Date.parse(input.at);
-  if (Number.isNaN(atMs) || !/(Z|[+-]\d{2}:?\d{2})$/.test(input.at.trim())) {
-    return `--at espera data ISO com fuso (ex.: 2026-12-10T12:05:00-03:00), recebeu ${JSON.stringify(input.at)}`;
+  return scheduledAtError(input.at, input.now, "rode com --run-now para comentar agora");
+}
+
+/** Pure: valida o `--at` de um timer one-shot (também o `one-shot-timer.ts`, #17717). `null` = ok. */
+export function scheduledAtError(at: string, now: Date, pastHint: string): string | null {
+  const atMs = Date.parse(at);
+  if (Number.isNaN(atMs) || !/(Z|[+-]\d{2}:?\d{2})$/.test(at.trim())) {
+    return `--at espera data ISO com fuso (ex.: 2026-12-10T12:05:00-03:00), recebeu ${JSON.stringify(at)}`;
   }
-  const lead = atMs - input.now.getTime();
-  if (lead < YT_COMMENT_MIN_LEAD_MS) return `--at ${input.at} já passou ou falta menos de 1 min: rode com --run-now para comentar agora`;
-  if (lead > YT_COMMENT_MAX_LEAD_MS) return `--at ${input.at} está a mais de 30 dias`;
+  const lead = atMs - now.getTime();
+  if (lead < YT_COMMENT_MIN_LEAD_MS) return `--at ${at} já passou ou falta menos de 1 min: ${pastHint}`;
+  if (lead > YT_COMMENT_MAX_LEAD_MS) return `--at ${at} está a mais de 30 dias`;
   return null;
 }
 
@@ -125,8 +130,12 @@ export function systemdOnCalendarUtc(iso: string): string {
 
 /** Pure: nome estável da pasta e da unit do job (vídeo + horário). */
 export function youtubeCommentJobName(job: Pick<YouTubeCommentJob, "video_id" | "at">): string {
-  const stamp = job.at.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").replace("T", "-");
-  return `${YT_COMMENT_JOB_PREFIX}${job.video_id}-${stamp}`;
+  return `${YT_COMMENT_JOB_PREFIX}${job.video_id}-${utcStamp(job.at)}`;
+}
+
+/** Pure: instante ISO UTC como `AAAAMMDD-HHMMSSZ`, para nome de pasta e unit. */
+export function utcStamp(isoUtc: string): string {
+  return isoUtc.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").replace("T", "-");
 }
 
 /**
