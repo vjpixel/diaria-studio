@@ -90,6 +90,18 @@ describe("métrica de edições manuais — texto de destaque trocado (#17680)",
     assert.match(edited[0], /^DESTAQUE 2: \+1\/-1/);
   });
 
+  it("destaque cortado ou promovido também não conta como texto editado", () => {
+    const two: Side = { md: destaque(1, "alfa") + destaque(2, "bravo") + radar(["r"]), approved: approved(["alfa", "bravo"], ["r"]) };
+    for (const [before, after, side] of [
+      [base, two, "removido"],
+      [two, base, "novo"],
+    ] as const) {
+      const r = measure(before, after);
+      assert.deepEqual(changes(r, "newsletter"), []);
+      assert.deepEqual(details(r.gates.newsletter.cascades), [`DESTAQUE 3: texto de destaque ${side} (cascata de destaque-swap)`]);
+    }
+  });
+
   it("pool-add de item que já estava na newsletter do Stage 2 é reparo do pipeline", () => {
     const withMissing: Side = {
       // `s` está no texto entregue, mas falta no 01-approved.json do snapshot.
