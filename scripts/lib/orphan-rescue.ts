@@ -140,6 +140,8 @@ export interface OrphanRescueResult {
   symlinks: number;
 }
 
+const toMb = (bytes: number): string => (bytes / (1024 * 1024)).toFixed(1);
+
 /**
  * Copia para `rescueRoot` o que da pasta órfã `dir` não existe no
  * repositório. Exige que o PAI de `rescueRoot` (o `data/` do checkout) exista:
@@ -157,6 +159,12 @@ export function rescueOrphanDir(
   const files = entries.filter((e) => e.kind === "file");
   const links = entries.filter((e) => e.kind === "symlink");
 
+  // #17815: arquivo maior que o teto inteiro nunca é copiável; recusar pelo
+  // `stat`, antes de carregá-lo na memória.
+  const huge = files.find((f) => f.size > limits.maxBytes);
+  if (huge) {
+    throw new Error(`arquivo acima do teto do resgate: ${huge.rel} (${toMb(huge.size)} MB > ${toMb(limits.maxBytes)} MB)`);
+  }
   const candidates = new Map<string, string[]>();
   for (const f of files) candidates.set(f.rel, blobCandidates(readFileSync(join(dir, f.rel))));
   const present = opts.blobsPresent([...new Set([...candidates.values()].flat())]);
@@ -352,8 +360,20 @@ export function rescueOwnData(
     });
     return { ok: true, files, rescueDir: r.rescueDir };
   } catch (e) {
-    return { ok: false, files, error: (e as Error).message };
+    return { ok: false, files, error: `${(e as Error).message}. ${ownDataAdvice(worktree)}` };
   }
+}
+
+/** O que o editor precisa saber quando a `data/` própria segura o worktree. */
+function ownDataAdvice(worktree: string): string {
+  let size = "tamanho desconhecido";
+  try {
+    const bytes = listOrphanEntries(join(worktree, "data")).reduce((sum, e) => sum + (e.kind === "file" ? e.size : 0), 0);
+    size = `${toMb(bytes)} MB`;
+  } catch {
+    // ilegível: fica sem o número
+  }
+  return `Worktree mantido: ${worktree} (data/ própria: ${size}). Mova o que precisa ser guardado para fora dele e rode a limpeza de novo`;
 }
 
 /** Até 10 nomes, para o log: quantos e quais, nunca o conteúdo. */

@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { FAKE_GH_SKIP_WIN32, fakeGhEnv, writeFakeGh } from "./_helpers/fake-gh.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TSX = import.meta.resolve("tsx");
@@ -91,6 +92,36 @@ describe("medição da rodada a partir de um worktree (#17819)", () => {
     const r = run("subagent-usage-metrics.ts", ["--edition", "261229", "--agent", "overnight", "--session-id", "s1"]);
     assert.equal(r.status, 0, r.stderr);
     assert.match(readFileSync(runLog(), "utf8"), /"edition":"261229"/);
+    assert.equal(existsSync(join(wt, "data")), false);
+  });
+
+  it("coordinator-usage-estimate grava no run-log do principal", () => {
+    seed([]);
+    const r = run("coordinator-usage-estimate.ts", ["--edition", "261229", "--agent", "overnight", "--phase", "t", "--session-id", "s1"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(readFileSync(runLog(), "utf8"), /coordinator_tokens_estimate/);
+    assert.equal(existsSync(join(wt, "data")), false);
+  });
+
+  it("eventos merge_train do run-merge-train vão pro principal", { skip: FAKE_GH_SKIP_WIN32 }, () => {
+    seed([]);
+    execFileSync("git", ["-C", main, "config", "user.name", "Rodada"]);
+    execFileSync("git", ["-C", main, "config", "user.email", "rodada@diar.ia.br"]);
+    const bin = join(base, "bin");
+    mkdirSync(bin, { recursive: true });
+    // Triagem responde PR aberta do studio; a leitura da retenção falha.
+    writeFakeGh(
+      bin,
+      `#!/usr/bin/env bash\ncase "$*" in *baseRefName*) echo '{"number":1,"state":"OPEN","baseRefName":"master","url":"https://github.com/vjpixel/diaria-studio/pull/1","isCrossRepository":false}';; *) exit 1;; esac\n`,
+    );
+    const env = fakeGhEnv(bin, { HOME: home });
+    delete env.DIARIA_RUN_LOG_PATH;
+    const r = spawnSync(
+      process.execPath,
+      ["--import", TSX, join(ROOT, "scripts", "run-merge-train.ts"), "--session-id", "s1", "--kind", "overnight", "--prs", "1"],
+      { cwd: wt, env, encoding: "utf8" },
+    );
+    assert.match(readFileSync(runLog(), "utf8"), /merge_train_pr_retido_excluido/, r.stdout + r.stderr);
     assert.equal(existsSync(join(wt, "data")), false);
   });
 });

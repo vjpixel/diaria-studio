@@ -171,3 +171,32 @@ describe("#17815 — data/ própria do worktree", () => {
     assert.equal(calls, 0);
   });
 });
+
+describe("#17815 — teto do resgate da data/ própria", () => {
+  it("arquivo acima do teto mantém o worktree e a mensagem diz qual, o tamanho e o que fazer", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { rescueOwnData } = await import("../scripts/lib/orphan-rescue.ts");
+    const base = mkdtempSync(join(tmpdir(), "teto-17815-"));
+    try {
+      const wt = join(base, "wt");
+      mkdirSync(join(wt, "data"), { recursive: true });
+      mkdirSync(join(base, "repo", "data"), { recursive: true });
+      writeFileSync(join(wt, "data", "grande.bin"), Buffer.alloc(2048));
+      const r = rescueOwnData(wt, join(base, "repo"), {
+        limits: { maxFiles: 10, maxBytes: 1024 },
+        blobsPresent: () => new Set(),
+      });
+      assert.equal(r.ok, false);
+      if (!r.ok) {
+        assert.match(r.error, /grande\.bin/);
+        assert.ok(r.error.includes(wt), r.error);
+        assert.match(r.error, /MB.*rode a limpeza de novo/s);
+      }
+      assert.equal(existsSync(join(wt, "data", "grande.bin")), true);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});

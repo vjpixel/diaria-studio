@@ -1676,7 +1676,8 @@ export const BLOCK_REASON =
   "que está chamando) pra RENOVAR o registro que já era seu, e tente de novo — isto nunca cria uma " +
   "identidade nova. Se você NÃO é coordenadora (ex: sessão interativa, #6296): NUNCA rode `register` — isso " +
   "fabrica identidade de coordenadora e fura este guard. O caminho correto é pedir a janela de merge à " +
-  "coordenadora ativa (ela concede via `session-registry.ts grant-merge --kind {kind DELA, a concedente} " +
+  "coordenadora ativa (sem depender de SendMessage: `session-registry.ts request-merge --pr N --sha {HEAD de 40 " +
+  "hex}`, que só registra o pedido e não autoriza nada, #17816; ela concede via `session-registry.ts grant-merge --kind {kind DELA, a concedente} " +
   "--granted-to {seu session_id} [--pr N]`), confirmar com `session-registry.ts check-merge-grant`, e SÓ " +
   "ENTÃO — antes de tentar `gh pr merge` de novo — adquirir o merge lock com `session-registry.ts " +
   "merge-lock-acquire --pr N` (a concessão destrava IDENTIDADE, nunca TEMPO: havendo outra coordenadora " +

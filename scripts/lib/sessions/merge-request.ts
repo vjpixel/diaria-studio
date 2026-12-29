@@ -71,6 +71,22 @@ export function createMergeRequest(
   return request;
 }
 
+/**
+ * Grava `next` só se o arquivo ainda tem o `sha` e o `status` lidos em `seen`:
+ * entre a leitura e a escrita a sessão pode ter pedido de novo, ou outra
+ * chamada já ter decidido. Devolve `null` quando gravou, senão o registro atual.
+ */
+function saveIfUnchanged(repoRoot: string, seen: MergeRequest, next: MergeRequest): MergeRequest | null {
+  try {
+    const current = JSON.parse(readFileSync(requestPath(repoRoot, seen), "utf8")) as MergeRequest;
+    if (current.sha !== seen.sha || current.status !== seen.status) return current;
+  } catch {
+    return seen; // sumiu ou está pela metade: não gravar por cima
+  }
+  save(repoRoot, next);
+  return null;
+}
+
 /** Pedidos dentro do TTL, do mais antigo ao mais novo. Arquivo ilegível é pulado. */
 export function listMergeRequests(repoRoot: string, now: number = Date.now()): MergeRequest[] {
   let names: string[];
@@ -139,14 +155,17 @@ export function checkMergeRequests(
           : null;
     if (reason === null) return { ...r, headChecked: true };
     const invalid: MergeRequest = { ...r, status: "invalid", reason, decidedAt: now };
-    save(repoRoot, invalid);
+    const newer = saveIfUnchanged(repoRoot, r, invalid);
+    if (newer) return { ...newer, headChecked: false };
     return { ...invalid, headChecked: true };
   });
 }
 
 /**
  * Grava a decisão nos pedidos PENDENTES da PR (de `requestedBy`, se dado).
- * Devolve os alterados.
+ * Com `head` (concessão): só marca `granted` o pedido cujo SHA é o HEAD atual;
+ * SHA diferente vira `invalid`, e HEAD ilegível deixa pendente. Devolve os
+ * alterados.
  */
 export function decideMergeRequests(
   repoRoot: string,
@@ -159,6 +178,7 @@ export function decideMergeRequests(
     decidedBy: string;
     now?: string;
   },
+  head?: (pr: number, repo: string) => PrHead,
 ): MergeRequest[] {
   const now = decision.now ?? new Date().toISOString();
   const repo = decision.repo ?? DEFAULT_ISSUE_REPO;
@@ -169,15 +189,31 @@ export function decideMergeRequests(
       r.repo === repo &&
       (decision.requestedBy === undefined || r.requestedBy === decision.requestedBy),
   );
-  return matches.map((r) => {
-    const decided: MergeRequest = {
-      ...r,
-      status: decision.status,
-      decidedBy: decision.decidedBy,
-      decidedAt: now,
-      ...(decision.reason ? { reason: decision.reason } : {}),
-    };
-    save(repoRoot, decided);
-    return decided;
+  const current = head && matches.length > 0 ? head(decision.pr, repo) : undefined;
+  if (current === null) return [];
+  return matches.flatMap((r) => {
+    const decided: MergeRequest =
+      current && current.sha !== r.sha
+        ? { ...r, status: "invalid", reason: `HEAD mudou para ${current.sha}: pedir de novo`, decidedAt: now }
+        : {
+            ...r,
+            status: decision.status,
+            decidedBy: decision.decidedBy,
+            decidedAt: now,
+            ...(decision.reason ? { reason: decision.reason } : {}),
+          };
+    return saveIfUnchanged(repoRoot, r, decided) ? [] : [decided];
   });
+}
+
+/**
+ * Comandos prontos para a coordenadora responder um pedido pendente, já com o
+ * `--repo`. `kind` é o da concedente.
+ */
+export function mergeRequestCommands(r: MergeRequest, kind: string): { conceder: string; recusar: string } {
+  const cli = "npx tsx scripts/lib/session-registry.ts";
+  return {
+    conceder: `${cli} grant-merge --kind ${kind} --granted-to ${r.requestedBy} --pr ${r.pr} --repo ${r.repo}`,
+    recusar: `${cli} refuse-merge-request --pr ${r.pr} --repo ${r.repo} --requested-by ${r.requestedBy} --reason "motivo"`,
+  };
 }

@@ -316,7 +316,7 @@ import {
   selfAuthorizeMerge,
 } from "./sessions/merge-grant.ts";
 import { recordMergeGrantConsumption } from "./sessions/merge-grant-ledger.ts";
-import { checkMergeRequests, createMergeRequest, decideMergeRequests } from "./sessions/merge-request.ts"; // #17816
+import { checkMergeRequests, createMergeRequest, decideMergeRequests, fetchPrHead, mergeRequestCommands } from "./sessions/merge-request.ts"; // #17816
 import {
   optionalPrFlag,
   requireClaimIssue,
@@ -1463,13 +1463,16 @@ async function main(): Promise<void> {
         // aqui não desfaz a concessão.
         if (result.reason === "granted" && pr !== undefined) {
           try {
-            decideMergeRequests(repoRoot, {
-              pr,
-              repo: grantRepo,
-              requestedBy: grantedTo,
-              status: "granted",
-              decidedBy: sessionId,
-            });
+            const [decided] = decideMergeRequests(
+              repoRoot,
+              { pr, repo: grantRepo, requestedBy: grantedTo, status: "granted", decidedBy: sessionId },
+              fetchPrHead,
+            );
+            if (decided?.status === "invalid") {
+              process.stderr.write(
+                `session-registry: AVISO — o pedido de merge era de outro SHA (${decided.reason}); confira o HEAD da PR #${pr} antes de usar a concessão.\n`,
+              );
+            }
           } catch (e) {
             process.stderr.write(`session-registry: aviso — pedido de merge não marcado (${(e as Error).message})\n`);
           }
@@ -1581,7 +1584,14 @@ async function main(): Promise<void> {
         break;
       }
       case "merge-requests": {
-        process.stdout.write(`${JSON.stringify(checkMergeRequests(repoRoot), null, 2)}\n`);
+        const caller = values["session-id"] || process.env.CLAUDE_CODE_SESSION_ID;
+        const own = listActiveSessions(repoRoot).find((s) => s.sessionId === caller && hasMergeAuthorityKind(s.kind));
+        const listed = checkMergeRequests(repoRoot).map((r) =>
+          r.status === "pending" && r.headChecked
+            ? { ...r, comandos: mergeRequestCommands(r, own?.kind ?? "{overnight|develop}") }
+            : r,
+        );
+        process.stdout.write(`${JSON.stringify(listed, null, 2)}\n`);
         break;
       }
       case "refuse-merge-request": {
