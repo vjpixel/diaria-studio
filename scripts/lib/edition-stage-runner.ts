@@ -48,6 +48,7 @@ import {
   type CliRunMeta,
 } from "./cli-usage-json.ts";
 import { mergeModelUsage } from "./usage-breakdown.ts";
+import { BACKEND_ENV } from "./agy-stage-exec.ts";
 import { loadDoc, saveDoc, applyUpdate, type CliRunLogEntry, type StageRow, type UpdateOpts } from "./stage-status.ts";
 import { checkStage4Pregate } from "./stage4-pregate.ts";
 import { stageChildEnv } from "./stage-child-env.ts";
@@ -1157,7 +1158,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
     // `--add-dir` do #9086 cobre o acesso). #14034: Stage 4 em pré-gate troca
     // `--no-gates` por `--pre-gate-only` (ver `buildStagePrompt`).
     const prompt = buildStagePrompt({ stage, skill, aammdd, sessionSupervised, stage4PreGate, editionDirNote });
-    onProgress(`Stage ${stage}: claude -p '${prompt.slice(0, 80)}…'`);
+    onProgress(`Stage ${stage}: ${env[BACKEND_ENV] === "agy" ? "agy" : "claude"} -p '${prompt.slice(0, 80)}…'`);
 
     let stageOutcome: StageOutcome | null = null;
     // #14034: ids de sessão dados aos spawns do pré-gate (1 por tentativa).

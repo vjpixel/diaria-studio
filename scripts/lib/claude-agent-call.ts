@@ -48,9 +48,10 @@ function askAgyAgent(agent: string, input: string, opts: AgentCallOptions): stri
   try {
     const file = join(dir, "input.txt");
     writeFileSync(file, input);
-    const images = opts.tools.includes("Read")
-      ? [...new Set(input.match(/[\w.-]+\.(?:jpe?g|png|webp)\b/gi) ?? [])].map((n) => join(opts.cwd, n)).filter((p) => existsSync(p))
-      : [];
+    const cited = opts.tools.includes("Read") ? [...new Set(input.match(/[\w.-]+\.(?:jpe?g|png|webp)\b/gi) ?? [])] : [];
+    const missing = cited.filter((n) => !existsSync(join(opts.cwd, n)));
+    if (missing.length) console.error(`[aviso] ${agent}: imagem citada não existe em ${opts.cwd} e não foi anexada: ${missing.join(", ")}`);
+    const images = cited.filter((n) => !missing.includes(n)).map((n) => join(opts.cwd, n));
     const r = (opts.spawn ?? spawnSync)(
       process.execPath,
       [

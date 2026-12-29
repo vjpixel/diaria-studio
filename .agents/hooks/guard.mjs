@@ -42,6 +42,21 @@ function variants(command) {
   return [command, command.replace(CONTINUATION, ""), command.replace(CONTINUATION, " ")];
 }
 
+const SEPARATOR_CHAR = /[;&|\n]/g;
+const QUOTED_OR_ESCAPED = /\$?'([^']*)'|\$?"((?:\\.|[^"\\])*)"|\\(.)/gs;
+const QUOTE_SYNTAX = /\$(?=["'])|["']|\\(?=[\w-])/g;
+
+/**
+ * Leituras sem aspas, só para `DESTRUCTIVE`: o shell tira as aspas antes de
+ * rodar (`rm "-rf"`, `r"m" -rf`), e separador entre aspas não encerra o comando
+ * (`rm "a;b" -rf`). São duas porque apóstrofo solto faz o pareamento errar.
+ * Só ACRESCENTAR leituras: nenhuma substitui a crua.
+ */
+function unquoted(command) {
+  const spaced = command.replace(QUOTED_OR_ESCAPED, (_, single, double, escaped) => (single ?? double ?? escaped).replace(SEPARATOR_CHAR, " "));
+  return [command, spaced].map((c) => c.replace(QUOTE_SYNTAX, ""));
+}
+
 /** Campos de texto livre: citar o nome de um arquivo num texto não é abri-lo. */
 const FREE_TEXT = new Set(["Content", "Target", "Replacement", "Prompt", "Message", "query", "questions", "toolSummary", "Subagents", "system_prompt"]);
 
@@ -56,7 +71,8 @@ export function secretReason(tool, args) {
   for (const t of [...targets, ...variants(command)]) {
     if (SECRET.test(t)) return "Arquivo de credencial: leitura e escrita bloqueadas pelo projeto.";
   }
-  if (!PLAIN_COMMIT.test(command) && variants(command).some((c) => DESTRUCTIVE.test(c))) return "Remoção recursiva forçada: bloqueada pelo projeto.";
+  const readings = () => variants(command).flatMap((c) => [c, ...unquoted(c)]);
+  if (!PLAIN_COMMIT.test(command) && readings().some((c) => DESTRUCTIVE.test(c))) return "Remoção recursiva forçada: bloqueada pelo projeto.";
   return undefined;
 }
 
@@ -75,9 +91,30 @@ export function toClaude(tool, args) {
 /** Prefixos que não mudam o que roda: palavra do shell, embrulho (`timeout 5`) e atribuição. */
 const PREFIX = /^(?:[({!]|(?:then|do|else|elif|if|while|until|nohup|time|nice|env|exec|command)\s|timeout\s+(?:-\S+\s+)*\d+\w?\s|\w+=(?:"[^"]*"|'[^']*'|\S*)\s)\s*/;
 
-function bare(part) {
+/** Opções do embrulho: a que leva valor o consome, e só ela. Uma leitura por token, sem retrocesso exponencial. */
+const options = (valued) => String.raw`(?:(?:${valued})\s+\S+\s+|(?!(?:${valued})\s)-\S*\s+)*`;
+
+/**
+ * `PREFIX` mais os embrulhos com opção de valor (`timeout -s KILL 5`, `nice -n 10`,
+ * `env -i`, `time -p`, `timeout 0.5`). É uma leitura a mais, ao lado da de
+ * `PREFIX`, para nunca deixar de casar o que ela já casava.
+ */
+const WRAPPER = new RegExp(
+  "^(?:" +
+  [
+    String.raw`timeout\s+${options("-[a-z]*[sk]|--signal|--kill-after")}(?:\d+(?:\.\d+)?|\.\d+)[smhd]?\s`,
+    String.raw`nice\s+${options("-n|--adjustment")}`,
+    String.raw`env\s+${options("-[a-z0-9]*[uC]|--unset|--chdir")}`,
+    String.raw`time\s+${options("-[a-z]*[of]|--output|--format")}`,
+    String.raw`exec\s+${options("-[cl]*a")}`,
+    String.raw`command\s+(?:(?:-p|--)\s+)*`,
+  ].join("|") +
+  String.raw`)\s*`,
+);
+
+function bare(part, patterns) {
   let s = part.replace(/\s+/g, " ").trim();
-  while (PREFIX.test(s)) s = s.replace(PREFIX, "");
+  for (let hit; (hit = patterns.find((p) => p.test(s))); ) s = s.replace(hit, "");
   return s;
 }
 
@@ -90,13 +127,18 @@ const OPENING_SEPARATOR = /&&|\|\||(?<![>&])&(?![&>])|[;|\n'"`()]/;
  * somadas (aspas mascaradas, cruas e abertas) porque nenhuma sozinha basta:
  * apóstrofos soltos fazem a máscara engolir o comando do meio. Pedaço a mais só
  * pede confirmação a mais; pedaço a menos libera.
+ *
+ * Por isso texto entre aspas que começa com comando proibido também é pedaço
+ * (`--reason 'falhou (gh pr view 3)'`), assim como o valor de `MSG="falhou curl
+ * x"`: recusa a mais, aceita, porque `bash -c '…'` e `X="curl …"; $X` rodam
+ * esse texto. Texto assim vai por arquivo.
  */
 export function commandParts(command) {
   return [command.replace(CONTINUATION, " "), command.replace(CONTINUATION, "")].flatMap((c) => {
     // Separador dentro de aspas, crase ou `$(...)` não encerra o comando.
     const masked = c.replace(/"(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\$\([^()]*\)/g, (q) => q.replace(/[;|&\n]/g, "_"));
     return [masked, c].flatMap((s) => s.split(SEPARATOR)).concat(c.split(OPENING_SEPARATOR));
-  }).map(bare);
+  }).flatMap((part) => [bare(part, [PREFIX]), bare(part, [WRAPPER, PREFIX])]);
 }
 
 /** Primeira regra `Bash(...)` do Claude Code que casa algum pedaço do comando. */
@@ -185,7 +227,7 @@ export function decide(event, { settings, run = runHook, now = Date.now, bash = 
   if (tool === "run_command" && env.DIARIA_AGY_DENY) {
     // JSON inválido lança e `main` nega: lista ilegível nunca vira lista vazia.
     const rule = matchBashRule(JSON.parse(env.DIARIA_AGY_DENY), String(args.CommandLine ?? ""));
-    if (rule) return { decision: "deny", reason: `negado na etapa sem supervisão: ${rule}` };
+    if (rule) return { decision: "deny", reason: `negado na etapa sem supervisão: ${rule} (se é só texto citado num argumento, passe o texto por arquivo)` };
   }
   const text = (v) => typeof v === "string" && v !== "";
   if (tool === "run_command" && !text(args.CommandLine)) return { decision: "deny", reason: "guard do agy: run_command sem CommandLine" };
