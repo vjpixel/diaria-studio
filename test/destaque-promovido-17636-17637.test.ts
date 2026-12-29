@@ -96,6 +96,16 @@ describe("#17636 classificação de impacto negativo na promoção", () => {
     assert.match(negativeWarning(dir)[0].message, /sem classificação.*D1 "Título r"/);
   });
 
+  it("marca sem classificação + false gravado à mão cai no aviso de nenhum negativo", (t) => {
+    for (const marked of [
+      hl("a", 1, { negative_impact_unclassified: true, negative_impact: false }),
+      { ...hl("a", 1, { negative_impact_unclassified: true }), negative_impact: false },
+    ]) {
+      const dir = edition(t, [marked, hl("b", 2), hl("c", 3)]);
+      assert.match(negativeWarning(dir)[0].message, /Nenhum destaque desta edição/);
+    }
+  });
+
   it("tag herdada do pool vale sem flag; --negative-impact nao sobrepõe", (t) => {
     const herdado = edition(t, three(), [item("r", { negative_impact: true })]);
     ok("swap-destaque.ts", [...base(herdado), ...pool]);

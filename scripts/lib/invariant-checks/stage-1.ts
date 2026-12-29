@@ -389,7 +389,9 @@ function checkHasNegativeImpactHighlight(editionDir: string): InvariantViolation
   // "nenhum destaque negativo" — a tag só está faltando.
   const unclassified = highlights
     .map((h, i) => ({ h, d: i + 1 }))
-    .filter(({ h }) => h.negative_impact_unclassified === true || h.article?.negative_impact_unclassified === true);
+    .filter(({ h }) => h.negative_impact_unclassified === true || h.article?.negative_impact_unclassified === true)
+    // Classificado à mão depois: o booleano vale, mesmo com a marca ainda no arquivo.
+    .filter(({ h }) => typeof h.negative_impact !== "boolean" && typeof h.article?.negative_impact !== "boolean");
   if (unclassified.length > 0) {
     const list = unclassified
       .map(({ h, d }) => `D${d} "${h.title ?? h.article?.title ?? h.url ?? h.article?.url ?? "(sem título)"}"`)
