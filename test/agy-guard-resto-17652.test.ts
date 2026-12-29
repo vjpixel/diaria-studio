@@ -185,3 +185,8 @@ test("oauth…token segue negado", () => {
   for (const c of ["cat google-oauth-token.json", "cat oauthx_oauth_token", "cat OAUTH_TOKEN"]) assert.ok(reason(c), c);
   assert.equal(reason("cat oauth notas token"), undefined);
 });
+
+// Recusa a mais, aceita: sem os caracteres de aspas não se distingue texto de argumento.
+test("texto na mesma linha com rm e as flags entre aspas é negado", () => {
+  for (const c of ['echo "rm" "-r" "-f"', 'gh pr create --body \'não use rm "-r" "-f"\'']) assert.ok(reason(c), c);
+});
