@@ -14,6 +14,8 @@ describe("#17805: tsx --test direto é barrado", () => {
     'bash -c "npx tsx --test test/a.test.ts"',
     "npx tsx \\\n  --test test/a.test.ts",
     "npx tsx --test-reporter spec --test test/a.test.ts",
+    'npx tsx --test-name-pattern "foo bar" --test test/a.test.ts',
+    "timeout -s KILL 5 npx tsx --test test/a.test.ts",
     "npx tsx --env-file .env --test test/a.test.ts",
     "if npx tsx --test test/a.test.ts; then echo ok; fi",
     "ls test | xargs -n1 npx tsx --test",
@@ -25,6 +27,8 @@ describe("#17805: tsx --test direto é barrado", () => {
   for (const c of [
     "npm run test:file -- test/a.test.ts",
     "npx tsx scripts/x.ts --test",
+    'npx tsx --env-file ".env" scripts/x.ts --test',
+    "npx tsx --tsconfig 't.json' scripts/x.ts --test",
     "npx tsc --noEmit",
     'gh issue comment 1 --body "npx tsx --test"',
     "cat <<'EOF'\nnpx tsx --test x\nEOF",

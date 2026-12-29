@@ -22,6 +22,8 @@ const VALUE_FLAGS = new Set(
   ("--import --require -r --loader --conditions -C --tsconfig --env-file --test-name-pattern --test-skip-pattern " +
     "--test-reporter --test-reporter-destination --test-concurrency --test-timeout --test-shard").split(" "),
 );
+// `splitLiveCode` apaga o texto entre aspas: sem o marcador, o valor da flag sumiria
+const QUOTED_VALUE_RE = new RegExp(`(\\s(?:${[...VALUE_FLAGS].join("|")})\\s+)(?=["'])`, "g");
 const base = (t) => t.slice(t.lastIndexOf("/") + 1).replace(/\.(?:cmd|exe)$/, "");
 
 function segmentRunsTsxTest(tokens) {
@@ -33,7 +35,7 @@ function segmentRunsTsxTest(tokens) {
     else if (PREFIXES.has(tokens[k])) {
       k++;
       // opções do prefixo: `timeout -k 5 1.5m`, `nice -n 5`, `env -u X`, `xargs -n1`
-      while (k < tokens.length && /^(?:-|\d+(?:\.\d+)?[smhd]?$)/.test(tokens[k])) k += tokens[k] === "-u" ? 2 : 1;
+      while (k < tokens.length && /^(?:-|\d+(?:\.\d+)?[smhd]?$)/.test(tokens[k])) k += /^-[us]$/.test(tokens[k]) ? 2 : 1;
     } else break;
   }
   const cmd = base(tokens[k] ?? "");
@@ -58,7 +60,7 @@ function segmentRunsTsxTest(tokens) {
 
 export function commandRunsTsxTest(command, depth = 0) {
   if (typeof command !== "string" || depth > 4) return false;
-  const { outer, subs } = splitLiveCode(stripHeredocSpans(command).replace(/\\\r?\n/g, " "));
+  const { outer, subs } = splitLiveCode(stripHeredocSpans(command).replace(/\\\r?\n/g, " ").replace(QUOTED_VALUE_RE, "$1valor"));
   return (
     outer.split(SEPARATOR_RE).some((s) => segmentRunsTsxTest(s.trim().split(/\s+/).filter(Boolean))) ||
     subs.some((s) => commandRunsTsxTest(s, depth + 1))
