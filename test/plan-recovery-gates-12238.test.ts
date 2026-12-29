@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 const gates = [
   "check-skipped-develop-track",
   "check-develop-target-set-coverage",
+  "check-develop-thread-read",
   "check-develop-exec-track-coverage",
   "check-develop-label-cleared",
 ];
