@@ -949,9 +949,9 @@ export function buildReviewInstruction(prUrl, effort, warning = null) {
     "SEPARATE downstream step (the auto-merge gate of #5251 reads those tags), never the reviewing agent's job (#5304). " +
     `${EXTERNAL_API_CONTRACT_RULE} ` +
     `Then post the findings as inline PR comments, one per finding, with \`${inlineCommand}\` (from the diaria-studio checkout; ` +
-    "`--body-file -` reads stdin),never with a raw `gh api` call (another guard blocks it, #11300/#17629). " +
+    "`--body-file -` reads stdin), never with a raw `gh api` call (another guard blocks it, #11300/#17629). " +
     `A general (non-inline) comment goes through \`${generalCommand}\`. ` +
-    "A scratch file for a comment body (`--body-file`) carries the PR number in its name and is written OUTSIDE the checkout (`$TMPDIR`/`/tmp`), never in the repo root (e.g. `.rev{N}.md`):the shared checkout is swept by the continuo rescue, which would open a spurious PR (#9833). " +
+    "A scratch file for a comment body (`--body-file`) carries the PR number in its name and is written OUTSIDE the checkout (`$TMPDIR`/`/tmp`), never in the repo root (e.g. `.rev{N}.md`): the shared checkout is swept by the continuo rescue, which would open a spurious PR (#9833). " +
     "Do NOT use cloud `ultra` (it is user-triggered/billed and cannot be self-launched). " +
     "IF the Agent tool is NOT available to you in THIS session (e.g. the `hermes-diaria-continuo` delegation, which " +
     "intentionally omits it, #6712): do not dispatch anything, and do NOT label your own reading of the diff as an " +

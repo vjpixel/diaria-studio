@@ -757,7 +757,7 @@ if (
     } catch (e) {
       // Deixa a PR passar, mas nunca em silêncio.
       process.stderr.write(`block-pr-create-preflight (#14216): o hook falhou (fail-open): ${hookFailureReason(e)}\n`);
-      process.stdout.write(JSON.stringify(warnOutput(buildInfraMessage(`o hook falhou (${hookFailureReason(e)})`,{ sessionId: payloadSessionId(payload), base: payloadBaseRef(payload) }))));
+      process.stdout.write(JSON.stringify(warnOutput(buildInfraMessage(`o hook falhou (${hookFailureReason(e)})`, { sessionId: payloadSessionId(payload), base: payloadBaseRef(payload) }))));
     }
   });
 }
