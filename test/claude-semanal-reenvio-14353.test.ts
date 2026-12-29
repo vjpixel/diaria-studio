@@ -459,8 +459,50 @@ describe("B — tentativa interrompida e --mark-sent", () => {
         42,
         WEEK,
       ),
-      [],
+      { problems: [] },
     );
+  });
+
+  // #17616 — `--mark-sent` decide pelo `send_at`; status ausente ou desconhecido só avisa.
+  // Fonte do contrato: a mesma da releitura do #17592 (acima).
+  const markReread = {
+    subscriber_filter: buildTagFilter(42),
+    public: false,
+    send_at: "2026-11-22T11:00:00Z",
+    description: `diar.ia.br Claude na semana — ${WEEK}`,
+  };
+
+  for (const [nome, extra, avisa] of [
+    ["status ausente", {}, true],
+    ["status desconhecido", { status: "queued" }, true],
+    ["status sent com send_at no passado", { status: "sent" }, false],
+  ] as const) {
+    it(`#17616: --mark-sent registra com ${nome}`, async () => {
+      const p = setup();
+      writeFileSync(p.publishedPath, JSON.stringify({ status: "pending", week: WEEK, attemptedAt: "x", items: [] }));
+      const calls: Calls = { created: [], deleted: [], gets: [] };
+      const res = await run({ kind: "mark-sent", broadcastId: 777 }, deps(calls, { ...markReread, ...extra }));
+      assert.equal(res.kind, "marcado-enviado");
+      assert.equal(JSON.parse(readFileSync(p.publishedPath, "utf8")).sendAt, markReread.send_at);
+      assert.equal(calls.created.length + calls.deleted.length, 0);
+      assert.equal(logs.some((l) => /AVISO: status .* não é conhecido/.test(l)), avisa, logs.join("\n"));
+    });
+  }
+
+  it("#17616: --mark-sent continua recusando rascunho, abortado e status incerto sem send_at", () => {
+    for (const extra of [
+      { status: "draft", send_at: null },
+      { status: "draft" },
+      { status: "aborted" },
+      { send_at: null },
+      { send_at: "lixo" },
+      { status: "queued", send_at: null },
+      { status: "scheduled", send_at: null },
+    ]) {
+      const { problems } = markSentProblems({ ...markReread, ...extra }, 42, WEEK);
+      assert.equal(problems.length, 1, JSON.stringify(extra));
+      assert.match(problems[0], /não está agendado nem enviado/);
+    }
   });
 
   it("resolveCliMode: --mark-sent exige --broadcast-id e não combina com --send", () => {

@@ -19,8 +19,8 @@
  *     agendado nem em envio, #14444);
  *   - `--mark-sent --broadcast-id N`: regulariza uma tentativa interrompida
  *     (`pending`/`cancel-failed`) cujo broadcast saiu: só GET no Kit (tag e
- *     broadcast), confere filtro, `public: false`, agendado/enviado e a descrição da semana, e grava o
- *     `sent` sem nenhum POST.
+ *     broadcast), confere filtro, `public: false`, `send_at`/status (#17616) e a descrição da semana,
+ *     e grava o `sent` sem nenhum POST.
  *
  * Guards (mesmos do canal da Stack, `publish-circle-stack-email-kit.ts`):
  *   - tag configurada, existente e não-vazia (`resolveVerifiedAudience`) —
@@ -843,16 +843,16 @@ export function previousItemsFromRaw(raw: string): ClaudeSemanalSentItem[] {
   return typeof parsed?.previous === "string" ? previousItemsFromRaw(parsed.previous) : [];
 }
 
-/** Status do Kit que provam que o broadcast está agendado ou já saiu. */
-const MARK_SENT_STATUSES = new Set(["scheduled", "sending", "sent", "completed"]);
+/** Status que, sozinhos, provam a saída: dispensam `send_at` no `--mark-sent`. */
+const PROVES_SENT = new Set<unknown>(["sending", "sent", "completed"]);
 
 /**
  * Pura: confere, para o `--mark-sent`, o broadcast lido no Kit — filtro igual
  * ao da tag configurada, `public` explicitamente `false` (aqui ninguém criou o
- * broadcast nesta execução, então a ausência do campo não basta), status
- * agendado/enviado (agendado exige `send_at`) e a descrição igual à desta
- * semana (nula ou ausente também recusa). Devolve os motivos de recusa
- * (vazio = ok).
+ * broadcast nesta execução, então a ausência do campo não basta), `send_at` e
+ * `status` pela regra de `checkKitScheduled` (#17616: status ausente ou
+ * desconhecido só avisa; `draft`/`aborted` recusam) e a descrição igual à desta
+ * semana (nula ou ausente também recusa). `problems` vazio = ok.
  *
  * @pure
  */
@@ -860,22 +860,23 @@ export function markSentProblems(
   reread: { subscriber_filter?: unknown; status?: string; send_at?: string | null; public?: unknown; description?: unknown },
   expectedTagId: number,
   week: string,
-): string[] {
+): { problems: string[]; warning?: string } {
   const out: string[] = [];
+  let warning: string | undefined;
   const filter = verifyAudienceFilter(reread.subscriber_filter, buildTagFilter(expectedTagId));
   if (filter.verified !== true) out.push(`filtro: ${filter.reason}`);
   if (reread.public !== false) out.push(`public: ${JSON.stringify(reread.public)} (esperado false)`);
-  const status = typeof reread.status === "string" ? reread.status : "";
-  if (!MARK_SENT_STATUSES.has(status)) out.push(`status ${JSON.stringify(reread.status)} não é agendado nem enviado`);
-  if (status === "scheduled" && (typeof reread.send_at !== "string" || Number.isNaN(Date.parse(reread.send_at)))) {
-    out.push(`agendado sem send_at válido (${String(reread.send_at)})`);
-  }
+  // Não há horário pedido para comparar (o envio pode já ter saído, então
+  // `send_at` no passado vale): o próprio `send_at` lido vai como esperado.
+  const schedule = checkKitScheduled(reread, String(reread.send_at));
+  if (schedule.ok) warning = schedule.warning;
+  else if (!PROVES_SENT.has(reread.status)) out.push(`não está agendado nem enviado: ${schedule.reason}`);
   // A descrição é o que liga o broadcast a ESTA semana: nula, ausente ou de
   // outra semana não prova que o id passado é o envio que se quer registrar.
   if (reread.description !== buildClaudeSemanalDescription(week)) {
     out.push(`descrição ${JSON.stringify(reread.description ?? null)} não é a desta semana ("${buildClaudeSemanalDescription(week)}")`);
   }
-  return out;
+  return { problems: out, ...(warning ? { warning } : {}) };
 }
 
 interface MarkSentArgs {
@@ -950,12 +951,14 @@ async function markSent(a: MarkSentArgs): Promise<ClaudeSemanalResult> {
     if (e instanceof ClaudeSemanalGuardError) throw e;
     throw new ClaudeSemanalGuardError(`não foi possível ler a tag ou o broadcast ${a.broadcastId} no Kit (${(e as Error).message}).`);
   }
-  const problems = markSentProblems(reread, tagId, week);
+  const { problems, warning } = markSentProblems(reread, tagId, week);
   if (problems.length > 0) {
     throw new ClaudeSemanalGuardError(
       `broadcast ${a.broadcastId} não confere, nada registrado:\n` + problems.map((p) => `  - ${p}`).join("\n"),
     );
   }
+
+  if (warning) log(`AVISO: ${warning}`);
 
   const record: ClaudeSemanalSent = {
     status: "sent",
