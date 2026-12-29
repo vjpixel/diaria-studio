@@ -46,6 +46,12 @@ function gcd(a, b) {
 }
 
 /**
+ * #17596: "exactly once" não basta: o `agy` delega a um subagente, que refaz a
+ * imagem para comparar, e cada chamada gasta cota.
+ */
+const SINGLE_CALL_RULE = 'Make a single generate_image call in this whole task. Accept its result as final, whatever it looks like: never call the tool again to retry, refine, compare or offer alternatives.\n';
+
+/**
  * #17645: como o prompt entrega as referências. O `agy` não tem opção de anexo;
  * o gerador lê o arquivo pelo argumento `ImagePaths` do `generate_image`, que não
  * passa pelo `deny` de leitura (#16501).
@@ -62,6 +68,7 @@ function referenceInstruction(refPaths) {
  */
 function buildRawPrompt(sd, refPaths) {
   return `Use the built-in image generation tool (generate_image) exactly once to create ONE image, with aspect ratio ${closestRatio(sd.final_width, sd.final_height)}.\n`
+    + SINGLE_CALL_RULE
     + referenceInstruction(refPaths)
     + 'Pass the whole image description below to the tool, without shortening it.\n\n'
     + `Image description:\n${sd.raw_prompt}\n\n`
@@ -97,6 +104,7 @@ export function buildAntigravityPrompt(sd, refPaths = []) {
     ? ` Generate at ${ratio}; the image is cropped afterwards to the final ${w / gcd(w, h)}:${h / gcd(w, h)} proportion, so compose for that crop.`
     : '';
   let p = 'Use the built-in image generation tool (generate_image) exactly once to create ONE image.\n'
+    + SINGLE_CALL_RULE
     + `Aspect ratio: ${ratio}.${crop} The image must fill the entire canvas edge to edge, with no frame, border or visible canvas.\n${referenceInstruction(refPaths)}\n`
     + `Image description:\n${sd.positive}\n`;
   if (sd.negative) p += `\nDo NOT include any of the following: ${sd.negative}\n`;
@@ -120,6 +128,85 @@ export function findBrainImages(home) {
     .flatMap((dir) => fs.readdirSync(path.join(brain, dir.name))
       .filter((name) => /\.(png|jpe?g)$/i.test(name))
       .map((name) => path.join(brain, dir.name, name)));
+}
+
+/**
+ * #16501: arquivos que o gerador recebeu em `ImagePaths`, lidos do registro que o
+ * `agy` grava no HOME descartável, inclusive o dos subagentes. O `deny` não barra
+ * essa leitura. `complete: false` = nada a conferir ou conferência parcial: registro
+ * ausente, ilegível, com linha cortada, ou argumento que não conhecemos.
+ */
+/** Pasta de conversa no `brain/`; toda conversa vista tinha registro próprio. */
+const CONVERSATION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const KNOWN_IMAGE_ARGS = ['AspectRatio', 'ImageName', 'ImagePaths', 'Prompt'];
+
+export function readGeneratorImagePaths(home) {
+  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  const used = [];
+  let sawCall = false;
+  let complete = true;
+  let dirs = [];
+  try { dirs = fs.readdirSync(brain); } catch { complete = false; }
+  for (const dir of dirs) {
+    const logs = path.join(brain, dir, '.system_generated', 'logs');
+    if (!fs.existsSync(logs)) {
+      if (CONVERSATION_ID.test(dir)) complete = false;
+      continue;
+    }
+    let text;
+    try { text = fs.readFileSync(path.join(logs, 'transcript_full.jsonl'), 'utf8'); } catch { complete = false; continue; }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      let entry;
+      try { entry = JSON.parse(line); } catch { complete = false; continue; }
+      if (!Array.isArray(entry?.tool_calls)) continue;
+      for (const call of entry.tool_calls) {
+        if (call?.name !== 'generate_image') continue;
+        sawCall = true;
+        const args = call.args;
+        if (!args || typeof args !== 'object' || Array.isArray(args)) { complete = false; continue; }
+        if (Object.keys(args).some((k) => !KNOWN_IMAGE_ARGS.includes(k))) complete = false;
+        used.push(...[args.ImagePaths ?? []].flat().filter((file) => file !== ''));
+      }
+    }
+  }
+  return { used, complete: complete && sawCall };
+}
+
+/** Forma literal e forma resolvida: `/var` é link no macOS, e `TEMP` pode vir em nome 8.3 no Windows. */
+function pathForms(file) {
+  const forms = [path.resolve(file)];
+  try { forms.push(fs.realpathSync.native(file)); } catch { /* arquivo já não existe */ }
+  return forms;
+}
+
+function isInside(file, dirs) {
+  let abs = file;
+  if (typeof abs === 'string' && /^file:/i.test(abs)) {
+    try { abs = fileURLToPath(abs); } catch { return false; }
+  }
+  // `~`, `%USERPROFILE%` e relativo: o prompt só entrega caminho absoluto.
+  if (typeof abs !== 'string' || !path.isAbsolute(abs)) return false;
+  const roots = dirs.flatMap(pathForms);
+  // Toda forma tem de cair dentro: um link que aponta para fora não passa.
+  return pathForms(abs).every((form) => roots.some((root) => {
+    const rel = path.relative(root, form);
+    return rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel);
+  }));
+}
+
+/** Só valem as referências que nós copiamos e imagens desta mesma execução. */
+function assertOnlyOwnImages(home, tmp) {
+  const { used, complete } = readGeneratorImagePaths(home);
+  const dirs = [tmp, path.join(home, '.gemini', 'antigravity-cli', 'brain')];
+  const foreign = used.filter((file) => !isInside(file, dirs));
+  if (foreign.length) {
+    const names = foreign.map((f) => (typeof f === 'string' ? path.basename(f) : typeof f));
+    throw new Error(`ANTIGRAVITY_FOREIGN_IMAGE: o gerador recebeu em ImagePaths arquivo de fora desta execução: ${names.join(', ').slice(0, 120)}`);
+  }
+  if (!complete) {
+    console.error('ANTIGRAVITY_IMAGE_PATHS_UNVERIFIED: registro do agy ausente, ilegível ou em formato novo; ImagePaths não conferido por inteiro (#16501)');
+  }
 }
 
 /** Nomes de arquivo que havia no `brain/`, para o erro dizer o que veio no lugar da imagem. */
@@ -210,6 +297,7 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
         { agyFailure: classifyAgyFailure(String(result.response ?? '')) },
       );
     }
+    assertOnlyOwnImages(isolated.home, tmp);
     // Todas as candidatas passam pela checagem antes de qualquer escolha.
     const candidates = found.map((file) => {
       const stat = fs.lstatSync(file);
