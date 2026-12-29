@@ -13,6 +13,8 @@
  * A issue leva `epic-guarda-chuva` para rodada autônoma não a implementar nem
  * fechar: o conserto sai em issue própria.
  *
+ * Edição com outra mais nova já medida é pulada: a taxa dela é velha.
+ *
  * Uso: npx tsx scripts/standing-correction-issues.ts --edition-dir {dir}/ [--dry-run] [--repo owner/name]
  * Exit 1: alguma chamada ao GitHub falhou (rodar de novo não duplica); 2: uso.
  */
@@ -26,6 +28,7 @@ import {
   type GateName,
 } from "./edition-manual-edits.ts";
 import { defaultAlarmGhRun, maskingGhRun, type GhRunFn } from "./lib/alarm-issues.ts";
+import { isTrustedCliAuthor } from "./lib/trusted-item-author.ts";
 import { applyCliAction, isMainModule, parseArgs, type CliSpec } from "./lib/cli-args.ts";
 import { editionAammddFromDir } from "./lib/edition-paths.ts";
 import { loadSecretsOrThrow, sanitizePublic, type EnvSecrets } from "./lib/public-sanitize.ts";
@@ -37,6 +40,7 @@ const MIN_MEASURED = 5;
 const OPEN_RATE = 0.5;
 const CLOSE_RATE = 0.2;
 const MAX_EXAMPLES = 8;
+const EPIC_LABEL = "epic-guarda-chuva";
 
 export type Group = "destaque" | "corpo" | "social" | "pool";
 
@@ -52,7 +56,7 @@ const GROUPS: Record<Group, { gates: GateName[]; title: string; artifact: string
     artifact: "`.claude/agents/writer-destaque.md`",
   },
   social: {
-    gates: ["social"],
+    gates: ["social", "destaques"],
     title: "Correção constante do editor: reescreve os textos de social",
     artifact: "`.claude/agents/social-writer.md` e `.claude/agents/social-curto.md`",
   },
@@ -68,22 +72,31 @@ export function groupChanges(e: EditionManualEdits, group: Group): string[] | nu
   if (GROUPS[group].gates.some((g) => e.gates[g].status !== "measured")) return null;
   const { destaques, newsletter, social, stage1 } = e.gates;
   if (group === "destaque") return destaques.changes.map((c) => c.detail);
-  if (group === "social") return social.changes.map((c) => c.detail);
-  if (group === "corpo") {
-    // Corpo de destaque trocado ou reordenado é consequência da troca, já contada.
-    const replaced = new Set(destaques.changes.flatMap((c) => [...c.detail.matchAll(/→ D(\d)\b/g)].map((m) => m[1])));
-    return newsletter.changes
-      .filter((c) => {
-        const n = /^DESTAQUE (\d)/.exec(c.detail)?.[1];
-        return n !== undefined && !replaced.has(n);
-      })
-      .map((c) => c.detail);
+  if (group === "pool") {
+    return [
+      // Destaque trocado por URL nova também é "inclusão" na métrica; já conta em `destaque`.
+      ...(e.inclusions ?? [])
+        .filter((i) => !i.section.startsWith("DESTAQUE"))
+        .map((i) => `Incluído em ${i.section}: ${i.title} (${i.url})`),
+      ...stage1.changes.filter((c) => c.kind === "bucket-move").map((c) => c.detail),
+      // A amostra vem cortada da métrica: um e-mail pela metade escaparia da máscara.
+      ...newsletter.changes
+        .filter((c) => /^(RADAR|USE MELHOR|LANÇAMENTOS?|VÍDEOS?):/.test(c.detail))
+        .map((c) => c.detail.replace(/ \(ex\.: .*$/s, "")),
+    ];
   }
-  return [
-    ...(e.inclusions ?? []).map((i) => `Incluído em ${i.section}: ${i.title} (${i.url})`),
-    ...stage1.changes.filter((c) => c.kind === "bucket-move").map((c) => c.detail),
-    ...newsletter.changes.filter((c) => /^(RADAR|USE MELHOR|LANÇAMENTOS?|VÍDEOS?):/.test(c.detail)).map((c) => c.detail),
-  ];
+  if (!e.kept_destaques) return null;
+  if (group === "corpo") return e.kept_destaques.body_changes.map((c) => c.detail);
+  const same = new Set(e.kept_destaques.same_positions.map(String));
+  return social.changes
+    .map((c) => c.detail)
+    .filter((d) => {
+      const section = d.split(":")[0].split("/")[1] ?? "";
+      // `um` segue o item do USE MELHOR, e a métrica ainda não separa a cascata (#17639).
+      if (section === "um") return false;
+      const cards = /^d(\d+)-cards$/.exec(section)?.[1];
+      return cards === undefined || same.has(cards);
+    });
 }
 
 export interface GroupRate {
@@ -110,6 +123,7 @@ export function groupRate(series: readonly EditionManualEdits[], group: Group): 
 
 export interface ExistingIssue {
   number: number;
+  author?: unknown;
   state: string;
   body?: string;
   labels?: { name: string }[];
@@ -132,16 +146,21 @@ export function decide(rate: GroupRate, issue: ExistingIssue | null, currentHasC
 export const issueMarker = (g: Group): string => `<!-- standing-correction: ${g} -->`;
 const editionMarker = (g: Group, edition: string): string => `<!-- standing-correction-edition: ${g}:${edition} -->`;
 
-/** Título e texto vêm de página de terceiro: sem menção, marcador nem referência a issue. */
-const inert = (s: string): string =>
-  s
+/**
+ * Texto de terceiro: sem segredo, dado pessoal, menção, marcador nem referência.
+ * Sanitizar vem primeiro: a troca do `@` e o corte tirariam o e-mail do padrão da máscara.
+ */
+const inert = (s: string, envSecrets: EnvSecrets): string =>
+  sanitizePublic(s, envSecrets)
     .replace(/\s+/g, " ")
     .replace(/<!--/g, "<! --")
     .replace(/@(?=[\p{L}\p{N}])/gu, "@\u200b")
-    .replace(/#(?=\d)/g, "#\u200b");
+    .replace(/#(?=\d)/g, "#\u200b")
+    .replace(/github(?=\.com)/gi, "github\u200b")
+    .slice(0, 400);
 
-function exampleLines([edition, changes]: [string, string[]]): string[] {
-  const shown = changes.slice(0, MAX_EXAMPLES).map((c) => `- ${inert(c).slice(0, 400)}`);
+function exampleLines([edition, changes]: [string, string[]], envSecrets: EnvSecrets): string[] {
+  const shown = changes.slice(0, MAX_EXAMPLES).map((c) => `- ${inert(c, envSecrets)}`);
   const rest = changes.length - MAX_EXAMPLES;
   return [`**${edition}**`, "", ...shown, ...(rest > 0 ? [`- e mais ${rest}`] : []), ""];
 }
@@ -149,7 +168,7 @@ function exampleLines([edition, changes]: [string, string[]]): string[] {
 const rateText = (r: GroupRate): string =>
   `${r.hits} das últimas ${r.measured} edições medidas (${Math.round(r.rate * 100)}%)`;
 
-export function issueBody(group: Group, rate: GroupRate, edition: string): string {
+export function issueBody(group: Group, rate: GroupRate, edition: string, envSecrets: EnvSecrets): string {
   return [
     issueMarker(group),
     editionMarker(group, edition),
@@ -159,20 +178,20 @@ export function issueBody(group: Group, rate: GroupRate, edition: string): strin
     `**Onde mexer:** ${GROUPS[group].artifact}.`,
     "",
     "**Como esta issue funciona (#17642):** cada edição com a correção entra como comentário. " +
-      `Ela fecha sozinha quando a taxa cair para ${CLOSE_RATE * 100}% ou menos. O conserto sai em issue própria, que cita esta.`,
+      `Ela fecha sozinha quando a taxa cair para ${CLOSE_RATE * 100}% ou menos. O conserto sai em issue própria, que cita esta. Fechada à mão com a taxa alta, reabre na edição seguinte; para encerrar de vez, usar \`wontfix\`.`,
     "",
     "## Exemplos recentes",
     "",
-    ...rate.examples.slice(-3).flatMap(exampleLines),
+    ...rate.examples.slice(-3).flatMap((x) => exampleLines(x, envSecrets)),
     "Prioridade P2: correção constante é o que separa a #7972 do critério de feito.",
     "",
     "Refs #7972",
   ].join("\n");
 }
 
-export function commentBody(group: Group, rate: GroupRate, edition: string): string {
+export function commentBody(group: Group, rate: GroupRate, edition: string, envSecrets: EnvSecrets): string {
   const current = rate.examples.find(([e]) => e === edition);
-  return [`Taxa: ${rateText(rate)}.`, "", ...(current ? exampleLines(current) : []), editionMarker(group, edition)].join("\n");
+  return [`Taxa: ${rateText(rate)}.`, "", ...(current ? exampleLines(current, envSecrets) : []), editionMarker(group, edition)].join("\n");
 }
 
 export interface Outcome {
@@ -206,12 +225,14 @@ export function reconcile(
   };
   const list = (filter: string[]): ExistingIssue[] =>
     JSON.parse(
-      gh(["issue", "list", "--repo", repo, "--state", "all", "--limit", "200", "--json", "number,state,body,labels", ...filter]),
+      gh(["issue", "list", "--repo", repo, "--state", "all", "--limit", "200", "--json", "number,state,body,labels,author", ...filter]),
     ) as ExistingIssue[];
   let labelled: ExistingIssue[] | undefined;
   const find = (group: Group): ExistingIssue | null => {
-    const mine = (l: ExistingIssue[]) => l.filter((i) => i.body?.includes(issueMarker(group)));
-    labelled ??= list(["--label", "epic-guarda-chuva"]);
+    // Qualquer conta pode escrever o marcador numa issue (#16481).
+    const mine = (l: ExistingIssue[]) =>
+      l.filter((i) => i.body?.includes(issueMarker(group)) && isTrustedCliAuthor(i.author));
+    labelled ??= list(["--label", EPIC_LABEL]);
     let hits = mine(labelled);
     // A busca cobre a issue que perdeu a label; sozinha não basta, porque indexa com atraso.
     if (hits.length === 0) hits = mine(list(["--search", `"standing-correction: ${group}" in:body`]));
@@ -230,19 +251,22 @@ export function reconcile(
         const url = gh([
           "issue", "create", "--repo", repo,
           "--title", GROUPS[group].title,
-          "--label", "enhancement,P2,epic-guarda-chuva",
-          "--body", issueBody(group, rate, edition),
+          "--label", `enhancement,P2,${EPIC_LABEL}`,
+          "--body", issueBody(group, rate, edition, envSecrets),
         ]);
         return { group, action, rate: text, issue: `#${url.split("/").pop()}` };
       }
       const n = String(issue!.number);
       if (action === "reopen") gh(["issue", "reopen", n, "--repo", repo]);
+      if (action !== "close" && !issue!.labels?.some((l) => l.name === EPIC_LABEL)) {
+        gh(["issue", "edit", n, "--repo", repo, "--add-label", EPIC_LABEL]);
+      }
       const view = JSON.parse(gh(["issue", "view", n, "--repo", repo, "--json", "body,comments"])) as {
         body?: string;
         comments?: { body?: string }[];
       };
       const seen = [view, ...(view.comments ?? [])].some((x) => x.body?.includes(editionMarker(group, edition)));
-      if (!seen) gh(["issue", "comment", n, "--repo", repo, "--body", commentBody(group, rate, edition)]);
+      if (!seen) gh(["issue", "comment", n, "--repo", repo, "--body", commentBody(group, rate, edition, envSecrets)]);
       if (action === "close") gh(["issue", "close", n, "--repo", repo, "--reason", "completed"]);
       return { group, action, rate: text, issue: ref };
     } catch (err) {
@@ -251,12 +275,12 @@ export function reconcile(
   });
 }
 
-/** As últimas `WINDOW` edições medidas até `edition`, inclusive. */
-function loadSeries(editionDir: string, edition: string): EditionManualEdits[] {
+/** As últimas `WINDOW` edições medidas até `edition`, inclusive; `null` se há medida mais nova. */
+export function loadSeries(editionDir: string, edition: string): EditionManualEdits[] | null {
   const all = new Map(listMeasurableEditions(editionsRootOf(editionDir)));
   all.set(edition, editionDir);
+  if ([...all.keys()].some((e) => e > edition)) return null;
   return [...all.entries()]
-    .filter(([e]) => e <= edition)
     .sort(([a], [b]) => a.localeCompare(b))
     .slice(-WINDOW)
     .map(([e, dir]) => computeEditionManualEdits(dir, e));
@@ -288,7 +312,12 @@ function main(): void {
     process.exitCode = 2;
     return;
   }
-  const outcomes = reconcile(loadSeries(dir, edition), edition, repo, { dryRun: flags.has("dry-run") });
+  const series = loadSeries(dir, edition);
+  if (series === null) {
+    console.log(JSON.stringify({ edition, skipped: "há edição mais nova já medida" }));
+    return;
+  }
+  const outcomes = reconcile(series, edition, repo, { dryRun: flags.has("dry-run") });
   console.log(JSON.stringify({ edition, dry_run: flags.has("dry-run"), outcomes }, null, 2));
   if (outcomes.some((o) => o.action === "failed")) process.exitCode = 1;
 }

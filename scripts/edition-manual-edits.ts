@@ -97,6 +97,7 @@ import {
   normalizeItemUrl,
   normalizeNewsletterForComparison,
   removeCutItemBlocks,
+  sectionHeaderName,
   sectionNames,
   type DestaqueEntry,
   type DestaqueMatch,
@@ -193,6 +194,18 @@ export interface EditionManualEdits {
    * inclusões, como `null` em `zero_manual_edits`.
    */
   inclusions: EditionItem[] | null;
+  /**
+   * #17642: destaques que o editor manteve, com a edição do corpo de cada um.
+   * Fora da contagem: o gate `newsletter` já conta essas linhas, misturadas à
+   * troca de destaque e à caixa de divulgação. `null` = não medido.
+   */
+  kept_destaques?: KeptDestaques | null;
+}
+
+export interface KeptDestaques {
+  /** Posições (no final) em que a mesma matéria ficou na mesma posição. */
+  same_positions: number[];
+  body_changes: ManualChange[];
 }
 
 function readJson(path: string): any | null {
@@ -685,6 +698,36 @@ function pipelineDestaques(
   return ds.length > 0 ? { destaques: ds, source: "draft" } : null;
 }
 
+/** Linhas do corpo do destaque `n`: até o 1º `---` (depois vem a caixa), sem o título. */
+function destaqueBodyLines(md: string, n: number): string[] {
+  const lines = md.split("\n").map((l) => l.trim());
+  const start = lines.findIndex((l) => sectionHeaderName(l) === `DESTAQUE ${n}`);
+  if (start < 0) return [];
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => l === "---" || sectionHeaderName(l) !== null);
+  return (end < 0 ? rest : rest.slice(0, end)).filter((l) => l !== "" && !l.startsWith("**["));
+}
+
+/** Edição do corpo dos destaques mantidos, casados por URL (#17642). Pura. */
+export function keptDestaques(baseline: string, final: string, match: DestaqueMatch): KeptDestaques {
+  const body_changes: ManualChange[] = [];
+  for (const [position, entry] of match.pipelineEntryOf) {
+    const before = destaqueBodyLines(baseline, entry.position);
+    const after = destaqueBodyLines(final, position);
+    const removed = before.filter((l) => !after.includes(l));
+    const added = after.filter((l) => !before.includes(l));
+    if (removed.length === 0 && added.length === 0) continue;
+    const sample = added[0] ?? removed[0];
+    body_changes.push({
+      kind: "body-edit",
+      detail: `D${position} "${entry.title}": +${added.length}/-${removed.length} (${added[0] ? "ficou" : "saiu"}: "${sample}")`,
+      url: entry.url,
+    });
+  }
+  const same_positions = [...match.statusByFinalPosition].filter(([, s]) => s === "same").map(([p]) => p);
+  return { same_positions, body_changes };
+}
+
 /** Mede uma edição. Somente leitura. */
 export function computeEditionManualEdits(editionDir: string, edition: string, opts: ManualEditsOptions = {}): EditionManualEdits {
   const countCuts = opts.countCuts === true;
@@ -736,6 +779,10 @@ export function computeEditionManualEdits(editionDir: string, edition: string, o
     cuts_counted: countCuts,
     cuts,
     inclusions: newsletter.inclusions,
+    kept_destaques:
+      rawBaseline === null || finalMd === null || match === null
+        ? null
+        : keptDestaques(rawBaseline.baseline, normalizeNewsletterForComparison(finalMd), match),
   };
 }
 
