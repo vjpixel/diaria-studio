@@ -65,6 +65,7 @@ import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
 // lib/, nunca o hook de PII: um guard não importa outro (#14321).
 import { normalizeMsysPath } from "./lib/msys-path.mjs";
 import { gitDirFromFs, headStateFromFs } from "./lib/git-head-fs.mjs";
+import { hookFailureReason } from "./lib/hook-failure-warning.mjs";
 
 // #14909: parser de shell (`unbash`, dependência direta fixada). Import
 // dinâmico com fallback: este módulo é carregado pelo despachante único dos
@@ -3681,6 +3682,8 @@ export function runHook(
       const callerSessionId = payload.session_id;
       // #17536: o que não deu para conferir; vira `systemMessage` se o commit passar.
       const unverified = [];
+      // #17619: alvo cuja checagem lançou; vai para o mesmo `systemMessage`.
+      const failures = [];
       for (const probeCwd of new Set(targets.length > 0 ? targets : [baseCwd])) {
         // try por alvo (#14321): a exceção num diretório não pula a checagem
         // dos outros commits da cadeia.
@@ -3694,7 +3697,9 @@ export function runHook(
               ),
           });
         } catch (err) {
-          warn(`block-worktree-alien-commit: erro ao checar ${probeCwd}: ${err?.message ?? err} (fail-open)`);
+          const line = failureLine(err);
+          failures.push(line);
+          safely(() => warn(line));
         }
         if (reason) {
           write(
@@ -3709,15 +3714,33 @@ export function runHook(
           return;
         }
       }
-      if (unverified.length > 0) {
-        for (const line of unverified) warn(line);
-        write(JSON.stringify({ systemMessage: unverified.join("\n") }));
-      }
+      for (const line of unverified) warn(line);
+      const messages = [...unverified, ...failures];
+      if (messages.length > 0) write(JSON.stringify({ systemMessage: messages.join("\n") }));
     } catch (err) {
       // Fail-open, sempre: um hook quebrado não pode travar `git commit`
-      // legítimo. Mas não em silêncio (#14321).
-      warn(`block-worktree-alien-commit: erro, commit liberado (fail-open): ${err?.message ?? err}`);
+      // legítimo. Mas não em silêncio (#14321, #17619).
+      const line = failureLine(err);
+      safely(() => warn(line));
+      safely(() => write(JSON.stringify({ systemMessage: line })));
     }
+}
+
+/** Aviso de fail-open (#17619), sem a mensagem do erro (pode repetir o comando). */
+function failureLine(err) {
+  return (
+    "block-worktree-alien-commit: o hook falhou e o comando foi liberado sem conferir " +
+    `(fail-open): ${hookFailureReason(err)} (#17619).`
+  );
+}
+
+/** O próprio aviso nunca pode derrubar o hook (#17619). */
+function safely(fn) {
+  try {
+    fn();
+  } catch {
+    // saída fechada: nada a fazer
+  }
 }
 
 /**

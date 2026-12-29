@@ -22,6 +22,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import { headStateFromFs } from "./lib/git-head-fs.mjs";
+import { hookFailureReason } from "./lib/hook-failure-warning.mjs";
 
 const GUARDED = new Set(["commit", "merge", "cherry-pick", "revert", "am"]);
 const PREFIXES = new Set(["env", "command", "sudo", "time", "nohup", "exec", "!"]);
@@ -292,7 +293,20 @@ export function runHook(data, write = (s) => process.stdout.write(s)) {
           }),
         );
       }
-    } catch {
-      // fail-open
+    } catch (err) {
+      // Fail-open com aviso (#17619), sem a mensagem do erro: pode repetir o comando.
+      const message =
+        "block-continuo-master-commit: o hook falhou e o comando foi liberado sem conferir " +
+        `(fail-open): ${hookFailureReason(err)} (#17619).`;
+      try {
+        process.stderr.write(message + "\n");
+      } catch {
+        // stderr fechado: o systemMessage abaixo ainda sai
+      }
+      try {
+        write(JSON.stringify({ systemMessage: message }));
+      } catch {
+        // stdout fechado: nada a fazer, e o hook continua sem bloquear
+      }
     }
 }
