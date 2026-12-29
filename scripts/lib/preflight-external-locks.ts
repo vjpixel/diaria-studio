@@ -236,9 +236,9 @@ export function runCodexLoginStatus(spawnFn: typeof spawnSync = spawnSync): Code
   if (refused) return refused;
   const env = sanitizedCodexEnv(process.env) as NodeJS.ProcessEnv;
   const opts = { encoding: "utf8" as const, timeout: CODEX_STATUS_TIMEOUT_MS, env, stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"] };
-  let r = spawnFn("codex", ["login", "status"], opts);
+  let r = spawnFn("codex", ["login", "status"], { ...opts, windowsHide: true });
   if (r.error && (r.error as NodeJS.ErrnoException).code === "ENOENT" && process.platform === "win32") {
-    r = spawnFn("codex.cmd", ["login", "status"], { ...opts, shell: true });
+    r = spawnFn("codex.cmd", ["login", "status"], { ...opts, shell: true, windowsHide: true });
   }
   return {
     status: r.status,
@@ -387,9 +387,9 @@ export function runCodexRefreshProbe(spawnFn: typeof spawnSync = spawnSync): Cod
     encoding: "utf8" as const, timeout: CODEX_REFRESH_PROBE_TIMEOUT_MS, env, cwd: tmpdir(),
     input: CODEX_PROBE_PROMPT, stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
   };
-  let r = spawnFn("codex", args, opts);
+  let r = spawnFn("codex", args, { ...opts, windowsHide: true });
   if (r.error && (r.error as NodeJS.ErrnoException).code === "ENOENT" && process.platform === "win32") {
-    r = spawnFn("codex.cmd", args, { ...opts, shell: true });
+    r = spawnFn("codex.cmd", args, { ...opts, shell: true, windowsHide: true });
   }
   return {
     status: r.status,
