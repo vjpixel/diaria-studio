@@ -271,9 +271,8 @@ API, veio depois e está em "Referência da API"):
 - Os dois links foram colados no painel da NexTags; desde o cancelamento
   (#17594) nenhuma função os gera (#17785), só o registro das UTMs fica.
 
-O que continua com o editor: configurar a automação no painel (palavra-chave,
-texto da DM, posts), colar os dois links acima e decidir manter ou cancelar até
-03/01/2027 com a métrica abaixo.
+Ficava com o editor configurar a automação no painel e decidir, até 03/01/2027,
+se mantinha a NexTags. Encerrado: cancelada em 28/12/2026 (#17594), sem pendência.
 
 ## Comentários QUIZ e AULA (#15001)
 

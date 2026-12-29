@@ -505,7 +505,7 @@ export function main(
   }
   if (backend === "agy") {
     const message =
-      `backend agy não é aceito na edição agendada até o piloto #17579: tire ${BACKEND_ENV}=agy do ambiente ` +
+      `backend agy não é aceito na edição agendada até o piloto #17579: tire ${BACKEND_ENV}=agy do ambiente ou do .env ` +
       `e "edition_backend" do platform.config.json. Nenhum stage disparado.`;
     console.error(`[${nowIso()}] ERRO: ${message}`);
     log(
