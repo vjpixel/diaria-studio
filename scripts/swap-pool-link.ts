@@ -100,7 +100,7 @@ export function swapInMarkdown(md: string, oldUrl: string, next: { url: string; 
   return lines.join(eol);
 }
 
-async function readable(url: string, fetchImpl: typeof fetch): Promise<string | null> {
+async function readable(url: string, fetchImpl: typeof fetch | undefined): Promise<string | null> {
   const r = await fetchSourceText(url, fetchImpl);
   if (!r.ok) return r.message;
   if (r.paywall.completeness === "preview") return "só a prévia do paywall";
@@ -113,7 +113,8 @@ export async function swapPoolLink(
   req: SwapRequest,
   opts: { fetchImpl?: typeof fetch; now?: () => Date } = {},
 ): Promise<SwapOutcome> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  // Sem padrão próprio: `fetchSourceText` baixa pelo safeFetch (#16379).
+  const { fetchImpl } = opts;
   const internalDir = join(editionDir, "_internal");
   const paths = ["01-approved.json", "01-approved-capped.json"].map((f) => join(internalDir, f));
   const datas = paths.map((p) => (existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Rec) : null));
