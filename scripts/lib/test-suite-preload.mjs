@@ -144,7 +144,8 @@ const fold = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
 /**
  * Alvo real de `p`, ou `null`. No Windows só lê o link, que fica no disco local:
  * `realpath` abre o alvo a partir da raiz de `H:`, e o driver do Google Drive às
- * vezes não devolve essa abertura (#17142, #17681).
+ * vezes não devolve essa abertura (#17142, #17681). O preço: um segundo link já
+ * no outro disco não é seguido, e o alvo final dele fica fora da barreira.
  */
 export function linkTarget(p, { platform = process.platform, readlink = fs.readlinkSync, realpath = fs.realpathSync } = {}) {
   if (platform === "win32") {
