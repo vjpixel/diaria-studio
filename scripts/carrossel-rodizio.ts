@@ -11,7 +11,7 @@
  *   previa   --edition-dir E            Monta a página de prévia (pasta com index.html e mídia).
  *   aprovar  --edition-dir E [--destaques d1,d2]   Sobe os aprovados; a Etapa 5 passa a usá-los.
  *   recusar  --edition-dir E [--destaques d1,d2]   Fica o carrossel de sempre (desfaz o aprovar).
- *   medir    [--edition-dir E]          Coleta o engajamento dos posts com 7 dias ou mais (Instagram e Facebook)
+ *   medir    [--edition-dir E]          Coleta o engajamento dos posts com 7 dias ou mais (Instagram, Facebook e Threads)
  *                                       e imprime a comparação de cada rede.
  *
  * Nada vai ao ar sem `aprovar`, que só o editor pode mandar rodar. Sem
@@ -59,6 +59,8 @@ import { readSocialPublished } from "./lib/social-published-store.ts";
 import { canonicalize } from "./lib/url-utils.ts";
 import { resolveSocialWorkerToken, resolveSocialWorkerUrl } from "./lib/worker-queue-client.ts";
 import { findFacebookVideoPostId, measureFacebookPost } from "./lib/facebook-rotation-measure.ts";
+import { measureThreadsPost, THREADS_UNIT } from "./lib/threads-rotation-measure.ts";
+import { THREADS_API_BASE, THREADS_API_VERSION } from "./lib/threads-api.ts";
 import { DEFAULT_FACEBOOK_PAGE_SLUG, loadResolvedFacebookPages, resolvePostPage } from "./lib/facebook-pages.ts";
 import { resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
 
@@ -626,7 +628,7 @@ async function measure(): Promise<number> {
     );
   const worker = resolveSocialWorkerUrl(platformConfig()).replace(/\/$/, "");
   const token = process.env.INSTAGRAM_ACCESS_TOKEN ?? "";
-  // Sem credencial do Instagram, o Facebook ainda é medido (#16582).
+  // Sem credencial do Instagram, as outras redes ainda são medidas (#16582).
   const noInstagram = due.length > 0 && (!worker || !token);
   if (noInstagram) console.warn("[aviso] Instagram não medido: medir exige DIARIA_LINKEDIN_CRON_URL e INSTAGRAM_ACCESS_TOKEN");
   const graph = (path: string, label: string) => getJson(`${META_GRAPH_HOST}/${META_GRAPH_VERSION}/${path}`, { headers: { Authorization: `Bearer ${token}` } }, label);
@@ -650,10 +652,13 @@ async function measure(): Promise<number> {
     }
   }
   failed += await measureFacebook(cfg.inicio, rows, file);
+  failed += await measureThreads(cfg.inicio, rows, file);
   console.log(`Teste de formatos do Instagram: desenho = carrossel ilustrado, video = vídeo único, atual = carrossel de imagens (volta completa: ${FULL_ROTATION_EDITIONS} edições; medição ${MEASURE_AFTER_DAYS} dias depois do post)`);
   console.log(formatRotationReport(summarizeRotation(rows.filter((r) => !r.rede))));
   console.log("Facebook (só com o Facebook; alcance = contas únicas que viram a mídia):");
   console.log(formatRotationReport(summarizeRotation(rows.filter((r) => r.rede === "facebook"))));
+  console.log("Threads (só com o Threads; a API não dá alcance por post, então a conta é sobre visualizações):");
+  console.log(formatRotationReport(summarizeRotation(rows.filter((r) => r.rede === "threads"), THREADS_UNIT)));
   return failed ? 1 : 0;
 }
 
@@ -705,6 +710,55 @@ async function measureFacebook(inicio: string, rows: RotationMeasurement[], file
     } catch (e) {
       failed++;
       console.warn(`[aviso] ${edicao}/${post.destaque} (Facebook) não medido: ${(e as Error).message}`);
+    }
+  }
+  return failed;
+}
+
+/**
+ * #16273: a mesma medição no Threads. Acrescenta a `rows` e ao arquivo; devolve
+ * quantos posts ficaram sem medir. Post sem `carousel_format` fica de fora (sem dado).
+ */
+export async function measureThreads(inicio: string, rows: RotationMeasurement[], file: string, editionsDir = join(ROOT, "data/editions")): Promise<number> {
+  const done = new Set(rows.filter((r) => r.rede === "threads").map((r) => `${r.edicao}/${r.destaque}`));
+  const due = [...enumerateEditionDirs(editionsDir)]
+    .filter(([ed]) => ed >= inicio)
+    .flatMap(([edicao, dir]) =>
+      existsSync(join(dir, ROTATION_PLAN)) && existsSync(join(dir, "_internal/06-social-published.json"))
+        ? postsOf(dir)
+            .filter((p) => p.platform === "threads" && typeof p.carousel_format === "string" && (p.status === "scheduled" || p.status === "published"))
+            .filter((p) => Date.now() - Date.parse(p.scheduled_at ?? "") >= MEASURE_AFTER_DAYS * 86_400_000 && !done.has(`${edicao}/${p.destaque}`))
+            .map((p) => ({ edicao, dir, post: p }))
+        : [],
+    );
+  if (!due.length) return 0;
+  const token = process.env.THREADS_ACCESS_TOKEN ?? "";
+  if (!token) {
+    console.warn("[aviso] Threads não medido: falta THREADS_ACCESS_TOKEN");
+    return due.length;
+  }
+  const graph = (path: string, label: string) => getJson(`${THREADS_API_BASE}/${THREADS_API_VERSION}/${path}`, { headers: { Authorization: `Bearer ${token}` } }, label);
+  let failed = 0;
+  for (const { edicao, dir, post } of due) {
+    try {
+      const pedido = post.carousel_format as string;
+      // Id já no registro (reconciliação pelo feed ou publish direto); senão o do registro do envio, que vive 30 dias.
+      let mediaId = [post.platform_post_id, post.threads_media_id].find((v): v is string => typeof v === "string" && v !== "");
+      if (!mediaId) {
+        if (typeof post.worker_queue_key !== "string") throw new Error("sem o id do post nem a chave do envio");
+        const worker = resolveSocialWorkerUrl(platformConfig()).replace(/\/$/, "");
+        const rec = await getJson(`${worker}/fired?key=${encodeURIComponent(post.worker_queue_key)}`, { headers: { "X-Diaria-Token": resolveSocialWorkerToken() } }, "registro do envio");
+        mediaId = (rec.items as Array<{ post_id?: string | null }> | undefined)?.[0]?.post_id ?? undefined;
+        if (!mediaId) throw new Error("sem o id do post no registro do envio");
+      }
+      const planejado = pedido === "atual" ? plannedFormat(dir, post.destaque) : null;
+      const row = await measureThreadsPost(graph, mediaId, { edicao, destaque: post.destaque, pedido, planejado, medido_em: new Date().toISOString() });
+      mkdirSync(dirname(file), { recursive: true });
+      appendFileSync(file, JSON.stringify(row) + "\n");
+      rows.push(row);
+    } catch (e) {
+      failed++;
+      console.warn(`[aviso] ${edicao}/${post.destaque} (Threads) não medido: ${(e as Error).message}`);
     }
   }
   return failed;
