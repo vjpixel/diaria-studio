@@ -1918,6 +1918,24 @@ function locateBoxAtIntro(
 }
 
 /**
+ * #17634: faixas dos boxes dos 4 slots que estão ISOLADOS por `---` (ou pelo
+ * sentinel do box0). Box colado no fim de um destaque fica de fora. São os
+ * blocos que o render trata como box; o fact-check os tira do hash do pool.
+ * Espera texto com quebras `\n`.
+ */
+export function locateIsolatedBoxRanges(text: string): Array<{ start: number; end: number }> {
+  const boxes = [locateBoxAtIntro(text), locateBoxInGap(text, 0), locateBoxInGap(text, 1), locateBoxAfterLastDestaque(text)];
+  const out: Array<{ start: number; end: number }> = [];
+  for (const box of boxes) {
+    if (!box) continue;
+    const before = text.slice(0, box.matchStart).trimEnd();
+    if (!before.endsWith("\n---") && !before.endsWith(BOX0_SENTINEL)) continue;
+    out.push({ start: box.matchStart, end: box.matchEnd });
+  }
+  return out;
+}
+
+/**
  * Box de divulgação posicionado ENTRE a linha/bloco de cobertura e
  * `**DESTAQUE 1** (slot 0, introdução, #4274). Ver `locateBoxAtIntro` pela
  * lógica de desambiguação vs. `introCallout`/agradecimento.

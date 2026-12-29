@@ -256,7 +256,7 @@ Agent("fact-checker", {
 })
 ```
 
-**Escopo (#14035): seguir o que o passo 1 imprime.** `COMPLETO`: dispatch acima. `PARCIAL`: dispatch com `units: [lista]` e `out_path` `_internal/fact-check.partial.json`; passo 2 com `--merge-partial`; `recusado` (exit 4 do composto): passo 1 com `--full`, refazer completo. `NENHUMA`: só o passo 2. Contrato: `docs/fact-check-incremental.md`.
+**Escopo (#14035): seguir o que o passo 1 imprime.** `COMPLETO`: dispatch acima. `PARCIAL`: dispatch com `units: [lista]` (e `pool_items`, se impresso) e `out_path` `_internal/fact-check.partial.json`; passo 2 com `--merge-partial`; `recusado` (exit 4 do composto): passo 1 com `--full`, refazer completo. `NENHUMA`: só o passo 2. Contrato: `docs/fact-check-incremental.md`.
 
 **Write com ENOENT (#5083):** o subagente pode gravar o JSON no scratchpad dele; passar o path reportado em `--copy-from` no passo 2. **Erro de API/rede no dispatch do Agent (#8996):** 1 retry automático do mesmo dispatch; falhou de novo, montar a mensagem com `npx tsx scripts/run-fact-checker.ts --unavailable-message --reason "{erro}" --network-error` (não-bloqueante; → fallback §4c.6).
 

@@ -12,6 +12,10 @@
  *   npx tsx scripts/stage4-dedup.ts finalize --edition-dir DIR
  *   npx tsx scripts/stage4-dedup.ts block    --edition-dir DIR
  *
+ * #17634: par com o mesmo conteúdo dos dois lados reaproveita o veredito
+ * (`_internal/04-dedup-cache.json`); só par novo ou alterado vai ao agente.
+ * `--force` descarta os vereditos guardados.
+ *
  * `prepare` imprime `{ needs_agent, pairs, pairs_path, out_path }`;
  * `needs_agent: false` quando o resultado já vale para o `02-reviewed.md` atual
  * ou não há par a julgar. `finalize` valida a saída do agente e grava
@@ -28,6 +32,7 @@ import { getRulesForStage } from "./lib/invariant-checks/index.ts";
 import { DEDUP_PRESET_RULES } from "./check-invariants.ts";
 import { findCandidatePairs, findStudyPairs, readEditionItems, readPastHighlights, readPastItems, withPublishedText, type PairItem } from "./dedup-candidate-pairs.ts";
 import {
+  DEDUP_CACHE_REL,
   DEDUP_PAIRS_REL,
   DEDUP_RESULT_REL,
   DEDUP_VERDICTS_REL,
@@ -37,6 +42,8 @@ import {
   renderDedupResult,
   reviewedSha,
   validateVerdicts,
+  type CachedVerdict,
+  type DedupPair,
   type DedupPairsFile,
   type DedupResult,
   type DedupSide,
@@ -72,6 +79,15 @@ function side(i: PairItem): DedupSide {
   };
 }
 
+/**
+ * O que o agente leu de um par: os dois lados inteiros, inclusive o rótulo
+ * (a recomendação cita o item por ele). Qualquer diferença = par novo.
+ */
+function pairContentHash(scope: string, a: PairItem, b: PairItem): string {
+  const parts = [a, b].map((i) => [i.label, i.title, i.url, i.fullText ?? i.extra ?? "", i.edition ?? ""]);
+  return createHash("sha256").update(JSON.stringify([scope, ...parts])).digest("hex");
+}
+
 /** Grava o resultado e registra no run-log (é o registro do `--no-gates`). */
 function saveResult(editionDir: string, result: DedupResult, deps: DedupDeps): void {
   writeJson(resolve(editionDir, DEDUP_RESULT_REL), result);
@@ -100,14 +116,14 @@ function resultFrom(list: DedupPairsFile, over: Partial<DedupResult>): DedupResu
     status: "ok",
     reason: null,
     reviewed_sha256: list.reviewed_sha256,
-    pairs_read: list.pairs.length,
+    pairs_read: list.pairs.length + (list.reused?.count ?? 0),
     edition_items: list.edition_items,
     past_items: list.past_items,
     window: list.window,
     study_pairs: list.study_pairs,
     study_highlights: list.study_highlights,
     study_skipped: list.study_skipped,
-    findings: [],
+    findings: list.reused?.findings ?? [],
     preset: list.preset,
     ...over,
   };
@@ -146,7 +162,8 @@ export function prepareDedup(editionDir: string, opts: PrepareOptions = {}, deps
   if (!opts.force && previous?.status === "ok" && previous.reviewed_sha256 === sha) {
     return { ok: true, needs_agent: false, fresh: true, pairs: previous.pairs_read };
   }
-  for (const p of [resultPath, pairsPath, outPath]) rmSync(p, { force: true });
+  const cachePath = resolve(dir, DEDUP_CACHE_REL);
+  for (const p of [resultPath, pairsPath, outPath, ...(opts.force ? [cachePath] : [])]) rmSync(p, { force: true });
 
   const window = opts.window ?? 5;
   let list: DedupPairsFile;
@@ -163,13 +180,28 @@ export function prepareDedup(editionDir: string, opts: PrepareOptions = {}, deps
     const byConcept = findCandidatePairs(edition, past);
     const highlights = readPastHighlights(editionsDir, aammdd);
     const byStudy = findStudyPairs(edition, highlights.items, byConcept);
-    const pairs = [...byConcept, ...byStudy].map((p, i) => ({
+    const all: DedupPair[] = [...byConcept, ...byStudy].map((p, i) => ({
       id: `p${i + 1}`,
       scope: p.scope,
       shared: p.shared,
       a: side(p.a),
       b: side(p.b),
+      content_hash: pairContentHash(p.scope, p.a, p.b),
     }));
+    // Os vereditos guardados passam pelo mesmo validador da saída do agente;
+    // entrada inválida manda o par de volta para o agente.
+    const cache = readJsonOrNull<Record<string, CachedVerdict>>(cachePath) ?? {};
+    const pairs: DedupPair[] = [];
+    const reused = { count: 0, findings: [] as DedupResult["findings"] };
+    for (const p of all) {
+      const hit = cache[p.content_hash!];
+      const one = { pairs_id: "cache", pairs: [p] } as unknown as DedupPairsFile;
+      const check = hit ? validateVerdicts(one, { pairs_id: "cache", verdicts: [{ ...hit, id: p.id }] }) : null;
+      if (check?.ok) {
+        reused.count++;
+        reused.findings.push(...check.findings);
+      } else pairs.push(p);
+    }
     let preset: PresetFinding[] = [];
     let presetError: string | null = null;
     try {
@@ -190,6 +222,7 @@ export function prepareDedup(editionDir: string, opts: PrepareOptions = {}, deps
       preset,
       preset_error: presetError,
       pairs,
+      reused,
     };
   } catch (e) {
     const reason = oneLine((e as Error).message, 300);
@@ -204,9 +237,21 @@ export function prepareDedup(editionDir: string, opts: PrepareOptions = {}, deps
   if (list.pairs.length === 0) {
     const r = withPresetError(list, resultFrom(list, {}));
     saveResult(dir, r, deps);
-    return { ok: r.status === "ok", needs_agent: false, pairs: 0, ...(r.reason ? { reason: r.reason } : {}) };
+    return { ok: r.status === "ok", needs_agent: false, pairs: r.pairs_read, ...(r.reason ? { reason: r.reason } : {}) };
   }
   return { ok: true, needs_agent: true, pairs: list.pairs.length, pairs_path: pairsPath, out_path: outPath };
+}
+
+/** Guarda os vereditos já validados, pelo conteúdo de cada par. */
+function saveVerdicts(dir: string, list: DedupPairsFile, data: { verdicts: Array<CachedVerdict & { id: string }> }): void {
+  const path = resolve(dir, DEDUP_CACHE_REL);
+  const cache = readJsonOrNull<Record<string, CachedVerdict>>(path) ?? {};
+  const byId = new Map(list.pairs.map((p) => [p.id, p]));
+  for (const { id, class: cls, repeats, recommendation } of data.verdicts) {
+    const hash = byId.get(id)?.content_hash;
+    if (hash) cache[hash] = { class: cls, repeats, recommendation };
+  }
+  writeJson(path, cache);
 }
 
 export function finalizeDedup(editionDir: string, deps: DedupDeps = {}): DedupResult | null {
@@ -221,8 +266,9 @@ export function finalizeDedup(editionDir: string, deps: DedupDeps = {}): DedupRe
     const check = data === null
       ? { ok: false as const, reason: "o agente de leitura não gravou uma saída legível" }
       : validateVerdicts(list, data);
+    if (check.ok) saveVerdicts(dir, list, data as { verdicts: Array<CachedVerdict & { id: string }> });
     result = check.ok
-      ? withPresetError(list, resultFrom(list, { findings: check.findings }))
+      ? withPresetError(list, resultFrom(list, { findings: [...check.findings, ...(list.reused?.findings ?? [])] }))
       : resultFrom(list, { status: "failed", reason: check.reason, pairs_read: 0 });
   }
   saveResult(dir, result, deps);
