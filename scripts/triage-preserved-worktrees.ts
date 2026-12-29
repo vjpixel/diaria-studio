@@ -45,7 +45,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkS
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "./lib/git-env.ts";
-import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsWithTrueDefault as parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { listActiveSessions, type SessionRecord } from "./lib/session-registry.ts";
 import {
   excludeMainWorktree,
@@ -588,6 +588,7 @@ function main(): void {
   process.exitCode = runTriage(args, repoRoot, realTriageDeps(repoRoot));
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "triage-preserved-worktrees.ts", ["discard"])) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main();
 }

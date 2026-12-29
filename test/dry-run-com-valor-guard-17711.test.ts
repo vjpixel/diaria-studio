@@ -341,6 +341,12 @@ function refusalStops(source: string): boolean {
 }
 
 describe("#17747 guard: script que age por padrão recusa --dry-run", () => {
+  it("triage-preserved-worktrees recusa --discard junto de --dry-run", () => {
+    const source = all.find((f) => f.rel === "triage-preserved-worktrees.ts")!.source;
+    assert.ok(refusalStops(source));
+    assert.match(source, /refuseDryRun\([^\n]*\["discard"\]/);
+  });
+
   it("script com escrita externa lê ou recusa --dry-run, ou está em EXTERNAL_EXCEPTIONS", () => {
     const missing = all.filter((f) => writesExternally(f.source) && !handlesDryRun(f.source) && !(f.rel in EXTERNAL_EXCEPTIONS));
     assert.deepEqual(missing.map((f) => f.rel), [], "chame refuseDryRun(argv, script) no entrypoint (scripts/lib/cli-args.ts)");
