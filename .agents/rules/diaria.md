@@ -41,6 +41,6 @@ Saída 0 é sucesso. Saída 4 é cota esgotada: pare e avise o editor. Saída 3 
 
 ## Limites que não mudam
 
-- Um gate humano só passa com resposta do editor em `ask_question`. Sem resposta, ou se a pergunta falhar, pare. Silêncio nunca é aprovação.
+- Um gate humano só passa com resposta do editor em `ask_question` ou em texto na conversa. Sem resposta, ou se a pergunta falhar, pare. Silêncio nunca é aprovação.
 - Nunca leia arquivo de credencial, nunca compre créditos de IA e nunca contorne uma negação do guard.
 - Uma ação negada é relatada ao editor, não refeita por outro caminho.

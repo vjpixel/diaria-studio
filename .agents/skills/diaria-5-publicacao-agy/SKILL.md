@@ -17,6 +17,6 @@ Onde o playbook e esta lista divergirem, vale a lista:
 
 - Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.
 - O e-mail de teste sai por `publish-newsletter-kit.ts --send-test` (não há UI do Kit). Busque-o com `fetch-test-email.ts` e siga você mesmo `.claude/agents/review-test-email.md` com o `email_file`, sem despachar o agente.
-- X e TikTok: use o servidor MCP `buffer` por `call_mcp_tool`, com os mesmos nomes de ferramenta. Sem ele, grave cada post como `failed` com o motivo e liste para o editor o texto, as imagens e o horário. `failed` é repetível: antes de qualquer reenvio pergunte se o editor já postou à mão, e, confirmado, regrave como `published` com `append-twitter-published.ts` ou `append-tiktok-published.ts`.
+- X e TikTok: use o servidor MCP `buffer` por `call_mcp_tool`, com os mesmos nomes de ferramenta. Sem ele, grave cada post com `append-twitter-published.ts` ou `append-tiktok-published.ts` como `send_unknown`, com `--reason "entregue ao editor para postar à mão (sem Buffer no agy)"` e `--scheduled-at <dueAt>` (a retomada não repete esse status), e liste para o editor o texto, as imagens e o horário. Só grave `failed` se o editor disser que não postou nem agendou; `published` no TikTok exige `--url` do post, peça o link.
 - A Etapa 5 encadeia a 6: siga `.agents/skills/diaria-6-agendamento-agy/SKILL.md` na mesma sessão.
 - Se `check-publish-session-boundary.ts` recusar a sessão, abra uma conversa nova; nunca contorne.

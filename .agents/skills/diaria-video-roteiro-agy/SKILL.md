@@ -17,4 +17,5 @@ Onde o playbook e esta lista divergirem, vale a lista:
 
 - Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.
 - `fact-checker` e `revisor-roteiro-video`: passe o roteiro e as fontes com `--read`. O revisor não grava nada.
+- `fact-checker` no modo vídeo: passe com `--read` o `fact-check-input.json`, o `01-approved.json` e todos os arquivos de `_internal/fact-check-sources/` (com `manifest.json` e `extras.json`). As URLs de `roteiro_fontes` e `fontes` não abrem no `agy`: o claim que só depende delas sai `SOURCE_UNREACHABLE`, e a entrega lista essas URLs ao editor.
 - Não há ferramenta Artifact: entregue ao editor os caminhos de `roteiro-d1.html` e `topicos-gravacao.html`, copie os dois para a pasta da edição no Drive e omita `--artifact-url`.
