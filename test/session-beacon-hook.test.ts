@@ -94,7 +94,7 @@ describe("#17681: freio do lançamento no processo do hook", () => {
 function fakeDispatch(pid: number | null = process.pid) {
   const tmpRoot = mkdtempSync(join(tmpdir(), "beacon-17681-"));
   after(() => rmSync(tmpRoot, { recursive: true, force: true }));
-  const sent: Array<{ newPaths: string[]; committedPaths: string[]; commitPending: boolean; dispatchMs: number }> = [];
+  const sent: Array<{ newPaths: string[]; committedPaths: string[]; commitAt?: string; dispatchMs: number }> = [];
   const warnings: string[] = [];
   let current = pid;
   const setPid = (next: number | null) => void (current = next);
@@ -228,11 +228,11 @@ describe("#17719: commit cujo lançamento não subiu", () => {
     assert.equal(d.sent.length, 3, "commit pendente não é freado");
     d.setPid(process.pid);
     d.call(3000, { newPaths: ["b.ts"] });
-    assert.equal(d.sent[3].commitPending, true);
+    assert.equal(d.sent[3].commitAt, new Date(2000).toISOString());
     assert.deepEqual(d.sent[3].newPaths, ["b.ts"]);
     confirmBeacon("s1", undefined, 3000, d.tmpRoot);
     d.call(20_000);
-    assert.equal(d.sent[4].commitPending, false);
+    assert.equal(d.sent[4].commitAt, undefined);
   });
 
   it("limpa o não-commitado anterior no registro, mesmo sem novidade e dentro do freio", () => {
@@ -247,11 +247,14 @@ describe("#17719: commit cujo lançamento não subiu", () => {
       const dir = join(root, "data", "sessions");
       return JSON.parse(readFileSync(join(dir, readdirSync(dir).find((n) => n.endsWith(".json"))!), "utf8"));
     };
-    writeBeacon(job({ newPaths: ["a.ts"] }));
-    writeBeacon(job({ commitPending: true, committedPaths: ["a.ts"] }));
+    const at = (s: number) => new Date(Date.UTC(2026, 11, 29, 10, 0, s)).toISOString();
+    writeBeacon(job({ newPaths: ["a.ts"], nowIso: at(0) }));
+    writeBeacon(job({ commitAt: at(1), committedPaths: ["a.ts"], nowIso: at(2) }));
     assert.deepEqual(record().dirty_paths, []);
-    writeBeacon(job({ commitPending: true, newPaths: ["b.ts"] }));
-    assert.deepEqual(record().dirty_paths, ["b.ts"]);
+    // Um reenvio do mesmo commit não limpa o que já entrou depois dele.
+    writeBeacon(job({ commitAt: at(1), newPaths: ["b.ts"], nowIso: at(3) }));
+    writeBeacon(job({ commitAt: at(1), newPaths: ["c.ts"], nowIso: at(4) }));
+    assert.deepEqual(record().dirty_paths, ["b.ts", "c.ts"]);
   });
 });
 

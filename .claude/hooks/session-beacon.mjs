@@ -471,7 +471,7 @@ export function buildBeaconRecord(previous, event) {
 
   const branchChanged = Boolean(branch) && previous?.branch !== branch;
   const verbChanged = Boolean(verb) && previous?.last_action?.verb !== verb;
-  const nothingNew = added.length === 0 && !branchChanged && !verbChanged && !event.commitPending;
+  const nothingNew = added.length === 0 && !branchChanged && !verbChanged && !event.commitAt;
 
   if (previous && nothingNew && plausible && nowMs - prevMs < MIN_WRITE_INTERVAL_MS) {
     return null; // throttle: nada novo e o último write foi agora há pouco
@@ -481,6 +481,10 @@ export function buildBeaconRecord(previous, event) {
   // caso só soma caminhos: não volta o relógio, não zera o não-commitado e não
   // sobrepõe branch nem última ação.
   const outOfOrder = plausible && prevMs > nowMs;
+
+  // #17719: `commitAt` é o instante de um commit cujo lançamento não subiu. Limpa
+  // o não-commitado só se ninguém gravou depois dele: o que entrou depois fica.
+  const lateCommit = Boolean(event.commitAt) && !(prevMs > Date.parse(event.commitAt));
 
   const record = {
     ...(previous ?? {}),
@@ -492,12 +496,8 @@ export function buildBeaconRecord(previous, event) {
     claimed_issues: previous?.claimed_issues ?? [],
     touched_paths: collapsePaths([...prevTouched, ...touchedNow]),
     // `git commit` zera o não-commitado; qualquer outra coisa acumula.
-    // #17719: `commitPending` é um commit cujo lançamento não subiu. Limpa o que
-    // veio antes dele; `newPaths` só traz o editado depois.
     dirty_paths:
-      verb === "commit" && !outOfOrder
-        ? []
-        : collapsePaths([...(event.commitPending && !outOfOrder ? [] : prevDirty), ...newPaths]),
+      verb === "commit" && !outOfOrder ? [] : collapsePaths([...(lateCommit ? [] : prevDirty), ...newPaths]),
   };
   if (branch && !(outOfOrder && previous.branch)) record.branch = branch;
   // #7722 item 2 — campo NOVO `known_worktrees` (nunca `worktrees`, de
@@ -1086,7 +1086,7 @@ export function dispatchBeacon(
     .filter((e) => e.ms === null || e.ms > confirmed);
   // Commit cujo lançamento não subiu; sai quando confirmado um que o levou.
   let commit = state.commit ?? null;
-  if (commit && future(commit.ms)) commit = { ms: null };
+  if (commit && (future(commit.ms) || future(commit.at))) commit = { ms: null, at: nowMs };
   if (commit && commit.ms !== null && commit.ms <= confirmed) commit = null;
   const messages = [];
 
@@ -1130,7 +1130,7 @@ export function dispatchBeacon(
     const sent = {
       ...job,
       dispatchMs: nowMs,
-      commitPending: commit !== null,
+      commitAt: commit ? new Date(commit.at).toISOString() : undefined,
       newPaths: batch.filter((e) => !e.committed).map((e) => e.p),
       committedPaths: batch.filter((e) => e.committed).map((e) => e.p),
     };
@@ -1140,8 +1140,8 @@ export function dispatchBeacon(
     );
     next = { ...next, tried: nowMs, since: since ?? nowMs, again: since === null ? null : (again ?? nowMs) };
     if (failed !== null) {
-      if (job.verb === "commit") next.commit = { ms: null };
-    } else if (commit) next.commit = { ms: commit.ms ?? nowMs };
+      if (job.verb === "commit") next.commit = { ms: null, at: nowMs };
+    } else if (commit) next.commit = { ...commit, ms: commit.ms ?? nowMs };
     // Só o lançamento que subiu arma o freio: o que falhou é retentado já.
     if (failed === null) next = { ...next, ms: nowMs, branch: job.branch };
     // Uma vez por sessão: o teto dura enquanto o Drive estiver travado.
@@ -1241,7 +1241,7 @@ export function buildBeaconJob(payload, hookDir) {
  * quando não sobrou nada por gravar.
  */
 export function writeBeacon(job, { background = false } = {}) {
-  const { sessionId, cwdRoot, mainRoot, branch, newPaths, committedPaths, commitPending, verb, nowIso, pid } = job;
+  const { sessionId, cwdRoot, mainRoot, branch, newPaths, committedPaths, commitAt, verb, nowIso, pid } = job;
   try {
     const sessionsDir = join(mainRoot, "data", "sessions");
     // `data/` é link pro Google Drive e NÃO existe num clone fresco nem num
@@ -1290,7 +1290,7 @@ export function writeBeacon(job, { background = false } = {}) {
       branch,
       newPaths,
       committedPaths,
-      commitPending,
+      commitAt,
       verb,
       nowIso,
       wallMs: Date.now(),
