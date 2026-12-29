@@ -67,8 +67,6 @@ import { knownAgyVersion } from "./lib/agy-version.ts";
 import { redactSecrets } from "./lib/redact-secrets.ts";
 import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, resolveImageLastResort, LAST_RESORT_SCRIPT, retryOnce, withoutLastResort, signalFromExit, type ImageFallback, type ImageLastResort, type ImageGeneratorName } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125, #17649
 import { CODEX_SHORT_SLOT_WAIT_S, CODEX_SOLO_WAIT_S, RETRY_SOLO_MAX_FAILURE_MS, codexLockArgs } from "./lib/codex-solo-lock.ts";
-// @ts-expect-error — módulo JS sem tipos
-import { EXIT_NO_LAST_RESORT } from "./lib/exit-code.js";
 import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { PIPELINE_LAST_RESORT_FLAG } from "./lib/paid-image-flag.js";
@@ -1498,7 +1496,7 @@ export function runNode(cmd: string, args: string[]): void {
     }
     throw Object.assign(new Error(
       `[runNode FATAL] ${cmd} exited ${status === null ? "abnormal" : `with code ${status}`}.${hint}`,
-    ), { signal: r.signal ?? signalFromExit(r.status), noLastResort: r.status === EXIT_NO_LAST_RESORT });
+    ), { signal: r.signal ?? signalFromExit(r.status) });
   }
 }
 

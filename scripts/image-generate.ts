@@ -6,6 +6,10 @@
  * ComfyUI local; API do Google só como último recurso, #17649) para gerar a imagem.
  * `--no-last-resort`: para sem a API (passe paralelo do stage-3-run, que ainda
  * vai repetir em série).
+ * `--serial-retry`: só o `stage-3-run.ts` passa, na repetição em série. Com a API
+ * ligada, o Codex vai direto sozinho na máquina (`--solo`), sem a 1ª tentativa em
+ * paralelo (`--retry-solo`). Nos dois casos, a falha autoriza a API mesmo com
+ * outra geração em voo (#17794).
  *
  * Uso:
  *   npx tsx scripts/image-generate.ts \

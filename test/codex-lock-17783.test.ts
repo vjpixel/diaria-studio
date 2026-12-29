@@ -24,9 +24,8 @@ import {
   withCodexSoloRetry,
 } from "../scripts/lib/codex-solo-lock.ts";
 import { lockHostId } from "../scripts/lib/file-lock.ts";
-import { runImageScript } from "../scripts/lib/run-image-script.ts";
 import { runWithImageFallback } from "../scripts/lib/image-backends.ts";
-import { eiaCodexLockArgs, eiaImageSteps, eiaSoloWaitS, runNode } from "../scripts/eia-compose.ts";
+import { eiaCodexLockArgs, eiaImageSteps, eiaSoloWaitS } from "../scripts/eia-compose.ts";
 import { generateCarouselImage } from "../scripts/carrossel-narrativo.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -152,7 +151,7 @@ describe("#17783: CLI do codex-image.js (Etapa 3 e É IA?)", posix, () => {
     assert.equal(env.output(), true);
   });
 
-  it("prazo vencido: gera uma vez assim mesmo; se falhar, a API paga não é usada (exit 75)", async () => {
+  it("prazo vencido: gera uma vez assim mesmo; se falhar, a falha autoriza a API (#17794)", async () => {
     for (const fail of [false, true]) {
       const env = await fakeCodexEnv({ fail });
       const carousel = await hold((fn) => withCodexSlot(fn, { dir: env.lockDir }));
@@ -160,7 +159,7 @@ describe("#17783: CLI do codex-image.js (Etapa 3 e É IA?)", posix, () => {
       await carousel.release();
       assert.match(stderr, /gerando sem trava solo/);
       assert.equal(env.calls(), 1);
-      assert.equal(code, fail ? 75 : 0, stderr);
+      assert.equal(code, fail ? 1 : 0, stderr);
     }
   });
 
@@ -195,14 +194,14 @@ describe("#17783: CLI do codex-image.js (Etapa 3 e É IA?)", posix, () => {
     assert.match(stderr, /gerando sem passar pelo portão/);
   });
 
-  it("pasta de trava inacessível: gera; se falhar, a falha não autoriza a API", async () => {
+  it("pasta de trava inacessível: gera; se falhar, a falha autoriza a API (#17794)", async () => {
     for (const fail of [false, true]) {
       for (const flags of [[], ["--solo"]]) {
         const env = await fakeCodexEnv({ fail });
         writeFileSync(join(env.dir, "home", ".cache"), "não é pasta");
         const { code, stderr } = await env.run(...flags);
         assert.equal(env.started(), true, stderr);
-        assert.equal(code, !fail ? 0 : flags.length ? 75 : 1, stderr);
+        assert.equal(code, fail ? 1 : 0, stderr);
       }
     }
   });
@@ -237,20 +236,6 @@ describe("#17783: dono morto, repetição e ligações", () => {
     assert.equal(slow, 1);
   });
 
-  it("image-generate: exit 75 do filho bloqueia a API paga", async () => {
-    const script = join(tmp(), "falha.cjs");
-    writeFileSync(script, "process.exit(75)");
-    let paid = 0;
-    await assert.rejects(runWithImageFallback({
-      generator: "codex",
-      fallback: undefined,
-      runPrimary: () => runImageScript(script, [], ROOT),
-      lastResort: "gemini",
-      runLastResort: () => { paid++; },
-    }), /exit 75/);
-    assert.equal(paid, 0);
-  });
-
   it("flags de trava só vão para o codex-image.js, e o CLI as separa", () => {
     assert.deepEqual(codexLockArgs("antigravity-image.js", "solo"), []);
     assert.deepEqual(codexLockArgs("codex-image.js", undefined), []);
@@ -282,12 +267,6 @@ describe("#17783: dono morto, repetição e ligações", () => {
     });
     await assert.rejects(async () => steps.runPrimary(), /429/);
     assert.equal(primary, 1);
-  });
-
-  it("É IA?: exit 75 do filho chega pelo runNode como falha que não autoriza a API", () => {
-    const script = join(tmp(), "falha.cjs");
-    writeFileSync(script, "process.exit(75)");
-    assert.throws(() => runNode(script, []), (e: { noLastResort?: boolean }) => e.noLastResort === true);
   });
 
   it("trava com PID reaproveitado vence por idade no mesmo host", async () => {
@@ -418,5 +397,93 @@ describe("#17783: geração sem o portão continua visível", () => {
       }, { dir }).then(() => undefined, (e: { noLastResort?: boolean }) => e);
       assert.equal(error?.noLastResort === true, intruder);
     }
+  });
+});
+
+/**
+ * #17794 (decisão do editor): na imagem da edição, depois da última tentativa a
+ * API paga é liberada mesmo com outra geração em voo. No carrossel, não.
+ */
+describe("#17794: a edição tem prioridade sobre a trava", () => {
+  /** Quantas vezes a API paga (falsa) roda depois que o gerador falha com `error`. */
+  async function paidCalls(error: unknown): Promise<number> {
+    let paid = 0;
+    await runWithImageFallback({
+      generator: "codex",
+      fallback: undefined,
+      runPrimary: () => { throw error; },
+      lastResort: "gemini",
+      runLastResort: () => { paid++; },
+    }).catch(() => {});
+    return paid;
+  }
+  const failureOf = (p: Promise<unknown>) => p.then(() => assert.fail("devia falhar"), (e: unknown) => e);
+
+  it("caso 1: 1ª tentativa demorada falha com outra geração em voo e vai à API", async () => {
+    const dir = tmp();
+    const other = await hold((fn) => withCodexSlot(fn, { dir }));
+    let clock = 0;
+    let calls = 0;
+    const error = await failureOf(withCodexSoloRetry(async () => {
+      calls++;
+      clock += 30_000;
+      throw new Error("CODEX_TIMEOUT");
+    }, { dir }, { maxFailureMs: 30_000, now: () => clock }));
+    await other.release();
+    assert.equal(calls, 1);
+    assert.equal(await paidCalls(error), 1);
+  });
+
+  it("caso 2: É IA? sem tempo de repetir falha com outra geração em voo e sai sem exit de bloqueio", posix, async () => {
+    const env = await fakeCodexEnv({ fail: true });
+    const other = await hold((fn) => withCodexSlot(fn, { dir: env.lockDir }));
+    const flags = eiaCodexLockArgs("codex-image.js", "gemini", 240, 300);
+    assert.ok(!flags.includes("--retry-solo"), flags.join(" "));
+    const { code, stderr } = await env.run(...flags);
+    await other.release();
+    assert.equal(env.calls(), 1);
+    assert.equal(code, 1, stderr);
+  });
+
+  it("caso 3: 2x1 e 4x5 juntos; um repete e demora, o outro gera sem trava, os dois vão à API", async () => {
+    const dir = tmp();
+    let first = 0;
+    let repeats = 0;
+    let secondRepeatRunning = false;
+    const job = () => {
+      let attempt = 0;
+      return failureOf(runCodexLocked("retry-solo", 0.05, async () => {
+        if (++attempt === 1) {
+          first++;
+          await until(() => first === 2, "as duas primeiras em voo");
+          throw new Error("429");
+        }
+        if (++repeats === 1) {
+          // Segura o portão até a outra desistir de esperar e gerar sem trava.
+          await until(() => secondRepeatRunning, "a outra repetição em voo");
+        } else {
+          secondRepeatRunning = true;
+          await sleep(30);
+        }
+        throw new Error("429");
+      }, { dir, pollMs: 5 }));
+    };
+    const errors = await Promise.all([job(), job()]);
+    assert.equal(repeats, 2);
+    for (const error of errors) assert.equal(await paidCalls(error), 1);
+  });
+
+  it("carrossel: sem a trava para a repetição solo, a API paga não roda", async () => {
+    const dir = tmp();
+    const other = await hold((fn) => withCodexSlot(fn, { dir }));
+    const ed = join(tmp(), "261230", "_internal", "carrossel", "d1-desenho");
+    mkdirSync(ed, { recursive: true });
+    await assert.rejects(generateCarouselImage("p", join(ed, "a.jpg"), [], [1728, 2160], ed, {
+      config: { image_generator: "codex", image_generator_last_resort: "gemini" },
+      lock: { dir, pollMs: 5, waitMs: 50 },
+      codex: async () => { throw new Error("429"); },
+      gemini: async () => assert.fail("API paga não devia rodar"),
+    }), /trava do Codex não veio no prazo/);
+    await other.release();
   });
 });

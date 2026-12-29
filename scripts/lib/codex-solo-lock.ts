@@ -1,11 +1,16 @@
 /**
  * codex-solo-lock.ts (#17649): a repetição do Codex que antecede a API paga roda
- * sozinha na máquina. Uma falha com outras gerações em voo pode ser só limite de
- * concorrência, que não autoriza gasto. A 1ª tentativa usa uma vaga
- * compartilhada; a repetição segura o portão e espera as vagas esvaziarem.
- * Dono morto ou trava velha contam como livre (`file-lock.ts`). Sem a trava no
- * prazo, o erro leva `noLastResort`: não vai para a API. No CLI
- * (`withCodexSoloOrUnlocked`) a imagem é gerada assim mesmo.
+ * sozinha na máquina, porque uma falha com outras gerações em voo pode ser só
+ * limite de concorrência. A 1ª tentativa usa uma vaga compartilhada; a repetição
+ * segura o portão e espera as vagas esvaziarem. Dono morto ou trava velha contam
+ * como livre (`file-lock.ts`).
+ *
+ * O que a falha autoriza depende de quem chama (#17794, decisão do editor):
+ * - imagem da edição (CLI do `codex-image.js`): a edição tem prioridade. Depois
+ *   da última tentativa a API paga é liberada, mesmo sem a trava ou com outra
+ *   geração em voo.
+ * - carrossel (`withCodexSlot`/`withCodexSolo`): sem a trava no prazo, ou com
+ *   falha enquanto há outra geração em voo, o erro leva `noLastResort`.
  *
  * #17783: quem pega a trava é o processo que roda o Codex (`codex-image.js` no
  * CLI, `carrossel-narrativo.ts` no mesmo processo), nunca o pai que o lançou: um
@@ -98,12 +103,24 @@ export async function withCodexSlot<T>(fn: () => Promise<T>, o: CodexLockOptions
   }
 }
 
-/** Repetição sozinha na máquina: nenhuma outra geração do Codex em voo. */
-export async function withCodexSolo<T>(fn: () => Promise<T>, o: CodexLockOptions = {}): Promise<T> {
+/** Segura o portão, espera as vagas esvaziarem e roda `fn`. */
+async function holdingGate<T>(fn: () => Promise<T>, o: CodexLockOptions): Promise<T> {
   const deadline = Date.now() + (o.waitMs ?? 30 * 60_000);
   const gate = await acquireGate(o, deadline);
   try {
     await waitFor(() => slotsFree(o), o, deadline, "outra geração em voo");
+    return await fn();
+  } finally {
+    releaseLock(gate);
+  }
+}
+
+/**
+ * Repetição sozinha na máquina, com a regra rígida (carrossel): sem a trava, ou
+ * falhando com outra geração em voo, a API paga não é autorizada.
+ */
+export async function withCodexSolo<T>(fn: () => Promise<T>, o: CodexLockOptions = {}): Promise<T> {
+  return holdingGate(async () => {
     try {
       return await fn();
     } catch (e) {
@@ -116,9 +133,7 @@ export async function withCodexSolo<T>(fn: () => Promise<T>, o: CodexLockOptions
       }
       throw alone ? e : withoutLastResort(e);
     }
-  } finally {
-    releaseLock(gate);
-  }
+  }, o);
 }
 
 /** Roda `locked(fn)`; separa a falha da trava (antes de `fn`) da falha de `fn`. */
@@ -171,18 +186,14 @@ export async function withCodexSlotIfAvailable<T>(fn: () => Promise<T>, o: Codex
 }
 
 /**
- * #17783: tentativa que antecede a API paga, sozinha na máquina. Sem a trava
- * (prazo vencido ou pasta inacessível), gera assim mesmo, mas a falha não
- * autoriza a API.
+ * #17783: tentativa que antecede a API paga numa imagem da edição, sozinha na
+ * máquina quando dá. Sem a trava (prazo vencido ou pasta inacessível), gera
+ * assim mesmo. #17794: a falha autoriza a API mesmo com outra geração em voo.
  */
 export async function withCodexSoloOrUnlocked<T>(fn: () => Promise<T>, o: CodexLockOptions = {}): Promise<T> {
-  return lockedOr((run) => withCodexSolo(run, o), fn, async (e) => {
+  return lockedOr((run) => holdingGate(run, o), fn, (e) => {
     console.warn(`aviso: gerando sem trava solo do Codex (${e.message.split(";")[0]})`);
-    try {
-      return await registeredWithoutGate(fn, o);
-    } catch (err) {
-      throw withoutLastResort(err);
-    }
+    return registeredWithoutGate(fn, o);
   });
 }
 
