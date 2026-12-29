@@ -16,6 +16,8 @@ export const ALLOWED_ENV_VARS = [
   'TEMP', 'TMP', 'TMPDIR', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM',
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
   'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS',
+  // Em sessão SSH o `agy` só lê o token em arquivo se souber que está em SSH; sem isto, "authentication required".
+  'SSH_CONNECTION',
 ];
 
 export function sanitizedEnv(env) {
