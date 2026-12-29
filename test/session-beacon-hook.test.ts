@@ -44,6 +44,8 @@ import {
   confirmBeacon,
   isUnderDataLink,
   sweepBeaconTmp,
+  writeBeacon,
+  MAX_SENT_PATH_BYTES,
 } from "../.claude/hooks/session-beacon.mjs";
 import { acquireInflightSlot, MAX_IN_FLIGHT, spawnDetachedNode } from "../.claude/hooks/lib/hook-run-log.mjs";
 
@@ -57,7 +59,8 @@ describe("#17681: freio do lançamento no processo do hook", () => {
     try {
       for (const [j, nowMs] of calls) {
         dispatchBeacon(j, { tmpRoot, nowMs, launch: () => (++count, process.pid), write: () => {} });
-        spoil?.(join(tmpRoot, "diaria-beacon-stamp", j.sessionId));
+        const stamps = join(tmpRoot, "diaria-beacon-stamp");
+        for (const name of readdirSync(stamps)) spoil?.(join(stamps, name));
       }
       return count;
     } finally {
@@ -157,7 +160,7 @@ describe("#17681: caminhos sem confirmação", () => {
     d.call(1000, { newPaths: ["a.ts"] });
     d.call(2000, { newPaths: ["b.ts"] });
     assert.deepEqual(d.sent[1].newPaths, ["a.ts", "b.ts"]);
-    confirmBeacon("s1", 2000, d.tmpRoot);
+    confirmBeacon("s1", undefined, 2000, d.tmpRoot);
     d.call(3000, { newPaths: ["c.ts"] });
     assert.deepEqual(d.sent[2].newPaths, ["c.ts"]);
   });
@@ -191,7 +194,7 @@ describe("#17681: caminhos sem confirmação", () => {
     d.call(23 * min);
     assert.equal(d.warnings.length, 2);
 
-    confirmBeacon("s1", 23 * min, d.tmpRoot);
+    confirmBeacon("s1", undefined, 23 * min, d.tmpRoot);
     d.call(24 * min);
     d.call(30 * min);
     assert.equal(d.warnings.length, 2);
@@ -202,7 +205,7 @@ describe("#17681: caminhos sem confirmação", () => {
   it("confirmado em dia não avisa, mesmo depois de horas parado", () => {
     const d = fakeDispatch();
     d.call(1000);
-    confirmBeacon("s1", 1000, d.tmpRoot);
+    confirmBeacon("s1", undefined, 1000, d.tmpRoot);
     d.call(5 * 60 * 60 * 1000);
     assert.equal(d.warnings.length, 0);
   });
@@ -231,6 +234,46 @@ describe("#17681: cwd dentro de data/", () => {
     const readlink = () => assert.fail("não deveria ler o link");
     assert.equal(isUnderDataLink(join(repo, "scripts"), repo, { readlink }), false);
     assert.equal(isUnderDataLink(join(repo, "data", "x"), repo, { readlink }), true);
+  });
+});
+
+describe("#17681: data/ ausente, dois repos e tamanho do envio", () => {
+  const job = (root: string) => ({
+    sessionId: "s-wb", cwdRoot: root, mainRoot: root, branch: null, newPaths: ["a.ts"], committedPaths: [],
+    verb: null, nowIso: new Date().toISOString(), pid: 1,
+  });
+
+  it("link data quebrado não conta como gravado; repo sem data/ conta", () => {
+    const root = mkdtempSync(join(tmpdir(), "data-quebrado-17681-"));
+    after(() => rmSync(root, { recursive: true, force: true }));
+    assert.equal(writeBeacon(job(root)), true);
+    symlinkSync(join(root, "nao-montado"), join(root, "data"), "junction");
+    assert.equal(writeBeacon(job(root)), false);
+  });
+
+  it("caminho pendente de um repo não vai para o de outro nem é confirmado por ele", () => {
+    const d = fakeDispatch();
+    d.call(1000, { mainRoot: "/repo-a", newPaths: ["a.ts"] });
+    d.call(2000, { mainRoot: "/repo-b", newPaths: ["b.ts"] });
+    assert.deepEqual(d.sent[1].newPaths, ["b.ts"]);
+    confirmBeacon("s1", "/repo-b", 2000, d.tmpRoot);
+    d.call(3000, { mainRoot: "/repo-a", newPaths: ["c.ts"] });
+    assert.deepEqual(d.sent[2].newPaths, ["a.ts", "c.ts"]);
+  });
+
+  it("limita o envio por bytes e manda o resto depois da confirmação", () => {
+    const d = fakeDispatch();
+    const paths = Array.from({ length: 150 }, (_, i) => `scripts/${"x".repeat(200)}-${i}.ts`);
+    d.call(1000, { newPaths: paths });
+    const first = d.sent[0].newPaths;
+    assert.ok(first.length > 0 && first.length < paths.length);
+    assert.ok(Buffer.byteLength(JSON.stringify(first)) <= MAX_SENT_PATH_BYTES + 2);
+    confirmBeacon("s1", undefined, 1000, d.tmpRoot);
+    d.call(10_000);
+    assert.equal(d.sent[1].newPaths[0], paths[first.length]);
+    confirmBeacon("s1", undefined, 10_000, d.tmpRoot);
+    d.call(20_000);
+    assert.deepEqual([...first, ...d.sent[1].newPaths, ...d.sent[2].newPaths], paths);
   });
 });
 

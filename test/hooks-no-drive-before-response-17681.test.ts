@@ -181,6 +181,12 @@ describe("#17681: o processo do hook não abre data/ antes de responder", () => 
     assert.deepEqual(record.touched_paths, ["scripts/a.ts"]);
     assert.equal(record.kind, "interactive");
     await waitFor(() => inflight(box).length === 0, "marcador em voo removido");
+    // O filho real confirma a gravação: é o que o hook lê no lançamento seguinte.
+    const confirmDir = join(box.tmp, "diaria-beacon-confirm");
+    const [confirm, ...others] = readdirSync(confirmDir);
+    assert.match(confirm, /^sess-17681-[0-9a-f]{12}$/);
+    assert.deepEqual(others, []);
+    assert.equal(typeof JSON.parse(readFileSync(join(confirmDir, confirm), "utf8")).ms, "number");
   });
 
   for (const { hook, env, message } of RUN_LOG_HOOKS) {

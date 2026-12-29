@@ -106,7 +106,8 @@
 // si só), mas não prova mais paridade cruzada nenhuma — nem o título dos
 // testes lá afirma isso.
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { hostname, tmpdir } from "node:os";
@@ -949,8 +950,8 @@ export function logBeaconLockErrorOnce(repoRoot, sessionId, err, deps = {}) {
 // #17681: daqui para baixo, o processo do hook só lê o que é local (stdin, o
 // `.git` do checkout e o tmpdir) e não abre nada em `data/`, que é link para o
 // Google Drive. Quem lê e grava o registro é um filho destacado deste mesmo
-// arquivo. No tmpdir, por sessão: o estado do hook (`diaria-beacon-stamp`) e a
-// confirmação do filho (`diaria-beacon-confirm`).
+// arquivo. No tmpdir, por sessão e checkout: o estado do hook
+// (`diaria-beacon-stamp`) e a confirmação do filho (`diaria-beacon-confirm`).
 
 /** `argv[2]` que põe este arquivo no modo de gravação. */
 export const BEACON_WRITE_FLAG = "--write";
@@ -963,6 +964,15 @@ const TMP_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 function safeSessionId(sessionId) {
   return String(sessionId ?? "").replace(/[^A-Za-z0-9_.-]/g, "_") || "sem-sessao";
+}
+
+/** Teto de bytes de caminhos por lançamento: o Windows limita a linha de comando. */
+export const MAX_SENT_PATH_BYTES = 16_000;
+
+/** Estado e confirmação são por sessão E checkout: caminho de um repo nunca vai pro registro de outro. */
+function beaconStateKey(sessionId, mainRoot) {
+  const root = createHash("sha1").update(String(mainRoot ?? "")).digest("hex").slice(0, 12);
+  return `${safeSessionId(sessionId)}-${root}`;
 }
 
 function readStateFile(file) {
@@ -1004,9 +1014,9 @@ export function isUnderDataLink(dir, repoRoot, { readlink = readlinkSync, platfo
 }
 
 /** Chamado pelo filho depois de gravar: `ms` é o instante do lançamento dele. Nunca lança. */
-export function confirmBeacon(sessionId, ms, tmpRoot = tmpdir()) {
+export function confirmBeacon(sessionId, mainRoot, ms, tmpRoot = tmpdir()) {
   try {
-    const file = join(tmpRoot, "diaria-beacon-confirm", safeSessionId(sessionId));
+    const file = join(tmpRoot, "diaria-beacon-confirm", beaconStateKey(sessionId, mainRoot));
     if (!(readStateFile(file).ms >= ms)) writeJsonAtomic(file, { ms });
   } catch {
     // sem confirmação o hook reenvia os caminhos e, persistindo, avisa
@@ -1053,11 +1063,12 @@ export function dispatchBeacon(
   job,
   { tmpRoot = tmpdir(), nowMs = Date.now(), launch = spawnDetachedNode, write = (s) => process.stdout.write(s) } = {},
 ) {
-  const safeId = safeSessionId(job.sessionId);
-  const stateFile = join(tmpRoot, "diaria-beacon-stamp", safeId);
+  const key = beaconStateKey(job.sessionId, job.mainRoot);
+  const stateFile = join(tmpRoot, "diaria-beacon-stamp", key);
   const state = readStateFile(stateFile);
-  const confirmed = readStateFile(join(tmpRoot, "diaria-beacon-confirm", safeId)).ms ?? -Infinity;
-  const pending = (Array.isArray(state.pending) ? state.pending : []).filter((e) => e?.ms > confirmed);
+  const confirmed = readStateFile(join(tmpRoot, "diaria-beacon-confirm", key)).ms ?? -Infinity;
+  // `ms: null` = ainda não enviado (não coube): confirmação nenhuma o descarta.
+  const pending = (Array.isArray(state.pending) ? state.pending : []).filter((e) => e && (e.ms === null || e.ms > confirmed));
   const messages = [];
 
   let { since = null, warnedAt = null } = state;
@@ -1081,15 +1092,25 @@ export function dispatchBeacon(
     for (const p of job.newPaths) {
       const at = pending.findIndex((e) => e.p === p);
       if (at !== -1) pending.splice(at, 1);
-      pending.push({ p, ms: nowMs });
+      pending.push({ p, ms: null });
     }
     if (job.verb === "commit") for (const e of pending) e.committed = true;
     pending.splice(0, pending.length - TOUCHED_PATHS_CAP);
+    // Do mais antigo ao mais novo até o teto de bytes; sempre ao menos um.
+    let bytes = 0;
+    let fits = 0;
+    for (const e of pending) {
+      bytes += Buffer.byteLength(JSON.stringify(e.p)) + 1;
+      if (fits > 0 && bytes > MAX_SENT_PATH_BYTES) break;
+      fits++;
+    }
+    const batch = pending.slice(0, fits);
+    for (const e of batch) e.ms ??= nowMs;
     const sent = {
       ...job,
       dispatchMs: nowMs,
-      newPaths: pending.filter((e) => !e.committed).map((e) => e.p),
-      committedPaths: pending.filter((e) => e.committed).map((e) => e.p),
+      newPaths: batch.filter((e) => !e.committed).map((e) => e.p),
+      committedPaths: batch.filter((e) => e.committed).map((e) => e.p),
     };
     const failed = spawnInSlot(
       (marker) => [fileURLToPath(import.meta.url), BEACON_WRITE_FLAG, JSON.stringify(sent), marker],
@@ -1200,7 +1221,16 @@ export function writeBeacon(job, { background = false } = {}) {
     const sessionsDir = join(mainRoot, "data", "sessions");
     // `data/` é link pro Google Drive e NÃO existe num clone fresco nem num
     // worktree — sem ela não há registro compartilhado pra alimentar.
-    if (!existsSync(join(mainRoot, "data"))) return true;
+    // Sem a entrada `data` não há o que gravar; entrada com alvo ausente (Drive
+    // desmontado) é falha, para os caminhos continuarem pendentes (#17681).
+    const dataDir = join(mainRoot, "data");
+    try {
+      lstatSync(dataDir);
+    } catch (e) {
+      if (e?.code === "ENOENT") return true;
+      throw e;
+    }
+    if (!existsSync(dataDir)) return false;
 
     const tag = machineTag();
     const existing = findExistingSessionFile(sessionsDir, sessionId);
@@ -1320,7 +1350,7 @@ if (
   if (process.argv[2] === BEACON_WRITE_FLAG) {
     try {
       const job = JSON.parse(process.argv[3]);
-      if (writeBeacon(job, { background: true })) confirmBeacon(job.sessionId, job.dispatchMs);
+      if (writeBeacon(job, { background: true })) confirmBeacon(job.sessionId, job.mainRoot, job.dispatchMs);
       sweepBeaconTmp();
     } catch {
       // ninguém lê a saída deste processo
