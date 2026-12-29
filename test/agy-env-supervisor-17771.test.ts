@@ -121,7 +121,7 @@ describe("outros pontos que abrem o CLI do modelo (#17771)", () => {
     try {
       let seen: NodeJS.ProcessEnv | undefined;
       assert.throws(() =>
-        translateTitlesViaAgent([{ url: "https://x.test", title: "A title" }], {
+        translateTitlesViaAgent([{ url: "https://x.test", title: "A title", body: "" }], {
           rootDir: ROOT,
           call: (_p, o) => {
             seen = o.env;

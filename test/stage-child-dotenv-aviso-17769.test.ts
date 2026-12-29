@@ -232,7 +232,7 @@ describe("aviso em etapa que falha e em retry; limpeza do registro (#17771)", ()
   it("etapa que falha leva o aviso", () => {
     const { result, runLog } = runWith(failing(() => { throw new Error("quebrou"); }));
     assert.equal(result.outcomes[0].status, "failed");
-    assert.match(result.dotenvWarnings.join(), /em 1 execução\(ões\)/);
+    assert.match(result.dotenvWarnings!.join(), /em 1 execução\(ões\)/);
     assert.match(runLog, /\.env não carregado/);
   });
 
@@ -243,7 +243,7 @@ describe("aviso em etapa que falha e em retry; limpeza do registro (#17771)", ()
       return JSON.stringify({ result: "Waiting for this to complete." });
     }));
     assert.equal(spawns, 2);
-    assert.match(result.dotenvWarnings.join(), /em 2 execução\(ões\)/);
+    assert.match(result.dotenvWarnings!.join(), /em 2 execução\(ões\)/);
   });
 
   it("onProgress que lança não tira o aviso do run-log", () => {
