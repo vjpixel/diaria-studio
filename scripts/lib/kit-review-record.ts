@@ -40,6 +40,8 @@ export interface KitReviewRecord {
   review_reason?: KitReviewReason;
   /** Issues que sobraram após o filtro de falso-positivo (§5f passo 4.5). */
   review_final_issues: string[];
+  /** `ok` com achado `email:` no laudo dos lints (descartado no 4.5 ou ignorado). */
+  lint_findings_on_ok?: string[];
   /**
    * #10243: checagem determinística (TS, não LLM) do erro intencional no e-mail
    * ENTREGUE. `present` = `wrong_value` achado; `missing` = ausente (o agente
@@ -132,6 +134,7 @@ export function buildKitReviewRecord(input: {
   reason?: unknown;
   issues?: unknown;
   intentionalErrorCheck?: IntentionalErrorCheck;
+  lintFindings?: string[];
   now?: Date;
 }): KitReviewRecord {
   if (!isKitReviewStatus(input.status)) {
@@ -163,6 +166,18 @@ export function buildKitReviewRecord(input: {
     throw new Error("review_final_issues precisa ser um array de strings");
   }
   const finalIssues = issues as string[];
+  // #17795: `info:` nunca decide o status.
+  if (input.status === "ok" && finalIssues.some((i) => /^(email|publish|lint_failed):/.test(i))) {
+    throw new Error("review_status=ok com issue email:/publish:/lint_failed: (#17795)");
+  }
+  if (
+    input.status === "issues_unfixable" &&
+    input.intentionalErrorCheck !== "missing" &&
+    finalIssues.length > 0 &&
+    finalIssues.every((i) => i.startsWith("info:"))
+  ) {
+    throw new Error("review_status=issues_unfixable só com linhas info: — grave ok (#17795)");
+  }
   // #10243: `ok` do agente não vale se o erro intencional declarado não está
   // no e-mail entregue — o agente descreveu texto que não existia.
   if (input.intentionalErrorCheck === "missing" && input.status === "ok") {
@@ -176,6 +191,7 @@ export function buildKitReviewRecord(input: {
     review_attempts: attempts,
     ...(input.reason !== undefined ? { review_reason: input.reason as KitReviewReason } : {}),
     review_final_issues: finalIssues,
+    ...(input.status === "ok" && input.lintFindings?.length ? { lint_findings_on_ok: input.lintFindings } : {}),
     ...(input.intentionalErrorCheck ? { intentional_error_check: input.intentionalErrorCheck } : {}),
     recorded_at: (input.now ?? new Date()).toISOString(),
   };

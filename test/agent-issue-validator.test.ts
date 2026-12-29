@@ -256,7 +256,7 @@ describe("filterAgentIssues — orchestrator integration (#1421)", () => {
 
   it("input vazio → output vazio (no-op safe)", async () => {
     const r = await filterAgentIssues([], "anything", "260520");
-    assert.deepEqual(r, { kept: [], dropped: [] });
+    assert.deepEqual(r, { kept: [], dropped: [], info: [] });
   });
 });
 

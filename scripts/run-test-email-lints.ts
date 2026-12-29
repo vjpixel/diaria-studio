@@ -150,7 +150,9 @@ export function mapIssues(name: LintName, issues: readonly RawIssue[], publicIma
  * por engano na leitura) produz `dumpUrl`. Merge tags da origem casam com o
  * valor expandido no e-mail. @pure
  */
-export function reconstructDecodedUrl(dumpUrl: string, sourceHtml: string): string | null {
+export function reconstructDecodedUrl(rawDumpUrl: string, sourceHtml: string): string | null {
+  // O lint de links lê o `href` cru, então a URL do dump pode vir com `&amp;`.
+  const dumpUrl = rawDumpUrl.replace(/&amp;/g, "&");
   for (const m of sourceHtml.matchAll(/href="([^"]+)"/g)) {
     const src = m[1].replace(/&amp;/g, "&");
     const pieces = src.split(/(\{\{[\s\S]*?\}\})/);

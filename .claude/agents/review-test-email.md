@@ -133,7 +133,8 @@ com o mapeamento de prefixos aplicado:
 `{ edition, status, completeness, failed: [], issues: [] }`.
 
 - **Copiar TODAS as strings de `issues[]` do laudo para o seu `issues[]`, literais.**
-  Não reescrever, não resumir, não descartar.
+  Não reescrever, não resumir, não descartar. Única exceção: o erro
+  intencional (K16).
 - `status: "ran"` → seguir com os checks abaixo.
 - `status: "truncated_fetch"` (`completeness: "incomplete"`): o corpo veio
   truncado. NÃO emitir `section_missing` para seção que falta no corpo;
@@ -317,7 +318,10 @@ bloquear é incorreto. Antes de manter uma inconsistência do laudo como blocker
 procurar em `data/intentional-errors.jsonl` (cresce no fim e não cabe numa
 leitura: use `offset` até as ÚLTIMAS linhas) uma entrada com a mesma
 `edition`, `is_feature: true`, mesmo `error_type` e mesmo `destaque`. Achou:
-`info:intentional_error_confirmed` (não-blocker). Não achou: blocker com a
+`info:intentional_error_confirmed` (não-blocker). K16 vale sobre a cópia do
+K1: se a linha é `email:` do laudo, deixe-a fora do seu `issues[]` e devolva-a
+literal em `downgraded: [{ "issue": "email:...", "reason": "erro intencional" }]`
+(sem isso a união com o laudo a traz de volta). Não achou: blocker com a
 nota "verificar com editor antes de publicar".
 
 **O e-mail tem dois erros de edições diferentes (#14512).** O erro do CORPO é

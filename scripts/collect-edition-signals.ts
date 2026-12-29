@@ -1237,10 +1237,13 @@ export function signalsFromTestEmailReview(
     origin === "kit"
       ? "Kit não entregou / Gmail não encontrou o envio"
       : "Beehiiv não disparou / Gmail não encontrou o envio";
-  const inconclusiveTitle =
-    reason === "mcp_unavailable"
-      ? "Test email não confirmado (Gmail MCP indisponível/renomeado — ver #7279/#8902, checagem automática ficou OFF)"
-      : `Test email não confirmado (${notFoundCause})`;
+  const causeByReason: Record<string, string> = {
+    mcp_unavailable: "Gmail MCP indisponível/renomeado — ver #7279/#8902, checagem automática ficou OFF",
+    lint_failed: "lints do e-mail de teste não rodaram ou faltou insumo — checagem incompleta",
+    truncated_fetch: "o e-mail de teste veio truncado",
+    ui_test_not_marked: "teste pela UI não registrado — o e-mail pode nunca ter saído",
+  };
+  const inconclusiveTitle = `Test email não confirmado (${causeByReason[reason ?? ""] ?? notFoundCause})`;
   return [
     {
       kind: "test_email_unconfirmed",

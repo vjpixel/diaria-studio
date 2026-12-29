@@ -208,14 +208,15 @@ if (isMainModule(import.meta.url)) {
         });
       }
     }
+    let lintFindings: string[] | undefined;
     // #17795: sem o laudo dos lints deste e-mail, `ok` seria "sem achados" sem ninguém ter conferido.
     if (args.status === "ok") {
       const blocked = lintReportBlocksOk(editionDir, args["email-file"]);
       if (blocked) throw new Error(`review_status=ok recusado: ${blocked} (#17795)`);
       // Só avisa: o passo 4.5 do §5f descarta falso-positivo legítimo.
-      const found = lintReportFindings(editionDir);
-      if (found.length > 0) {
-        console.error(`record-kit-review: WARN ok com ${found.length} achado(s) email: no laudo dos lints: ${found.join(" | ")}`);
+      lintFindings = lintReportFindings(editionDir);
+      if (lintFindings.length > 0) {
+        console.error(`record-kit-review: WARN ok com ${lintFindings.length} achado(s) email: no laudo dos lints: ${lintFindings.join(" | ")}`);
       }
     }
     const r = recordKitReview(editionDir, {
@@ -224,6 +225,7 @@ if (isMainModule(import.meta.url)) {
       reason: args.reason,
       issues,
       intentionalErrorCheck,
+      lintFindings,
     });
     if (closeStage5AfterReview(editionDir)) {
       console.error("record-kit-review: Etapa 5 marcada done (sentinel anterior ao registro do review)");

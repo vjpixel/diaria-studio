@@ -12,6 +12,8 @@ import { join, resolve } from "node:path";
 import { mapIssues, reconstructDecodedUrl, runTestEmailLints, type RunnerDeps } from "../scripts/run-test-email-lints.ts";
 import { lintReportBlocksOk, testEmailReportPath } from "../scripts/lib/test-email-lint-report.ts";
 import { extractEncodingDropCharAndContext } from "../scripts/lib/agent-issue-validator.ts";
+import { filterAgentIssues, mergeReviewIssues } from "../scripts/lib/agent-issue-validator.ts";
+import { buildKitReviewRecord } from "../scripts/lib/kit-review-record.ts";
 import { buildTestEmailQueries } from "../scripts/fetch-test-email.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -284,5 +286,49 @@ describe("run-test-email-lints: mapeamento e guard #4694", () => {
       'subject:"Mensal" from:brevo.com newer_than:1d',
       'subject:"Mensal" newer_than:1d',
     ]);
+  });
+});
+
+describe("info: não decide o status do review (#17795)", () => {
+  const info = "info:reveal_previous_edition_confirmed: x";
+
+  it("filterAgentIssues separa info: de kept", async () => {
+    const r = await filterAgentIssues([info, "email:subject_mismatch: y"], "<p>x</p>", "261008");
+    assert.deepEqual(r.kept, ["email:subject_mismatch: y"]);
+    assert.deepEqual(r.info, [info]);
+  });
+
+  it("record: ok aceita info:, recusa email:/lint_failed:; issues_unfixable só com info: é recusado", () => {
+    assert.equal(buildKitReviewRecord({ status: "ok", issues: [info] }).review_status, "ok");
+    for (const i of ["email:x", "publish:x", "lint_failed: x"]) {
+      assert.throws(() => buildKitReviewRecord({ status: "ok", issues: [i] }), /#17795/);
+    }
+    assert.throws(() => buildKitReviewRecord({ status: "issues_unfixable", issues: [info] }), /só com linhas info:/);
+  });
+
+  it("record guarda os achados email: do laudo num ok", () => {
+    const r = buildKitReviewRecord({ status: "ok", lintFindings: ["email:link_dead: u"] });
+    assert.deepEqual(r.lint_findings_on_ok, ["email:link_dead: u"]);
+  });
+
+  it("linha rebaixada pelo agente (K16) não volta pela união com o laudo; lint_failed não rebaixa", () => {
+    const merged = mergeReviewIssues(
+      ["email:intentional", "lint_failed: size: x", info],
+      [info],
+      [
+        { issue: "email:intentional", reason: "K16" },
+        { issue: "lint_failed: size: x", reason: "nao pode" },
+      ],
+    );
+    assert.deepEqual(merged, ["lint_failed: size: x", info]);
+  });
+
+  it("reconstructDecodedUrl casa URL do dump que ainda tem &amp;", () => {
+    // `=26` lido como quoted-printable vira `&` no dump.
+    const src = '<a href="https://x.test/p?a=1&amp;edition=260806">l</a>';
+    assert.equal(
+      reconstructDecodedUrl("https://x.test/p?a=1&amp;edition&0806", src),
+      "https://x.test/p?a=1&edition=260806",
+    );
   });
 });
