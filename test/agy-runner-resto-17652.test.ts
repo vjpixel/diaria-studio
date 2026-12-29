@@ -197,6 +197,20 @@ test("captura real: ferramenta negada sai com sucesso e stderr vazio, e vira avi
 
 test("captura real: a negação chega ao resumo da etapa", () => {
   assert.match(summarizePermissionDenials(toClaudeEnvelope(DENIED).envelope)!, /^1 permission_denials \(run_command×1\).*Permission denied/);
+  // Chamada real em que o guard do projeto negou (agy 1.6.5, Zen, 29/12/2026); mesmos cortes da outra captura.
+  const guard = readFileSync(join(ROOT, "test/fixtures/agy-stream-17652/guard-negou.jsonl"), "utf8");
+  assert.match(summarizePermissionDenials(toClaudeEnvelope(guard).envelope)!, /^1 permission_denials \(run_command×1\).*pre-tool hook/);
+  const io = DENIED.replace(/permission check failed for[^}]*deny rule\./, "EACCES: permission denied, open 'x'");
+  assert.notEqual(io, DENIED);
+  assert.equal(summarizePermissionDenials(toClaudeEnvelope(io).envelope), null);
+});
+
+test("etapa que falha não leva o comando negado para terminal_reason", () => {
+  const failed = toClaudeEnvelope(DENIED.replaceAll("echo oi", "curl segredo-xyz").replace('"status":"SUCCESS"', '"status":"ERROR"'));
+  assert.equal(failed.ok, false);
+  const env = JSON.parse(failed.envelope);
+  assert.doesNotMatch(env.terminal_reason, /segredo-xyz/);
+  assert.equal(env.permission_denials.length, 1);
 });
 
 test("aviso do agy-agent.ts chega a quem chama askProjectAgent", () => {

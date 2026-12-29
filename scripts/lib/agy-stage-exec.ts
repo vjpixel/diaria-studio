@@ -59,15 +59,18 @@ export function toAgyArgs(claudeArgs: readonly string[]): { args: string[]; prom
   };
 }
 
+/** Negação por regra do `agy` e pelo guard do projeto, como saíram do agy 1.6.5 (#17652). `EACCES` comum fica de fora. */
+const DENIAL = /^(?:permission check failed for|tool call denied by pre-tool hook:)/i;
+
 /** Resultado do `agy` no formato de `claude --output-format json`. Custo zero: a assinatura não cobra por chamada. */
 export function toClaudeEnvelope(stdout: string): { envelope: string; ok: boolean; reason: string } {
   const r = findAgyResult(stdout) as { status?: string; response?: string; error?: unknown; num_turns?: number; usage?: AgyUsage; finished_reason?: string; denied_actions?: unknown } | undefined;
   const ok = r?.status === "SUCCESS";
   const error = typeof r?.error === "string" ? r.error : r?.error ? JSON.stringify(r.error) : "";
   // `finished_reason` e `denied_actions` são opcionais: só enriquecem a causa e o registro.
-  // A negação medida (#17652) não traz `denied_actions`: só o passo com erro.
-  const refused = failedTools(stdout).filter((f) => /permission (?:denied|check failed)/i.test(f.reason));
-  const denied = Array.isArray(r?.denied_actions) && r.denied_actions.length ? r.denied_actions : refused.length ? refused : undefined;
+  const denied = Array.isArray(r?.denied_actions) && r.denied_actions.length ? r.denied_actions : undefined;
+  // Fora do `why`, que vai para o disco sem tarja: a mensagem cita o comando inteiro, e o resumo da etapa a tarja (#13909).
+  const denials = [...(denied ?? []), ...failedTools(stdout).filter((f) => DENIAL.test(f.reason))];
   const why = [error, r?.finished_reason, denied && `negado: ${JSON.stringify(denied)}`].filter(Boolean).join(" | ");
   const reason = ok ? "" : `agy ${r?.status ?? "sem resultado"}${why ? `: ${why}` : ""}`.slice(0, 600);
   const u = r?.usage ?? {};
@@ -77,7 +80,7 @@ export function toClaudeEnvelope(stdout: string): { envelope: string; ok: boolea
   const envelope = JSON.stringify({
     type: "result", subtype: ok ? "success" : "error", is_error: !ok, result: r?.response || reason,
     ...(ok ? {} : { terminal_reason: reason }),
-    ...(denied ? { permission_denials: denied } : {}),
+    ...(denials.length ? { permission_denials: denials } : {}),
     num_turns: r?.num_turns, total_cost_usd: 0,
     usage,
     // O `result` do `agy` não nomeia o modelo: vai o que a etapa pediu, só a sessão coordenadora.
