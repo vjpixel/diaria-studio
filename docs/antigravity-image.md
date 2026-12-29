@@ -89,7 +89,11 @@ Com a leitura e o shell negados, o modelo não corta nem copia a imagem: ela
 fica em `{HOME isolado}/.gemini/antigravity-cli/brain/{id}/*.jpg`, e o script a
 recolhe de lá antes de apagar o HOME. Zero imagens é `NO_IMAGE_FILE` (com o
 trecho da resposta, que traz a causa de cota, e os nomes que havia no `brain/`);
-mais de uma é erro, salvo cópias byte a byte iguais. O caminho
+com mais de uma (o `agy` às vezes gera duas ou três versões na mesma chamada,
+#17590), o script usa a mais antiga, pelo carimbo de 13 dígitos no fim do nome
+(sem carimbo, pelo mtime), e escreve `ANTIGRAVITY_MULTIPLE_IMAGES` no stderr com
+a quantidade e o arquivo escolhido. Todas as candidatas precisam ser arquivo
+regular (`ANTIGRAVITY_INVALID_FILE`). O caminho
 citado na prosa da resposta nunca é usado. O gerador não tem 2:1: o prompt pede
 a proporção suportada mais próxima (16:9) e o sharp corta a altura que sobra,
 onde a estratégia `attention` indicar (não necessariamente igual em cima e

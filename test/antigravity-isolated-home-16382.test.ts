@@ -4,7 +4,7 @@
  * O CLI de imagem roda com HOME descartável contendo só a credencial dele, e o
  * diretório é apagado em qualquer saída sem tocar no arquivo original.
  */
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -295,12 +295,67 @@ describe("#16382 — sem pular permissões, imagem recolhida do brain/", () => {
     })), /NO_IMAGE_FILE.*\[brain\/: saida\.webp\]/);
   }));
 
-  it("duas imagens diferentes: erro", () => withOut(async (out) => {
-    await assert.rejects(
-      generateWithAntigravity(wide, out, {}, fakeAgy(async (brain) => { await jpg(brain, "a"); await jpg(brain, "b", 800, 450); })),
-      /ANTIGRAVITY_AMBIGUOUS_IMAGE/,
-    );
-    assert.equal(fs.existsSync(out), false);
+  /** #17590: `older` é a mais antiga; o caminho dela vem DEPOIS na ordem alfabética. */
+  async function twoImages(brain: string, olderName: string, newerName: string) {
+    for (const [dir, name, background] of [["a", newerName, "blue"], ["b", olderName, "red"]]) {
+      fs.mkdirSync(path.join(brain, dir), { recursive: true });
+      await sharp({ create: { width: 1344, height: 756, channels: 3, background } }).jpeg().toFile(path.join(brain, dir, name));
+    }
+    return { older: path.join(brain, "b", olderName), newer: path.join(brain, "a", newerName) };
+  }
+
+  async function capturingStderr(fn: () => Promise<void>) {
+    const lines: string[] = [];
+    const spy = mock.method(console, "error", (...args: unknown[]) => { lines.push(args.join(" ")); });
+    try {
+      await fn();
+    } finally {
+      spy.mock.restore();
+    }
+    return lines.join("\n");
+  }
+
+  async function assertRed(out: string) {
+    const { data } = await sharp(out).raw().toBuffer({ resolveWithObject: true });
+    assert.ok(data[0] > 200 && data[2] < 60, `esperava a imagem vermelha (mais antiga), veio rgb(${data[0]},${data[1]},${data[2]})`);
+  }
+
+  it("#17590: imagens diferentes: usa a mais antiga pelo carimbo do nome e avisa", () => withOut(async (out) => {
+    const stderr = await capturingStderr(() => generateWithAntigravity(wide, out, {}, fakeAgy(async (brain) => {
+      const { older, newer } = await twoImages(brain, "img_1790000000000.jpg", "img_v2_1790000009999.jpg");
+      // mtime invertido: o carimbo do nome manda.
+      fs.utimesSync(older, new Date(2_000_000), new Date(2_000_000));
+      fs.utimesSync(newer, new Date(1_000_000), new Date(1_000_000));
+    })));
+    await assertRed(out);
+    assert.match(stderr, /ANTIGRAVITY_MULTIPLE_IMAGES: 2 imagens.*img_1790000000000\.jpg/);
+  }));
+
+  it("#17590: sem carimbo no nome, vale o mtime mais antigo", () => withOut(async (out) => {
+    const stderr = await capturingStderr(() => generateWithAntigravity(wide, out, {}, fakeAgy(async (brain) => {
+      const { older, newer } = await twoImages(brain, "img.jpg", "img_v2.jpg");
+      fs.utimesSync(older, new Date(1_000_000), new Date(1_000_000));
+      fs.utimesSync(newer, new Date(2_000_000), new Date(2_000_000));
+    })));
+    await assertRed(out);
+    assert.match(stderr, /usando a mais antiga, img\.jpg/);
+  }));
+
+  it("#17590: candidata não regular que não seria escolhida também é recusada", () => withOut(async (out) => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agy-alvo-"));
+    try {
+      await assert.rejects(
+        generateWithAntigravity(wide, out, {}, fakeAgy(async (brain) => {
+          await jpg(brain, "a_1000000000000");
+          fs.mkdirSync(path.join(brain, "b"));
+          fs.symlinkSync(outside, path.join(brain, "b", "b_1790000000000.jpg"), "junction");
+        })),
+        /ANTIGRAVITY_INVALID_FILE/,
+      );
+      assert.equal(fs.existsSync(out), false);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   }));
 
   it("symlink no brain/ é recusado", () => withOut(async (out) => {

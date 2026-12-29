@@ -87,6 +87,15 @@ function listBrainFiles(home) {
     .map((e) => e.name);
 }
 
+/**
+ * #17590: instante de geração em ms: o carimbo de 13 dígitos no fim do nome que
+ * o `agy` grava; sem carimbo, o mtime do arquivo.
+ */
+function generatedAt(file, stat) {
+  const stamp = path.basename(file).match(/_(\d{13})\.(?:png|jpe?g)$/i);
+  return stamp ? Number(stamp[1]) : stat.mtimeMs;
+}
+
 export function parseAntigravityResult(stdout) {
   let result;
   try { result = JSON.parse(String(stdout)); }
@@ -141,15 +150,19 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
       const others = listBrainFiles(isolated.home).join(', ').slice(0, 60);
       throw new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar imagem${others ? ` [brain/: ${others}]` : ''}: ${excerpt(result.response)}`);
     }
-    for (const file of found) {
+    // Todas as candidatas passam pela checagem antes de qualquer escolha.
+    const candidates = found.map((file) => {
       const stat = fs.lstatSync(file);
       if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`ANTIGRAVITY_INVALID_FILE: ${path.basename(file)} deve ser arquivo regular`);
-    }
-    const [image] = found;
-    // Cópias idênticas da mesma imagem não são ambiguidade.
+      return { file, at: generatedAt(file, stat) };
+    });
+    // #17590: o agy às vezes gera várias versões. Fica a mais antiga: nas saídas
+    // reais conferidas a primeira era melhor (a última encolhia o assunto).
+    const image = candidates.reduce((oldest, c) => (c.at < oldest.at ? c : oldest)).file;
+    // Cópias idênticas da mesma imagem não pedem aviso.
     const bytes = fs.readFileSync(image);
     if (found.some((file) => !fs.readFileSync(file).equals(bytes))) {
-      throw new Error(`ANTIGRAVITY_AMBIGUOUS_IMAGE: ${found.length} imagens diferentes numa execução só (${found.map((f) => path.basename(f)).join(', ').slice(0, 200)})`);
+      console.error(`ANTIGRAVITY_MULTIPLE_IMAGES: ${found.length} imagens numa execução só; usando a mais antiga, ${path.basename(image)}`);
     }
     const meta = await sharp(image).metadata();
     const bad = checkAspect(meta.width, meta.height, sd.final_width, sd.final_height, 'Antigravity');
