@@ -22,15 +22,25 @@ pelo `gemini-image.js`. Texto (tradução, monitor GEO) segue pela API.
 | É IA? (`eia`) | `agy` (repete 1 vez se falhar em menos de 30 s) | Codex | API do Google |
 | Destaque 2:1 (`2x1`) | `agy` | Codex | API do Google |
 | Card 4:5 (`4x5`) | `agy` | Codex | API do Google |
-| Carrossel ilustrado (`carrossel`, #17645) | `agy` (repete 1 vez só em HTTP 503) | Codex (repete 1 vez, sozinho na máquina) | API do Google |
+| Carrossel ilustrado (`carrossel`, #17645) | `agy` (repete 1 vez só em HTTP 503) | Codex (repete 1 vez, sozinho na máquina; sem a trava, falha) | API do Google |
 | Vídeo único (`video`) | Codex (repete 1 vez, sozinho na máquina) | nenhum | API do Google |
 | `1x1` e `master` (manuais) | `agy` | Codex | API do Google |
 
 Gerador morto por sinal (inclusive o CLI por baixo, exit 128+N) e falha ao
-remontar o prompt da reserva não autorizam a API. No carrossel a repetição do
-Codex espera as outras gerações da máquina terminarem
-(`scripts/lib/codex-solo-lock.ts`, `~/.cache/diaria-codex-lock`); sem a trava no
-prazo a imagem falha, sem API.
+remontar o prompt da reserva não autorizam a API.
+
+Antes da API, o Codex tenta rodar sozinho na máquina (trava em
+`scripts/lib/codex-solo-lock.ts`, `~/.cache/diaria-codex-lock`), porque uma falha
+com outras gerações em voo pode ser só limite de concorrência. O que acontece
+quando ele não consegue depende da imagem (#17794):
+
+| Imagem | Sem a trava no prazo | Falha com outra geração em voo |
+|---|---|---|
+| Da edição (É IA?, 2:1, 4:5; Etapa 3, gate 4, Studio, mensal) | gera assim mesmo | depois da última tentativa, vai à API |
+| Carrossel ilustrado e vídeo único | a imagem falha, sem API | sem API |
+
+Na imagem da edição, a edição tem prioridade: a trava evita gasto no caminho
+normal, mas não deixa a imagem sem sair.
 
 No `stage-3-run.ts`, o passe paralelo não usa a API (`--no-last-resort`): a
 falha pode ser só de concorrência, e a repetição em série é que pode pagar.
