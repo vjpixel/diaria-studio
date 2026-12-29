@@ -65,7 +65,7 @@
 import "dotenv/config";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { applyClariceSuggestions, type ClariceSuggestion } from "./clarice-apply.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   withClariceRetry,
   assertClariceProbeDetects,
@@ -78,6 +78,7 @@ import {
   DEFAULT_RETRY_POLICY,
 } from "./lib/diaria/clarice-correct-engine.ts";
 import { validateWeeklySummary, type WeeklySummariesFile } from "./lib/weekly-summaries.ts";
+refuseDryRunEntrypoint(import.meta.url, "weekly-summaries-passes.ts"); // #17821
 
 export function loadSummariesFile(path: string): WeeklySummariesFile {
   if (!existsSync(path)) throw new Error(`arquivo não existe: ${path} (rode o agente weekly-summary-writer antes)`);

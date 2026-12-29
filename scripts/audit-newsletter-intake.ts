@@ -24,11 +24,12 @@ import {
 } from "./lib/newsletter-senders.ts";
 import { isPersonalProviderEmail } from "./lib/email-allowlist.mjs";
 import { computeIntakeFingerprint, reviewedEntries } from "./lib/newsletter-intake-fingerprint.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { buildNewsletterConsensus, consensusUnscoredArticles, renderNewsletterConsensus, renderNewsletterConsensusSummary, type ConsensusFunnel, type ConsensusFunnelItem } from "./lib/newsletter-consensus.ts";
 import { buildMultiCited, renderMultiCitedSection } from "./lib/newsletter-multi-cited.ts";
 import { renderNewsletterIntakeGateBlock } from "./lib/stage4-newsletter-blocks.ts";
 import { linkMissing, linkMissingBlocks, linkMissingScore, linkMissingTitle, OUT_OF_EDITION } from "./lib/newsletter-intake-link-rules.ts";
+refuseDryRunEntrypoint(import.meta.url, "audit-newsletter-intake.ts"); // #17821
 
 export interface IntakeThread extends CapturedThread {
   capture_error?: string;

@@ -29,9 +29,10 @@ import {
 } from "./lib/arxiv-id.ts";
 import type { VerifyDateOptions } from "./lib/verify-options.ts";
 import { extractDateFromBody, normalizeDate } from "./lib/extract-date.ts"; // #1554 P2
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { safeFetch, readTextCapped } from "./lib/safe-fetch.ts"; // #16379, #16380
+refuseDryRunEntrypoint(import.meta.url, "verify-dates.ts"); // #17821
 
 const DEFAULT_ARXIV_MARGIN_MONTHS = 1;
 

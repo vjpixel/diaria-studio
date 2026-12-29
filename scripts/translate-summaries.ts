@@ -25,7 +25,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { truncateAtBoundary } from "./lib/truncate-at-boundary.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "translate-summaries.ts"); // #17821
 
 // ---------------------------------------------------------------------------
 // Types

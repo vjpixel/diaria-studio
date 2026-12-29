@@ -43,8 +43,9 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
+refuseDryRunEntrypoint(import.meta.url, "verify-summary-integrity.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

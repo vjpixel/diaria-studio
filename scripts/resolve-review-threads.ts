@@ -59,11 +59,12 @@
  * falta de permissão do token, não revisor externo: vai pra `failed` (exit 3).
  */
 import { spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { DEFAULT_ISSUE_REPO, resolveRepoFlag } from "./lib/issue-repos.ts";
 import { hasAutoReviewMarker } from "./lib/auto-review-marker.ts";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+refuseDryRunEntrypoint(import.meta.url, "resolve-review-threads.ts"); // #17821
 
 export type GhRunFn = (args: string[]) => GhSpawnResult;
 

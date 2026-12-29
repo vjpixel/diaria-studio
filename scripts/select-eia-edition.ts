@@ -39,9 +39,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { logEvent } from "./lib/run-log.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #3904
+refuseDryRunEntrypoint(import.meta.url, "select-eia-edition.ts"); // #17821
 
 const DEFAULT_BASE = DIARIA_EIA_URL;
 // Mínimo de votos pra um poll ser sinal e não ruído. Alinhado ao threshold de

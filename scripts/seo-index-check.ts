@@ -85,11 +85,12 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync, readFileSync } from "node:fs";
 import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { parseSitemap } from "./lib/fetch-sitemap.ts";
 import { fetchWithRetry } from "./lib/fetch-retry.ts";
 import { GSC_DEFAULT_SITE, DEFAULT_SITEMAP_URL } from "./lib/gsc.ts";
 import { gFetch } from "./google-auth.ts";
+refuseDryRunEntrypoint(import.meta.url, "seo-index-check.ts"); // #17821
 
 const INSPECT_ENDPOINT = "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect";
 /** Quota diária da API é 2.000; 200/rodada deixa margem pra retry e uso manual. */

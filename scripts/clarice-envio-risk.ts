@@ -62,7 +62,7 @@ import {
   type OpenRateTrendPoint,
 } from "./lib/clarice-envio-policy.ts";
 import { dashboardRequestInit } from "./lib/clarice-dashboard-auth.ts"; // #16360
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
   TransientDashboardError,
@@ -72,6 +72,7 @@ import {
 import { readClariceEnvioOverrideState, applyEnvioOverride } from "./lib/clarice-envio-override.ts";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+refuseDryRunEntrypoint(import.meta.url, "clarice-envio-risk.ts"); // #17821
 
 loadProjectEnv();
 // `new URL("..", import.meta.url).pathname` quebra no Windows (mesma nota de

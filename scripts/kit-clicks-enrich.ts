@@ -60,7 +60,8 @@ import { getBroadcastClicks, type KitBroadcastClick } from "./lib/kit-client.ts"
 import { loadKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { applyKitClicks, EmptyReplaceGuardError, type ApplyKitResult } from "./apply-mcp-kit-clicks.ts";
 import { monthlyDir } from "./lib/mensal/monthly-paths.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "kit-clicks-enrich.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

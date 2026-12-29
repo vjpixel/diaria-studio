@@ -31,12 +31,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   applySecondaryItemEllipsisAutofix,
   type EllipsisAutofixEntry,
 } from "./lib/lint-checks/secondary-item-ellipsis-autofix.ts";
 import type { CoherenceApprovedJson } from "./lib/lint-checks/secondary-item-coherence.ts";
+refuseDryRunEntrypoint(import.meta.url, "apply-secondary-item-coherence-autofix.ts"); // #17821
 
 export interface SecondaryItemCoherenceAutofixLog {
   edition_dir: string;

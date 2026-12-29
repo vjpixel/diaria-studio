@@ -13,9 +13,10 @@
  */
 
 import { homedir } from "node:os";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { drainRatelimitNotes, formatRatelimitNotes, ratelimitNotesPath } from "./lib/continuo-ratelimit-notes.ts";
+refuseDryRunEntrypoint(import.meta.url, "drain-continuo-ratelimit-notes.ts"); // #17821
 
 function main(): number {
   const args = process.argv.slice(2);

@@ -23,10 +23,11 @@
 import { readFileSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import sharp from "sharp";
 import { COLORS } from "./lib/shared/design-tokens.ts";
 import { SOCIAL_INVITE_ICON_KEYS, SOCIAL_INVITE_ICON_PX } from "./lib/shared/encerramento-snippet.ts";
+refuseDryRunEntrypoint(import.meta.url, "gen-social-invite-icons.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** 3x o tamanho exibido: nítido em tela retina sem pesar no e-mail. */

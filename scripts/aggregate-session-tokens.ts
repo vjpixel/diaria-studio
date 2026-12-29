@@ -81,12 +81,13 @@
 import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveRunLogPath } from "./lib/run-log.ts";
 import { editionsRoot } from "./lib/edition-paths.ts";
 import { aggregateCosts } from "./aggregate-costs.ts";
 import { readRunLogLines } from "./lib/run-log-segments.ts";
 import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
+refuseDryRunEntrypoint(import.meta.url, "aggregate-session-tokens.ts"); // #17821
 
 // ---------------------------------------------------------------------------
 // Tipos

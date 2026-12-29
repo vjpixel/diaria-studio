@@ -51,7 +51,8 @@ import {
   deriveCurrentEdition,
   DEDUP_URL_WINDOW_DAYS,
 } from "./dedup.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-promoted-dedup.ts"); // #17821
 
 // ---------------------------------------------------------------------------
 // Tipos

@@ -43,10 +43,11 @@
 
 import { existsSync, mkdirSync, readdirSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseArgs, isMainModule } from "./cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./cli-args.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { datePartsInTz, toAammdd, BRT_TIMEZONE } from "./next-edition-date.ts";
 import { readPlanFromDir } from "../overnight-statusline.ts";
+refuseDryRunEntrypoint(import.meta.url, "lib/continuo-plan-rotation.ts"); // #17821
 
 /**
  * Campos de configuração de SESSÃO (não de dia) — carregados adiante em toda

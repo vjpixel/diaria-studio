@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { renderEntityPage, type EntityContent } from "./lib/shared/entity-page.ts";
 import { getPerplexityEntity } from "./lib/entities/perplexity.ts";
 import { getXaiEntity } from "./lib/entities/xai.ts";
@@ -39,6 +39,7 @@ import { getTseEntity } from "./lib/entities/tse.ts";
 import { getPl2338Entity } from "./lib/entities/pl-2338.ts";
 import { getNubankEntity } from "./lib/entities/nubank.ts";
 import { getMaritacaAiEntity } from "./lib/entities/maritaca-ai.ts";
+refuseDryRunEntrypoint(import.meta.url, "build-entity-page.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

@@ -64,7 +64,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   CLARICE_MCP_CHUNK_MAX_CHARS,
   isSubstantiveParagraph,
@@ -81,6 +81,7 @@ import {
   judgeMcpProbe,
   type ClariceProbeSwitch,
 } from "./lib/diaria/clarice-correct-engine.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-mcp-chunks.ts"); // #17821
 
 /** #15042: arquivos da sonda de erro conhecido dentro de `--out-dir`. */
 export const CHUNK_PROBE_FILE = "probe.md";

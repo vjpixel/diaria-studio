@@ -47,10 +47,11 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import type { PrCheckSpawnFn } from "./lib/spawn-types.ts";
 import { CALIBRATION_ALLOWLIST, extractCalibratedBlocks, isCalibrationTouchingFile } from "./lib/calibration-file-allowlist.ts";
 import { gitDiffRemovedLines, gitDiffTouchedLines, gitMergeBase, gitShowFileAtSha } from "./lib/diff-touched-lines.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-editorial-signoff.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 export const SIGNOFF_LABEL = "editorial-signoff:approved";

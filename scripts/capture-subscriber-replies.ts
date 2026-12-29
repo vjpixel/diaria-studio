@@ -37,9 +37,10 @@ import {
   stripQuotedAndSignature,
   stripSignature,
 } from "./filter-subscriber-replies.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { stripHtml } from "./lib/strip-html.ts";
 import type { GmailMessagePart } from "./lib/schemas/gmail.ts";
+refuseDryRunEntrypoint(import.meta.url, "capture-subscriber-replies.ts"); // #17821
 
 const GMAIL_API = "https://www.googleapis.com/gmail/v1/users/me";
 export const EXIT_WRONG_MAILBOX = 3;

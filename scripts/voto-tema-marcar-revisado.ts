@@ -21,12 +21,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasFlag, isMainModule, getStringArg } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, getStringArg, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { parseCicloVotacao, validarCedula } from "./lib/shared/voto-tema-core.ts";
 import { VotoTemaGuardError } from "./lib/voto-tema-channel.ts";
 import { buildRevisaoMarker, checkRevisao, type CedulaTexto } from "./lib/voto-tema-revisao.ts";
 import { ballotInputPath } from "./voto-tema-open.ts";
+refuseDryRunEntrypoint(import.meta.url, "voto-tema-marcar-revisado.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[voto-tema-marcar-revisado]";

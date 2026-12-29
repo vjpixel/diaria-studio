@@ -13,7 +13,7 @@
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule, getStringArg } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, getStringArg, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { apurar, parseCicloVotacao } from "./lib/shared/voto-tema-core.ts";
 import {
   VotoTemaGuardError,
@@ -22,6 +22,7 @@ import {
   readResultFromKv,
   resolveVotoTemaKvConfig,
 } from "./lib/voto-tema-channel.ts";
+refuseDryRunEntrypoint(import.meta.url, "voto-tema-stats.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[voto-tema-stats]";

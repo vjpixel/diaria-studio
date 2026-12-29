@@ -23,6 +23,8 @@ import fs from 'fs';
 // acquireLock/releaseLock crus) porque o call site abaixo é exatamente o
 // padrão acquire→try→finally-release que o helper existe pra encapsular.
 import { withFileLock } from './lib/file-lock.ts';
+import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "eia-log-used.ts"); // #17821
 
 interface UsedEntry {
   // Format do edition_date varia historicamente: novas entries usam YYMMDD

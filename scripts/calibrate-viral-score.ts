@@ -71,7 +71,7 @@
 import { caminhoDoDesconto, carregarDesconto, criarDesconto } from "./lib/desconto-cliques-automaticos.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { canonicalize } from "./lib/url-utils.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import {
@@ -87,6 +87,7 @@ import {
   type ViralGuard,
   type ViralSignals,
 } from "./lib/viral-signals.ts";
+refuseDryRunEntrypoint(import.meta.url, "calibrate-viral-score.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

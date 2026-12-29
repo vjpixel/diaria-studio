@@ -24,8 +24,9 @@
 
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runUpdateStageStatus } from "./lib/stage-status-cli.ts";
+refuseDryRunEntrypoint(import.meta.url, "update-stage-status.ts"); // #17821
 
 export * from "./lib/stage-status.ts";
 

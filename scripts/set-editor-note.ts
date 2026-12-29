@@ -42,7 +42,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { hasArrowForm } from "./lib/shared/arrow-glyph.ts";
 import {
@@ -54,6 +54,7 @@ import {
   OLD_OPENING_PARAGRAPH_RE,
 } from "./lib/newsletter-parse.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
+refuseDryRunEntrypoint(import.meta.url, "set-editor-note.ts"); // #17821
 
 const EDITOR_NOTE_SIGNATURE = "Pixel";
 /** Acima disso a nota deixou de ser 1 a 2 frases: avisa, não recusa. */

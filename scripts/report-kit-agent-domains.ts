@@ -1,10 +1,11 @@
 /** #12036 items 2/3. Read-only monitoring; no acquisition/subscription policy. */
 import { readFileSync } from 'node:fs';
 import { loadProjectEnv } from './lib/env-loader.ts';
-import { isMainModule } from './lib/cli-args.ts';
+import { isMainModule, refuseDryRunEntrypoint } from './lib/cli-args.ts';
 import { listAllKitSubscribers, listAllFormSubscribers, type KitSubscriberSummary } from './lib/kit-subscribers.ts';
 import { kitFetch } from './lib/kit-client.ts';
 import { resolveKitConfig } from './lib/kit-config.ts';
+refuseDryRunEntrypoint(import.meta.url, "report-kit-agent-domains.ts"); // #17821
 
 // Explicit observed domains only: no fuzzy matching or automatic classification.
 export const KNOWN_AGENT_DOMAINS = ['mail.grokbot.com'] as const;

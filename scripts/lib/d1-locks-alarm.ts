@@ -41,9 +41,10 @@ import { join } from "node:path";
 import { getMachineId } from "./machine-id.ts";
 import { defaultAlarmGhRun, ensureAlarmIssue, ALARM_ACTION_LABEL, type AlarmFinding, type AlarmIssueResult, type GhRunFn } from "./alarm-issues.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
-import { isMainModule, parseArgs } from "./cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./cli-args.ts";
 import { logEvent } from "./run-log.ts";
 import { isNodeTestContext } from "./test-context-guard.ts";
+refuseDryRunEntrypoint(import.meta.url, "lib/d1-locks-alarm.ts"); // #17821
 
 export const D1_LOCKS_ALARM_CHECK = "d1-locks-fallback-permanente";
 

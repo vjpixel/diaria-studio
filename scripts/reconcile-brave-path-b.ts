@@ -113,7 +113,8 @@ import {
   DEFAULT_RECONCILE_STATE_PATH,
   HEADER_QUOTA_CYCLE_SIZE,
 } from "./lib/brave-credits.ts";
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "reconcile-brave-path-b.ts"); // #17821
 
 export function main(
   argv: string[] = process.argv.slice(2),

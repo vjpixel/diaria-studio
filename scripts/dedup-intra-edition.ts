@@ -56,7 +56,7 @@ import {
 } from "./dedup.ts";
 import { detectLaunchCandidate, detectDomainMismatchCandidate } from "./lib/launch-detect.ts";
 import { SECONDARY_BUCKETS } from "./check-secondary-themes.ts";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 // #4185: mesmo mecanismo de preservação do Pass-2b de dedup.ts (#3920) —
 // aqui aplicado no ponto destaque-vs-pool (pós-scorer), não no pool bruto.
 import { toClusterSource, type ClusterSource, type ClusterArticle } from "./lib/cluster-sources.ts";
@@ -80,6 +80,7 @@ import {
   TOPIC_TOKEN_STOPWORDS_INTRA,
   URL_COMPANY_TOPIC_STOPWORDS_INTRA,
 } from "./lib/product-version-story.ts";
+refuseDryRunEntrypoint(import.meta.url, "dedup-intra-edition.ts"); // #17821
 
 // ---------------------------------------------------------------------------
 // #2397: Extração de entidades LOCAL (não usa extractNamedEntities do dedup.ts)

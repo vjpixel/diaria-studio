@@ -13,8 +13,9 @@
 import { writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { buildClariceCouponHtml } from "./lib/site-clarice-coupon-page.ts";
+refuseDryRunEntrypoint(import.meta.url, "gen-clarice-coupon-page.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_OUT_PATH = resolve(ROOT, "workers", "site", "public", "clarice", "index.html");

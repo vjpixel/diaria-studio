@@ -20,7 +20,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runSecondaryItemEllipsisAutofix } from "./apply-secondary-item-coherence-autofix.ts"; // #6441
 import { extractUrlsFromMd, FOOTER_DOMAINS } from "./lib/canonical-urls.ts"; // #1456 / #2695
 import { intentionalErrorJsonPath, loadIntentionalErrorJson } from "./lib/intentional-errors.ts"; // #3222 / #6139
@@ -34,6 +34,7 @@ import {
   narrativeIsGenericPlaceholder,
 } from "./render-erro-intencional.ts"; // #6139
 import { pickErroIntencionalReveal } from "./lib/newsletter-parse.ts"; // #6139 — MESMA função que o renderer usa
+refuseDryRunEntrypoint(import.meta.url, "check-stage2-invariants.ts"); // #17821
 
 interface VerifyCacheEntry {
   verdict: "accessible" | "paywall" | "blocked" | "aggregator" | "uncertain" | "anti_bot";

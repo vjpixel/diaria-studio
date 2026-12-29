@@ -41,10 +41,11 @@
 
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { carouselCardsSectionId, extractDestaqueBlock } from "./lib/extract-section.ts";
 import { detectToolCallArtifactsAnywhere } from "./lib/lint-checks/no-xml-artifacts.ts";
 import { stripHtmlComments } from "./merge-social-md.ts";
+refuseDryRunEntrypoint(import.meta.url, "splice-social-sections.ts"); // #17821
 
 /** d1-d3 + `um` (4º post do USE MELHOR, #15706). */
 const DESTAQUE_RE = /^(d[1-3]|um)$/;

@@ -21,7 +21,7 @@
  */
 
 import { resolve } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   HANDOFF_KINDS,
   HANDOFF_SEVERITIES,
@@ -32,6 +32,7 @@ import {
   readHandoff,
   summarizeHandoffForStage6,
 } from "./lib/session-handoff.ts";
+refuseDryRunEntrypoint(import.meta.url, "session-handoff.ts"); // #17821
 
 const USAGE =
   "Uso: session-handoff.ts add --edition-dir DIR --kind <" +

@@ -3,42 +3,60 @@
  * página do Facebook. Comparação só dentro da rede, nunca somada com o
  * Instagram.
  *
- * Alcance = `post_total_media_view_unique` e exibições = `post_media_view`
+ * Alcance = `post_total_media_view_unique` ("total unique media viewers") e
+ * exibições = `post_media_view`
  * (https://developers.facebook.com/docs/graph-api/reference/insights/,
- * conferida em 25/12/2026; `post_impressions_unique` está obsoleto). Interações
- * = reações + comentários + compartilhamentos do post. Salvamentos não existem.
+ * conferida em 29/12/2026; `post_impressions_unique` está obsoleto). A página
+ * diz que Page Insights exige 100 curtidas, mas a resposta real da nossa (33
+ * seguidores, v25.0, 29/12/2026) traz as duas métricas (#17842). A mesma
+ * resposta repete o alcance com `period: "day"`, quase sempre 0: só a entrada
+ * `lifetime` é o número do post.
+ *
+ * Interações = reações (`post_reactions_by_type_total`) + comentários +
+ * compartilhamentos do post. Ler o nó de reações ou de comentários exige
+ * `pages_read_user_content`, que o token não tem: reações vêm do insight e
+ * comentários ficam `null` (nunca 0). Salvamentos não existem.
  */
 import type { CarouselFormat, RotationMeasurement } from "./carousel-rotation.ts";
 
-export const FACEBOOK_METRICS = ["post_total_media_view_unique", "post_media_view"] as const;
+export const FACEBOOK_METRICS = ["post_total_media_view_unique", "post_media_view", "post_reactions_by_type_total"] as const;
 
 export interface FacebookPostNode {
   permalink_url?: string;
   created_time?: string;
-  reactions?: { summary?: { total_count?: number } };
   comments?: { summary?: { total_count?: number } };
   /** Ausente quando o post não tem compartilhamento. */
   shares?: { count?: number };
 }
 
-type Insights = { data?: Array<{ name?: string; values?: Array<{ value?: unknown }> }> };
+type Insights = { data?: Array<{ name?: string; period?: string; values?: Array<{ value?: unknown }> }> };
 
-/** Pura: linha de medição de um post do Facebook. Sem alcance, lança (mede depois). */
+/**
+ * Pura: linha de medição de um post do Facebook. Sem alcance ou sem reações,
+ * lança (mede depois). `post.comments` ausente = a API recusou por permissão.
+ */
 export function toFacebookMeasurement(
   base: Pick<RotationMeasurement, "edicao" | "destaque" | "media_id" | "medido_em"> & { pedido: string; planejado: CarouselFormat | null },
   post: FacebookPostNode,
   insights: Insights,
 ): RotationMeasurement {
-  const metric = (k: string): number | null => {
-    const v = insights.data?.find((m) => m.name === k)?.values?.[0]?.value;
+  const value = (k: (typeof FACEBOOK_METRICS)[number]): unknown =>
+    insights.data?.find((m) => m.name === k && m.period === "lifetime")?.values?.[0]?.value;
+  const metric = (k: (typeof FACEBOOK_METRICS)[number]): number | null => {
+    const v = value(k);
     return typeof v === "number" ? v : null;
   };
   const reach = metric("post_total_media_view_unique");
   if (reach === null) throw new Error("insights sem post_total_media_view_unique");
-  const likes = post.reactions?.summary?.total_count;
-  const comments = post.comments?.summary?.total_count;
-  // Sem os resumos a leitura falhou pela metade: gravar zero apagaria o post da conta.
-  if (typeof likes !== "number" || typeof comments !== "number") throw new Error("post sem o resumo de reações e comentários");
+  // Objeto `{ like: 2, love: 1 }`; post sem reação vem `{}`.
+  const byType = value("post_reactions_by_type_total");
+  if (typeof byType !== "object" || byType === null || Object.values(byType).some((n) => typeof n !== "number")) {
+    throw new Error("insights sem post_reactions_by_type_total");
+  }
+  const likes = (Object.values(byType) as number[]).reduce((a, n) => a + n, 0);
+  const comments = post.comments ? post.comments.summary?.total_count : null;
+  // Resposta sem o resumo é leitura pela metade, não recusa: gravar apagaria os comentários para sempre.
+  if (comments === undefined) throw new Error("post sem o resumo de comentários");
   const shares = post.shares?.count ?? 0;
   const { pedido, planejado, ...rest } = base;
   return {
@@ -53,7 +71,7 @@ export function toFacebookMeasurement(
     comments,
     saved: null,
     shares,
-    total_interactions: likes + comments + shares,
+    total_interactions: likes + (comments ?? 0) + shares,
   };
 }
 
@@ -83,12 +101,31 @@ export async function measureFacebookPost(
   postId: string,
   base: Omit<Parameters<typeof toFacebookMeasurement>[0], "media_id">,
 ): Promise<RotationMeasurement> {
-  const [post, insights] = await Promise.all([
-    get(`${postId}?fields=permalink_url,created_time,reactions.limit(0).summary(total_count),comments.limit(0).summary(total_count),shares`, "post"),
+  const [post, comments, insights] = await Promise.all([
+    get(`${postId}?fields=permalink_url,created_time,shares`, "post"),
+    // Pedido à parte: a recusa de um campo derruba a resposta inteira do nó.
+    get(`${postId}?fields=comments.limit(0).summary(total_count)`, "comentários").catch((e: Error) => {
+      if (!/\(#10\)/.test(e.message)) throw e;
+      return null;
+    }),
     get(`${postId}/insights?metric=${FACEBOOK_METRICS.join(",")}`, "insights").catch((e: Error) => {
       if (!/#(10|200)\b|permission/i.test(e.message)) throw e;
       throw new Error(`${e.message} — o token da página precisa de read_insights`);
     }),
   ]);
-  return toFacebookMeasurement({ ...base, media_id: postId }, post as FacebookPostNode, insights as Insights);
+  // `undefined` = recusado; resposta aceita sem o campo vira `{}` e falha como leitura pela metade.
+  const read = comments === null ? undefined : ((comments as FacebookPostNode).comments ?? {});
+  return toFacebookMeasurement({ ...base, media_id: postId }, { ...(post as FacebookPostNode), comments: read }, insights as Insights);
+}
+
+/**
+ * Para o placar: se algum post ficou sem comentários, tira os comentários de
+ * todos. Senão o formato medido com o token que os lê sairia na frente.
+ */
+export function comparableFacebookRows(rows: readonly RotationMeasurement[]): { rows: RotationMeasurement[]; semComentarios: boolean } {
+  const semComentarios = rows.some((r) => r.comments === null);
+  return {
+    semComentarios,
+    rows: semComentarios ? rows.map((r) => ({ ...r, total_interactions: r.total_interactions - (r.comments ?? 0) })) : [...rows],
+  };
 }

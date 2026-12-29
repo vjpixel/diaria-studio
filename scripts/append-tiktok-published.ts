@@ -28,10 +28,11 @@
  * post no ar, Fase 0 da #14859; `classifyTikTokBufferPost`). Placeholder é
  * recusado.
  */
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { appendSocialPosts, keepManualFlag, keepSentCarouselFormat, type PostEntry } from "./lib/social-published-store.ts";
 import { isTikTokPostUrl } from "./lib/tiktok-carousel.ts";
 import { SOCIAL_CAROUSEL_FORMATS } from "./lib/narrative-carousel.ts"; // #16582
+refuseDryRunEntrypoint(import.meta.url, "append-tiktok-published.ts"); // #17821
 
 const VALID_STATUSES = new Set(["scheduled", "published", "failed", "send_unknown"]);
 

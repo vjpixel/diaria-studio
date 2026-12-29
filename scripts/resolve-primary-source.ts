@@ -12,12 +12,13 @@
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   applyPrimarySourceLookup,
   type PrimarySourceCandidate,
   type PrimarySourceLookupInput,
 } from "./lib/primary-source-lookup.ts";
+refuseDryRunEntrypoint(import.meta.url, "resolve-primary-source.ts"); // #17821
 
 function main(): void {
   const args = parseArgsSimple(process.argv.slice(2));

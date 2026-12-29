@@ -29,6 +29,8 @@ import {
 import { getMetric, type Janela } from "../scripts/lib/metrics/registry.ts";
 import type { CapturaLogEntry } from "../scripts/lib/metrics/captura-log.ts";
 
+import { filterInternalAndTestSubscribers } from "../scripts/lib/cac.ts";
+
 function janelaDia(dia: string): Janela {
   return { de: dia, ate: dia, granularidade: "dia", fuso: "BRT" };
 }
@@ -228,5 +230,25 @@ describe("brtDayKey (#7295) — sanity da conversão local", () => {
     assert.equal(brtDayKey(null), null);
     assert.equal(brtDayKey(undefined), null);
     assert.equal(brtDayKey("not-a-date"), null);
+  });
+});
+
+describe("registrosFromStore — pessoa com e-mail de teste entre vários (#17849)", () => {
+  it("sai com o e-mail de teste, mesmo que o externo tenha vindo antes, para o filtro excluir", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    const id = ensureSubscriber(db, "kit", "ext-1", "externo@example.com");
+    db.prepare(
+      "INSERT INTO identity_alias (subscriber_id, platform, external_id, email, created_at) VALUES (?, 'beehiiv', NULL, ?, ?)",
+    ).run(id, "vjpixel+test-ficticio@example.com", "2026-08-26T12:00:00Z");
+    upsertSubscription(db, id, "kit", {
+      status: "active",
+      enteredAt: "2026-08-26T12:00:00Z",
+      exitedAt: null,
+      source: "seo",
+    });
+
+    const registros = registrosFromStore(db, janelaDia("2026-08-26"));
+    assert.deepEqual(registros.map((r) => r.email), ["vjpixel+test-ficticio@example.com"]);
+    assert.equal(filterInternalAndTestSubscribers(registros).kept.length, 0);
   });
 });

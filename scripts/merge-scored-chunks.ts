@@ -58,13 +58,14 @@ import {
   type Article,
   type Categorized,
 } from "./split-articles-for-scoring.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { coverageBonus } from "./lib/coverage-bonus.ts"; // #3920
 import { articleNewsletterMentions, newsletterMentionBonus } from "./lib/newsletter-mention-bonus.ts"; // #9365
 import { SOURCE_UNREADABLE_BONUS_ENTRY, sourceUnreadablePenalty } from "./lib/diaria/source-readability.ts"; // #12258
 import { isGuaranteedFrontierLaunch, pickFrontierLaunchFinalists } from "./lib/frontier-signals.ts"; // #9359
 
 import { recordScorerFinalists } from "./lib/scorer-inputs.ts"; // #16233
+refuseDryRunEntrypoint(import.meta.url, "merge-scored-chunks.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

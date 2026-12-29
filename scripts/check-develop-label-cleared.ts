@@ -38,7 +38,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { normalizeIssues, type IssuesBearing } from "./lib/plan-issues-normalize.ts";
 import { groupPlanEntriesByRepo, labelInRepo } from "./lib/plan-issue-ref.ts";
 import { ISSUE_REPOS_CONFIG_ROOT, loadIssueRepos } from "./lib/issue-repos.ts";
@@ -48,6 +48,7 @@ import {
   type DevelopGateIssueState,
   type DevelopGatePlanIssue,
 } from "./lib/develop-label-gate.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-develop-label-cleared.ts"); // #17821
 
 const LOG_PREFIX = "[check-develop-label-cleared]";
 const GH_TIMEOUT_MS = 20_000;

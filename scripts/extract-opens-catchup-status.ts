@@ -20,8 +20,9 @@ import { readFileSync, existsSync } from "node:fs";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { extractOpensCatchupStatus } from "./lib/extract-opens-catchup-status.ts";
+refuseDryRunEntrypoint(import.meta.url, "extract-opens-catchup-status.ts"); // #17821
 
 function main(): void {
   const argv = process.argv.slice(2);

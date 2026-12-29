@@ -38,10 +38,11 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readSocialPublished, rewriteSocialPosts, type PostEntry, type SocialPublished } from "./lib/social-published-store.ts";
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { classifyTikTokBufferPost } from "./lib/tiktok-carousel.ts";
 import { defaultFetchBufferPost, resolveSocialPublishedPath, type BufferPostResponse, type FetchBufferPostFn } from "./verify-twitter-posts.ts";
+refuseDryRunEntrypoint(import.meta.url, "verify-tiktok-posts.ts"); // #17821
 
 /** Pure: entry atualizada a partir do `get_post` da Buffer. */
 export function reconcileTikTokPost(entry: PostEntry, buffer: BufferPostResponse): PostEntry {

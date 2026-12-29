@@ -65,7 +65,7 @@ import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isEditorial } from "./build-link-ctr.ts";
 import { criarDesconto, type CargaDesconto, type Desconto } from "./lib/desconto-cliques-automaticos.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import {
   extractBoxDivulgacao0,
@@ -77,6 +77,7 @@ import {
   parseMonthlyCycleArg,
   monthlyDir as resolveMonthlyDir,
 } from "./lib/mensal/monthly-paths.ts";
+refuseDryRunEntrypoint(import.meta.url, "monthly-click-sections.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const EDITIONS_ROOT_DIR = join(ROOT, "data/editions");

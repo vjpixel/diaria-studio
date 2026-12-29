@@ -47,8 +47,9 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseDestaques, type Destaque } from "./extract-destaques.ts";
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { sanitizeTituloSegment } from "./lib/titulo-provisional.ts"; // #9674
+refuseDryRunEntrypoint(import.meta.url, "insert-titulo-subtitulo.ts"); // #17821
 
 const TITULO_HEADER = "TÍTULO";
 const SUBTITULO_HEADER = "SUBTÍTULO";

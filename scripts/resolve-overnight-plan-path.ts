@@ -43,8 +43,9 @@
  * @see .claude/skills/diaria-overnight/SKILL.md
  */
 
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolvePlanPath, createFsPlanProbe } from "./lib/plan-path-resolution.ts";
+refuseDryRunEntrypoint(import.meta.url, "resolve-overnight-plan-path.ts"); // #17821
 
 const OVERNIGHT_BASE_DIR = "data/overnight";
 const realProbe = createFsPlanProbe();
