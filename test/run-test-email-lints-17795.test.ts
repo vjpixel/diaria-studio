@@ -202,7 +202,7 @@ describe("run-test-email-lints: lint que não roda aparece (#17795)", () => {
       const r = spawnSync(
         process.execPath,
         ["--import", "tsx", "scripts/record-kit-review.ts", "--edition-dir", e.dir, "--status", "ok"],
-        { cwd: ROOT, encoding: "utf8" },
+        { cwd: ROOT, encoding: "utf8", env: { ...process.env, DIARIA_RUN_LOG_PATH: join(e.internal, "run-log.jsonl") } },
       );
       assert.equal(r.status, 1, r.stderr);
       assert.match(r.stderr, /laudo dos lints ausente/);

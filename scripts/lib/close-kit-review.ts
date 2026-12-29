@@ -56,11 +56,16 @@ interface AgentReturn {
   downgraded: ReviewedIssue[];
 }
 
-/** Retorno do agente; `null` quando o arquivo não é um retorno legível. */
+/**
+ * Retorno do agente; `null` quando o arquivo não é um retorno legível com
+ * `issues[]`. Aceita uma cerca de código única em volta do JSON.
+ */
 function readAgentReturn(path: string): AgentReturn | null {
   try {
-    const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-    const issues = raw.issues ?? [];
+    const text = readFileSync(path, "utf8").trim();
+    const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(text);
+    const raw = JSON.parse(fenced ? fenced[1] : text) as Record<string, unknown>;
+    const issues = raw.issues;
     if (!Array.isArray(issues) || issues.some((i) => typeof i !== "string")) return null;
     const downgraded = Array.isArray(raw.downgraded)
       ? raw.downgraded.flatMap((d) => {
@@ -100,18 +105,26 @@ export async function decideKitReview(opts: {
     downgraded,
   );
   if (!report) merged.push("lint_failed: laudo: ausente, ilegível ou de outro e-mail");
-  if (!agent) merged.push("lint_failed: review-test-email: retorno ausente ou ilegível");
+  if (!agent) merged.push("lint_failed: review-test-email: retorno ausente, ilegível ou sem issues[]");
+  else if (agent.status !== "checked" && !(agent.status === "inconclusive" && isKitReviewReason(agent.reason))) {
+    merged.push("lint_failed: review-test-email: retorno com status ou reason inválido");
+  }
 
   // `lint_failed` não passa pelo filtro: nenhuma heurística de FP o descarta.
   const lintFailed = merged.filter((i) => i.startsWith("lint_failed:"));
   const htmlPath = resolve(editionDir, "_internal", "newsletter-final.html");
-  const filtered = await filterAgentIssues(
-    merged.filter((i) => !i.startsWith("lint_failed:")),
-    existsSync(htmlPath) ? readFileSync(htmlPath, "utf8") : "",
-    edition,
-    opts.fetchFn ?? fetch,
-    new Map(),
-  );
+  const html = existsSync(htmlPath) ? readFileSync(htmlPath, "utf8") : "";
+  // O 2º GET só vale para URL que o lint tirou do e-mail: linha escrita só pelo
+  // agente fica como achado, sem requisição.
+  const fromReport = new Set(report?.issues ?? []);
+  const rest = merged.filter((i) => !i.startsWith("lint_failed:"));
+  const linted = await filterAgentIssues(rest.filter((i) => fromReport.has(i)), html, edition, opts.fetchFn ?? fetch, new Map());
+  const agentOnly = await filterAgentIssues(rest.filter((i) => !fromReport.has(i)), html, edition);
+  const filtered = {
+    kept: [...linted.kept, ...agentOnly.kept],
+    info: [...linted.info, ...agentOnly.info],
+    dropped: [...linted.dropped, ...agentOnly.dropped],
+  };
   const issues = [...filtered.kept, ...lintFailed];
   const base = { issues, info: filtered.info, dropped: filtered.dropped, downgraded, downgradeRefused };
 

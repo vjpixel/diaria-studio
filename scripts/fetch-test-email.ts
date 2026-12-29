@@ -357,6 +357,7 @@ export async function fetchTestEmail(
   rmSync(resolve(internalDir, `lint-size-${edition}.json`), { force: true });
   // #17795: e o laudo dos lints, que o gate do Stage 6 lê direto.
   rmSync(resolve(internalDir, `lint-test-email-${edition}.json`), { force: true });
+  rmSync(resolve(internalDir, "review-test-email-return.json"), { force: true });
 
   // #10395: teste pela UI sem `--mark-ui-test-sent` → não há âncora pro
   // `--sent-after`; buscar sem corte acharia um teste antigo do mesmo dia.

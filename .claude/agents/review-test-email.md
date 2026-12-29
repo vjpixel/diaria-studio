@@ -337,14 +337,17 @@ nem inventar categoria como `intentional_error_mismatch`.
 
 ### K17. Retornar
 
-Formato com `"platform": "kit"` explícito:
+Responda **só o JSON**, sem texto antes ou depois: a resposta é gravada em
+arquivo e lida pelo script. Formato com `"platform": "kit"` explícito;
+`issues` é sempre array, e `downgraded` (K16) é `[]` quando nada foi rebaixado:
 
 ```json
 {
   "status": "checked",
   "attempt": 1,
   "platform": "kit",
-  "issues": []
+  "issues": ["info:intentional_error_confirmed: DESTAQUE 2 ..."],
+  "downgraded": [{ "issue": "email:semantic_drift: DESTAQUE 2 ...", "reason": "erro intencional" }]
 }
 ```
 

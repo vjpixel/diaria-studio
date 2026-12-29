@@ -14,10 +14,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { decideKitReview, isDowngradeConfirmed } from "../scripts/lib/close-kit-review.ts";
+import { runTestEmailLints } from "../scripts/run-test-email-lints.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const REPORT = JSON.parse(readFileSync(join(ROOT, "test/fixtures/lint-test-email-261228.json"), "utf8"));
 const BODY = "<p>corpo</p>";
+const DEAD = "email:link_dead: https://93.184.216.34/a → 404";
 const GABARITO = { edition: "261228", error_type: "version_inconsistency", destaque: 2, is_feature: true };
 
 function edition(opts: { report?: object; agent?: object | string; errors?: object[]; wrong?: string } = {}) {
@@ -49,7 +51,7 @@ function edition(opts: { report?: object; agent?: object | string; errors?: obje
       spawnSync(
         process.execPath,
         ["--import", "tsx", "scripts/record-kit-review.ts", "--edition-dir", dir, ...extra],
-        { cwd: ROOT, encoding: "utf8" },
+        { cwd: ROOT, encoding: "utf8", env: { ...process.env, DIARIA_RUN_LOG_PATH: join(root, "run-log.jsonl") } },
       ),
     close() {
       return this.cli("--agent-return", agentReturnFile, "--email-file", emailFile, "--intentional-errors", intentionalErrorsPath);
@@ -127,13 +129,56 @@ describe("record-kit-review --agent-return (#17795)", () => {
     }));
 
   it("o 2º GET do 4.5 continua: link_dead vivo é descartado, com motivo", () =>
-    withEdition({ agent: checked("email:link_dead: https://93.184.216.34/a → 404") }, async (e) => {
+    withEdition({ report: { issues: [DEAD] }, agent: checked() }, async (e) => {
       let calls = 0;
       const d = await decideKitReview({ ...e.opts, fetchFn: async () => (calls++, new Response(null, { status: 200 })) });
       assert.ok(calls > 0);
       assert.equal(d.status, "ok");
       assert.equal(d.dropped.length, 1);
       assert.ok(d.dropped[0].reason);
+    }));
+});
+
+describe("fechamento: retorno do agente (#17795)", () => {
+  it("retorno sem issues[] nunca fecha ok", async () => {
+    for (const agent of [{ status: "checked" }, { status: "checked", issues: null }]) {
+      await withEdition({ agent }, async (e) => {
+        const d = await decideKitReview(e.opts);
+        assert.deepEqual([d.status, d.reason], ["inconclusive", "lint_failed"]);
+        assert.ok(d.issues.some((i) => i.includes("retorno ausente, ilegível ou sem issues[]")));
+      });
+    }
+  });
+
+  it("status inválido do agente aparece na lista", () =>
+    withEdition({ agent: { status: "ok", issues: [] } }, async (e) => {
+      const d = await decideKitReview(e.opts);
+      assert.equal(d.status, "inconclusive");
+      assert.ok(d.issues.some((i) => i.includes("status ou reason inválido")));
+    }));
+
+  it("aceita uma cerca de código em volta do JSON", () =>
+    withEdition({ agent: '```json\n{"status":"checked","issues":[]}\n```\n' }, async (e) => {
+      assert.equal((await decideKitReview(e.opts)).status, "ok");
+    }));
+
+  it("link_dead escrito só pelo agente fica como achado, sem requisição", () =>
+    withEdition({ agent: checked(DEAD) }, async (e) => {
+      let calls = 0;
+      const d = await decideKitReview({ ...e.opts, fetchFn: async () => (calls++, new Response(null, { status: 200 })) });
+      assert.equal(calls, 0);
+      assert.deepEqual([d.status, d.issues], ["issues_unfixable", [DEAD]]);
+    }));
+
+  it("nova rodada de lints e nova busca apagam o retorno anterior", () =>
+    withEdition({}, async (e) => {
+      await runTestEmailLints(
+        { editionDir: e.dir, emailFile: e.opts.emailFile },
+        { run: () => ({ code: 2, stderr: "x" }), resolves: async () => false },
+      );
+      assert.ok(!existsSync(e.opts.agentReturnFile));
+      const fetchSrc = readFileSync(join(ROOT, "scripts/fetch-test-email.ts"), "utf8");
+      assert.match(fetchSrc, /rmSync\(resolve\(internalDir, "review-test-email-return\.json"\)/);
     }));
 });
 

@@ -23,9 +23,10 @@ emails com caracteres não-ASCII:
   presentes no HTML. **#1186:** `{{poll_sig}}` foi removido (modo merge-tag)
   — ausência de sig= é normal, não reportar.
 
-**Mitigation** (#1421): orchestrator-stage-5.md §5f.5 chama
-`scripts/lib/agent-issue-validator.ts::filterAgentIssues()` antes de disparar
-fix-mode. Tipos `encoding_drop`, `poll_sig_missing`, `vote_edition_malformed`
+**Mitigation** (#1421): `record-kit-review.ts --agent-return` (§5f.4.5 do
+orchestrator-stage-5.md, #17795) roda
+`scripts/lib/agent-issue-validator.ts::filterAgentIssues()` antes de decidir o
+`review_status`. Tipos `encoding_drop`, `poll_sig_missing`, `vote_edition_malformed`
 são cross-checked contra HTML local — se ground truth confirma OK, dropped.
 
 **Quando reabrir**: se a base do review-test-email mudar de modelo (Sonnet

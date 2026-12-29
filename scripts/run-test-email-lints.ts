@@ -211,6 +211,8 @@ export async function runTestEmailLints(opts: RunOptions, deps: RunnerDeps = def
   const edition = basename(editionDir);
   const reportPath = testEmailReportPath(editionDir);
   rmSync(reportPath, { force: true });
+  // O retorno do agente de uma rodada anterior não pode fechar esta.
+  rmSync(resolve(internal, "review-test-email-return.json"), { force: true });
 
   const emailFile = resolve(opts.emailFile);
   const body = existsSync(emailFile) ? readFileSync(emailFile) : Buffer.alloc(0);
