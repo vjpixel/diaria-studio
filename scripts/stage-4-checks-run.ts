@@ -57,7 +57,7 @@
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import {
   inProcessStepExec,
   parseJsonStdout,
@@ -394,6 +394,7 @@ function main(): void {
   process.exitCode = result.code;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "stage-4-checks-run.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main();
 }

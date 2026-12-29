@@ -16,7 +16,7 @@
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { d1LocksClientFromRepo, reportD1Failure } from "./lib/d1-locks.ts";
 import {
   EDITION_LOCK_TTL_MS,
@@ -124,4 +124,5 @@ async function main(): Promise<void> {
   fail(USAGE, 2);
 }
 
-if (isMainModule(import.meta.url)) void main();
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "edition-lock.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) void main();

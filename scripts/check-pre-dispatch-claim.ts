@@ -66,7 +66,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { hostname } from "node:os";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { assessOpenPrCoverage, type OpenPrCheckResult } from "./lib/issue-open-pr-check.ts";
 import { fetchOpenPrs, type FetchOpenPrsResult } from "./lib/gh-open-pr-fetch.ts";
 import { formatIssueRef, legacyIssueNumber, parseIssueRef, type IssueRef } from "./lib/issue-repos.ts";
@@ -420,6 +420,7 @@ export function main(argv: string[], cwd: string, deps: Deps = {}): number {
   return 0;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "check-pre-dispatch-claim.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   process.exitCode = main(process.argv.slice(2), process.cwd());
 }

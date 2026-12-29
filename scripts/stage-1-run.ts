@@ -178,7 +178,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tryStageRunInProcess } from "./lib/stage-run-inprocess.ts";
 import { enableSentinelInProcess, registerHaltBannerInProcess } from "./stage-run-inprocess-handlers.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { CAPTURE_EMPTY_MESSAGE, evaluateCaptureYield } from "./lib/newsletter-capture-yield.ts";
 import { classifySender, parseSenderRegistry } from "./lib/newsletter-senders.ts"; // #12188
@@ -1987,7 +1987,8 @@ export async function runStage1(argv: string[], deps: Stage1RunDeps): Promise<St
 // CLI
 // ---------------------------------------------------------------------------
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "stage-1-run.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const deps = productionDeps(ROOT);
   const argv = process.argv.slice(2);
   // #14599: o sentinel roda no mesmo processo só nas fases que o chamam

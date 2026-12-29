@@ -53,7 +53,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { brevoPut, brevoGetCampaign, brevoGetList } from "./lib/brevo-client.ts";
 import { removeForgottenFromBrevoLists, brevoForgottenListDeps } from "./lib/brevo-diaria-lgpd.ts"; // #16499
 import {
@@ -401,7 +401,8 @@ export function productionDeps(rootDir: string = ROOT): ScheduleDailyBrevoDeps {
   };
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "schedule-daily-brevo.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const editionDirArg = getStringArg(argv, "edition-dir");

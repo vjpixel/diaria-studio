@@ -41,7 +41,7 @@
 
 import { existsSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
-import { getArg, hasFlag, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
   DEFAULT_DB_PATH,
@@ -210,7 +210,8 @@ function logBrevoResult(target: string, res: BrevoMinimizeResult): void {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-forget.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().then(
     (code) => process.exit(code),
     (err) => {

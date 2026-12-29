@@ -34,7 +34,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { parse as parseDotenv } from "dotenv";
 import { createKvRestOps } from "./lib/cloudflare-kv-rest.ts";
 import { evaluateGit } from "./lib/failover/neo-readiness.ts";
@@ -242,7 +242,8 @@ export async function main(argv: string[], repoRootAbs: string, deps: RunTaskDep
   return result.code;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "run-task.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const repoRootAbs = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   main(process.argv.slice(2), repoRootAbs).then(
     (code) => process.exit(code),

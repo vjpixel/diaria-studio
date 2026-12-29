@@ -41,7 +41,7 @@ import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { logEvent } from "./lib/run-log.ts";
 import { appendRatelimitNote, ratelimitNotesPath } from "./lib/continuo-ratelimit-notes.ts";
@@ -163,6 +163,7 @@ function main(): number {
   });
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "run-continuo-ratelimit-watchdog.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   runCli(main, { onError: (e) => console.error(`${LOG_PREFIX} erro fatal:`, e) });
 }

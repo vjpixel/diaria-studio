@@ -61,7 +61,7 @@ import {
 } from "./lib/worker-queue-client.ts";
 import { CONFIG } from "./lib/config.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 
 loadProjectEnv();
@@ -272,7 +272,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   return 1;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "reschedule-worker-queue-post.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   runCli(main, {
     onError: (err) => console.error("Erro fatal:", err instanceof Error ? err.message : String(err)),
   });

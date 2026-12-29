@@ -132,8 +132,6 @@ const DESTRUCTURED = new RegExp(`\\b(?:const|let)\\s*\\{([^}]*)\\}\\s*=\\s*(?:\\
 
 const EFFECT_EXCEPTIONS: Record<string, string> = {
   "cohort-retention.ts": "--live escolhe a fonte (API, só leitura, em vez do snapshot); não é flag de efeito",
-  "render-halt-banner.ts": "`push` é a notificação ligada por padrão (`--no-push` desliga), não flag de efeito",
-  "send-monthly-apoiadores.ts": "age por padrão (grava estado sem flag nenhuma): fora do #17730, sem ensaio a proteger",
   "aula-delegue/orcamento.ts": "parseOrcamentoArgs recusa flag desconhecida (checkFlags em lib/aula-delegue.ts)",
   "aula-delegue/pausar.ts": "parsePausarArgs recusa flag desconhecida (checkFlags em lib/aula-delegue.ts)",
   "gmail-reply.ts": "parser próprio: qualquer flag fora da lista, --dry-run incluído, sai 2 antes de tocar no Gmail",
@@ -274,5 +272,119 @@ describe("#17730 guard: flag de efeito junto de --dry-run é recusada", () => {
     assert.ok(listed("editorial-domain-cuts.ts")?.includes("questions"));
     // `upload` e outros subcomandos gravam sem flag e não há ensaio.
     assert.equal(listed("video-montagem.ts"), null);
+  });
+});
+
+/**
+ * #17747: script que age por padrão. O sinal abaixo pega a escrita externa feita
+ * no próprio arquivo (método HTTP de escrita, `gh` que escreve, helper de nome
+ * conhecido). Limite: escrita por script filho ou por função de `lib/` com outro
+ * nome passa, e `rmSync` recursivo genérico também (quase sempre é limpeza de
+ * temporário); os casos assim já achados estão em `ACT_BY_DEFAULT`.
+ */
+const EXTERNAL_WRITE: RegExp[] = [
+  /\bmethod\s*:\s*["'`](?:POST|PUT|PATCH|DELETE)\b/,
+  /["'](?:pr|issue)["']\s*,\s*["'](?:create|comment|edit|merge|close|ready)["']/,
+  /["'](?:-X|--method)(?:["']\s*,\s*["']|=)(?:POST|PUT|PATCH|DELETE)\b/,
+  /(?<!function )\bremoveWorktreeDirSafely\s*\(/,
+  /(?<!function )\b(?:wranglerKv(?:Put|Delete)|sendPushNotification|sendGmail\w*|addPr(?:Labels)?\w*Rest|postToWorkerQueue|(?:create|update|delete|schedule|publish|send|upload|push|submit)(?=[A-Z])\w*(?:Broadcast|Campaign|Subscriber|Draft|Images|Sitemap|Thumbnail|File)\w*)\s*\(/,
+];
+
+const EXTERNAL_EXCEPTIONS: Record<string, string> = {
+  "build-cursos-page.ts": "o POST é do JavaScript da página gerada; o script só grava arquivo local",
+  "build-livros-page.ts": "o POST é do JavaScript da página gerada; o script só grava arquivo local",
+  "clarice-healthcheck.ts": "POST é o ping de saúde da API de correção; não grava nada",
+  "cloudflare-plan.ts": "POST é consulta GraphQL de leitura",
+  "kit-provider-split.ts": "POST é o filtro de inscritos do Kit, leitura",
+  "run-image-crop-reviewer.ts": "updateEstiloRegenStateFile grava estado local",
+  "seo-index-check.ts": "POST é consulta à API de inspeção; grava só em data/",
+  "seo-pull.ts": "POST é consulta de relatório; grava só em data/",
+  "verify-twitter-posts.ts": "POST é consulta GraphQL; grava só o status local",
+};
+
+/** Agem sem flag nenhuma: a recusa é sem lista de flags. */
+const ACT_BY_DEFAULT = [
+  "add-valid-edition", "bing-add-site", "brevo-diaria-daily-apply", "brevo-diaria-stage5-dispatch",
+  "check-continuo-escalate-label", "check-continuo-reject-label", "check-pre-dispatch-claim", "clarice-envio-guard",
+  "clarice-envio-run", "clarice-forget", "clarice-mv-ondemand", "clarice-novos-html-state", "clarice-resolve-folder",
+  "close-poll", "d1-locks-setup", "drive-sync", "edicao-agendada/run-scheduled-edicao", "edition-lock", "eia-compose",
+  "facebook-page-token-setup", "gh-pr-update-branch", "google-ads-associate-token", "gsc-submit-sitemaps",
+  "inbox-drain", "kit-refresh-social-edition-url", "lib/ads-kill-switch-enabled", "lib/clarice-envio-enabled",
+  "lib/clarice-envio-halt", "lib/clarice-envio-lock",
+  "lib/clarice-envio-override", "lib/clarice-novos-enabled", "lib/gh-pr-safe-edit", "link-video-d1",
+  "linkedin-page-oauth", "linkedin-personal-oauth", "linkedin-weekly-postpublish-check",
+  "maintain-valid-editions-window", "mark-continuo-ci-fix-attempted", "mark-retrospectiva-channel",
+  "monthly-relink-to-diaria", "oauth-setup", "overnight/run-nightly-chain", "overnight/run-scheduled-edicao",
+  "ping-indexnow", "poll-kv-put", "render-halt-banner", "reschedule-worker-queue-post", "revert-calibration",
+  "run-edition-stages", "run-merge-train", "run-task", "schedule-daily-brevo", "schedule-newsletter-kit",
+  "send-monthly-apoiadores", "smoke-test-vote", "stage-0-run", "stage-1-run", "stage-2-run", "stage-3-run",
+  "stage-4-checks-run", "stage-4-local-run", "threads-personal-token-refresh", "upload-annual-images-public",
+  "upload-images-public", "youtube-oauth-setup",
+  "clarice-optin", "gh-pr-review-api", "image-generate", "lib/worktree-remove", "preflight-poll-dispatch",
+  "pull-master", "run-continuo-ratelimit-watchdog", "sync-code", "sync-env", "write-hermes-config",
+].map((s) => `${s}.ts`);
+
+function writesExternally(source: string): boolean {
+  const src = code(source);
+  if (!/\bisMainModule\(import\.meta\.url\)|^(?:await )?(?:main|runCli)\(/m.test(src)) return false;
+  return EXTERNAL_WRITE.some((re) => re.test(src));
+}
+
+const handlesDryRun = (source: string): boolean =>
+  /["'`](?:--)?dry-run|\brefuseDryRun\w*\s*\(|\b(?:findUnknownFlags|applyCliAction|resolveCliAction)\s*\(/.test(code(source));
+
+/** Recusa com `process.exitCode` só para o script se o entrypoint vier no `else`. */
+function refusalStops(source: string): boolean {
+  const lines = code(source).split("\n").filter((l) => l.trim());
+  const i = lines.findIndex((l) => /^if \(isMainModule\(import\.meta\.url\) && refuseDryRun\(/.test(l));
+  return i >= 0 && /\) process\.exitCode = \d; \/\/ #17747$/.test(lines[i]) && /^else\b/.test(lines[i + 1] ?? "");
+}
+
+describe("#17747 guard: script que age por padrão recusa --dry-run", () => {
+  it("triage-preserved-worktrees recusa --discard junto de --dry-run", () => {
+    const source = all.find((f) => f.rel === "triage-preserved-worktrees.ts")!.source;
+    assert.ok(refusalStops(source));
+    assert.match(source, /refuseDryRun\([^\n]*\["discard"\]/);
+  });
+
+  it("script com escrita externa lê ou recusa --dry-run, ou está em EXTERNAL_EXCEPTIONS", () => {
+    const missing = all.filter((f) => writesExternally(f.source) && !handlesDryRun(f.source) && !(f.rel in EXTERNAL_EXCEPTIONS));
+    assert.deepEqual(missing.map((f) => f.rel), [], "chame refuseDryRun(argv, script) no entrypoint (scripts/lib/cli-args.ts)");
+  });
+
+  it("nenhuma exceção sobrando", () => {
+    const needed = new Set(all.filter((f) => writesExternally(f.source) && !handlesDryRun(f.source)).map((f) => f.rel));
+    assert.deepEqual(Object.keys(EXTERNAL_EXCEPTIONS).filter((rel) => !needed.has(rel)), []);
+  });
+
+  it("o detector reprova um script novo que envia e ignora --dry-run", () => {
+    const entry = `if (isMainModule(import.meta.url)) {\n  main();\n}`;
+    for (const call of [`await fetch(u, { method: "POST" });`, `gh(["pr", "merge", n]);`, `await createBroadcast(x);`,
+      `gh(["api", "-X", "DELETE", u]);`, `gh(["api", "--method=PATCH", u]);`, `removeWorktreeDirSafely(t);`]) {
+      const src = `${call}\n${entry}`;
+      assert.equal(writesExternally(src) && !handlesDryRun(src), true, call);
+    }
+    assert.equal(writesExternally(`await fetch(u);\n${entry}`), false);
+  });
+
+  // Só lê o código: nenhum destes scripts é importado nem executado.
+  it("cada script que age por padrão recusa antes do entrypoint e não o executa", () => {
+    const byRel = new Map(all.map((f) => [f.rel, f.source]));
+    for (const rel of ACT_BY_DEFAULT) {
+      const source = byRel.get(rel);
+      assert.ok(source, rel);
+      assert.equal(refusalStops(source), true, rel);
+    }
+  });
+
+  it("a recusa vale para --dry-run sozinho ou com valor, e cita o ensaio quando há outro", () => {
+    for (const rel of ACT_BY_DEFAULT) {
+      for (const dry of ["--dry-run", "--dry-run=1", "--dry-run=false"]) {
+        assert.equal(refuseDryRun(["--x", dry], rel, undefined, () => {}), true, rel);
+      }
+    }
+    const said: string[] = [];
+    refuseDryRun(["--dry-run"], "clarice-envio-run.ts", undefined, (s) => said.push(s));
+    assert.match(said[0], /--plan-only/);
   });
 });

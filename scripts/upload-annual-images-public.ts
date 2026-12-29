@@ -37,7 +37,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, dirname, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { uploadImageToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { md5OfFile } from "./lib/shared/file-md5.ts";
 import { annualPaths } from "./lib/anual/annual-paths.ts";
@@ -239,7 +239,8 @@ async function main(): Promise<void> {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "upload-annual-images-public.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error("Fatal error:", e);
     process.exit(1);

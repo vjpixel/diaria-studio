@@ -46,7 +46,7 @@
 
 import { existsSync, lstatSync, readdirSync, rmSync, rmdirSync, statSync, unlinkSync, type Dirent } from "node:fs";
 import { join } from "node:path";
-import { isMainModule } from "./cli-args.ts";
+import { isMainModule, refuseDryRun } from "./cli-args.ts";
 import { listAllProcesses, listProcessesStrict, type ProcessInfo } from "./list-processes.ts";
 import type { OrphanRescueFn } from "./orphan-rescue.ts";
 
@@ -502,7 +502,8 @@ export function resolveWorktreeRemoval(
  * diretamente. O único consumidor (`dispatch-glm-lane-unit.sh`) virou lápide
  * no #10431 e saiu no #14059; o CLI fica como utilitário avulso.
  */
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "worktree-remove.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const target = process.argv[2];
   if (!target) {
     console.error("uso: npx tsx scripts/lib/worktree-remove.ts <path>");

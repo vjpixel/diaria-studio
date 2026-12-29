@@ -154,7 +154,7 @@ import { dirname, resolve, win32 as pathWin32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tryStageRunInProcess } from "./lib/stage-run-inprocess.ts";
 import { registerFbLookupInProcess, registerHaltBannerInProcess } from "./stage-run-inprocess-handlers.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { type FacebookCredentialsFile, loadFacebookPagesConfig, resolveFacebookPages } from "./lib/facebook-pages.ts";
 import { CAPTURE_EMPTY_MESSAGE, evaluateCaptureYield } from "./lib/newsletter-capture-yield.ts";
@@ -1498,7 +1498,8 @@ export async function runStage0(argv: string[], deps: Stage0RunDeps): Promise<St
 // CLI
 // ---------------------------------------------------------------------------
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "stage-0-run.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const deps = productionDeps(ROOT);
   runStage0(process.argv.slice(2), deps).then((r) => {
     console.log(JSON.stringify(r, null, 2));

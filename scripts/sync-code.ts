@@ -70,7 +70,7 @@
 
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { defaultSpawn, describeFfRefusal, syncCode, type GitSyncResult } from "./lib/git-sync.ts";
 import { installDependenciesIfStale } from "./lib/sync-code-install.ts";
 import {
@@ -301,7 +301,8 @@ export function main(deps: SyncCodeCliDeps = {}): void {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "sync-code.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main();
   // Sempre exit 0 — fail-soft (#2686: falha de sync nunca bloqueia a edição)
   process.exit(0);
