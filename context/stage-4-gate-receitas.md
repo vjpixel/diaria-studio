@@ -1,6 +1,6 @@
 # Cartão de receitas do gate da Etapa 4 (#14033)
 
-Uma receita por pedido do editor no loop do gate (§4d em diante). **Não substitui o playbook**
+Uma receita por pedido no loop do gate. **Não substitui o playbook**
 (`.claude/agents/orchestrator-stage-4-gate.md`): exit codes, exceções e
 GATE-BLOCKING estão na seção citada, e em divergência vale o playbook. Ler o
 playbook do gate inteiro uma vez no §4d; depois, só a seção citada
@@ -14,8 +14,6 @@ terceiro vai com Write para `{ARG}-*.txt` e `--*-file` (#16732).
 ---
 
 ## A. Antes de cada apresentação do gate (§4d)
-
-A cada volta ao gate:
 
 ```bash
 npx tsx scripts/edition-lock.ts acquire --edition-dir {EDITION_DIR} --stage 4   # standalone; exit 3 = outra sessão viva (§4a)
@@ -95,7 +93,7 @@ Social na cascata: receita J. Imagem nova: revisão de crop e plano de Noite
 Estrelada (§4d.1a passo d, `run-image-crop-reviewer.ts ... --estilo-regen-plan`).
 Card 4:5 recomposto com `crop_review_rerun` no JSON: rodar o
 `discover_command`, o `image-crop-reviewer` e o `persist_command` que o JSON
-traz (§4d.1a passo d, #12109).
+traz (§4d.1a passo d).
 
 Manter a arte do carrossel (só a pedido do editor): chave
 `"d{N}": "{motivo}"` em `_internal/carousel-keep-art.json` (§4d.1 passo 3,
@@ -108,8 +106,8 @@ npx tsx scripts/remove-pool-item.ts --edition-dir {EDITION_DIR} --url-file {ARG}
 npx tsx scripts/move-pool-item.ts --edition-dir {EDITION_DIR} --url-file {ARG}-move-url.txt --to {lancamento|radar|use_melhor|video}
 ```
 
-Nunca `Edit` à mão no `02-reviewed.md`; o script tira o "(N min)"
-do USE MELHOR (#14718). Seguir o `next_steps` do JSON. Depois, receita B a partir do passo 3.
+Nunca `Edit` à mão no `02-reviewed.md`; o script tira o "(N min)" do USE MELHOR.
+Seguir o `next_steps` do JSON. Depois, receita B a partir do passo 3.
 
 Item que ENTROU no pool (pesquisa nova, refresh tardio, destaque rebaixado,
 link colado), já integrado em `01-approved.json`:
@@ -151,9 +149,10 @@ sem `social` se o texto não mudou.
 | Restaurar backup explícito, substituindo o slot atual | `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR} --from {dir-do-backup}` |
 | Trouxe o rebaixado de volta | 2º swap + `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR}` |
 
-Antes da troca, ler → fallback §receitas-swap.
+Antes da troca: → fallback §receitas-swap. Impacto só se o editor
+disse: `--negative-impact sim|nao` (`swap-destaques`: `--d{N}-negative-impact`).
 
-Promover com 3 destaques é SUBSTITUIR, nunca somar um D4 (#3369). Seguir o
+Com 3 destaques, promover SUBSTITUI (#3369). Seguir o
 `next_steps`/`rerenders_needed` do JSON NA ORDEM:
 
 1. `npx tsx scripts/refresh-destaque-sources.ts --edition-dir {EDITION_DIR}/ --pool-sources` (uma vez, após todas as trocas).
@@ -179,8 +178,8 @@ Promover com 3 destaques é SUBSTITUIR, nunca somar um D4 (#3369). Seguir o
    `_internal/03-social.tmp.md` / `_internal/03-curto.tmp.md`. Re-disparo do
    `## um`: `use_melhor_post_path` + `source_text_paths = {"um": ...}`.
    Ajuste pedido pelo editor: incluir no prompt a linha
-   `Pedido do editor (literal): "<mensagem do editor>"` (#14271). É o único
-   sinal que os agents aceitam para uma regra do projeto ceder.
+   `Pedido do editor (literal): "<mensagem do editor>"` (#14271), único sinal
+   que faz uma regra do projeto ceder.
 2. Splice, nunca colar à mão (recusa legenda sem `-cards`):
    ```bash
    npx tsx scripts/splice-social-sections.ts --edition-dir {EDITION_DIR} --destaque d{N}   # 2 slots: --destaque d1,d3
@@ -198,7 +197,7 @@ Correção pequena do editor ou do pipeline (nunca texto de LLM): tentar antes
 --reason '{motivo}'` (§4d.1 passo 6.0). Exit 0 = lints do 6.7 e `--check`;
 exit 1 = composto abaixo.
 
-3 chamadas (#14116), 1 linha JSON cada:
+3 chamadas, 1 JSON cada:
 
 ```bash
 npx tsx scripts/stage4-social-reseal.ts prepare --edition-dir {EDITION_DIR}/   # flow scoped|full-file + changed_sections; grava o snapshot pré
@@ -207,11 +206,12 @@ npx tsx scripts/stage4-social-reseal.ts after-humanizer --edition-dir {EDITION_D
 # Clarice por seção, filtrada, aplicar só o filtrado:
 npx tsx scripts/clarice-filter.ts --edition-dir {EDITION_DIR} --suggestions {EDITION_DIR}/_internal/clarice-stage4-{seção}.json --out {EDITION_DIR}/_internal/clarice-stage4-{seção}-filtrado.json
 npx tsx scripts/stage4-social-reseal.ts seal --edition-dir {EDITION_DIR}/ --sections {seções} --reason 'humanizador re-rodou ({scoped: seções | full-file}) após ajuste {descrição} no Stage 4'
+# tudo recusado: --clarice-rejected '{motivo}', --sections só com recusa
 ```
 
 `flow: full-file`: Skill no arquivo inteiro, sem `--sections`. Exits de cada
 chamada, flags da Clarice no `seal` e `--unproven-ok`: §4d.1 passo 6 do
-playbook (caminho padrão), nunca re-humanizar num exit de I/O. O `seal`
+playbook, nunca re-humanizar num exit de I/O. O `seal`
 recusa (exit 8) seção em que o último `after-humanizer` falhou no verify
 (#15262); o bypass é `--unproven-ok '{motivo}'` no próprio `seal`.
 

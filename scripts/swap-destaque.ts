@@ -104,7 +104,7 @@ import {
 import { execFileSync } from "node:child_process";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { assertSimpleArgValues, isMainModule, parseArgsSimple, refuseDryRunValue } from "./lib/cli-args.ts";
 import { normalizeItemTitle } from "./lib/strip-publisher-suffix.ts"; // #9381
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #3491: layout flat+nested
 import { writeFilesVerified, type VerifiedWrite } from "./lib/write-files-verified.ts"; // #9173
@@ -1074,30 +1074,37 @@ export function swapCappedCountWarnings(
 // CLI arg parsing
 // ---------------------------------------------------------------------------
 
-export function parseSwapArgs(argv: string[]): SwapArgs {
-  const args: Record<string, string> = {};
-  let dryRun = false;
-  let drop = false;
-  let force = false;
+/** #17659: flags de valor; aceitam `--flag valor` e `--flag=valor`. */
+const VALUE_FLAGS = [
+  "edition", "edition-dir", "editions-dir", "promote", "demote", "demote-to",
+  "past-editions", "negative-impact", "restore", "from",
+] as const;
 
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--dry-run") {
-      dryRun = true;
-      continue;
-    }
-    if (argv[i] === "--drop") {
-      drop = true;
-      continue;
-    }
-    if (argv[i] === "--force") {
-      force = true; // #14502
-      continue;
-    }
-    if (argv[i].startsWith("--") && i + 1 < argv.length) {
-      args[argv[i].slice(2)] = argv[i + 1];
-      i++;
-    }
+/** Sai com 2 em flag de valor sem valor, em vez de ignorá-la e seguir no default. */
+function readValueFlags(argv: string[]): Record<string, string> {
+  const args = parseArgsSimple(argv);
+  try {
+    // `--negative-impact` sem valor tem mensagem própria (parseNegativeImpactFlag).
+    const required = VALUE_FLAGS.filter((k) => k !== "negative-impact");
+    assertSimpleArgValues(argv, args, required);
+    const empty = required.find((k) => args[k] === "");
+    if (empty) throw new Error(`--${empty} foi passado sem valor (ex: "--${empty} <valor>").`);
+  } catch (e) {
+    console.error(`Erro: ${(e as Error).message}`);
+    process.exit(2);
   }
+  return args;
+}
+
+const hasArg = (argv: string[], flag: string): boolean => argv.some((a) => a === flag || a.startsWith(`${flag}=`));
+
+export function parseSwapArgs(argv: string[]): SwapArgs {
+  // `--dry-run=x` não casa com o `--dry-run` abaixo e o swap escreveria de verdade.
+  if (refuseDryRunValue(argv, "swap-destaque")) process.exit(2);
+  const args = readValueFlags(argv);
+  const dryRun = argv.includes("--dry-run");
+  const drop = argv.includes("--drop");
+  const force = argv.includes("--force"); // #14502
 
   if (!args.edition) {
     console.error("Erro: --edition AAMMDD é obrigatório");
@@ -1122,7 +1129,7 @@ export function parseSwapArgs(argv: string[]): SwapArgs {
   let negativeImpact: boolean | undefined;
   try {
     // flag sem valor (último argumento) não entra em `args`: recusar em vez de ignorar.
-    const raw = argv.includes("--negative-impact") ? (args["negative-impact"] ?? "") : undefined;
+    const raw = hasArg(argv, "--negative-impact") ? (args["negative-impact"] ?? "") : undefined;
     negativeImpact = parseNegativeImpactFlag(raw, "--negative-impact");
   } catch (e) {
     console.error(`Erro: ${(e as Error).message}`);
@@ -1212,12 +1219,9 @@ export function parseSwapArgs(argv: string[]): SwapArgs {
  * finalizar (D{N} em placeholder) — o marcador fica com o que restou.
  */
 function finalizeTituloMain(argv: string[]): void {
-  const get = (k: string): string | undefined => {
-    const i = argv.indexOf(k);
-    return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
-  };
-  const editionDirArg = get("--edition-dir");
-  const edition = get("--edition");
+  const args = readValueFlags(argv);
+  const editionDirArg = args["edition-dir"];
+  const edition = args.edition;
   if (!editionDirArg && !edition) {
     console.error("Uso: swap-destaque.ts --finalize-titulo (--edition-dir <path> | --edition AAMMDD)");
     process.exit(2);
@@ -1383,18 +1387,15 @@ function readBackupDir(dir: string): FoundBackup {
  * destino recusa sem `--force`.
  */
 function restoreMain(argv: string[]): void {
-  const get = (k: string): string | undefined => {
-    const i = argv.indexOf(k);
-    return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
-  };
-  const posRaw = get("--restore");
+  const args = readValueFlags(argv);
+  const posRaw = args.restore;
   if (!posRaw || !["d1", "d2", "d3"].includes(posRaw)) {
     console.error("Uso: swap-destaque.ts --restore d{1|2|3} (--edition-dir <path> | --edition AAMMDD) [--from <dir>] [--force]");
     process.exit(2);
   }
   const position = Number(posRaw.slice(1)) as 1 | 2 | 3;
-  const editionDirArg = get("--edition-dir");
-  const edition = get("--edition");
+  const editionDirArg = args["edition-dir"];
+  const edition = args.edition;
   if (!editionDirArg && !edition) {
     console.error("Erro: --edition-dir <path> ou --edition AAMMDD é obrigatório");
     process.exit(2);
@@ -1414,7 +1415,7 @@ function restoreMain(argv: string[]): void {
   const current = highlights[position - 1];
   const currentUrl = current ? extractUrl(current) : "";
 
-  const fromArg = get("--from");
+  const fromArg = args.from;
   let backup: FoundBackup | null;
   if (fromArg) {
     try {
@@ -1534,7 +1535,7 @@ function main(): void {
     finalizeTituloMain(process.argv.slice(2));
     return;
   }
-  if (process.argv.includes("--restore")) {
+  if (hasArg(process.argv, "--restore")) {
     restoreMain(process.argv.slice(2));
     return;
   }
