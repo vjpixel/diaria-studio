@@ -39,6 +39,9 @@ import { registrableDomain } from "./lib/registrable-domain.ts";
 import { unionNewsletterMentions } from "./lib/newsletter-mention-bonus.ts";
 import { groupTopicsWithAgy } from "./lib/topic-agy.ts"; // #16604
 import { isNonDescriptiveTitle } from "./lib/placeholder-title-guard.ts"; // #10440, #10929
+import { isGenericListingPage } from "./lib/index-page-dedup.ts"; // #17690
+import { splitByModelPage } from "./lib/model-page.ts"; // #17690
+import { isEditorPinned } from "./lib/pool-quality.ts"; // #17690
 
 export interface Article {
   url: string;
@@ -71,6 +74,8 @@ export interface ClusterOutput extends CategorizedInput {
   clusters: Cluster[];
   /** Método que de fato rodou; o gate 1 avisa o editor quando não é `agy` (#16604). */
   topic_method: TopicMethod;
+  /** Páginas de seção/tag tiradas do pool antes de agrupar (#17690). */
+  listing_pages_removed?: string[];
 }
 
 const STOPWORDS = new Set([
@@ -399,7 +404,8 @@ export function clusterBucket(
 ): { kept: Article[]; clusters: Cluster[] } {
   const kept: Article[] = [];
   const clusterMeta: Cluster[] = [];
-  for (const c of agyGroups ? mergeWithJaccard(articles, agyGroups, threshold) : clusterArticles(articles, threshold)) {
+  const groups = agyGroups ? mergeWithJaccard(articles, agyGroups, threshold) : clusterArticles(articles, threshold);
+  for (const c of groups.flatMap((g) => splitByModelPage(g.members).map((members) => ({ ...g, members })))) {
     const ranked = rankWithinCluster(c.members);
     kept.push(keepCoverage(keepEditorAlternates(ranked[0], ranked.slice(1)), ranked.slice(1)));
     if (ranked.length > 1) {
@@ -422,6 +428,25 @@ type BucketName = "lancamento" | "radar" | "use_melhor" | "video";
 const BUCKETS: readonly BucketName[] = ["lancamento", "radar", "use_melhor", "video"];
 
 /**
+ * Buckets sem página de listagem (#17690): o resumo dela cita a notícia do
+ * topo, e ela se agrupava com a notícia e podia vencer. Link pinado pelo
+ * editor fica. Os índices do agy valem sobre ESTE resultado.
+ */
+function poolBuckets(input: CategorizedInput): { buckets: Record<BucketName, Article[]>; removed: string[] } {
+  const buckets = normalizeCategorizedBuckets<Article>(input as unknown as Record<string, unknown>);
+  const out = {} as Record<BucketName, Article[]>;
+  const removed: string[] = [];
+  for (const b of BUCKETS) {
+    out[b] = buckets[b].filter((a) => {
+      const listing = !isEditorPinned(a) && isGenericListingPage(a.url, a.title);
+      if (listing) removed.push(a.url);
+      return !listing;
+    });
+  }
+  return { buckets: out, removed };
+}
+
+/**
  * Grupos do agy para os 4 buckets, ou `null` se qualquer um falhar: metade agy
  * e metade Jaccard deixaria o aviso do gate (um método por edição) errado.
  */
@@ -429,7 +454,7 @@ export async function agyGroupsByBucket(
   input: CategorizedInput,
   group: (texts: string[]) => Promise<number[][]> = groupTopicsWithAgy,
 ): Promise<Record<BucketName, number[][]> | null> {
-  const buckets = normalizeCategorizedBuckets<Article>(input as unknown as Record<string, unknown>);
+  const { buckets } = poolBuckets(input);
   // allSettled: com `all`, a 1ª falha seguiria adiante com os outros agy ainda rodando.
   const settled = await Promise.allSettled(BUCKETS.map((b) => group(clusterTexts(buckets[b]))));
   const out = {} as Record<BucketName, number[][]>;
@@ -451,12 +476,10 @@ export function clusterCategorized(
 ): ClusterOutput {
   // #1629: cluster TODOS os 4 buckets. Antes só processava 3 e dropava
   // tutorial/video silenciosamente (#1628).
-  // #1671: normalizeCategorizedBuckets garante `[]` (sem crash em shape legacy
+  // #1671: normalizeCategorizedBuckets (em poolBuckets) garante `[]` (sem crash em shape legacy
   // sem os buckets novos) + remapeia pesquisa/noticias→radar, tutorial→use_melhor
   // (legacy categorized.json de resume pré-#1629 não some).
-  const buckets = normalizeCategorizedBuckets<Article>(
-    input as unknown as Record<string, unknown>,
-  );
+  const { buckets, removed } = poolBuckets(input);
   const l = clusterBucket(buckets.lancamento, threshold, agyGroups?.lancamento);
   const r = clusterBucket(buckets.radar, threshold, agyGroups?.radar);
   const u = clusterBucket(buckets.use_melhor, threshold, agyGroups?.use_melhor);
@@ -468,6 +491,7 @@ export function clusterCategorized(
     video: v.kept,
     clusters: [...l.clusters, ...r.clusters, ...u.clusters, ...v.clusters],
     topic_method: agyGroups ? "agy" : "jaccard",
+    ...(removed.length > 0 ? { listing_pages_removed: removed } : {}),
   };
 }
 
@@ -503,6 +527,7 @@ async function main(): Promise<number | void> {
   const inBuckets = normalizeCategorizedBuckets<Article>(input as unknown as Record<string, unknown>);
   const totalIn = inBuckets.lancamento.length + inBuckets.radar.length + inBuckets.use_melhor.length + inBuckets.video.length;
   const totalOut = result.lancamento.length + result.radar.length + result.use_melhor.length + result.video.length;
+  for (const url of result.listing_pages_removed ?? []) console.error(`topic-cluster: página de listagem fora do pool: ${url}`);
   console.error(
     `topic-cluster: ${totalIn} in → ${totalOut} kept, ${result.clusters.length} cluster(s) com runners-up (threshold=${threshold}, method=${result.topic_method})`,
   );
