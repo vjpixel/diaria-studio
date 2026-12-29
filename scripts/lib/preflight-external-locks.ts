@@ -50,6 +50,7 @@ import { PAID_IMAGE_COST_USD } from "./paid-image-ledger.js";
 import { IMAGE_USES, resolveImageFallbackForUse, resolveImageGenerator, resolveImageLastResort, type ImageFallback, type ImageGeneratorName, type ImageUse } from "./image-backends.ts"; // #15090, #16125, #16277
 import { createIsolatedHome, sanitizedEnv } from "./antigravity-env.js"; // #16294
 import { sanitizedCodexEnv } from "./codex-env.js"; // #16566
+import { agyVersionNotice } from "./agy-version.ts"; // #17705
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -70,6 +71,8 @@ export interface LockCheckResult {
   detail?: string;
   /** #17649: para algum uso, só resta a API paga de imagem (aviso, nunca bloqueia). */
   paid_only?: boolean;
+  /** #17705: `agy` antigo ou de idade desconhecida (aviso, não muda `state`). */
+  agy_notice?: string;
 }
 
 // ── Checagem 1: OAuth Google ───────────────────────────────────────────────────
@@ -454,6 +457,8 @@ export interface ApiKeyLockOptions {
   runCodexProbe?: () => CodexStatusResult;
   /** #16125: injetável em teste — default roda `agy usage` (confere CLI e login, sem gerar imagem). */
   runAgyUsage?: () => CodexStatusResult;
+  /** #17705: injetável em teste — default lê a idade do `agy` instalado. */
+  agyVersion?: () => string | null;
 }
 
 /**
@@ -544,6 +549,9 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
       reauth_action: ok ? "" : "Instalar o CLI `agy` e autenticar a conta Google da assinatura nesta máquina (docs/antigravity-image.md)",
       detail: ok ? "agy usage ok" : `agy usage falhou (${why})`,
     };
+    // Na suíte o `agy` da máquina não é lido (#16506), só o injetado.
+    const notice = ok ? (opts.agyVersion ?? (() => (isTestSuite() ? null : agyVersionNotice())))() : null;
+    if (notice) agy.agy_notice = notice;
     results.push(agy);
   }
 
@@ -681,9 +689,10 @@ export function formatRow(r: LockCheckResult): string {
   const cause = r.state !== "ok" && r.detail
     ? `\n     Causa: ${redactSecrets(r.detail).replace(/\s+/g, " ").trim().slice(0, 300)}`
     : "";
+  const agyNotice = r.agy_notice ? `\n     AVISO: ${r.agy_notice}` : "";
   if (r.state === "ok" || r.state === "unchecked") {
     const icon = r.state === "ok" ? "✅" : "ℹ️ ";
-    return `  ${icon} ${r.dependency} — ${r.state}${cause}`;
+    return `  ${icon} ${r.dependency} — ${r.state}${cause}${agyNotice}`;
   }
   const action = `${cause}\n     Ação: ${r.reauth_action}`;
   if (!isBlockingLock(r)) {

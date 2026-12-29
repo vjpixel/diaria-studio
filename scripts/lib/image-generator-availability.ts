@@ -24,11 +24,13 @@ import {
 import { redactSecrets } from "./redact-secrets.ts";
 import { isTestSuite } from "./test-context-guard.ts";
 
-export type ImageGeneratorCheck =
+/** #17705: `agyNotice` acompanha qualquer status em que o `agy` respondeu ok. */
+export type ImageGeneratorCheck = { agyNotice?: string } & (
   | { status: "ok" }
   | { status: "blocked"; blocking: LockCheckResult[]; available: string[] }
   | { status: "unverified"; reason: string }
-  | { status: "paid_only"; detail: string; broken: LockCheckResult[] };
+  | { status: "paid_only"; detail: string; broken: LockCheckResult[] }
+);
 
 /**
  * Nunca lança: falha da verificação vira `unverified`, jamais `ok`. O
@@ -61,8 +63,11 @@ export function checkImageGenerators(opts: ApiKeyLockOptions = {}): ImageGenerat
     readCodexAuth: once(opts.readCodexAuth ?? (() => readCodexAuthFreshness())),
     runCodexProbe: once(opts.runCodexProbe ?? (() => runCodexRefreshProbe())),
   };
+  let agyNotice: string | undefined;
+  const withNotice = (check: ImageGeneratorCheck): ImageGeneratorCheck => (agyNotice ? { ...check, agyNotice } : check);
   try {
     const locks = checkApiKeyLocks({ ...shared, runCodexStatus, runAgyUsage });
+    agyNotice = locks.find((l) => l.agy_notice)?.agy_notice;
     // Só é certo o bloqueio que sobra supondo ok quem não respondeu: o
     // `blocks_stages` de um gerador depende do estado do outro.
     const certain =
@@ -76,26 +81,33 @@ export function checkImageGenerators(opts: ApiKeyLockOptions = {}): ImageGenerat
           });
     const blocking = certain.filter(isBlockingLock);
     if (blocking.length > 0) {
-      return { status: "blocked", blocking, available: locks.filter((l) => l.state === "ok").map((l) => l.dependency) };
+      return withNotice({ status: "blocked", blocking, available: locks.filter((l) => l.state === "ok").map((l) => l.dependency) });
     }
     // #17649: a geração roda, mas pagando.
     const paid = certain.find((l) => l.paid_only);
     if (paid) {
-      return { status: "paid_only", detail: paid.detail ?? paid.dependency, broken: certain.filter((l) => l.state !== "ok" && !l.paid_only) };
+      return withNotice({ status: "paid_only", detail: paid.detail ?? paid.dependency, broken: certain.filter((l) => l.state !== "ok" && !l.paid_only) });
     }
     const unverified = locks.filter((l) => (l.state === "unchecked" && !l.paid_only) || isBlockingLock(l));
     if (unverified.length > 0) {
       const reason = unverified.map((l) => `${l.dependency}: ${l.detail ?? "sem detalhe"}`).join("; ");
-      return { status: "unverified", reason: redactSecrets(reason).slice(0, 600) };
+      return withNotice({ status: "unverified", reason: redactSecrets(reason).slice(0, 600) });
     }
-    return { status: "ok" };
+    return withNotice({ status: "ok" });
   } catch (e) {
-    return { status: "unverified", reason: redactSecrets((e as Error)?.message ?? String(e)).slice(0, 300) };
+    return withNotice({ status: "unverified", reason: redactSecrets((e as Error)?.message ?? String(e)).slice(0, 300) });
   }
 }
 
 /** Texto do aviso para a sessão, ou `null` quando não há o que avisar. */
 export function formatImageGeneratorNotice(check: ImageGeneratorCheck, aammdd: string): string | null {
+  const generator = formatGeneratorStatus(check, aammdd);
+  // Linhas de `formatRow` podem já trazer o aviso de versão.
+  const version = check.agyNotice && !generator?.includes(check.agyNotice) ? `AVISO (#17705): ${check.agyNotice}` : null;
+  return [generator, version].filter(Boolean).join("\n") || null;
+}
+
+function formatGeneratorStatus(check: ImageGeneratorCheck, aammdd: string): string | null {
   if (check.status === "ok") return null;
   if (check.status === "unverified") {
     return (

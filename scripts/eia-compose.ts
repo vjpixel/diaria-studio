@@ -63,6 +63,7 @@ import { writeEiaAnswerSidecar, eiaAnswerSidecarPath } from "./lib/eia-answer.ts
 import { runTsx } from "./lib/run-tsx.ts"; // #1811
 import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts"; // #4620
+import { knownAgyVersion } from "./lib/agy-version.ts";
 import { redactSecrets } from "./lib/redact-secrets.ts";
 import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, resolveImageLastResort, LAST_RESORT_SCRIPT, retryOnce, withoutLastResort, signalFromExit, type ImageFallback, type ImageLastResort, type ImageGeneratorName } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125, #17649
 import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
@@ -1732,8 +1733,10 @@ async function main(): Promise<number | void> {
     generator: effectiveImageBackend(imageGenerator),
     fallback: resolveImageFallbackForUse(platformCfg, "eia"),
     onFallback: (fb, e) => {
-      console.error(`eia-compose: ${imageGenerator} falhou (${(e as Error).message}) — fallback: ${fb}`);
-      logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${imageGenerator} falhou, fallback para ${fb}`, details: { causa: (e as Error).message } });
+      const agyVersion = effectiveImageBackend(imageGenerator) === "antigravity" ? knownAgyVersion() : undefined; // #17705
+      const failed = `${imageGenerator}${agyVersion ? ` (agy ${agyVersion})` : ""} falhou`;
+      console.error(`eia-compose: ${failed} (${(e as Error).message}) — fallback: ${fb}`);
+      logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${failed}, fallback para ${fb}`, details: { causa: (e as Error).message } });
     },
     ...eiaImageSteps(lastResort, {
       primary: () => runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_"]),

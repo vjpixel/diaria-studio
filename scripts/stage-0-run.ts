@@ -881,7 +881,7 @@ async function runPhaseA(deps: Stage0RunDeps, opts: Stage0RunOptions, report: Re
     const notice = imageCheck.result.stdout.trim();
     if (notice.startsWith("AVISO")) {
       report.note(notice);
-      logEvent(deps, opts.edition, "warn", "gerador de imagem indisponível ou não verificado", { details: notice });
+      logEvent(deps, opts.edition, "warn", "aviso sobre gerador de imagem (indisponível, não verificado ou agy antigo)", { details: notice });
     }
   }
 
