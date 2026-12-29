@@ -22,6 +22,8 @@ import { findExistingUseMelhorEntry } from "../scripts/lib/use-melhor-dispatch.t
 import { planRetraction } from "../scripts/retract-social-destaque.ts";
 import { gridFromSocialPublished } from "../scripts/lib/social-slot-planner.ts";
 import { planD1VideoLink } from "../scripts/lib/diaria/d1-video-link.ts";
+import { buildTikTokEntry } from "../scripts/append-tiktok-published.ts";
+import { isHandedToEditor } from "../scripts/lib/social-published-store.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const APPEND = resolve(ROOT, "scripts/append-twitter-published.ts");
@@ -88,6 +90,38 @@ describe("#16735: X com envio ambíguo (send_unknown)", () => {
     });
   });
 
+  // #17796: antes, a entrega ao editor era o começo do texto de `--reason`; um
+  // motivo parafraseado perdia o `manual` e o post podia sair de novo.
+  it("#17796: --manual marca a entrega com qualquer motivo e sobrevive à regravação sem a flag", () => {
+    withEdition((editionDir, publishedPath) => {
+      const r = append(publishedPath, ["--status", "send_unknown", "--manual", "--reason", "sem Buffer, o editor vai postar", "--scheduled-at", DUE_AT]);
+      assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+      assert.equal(JSON.parse(readFileSync(publishedPath, "utf8")).posts[0].manual, true);
+      append(publishedPath, ["--status", "send_unknown", "--reason", "editor disse que agendou", "--scheduled-at", DUE_AT]);
+      assert.deepEqual(prep(editionDir).to_check, [{ destaque: "d1", dueAt: DUE_AT, channelId: null, manual: true }]);
+      append(publishedPath, ["--status", "failed", "--reason", "editor não postou"]);
+      assert.equal(JSON.parse(readFileSync(publishedPath, "utf8")).posts[0].manual, undefined);
+    });
+  });
+
+  it("#17796: --manual com outro status ou com valor é recusado", () => {
+    withEdition((_dir, publishedPath) => {
+      assert.notEqual(append(publishedPath, ["--status", "failed", "--manual", "--reason", "x"]).status, 0);
+      assert.notEqual(append(publishedPath, ["--status", "send_unknown", "--manual", "sim", "--reason", "x", "--scheduled-at", DUE_AT]).status, 0);
+      assert.ok(!existsSync(publishedPath));
+    });
+  });
+
+  it("#17796: entrada antiga, só com o texto, continua manual (inclusive regravada)", () => {
+    withEdition((editionDir, publishedPath) => {
+      writeFileSync(publishedPath, JSON.stringify({ posts: [{ platform: "twitter", destaque: "d1", url: null, status: "send_unknown", scheduled_at: DUE_AT, reason: "Entregue para o editor" }] }));
+      assert.equal(prep(editionDir).to_check[0].manual, true);
+      assert.deepEqual(prep(editionDir).posts, []);
+      append(publishedPath, ["--status", "send_unknown", "--reason", "agendou", "--scheduled-at", DUE_AT]);
+      assert.equal(prep(editionDir).to_check[0].manual, true);
+    });
+  });
+
   it("send_unknown exige --reason e --scheduled-at (chave da conferência)", () => {
     withEdition((_dir, publishedPath) => {
       assert.notEqual(append(publishedPath, ["--status", "send_unknown", "--scheduled-at", DUE_AT]).status, 0);
@@ -147,5 +181,20 @@ describe("#16735: X com envio ambíguo (send_unknown)", () => {
   it("4º post (um) em send_unknown também não é redespachado", () => {
     assert.ok(findExistingUseMelhorEntry([{ platform: "twitter", destaque: "um", status: "send_unknown" }], "twitter"));
     assert.equal(findExistingUseMelhorEntry([{ platform: "twitter", destaque: "um", status: "failed" }], "twitter"), undefined);
+  });
+});
+
+describe("#17796: TikTok entregue ao editor", () => {
+  const base = { destaque: "d1", status: "send_unknown", reason: "o editor vai postar" };
+
+  it("--manual vira campo, com qualquer motivo", () => {
+    const built = buildTikTokEntry(base, new Set(["manual"]));
+    assert.ok(built.ok && built.entry.manual === true);
+    assert.equal(isHandedToEditor(built.entry), true);
+  });
+
+  it("--manual só com send_unknown e sem valor", () => {
+    assert.equal(buildTikTokEntry({ ...base, status: "failed" }, new Set(["manual"])).ok, false);
+    assert.equal(buildTikTokEntry({ ...base, manual: "sim" }).ok, false);
   });
 });
