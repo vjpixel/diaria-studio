@@ -1,0 +1,74 @@
+/**
+ * #17730: `--dry-run=1` chegava ao rclone (que simula) com `DRY_RUN=0` no
+ * script, e a rodada simulada carimbava sucesso. Roda os `.sh` reais com um
+ * `rclone` falso e tudo dentro de uma pasta temporária; nunca toca o remote.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+
+const SYSTEMD = join(import.meta.dirname, "..", "scripts", "systemd");
+
+function run(script: string, args: string[]) {
+  const sb = mkdtempSync(join(tmpdir(), "gdrive-dry-"));
+  try {
+    const local = join(sb, "GoogleDrive");
+    mkdirSync(local);
+    writeFileSync(join(local, ".diaria-bisync-sentinel"), "");
+    const stateDir = join(sb, "state");
+    const log = join(sb, "rclone.log");
+    const rclone = join(sb, "rclone");
+    writeFileSync(rclone, `#!/bin/sh\necho "$@" >> "${log}"\n`);
+    chmodSync(rclone, 0o755);
+    const r = spawnSync("/bin/sh", [join(SYSTEMD, script), ...args], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        HOME: sb,
+        RCLONE_BIN: rclone,
+        GDRIVE_MOUNT: sb,
+        GDRIVE_LOCAL: local,
+        GDRIVE_MOUNTPOINT_CMD: "true",
+        GDRIVE_STATE_DIR: stateDir,
+        GDRIVE_DATA_STATE_DIR: stateDir,
+      },
+    });
+    return { status: r.status, stderr: r.stderr, rclone: existsSync(log), state: existsSync(stateDir) };
+  } finally {
+    rmSync(sb, { recursive: true, force: true });
+  }
+}
+
+describe("#17730 gdrive-bisync: dry-run com valor é recusado", { skip: process.platform === "win32" }, () => {
+  for (const script of ["gdrive-bisync.sh", "gdrive-data-bisync.sh"]) {
+    for (const args of [["--dry-run=1"], ["--dry-run=false"], ["--resync", "--dry-run=true"], ["-vn"], ["-n=true"]]) {
+      it(`${script} ${args.join(" ")}: exit 2, sem rclone e sem carimbo`, () => {
+        const r = run(script, args);
+        assert.equal(r.status, 2, r.stderr);
+        assert.match(r.stderr, /#17730/);
+        assert.equal(r.rclone, false);
+        assert.equal(r.state, false);
+      });
+    }
+  }
+
+  it("valor de filtro que começa com `-` e tem n não é lido como grupo curto", () => {
+    for (const script of ["gdrive-bisync.sh", "gdrive-data-bisync.sh"]) {
+      const r = run(script, ["--filter", "- *.json"]);
+      assert.notEqual(r.status, 2, `${script}: ${r.stderr}`);
+      assert.doesNotMatch(r.stderr, /#17730/);
+    }
+    assert.equal(run("gdrive-bisync.sh", ["--filter", "- *.json"]).rclone, true);
+  });
+
+  it("--dry-run e -n sozinhos continuam chegando ao rclone", () => {
+    for (const flag of ["--dry-run", "-n"]) {
+      const r = run("gdrive-bisync.sh", [flag]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.rclone, true);
+    }
+  });
+});

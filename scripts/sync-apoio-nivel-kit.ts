@@ -69,7 +69,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { listAllKitSubscribers, updateSubscriberFields, getSubscriberById } from "./lib/kit-subscribers.ts";
 import { KIT_APOIO_NIVEL_FIELD_KEY } from "./lib/apoio-segments-canonical-kit.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { readApoiaSeEnv, defaultCacheDir, competenceMonth } from "./lib/apoia-se.ts";
 import { runApoioReconciliationCycle } from "./lib/apoio-reconciliation-cycle.ts";
 import { loadApoioOverridesDetailed } from "./lib/apoio-overrides.ts";
@@ -319,6 +319,7 @@ async function main(): Promise<void> {
   if (failed > 0) process.exit(1);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "sync-apoio-nivel-kit.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     process.stderr.write(maskForLog(`${LOG_PREFIX} erro fatal: ${(e as Error).message}\n`));

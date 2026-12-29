@@ -18,7 +18,7 @@
  * aprovação, com falha ou sem tempo, sai o carrossel de sempre, e o registro de
  * publicação grava o formato que de fato foi pedido (`carousel_format`).
  *
- * LLM só pela assinatura (`lib/claude-agent-call.ts`, #5608); imagem só pelo Codex.
+ * LLM só pela assinatura (`lib/claude-agent-call.ts`, #5608); imagem pelo gerador do uso (`carrossel`/`video`, #17645).
  */
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
@@ -46,7 +46,7 @@ import {
 import { editionRotationPlan, effectiveState, FORMAT_LABELS, loadItemState, ROTATION_PLAN, rotationGateLine, type ItemStage, type ItemState } from "./lib/carousel-rotation-edition.ts";
 export { buildPlan, effectiveState, type ItemStage, type ItemState, type RotationItem, type RotationPlan };
 import { formatPaidImageNotice } from "./lib/paid-image-usage.ts";
-import { missingTools } from "./lib/carousel-rotation-tools.ts";
+import { missingToolsByFormat } from "./lib/carousel-rotation-tools.ts";
 import { checkMeaning, MEANING_FILE, meaningWarnings, type MeaningRecord } from "./lib/carrossel-sentido.ts";
 import { AgentCallError, askProjectAgent } from "./lib/claude-agent-call.ts";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
@@ -123,9 +123,10 @@ async function start(ed: string): Promise<number> {
   writeJson(join(ed, ROTATION_PLAN), plan);
   const items = currentItems(ed);
   const todo = items.filter((i) => i.formato !== "atual" && (!i.estado || i.estado.etapa === "falhou"));
-  const missing = todo.length ? missingTools(todo.map((i) => i.formato)) : [];
+  const missingOf = missingToolsByFormat(todo.map((i) => i.formato), platformConfig());
   for (const i of todo) {
     mkdirSync(i.dir, { recursive: true });
+    const missing = missingOf.get(i.formato) ?? [];
     if (missing.length) {
       saveState(i.dir, "falhou", `esta máquina não produz: ${missing.join(", ")}`);
       continue;

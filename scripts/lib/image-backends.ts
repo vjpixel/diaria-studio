@@ -77,7 +77,17 @@ export const DEFAULT_IMAGE_GENERATOR: ImageGeneratorName = "codex";
  * manuais (`1x1`, `master`) não têm chave e seguem `image_generator`.
  */
 export const IMAGE_USES = ["eia", "2x1", "4x5"] as const;
+/**
+ * #17645: usos do Instagram narrativo (`carrossel` = ilustrado, 1 imagem por
+ * cena; `video` = 5 por cena). Fora de `IMAGE_USES` porque a produção é depois
+ * do gate 4, em segundo plano: a falta de gerador não bloqueia etapa nenhuma
+ * (quem avisa é `carousel-rotation-tools.ts`).
+ */
+export const CAROUSEL_IMAGE_USES = ["carrossel", "video"] as const;
+export type CarouselImageUse = (typeof CAROUSEL_IMAGE_USES)[number];
 export type ImageUse = (typeof IMAGE_USES)[number];
+type AnyImageUse = ImageUse | CarouselImageUse;
+const ALL_IMAGE_USES: readonly string[] = [...IMAGE_USES, ...CAROUSEL_IMAGE_USES];
 
 /** Subconjunto de `platform.config.json` que decide o gerador de imagem. */
 export interface ImageGeneratorConfig {
@@ -132,11 +142,11 @@ export function imageGeneratorConfigErrors(cfg: ImageGeneratorConfig): string[] 
   const byUse = cfg.image_generator_by_use;
   if (byUse !== undefined && byUse !== null) {
     if (typeof byUse !== "object" || Array.isArray(byUse)) {
-      errors.push(`image_generator_by_use: precisa ser um objeto { uso: gerador } (usos válidos: ${IMAGE_USES.join(", ")})`);
+      errors.push(`image_generator_by_use: precisa ser um objeto { uso: gerador } (usos válidos: ${ALL_IMAGE_USES.join(", ")})`);
     } else {
       for (const [use, g] of Object.entries(byUse)) {
-        if (!(IMAGE_USES as readonly string[]).includes(use)) {
-          errors.push(`image_generator_by_use: uso desconhecido "${use}" (válidos: ${IMAGE_USES.join(", ")})`);
+        if (!ALL_IMAGE_USES.includes(use)) {
+          errors.push(`image_generator_by_use: uso desconhecido "${use}" (válidos: ${ALL_IMAGE_USES.join(", ")})`);
         } else {
           const e = generatorError(`image_generator_by_use.${use}`, g);
           if (e) errors.push(e);
@@ -159,9 +169,9 @@ function assertImageGeneratorConfig(cfg: ImageGeneratorConfig): void {
  * só querem o gerador global) devolve o global. Uso ou gerador desconhecido
  * lança com mensagem clara; nunca devolve um valor fora de `IMAGE_GENERATORS`.
  */
-export function resolveImageGenerator(cfg: ImageGeneratorConfig, use?: ImageUse): ImageGeneratorName {
-  if (use !== undefined && !(IMAGE_USES as readonly string[]).includes(use)) {
-    throw new Error(`uso de imagem desconhecido "${String(use)}" (válidos: ${IMAGE_USES.join(", ")})`);
+export function resolveImageGenerator(cfg: ImageGeneratorConfig, use?: AnyImageUse): ImageGeneratorName {
+  if (use !== undefined && !ALL_IMAGE_USES.includes(use)) {
+    throw new Error(`uso de imagem desconhecido "${String(use)}" (válidos: ${ALL_IMAGE_USES.join(", ")})`);
   }
   assertImageGeneratorConfig(cfg);
   const perUse = use ? cfg.image_generator_by_use?.[use] : undefined;
@@ -184,11 +194,13 @@ export function resolveImageGeneratorsInUse(cfg: ImageGeneratorConfig): ImageGen
  * #16125: fallback do gerador DO USO (nunca encadeia, ver `resolveImageFallback`).
  * #16277: com o Codex de principal no 4:5, o `agy` não entra de reserva (só
  * entrega 1K, abaixo de 1080×1350) e a falha é erro. Não vale para o `agy` de
- * principal, que o editor aceitou ampliado (#17651).
+ * principal, que o editor aceitou ampliado (#17651). Idem no carrossel e no
+ * vídeo (#17645): o `agy` só entra se escolhido como principal do uso.
  */
-export function resolveImageFallbackForUse(cfg: ImageGeneratorConfig, use?: ImageUse): ImageFallback | undefined {
+export function resolveImageFallbackForUse(cfg: ImageGeneratorConfig, use?: AnyImageUse): ImageFallback | undefined {
   const fb = resolveImageFallback({ ...cfg, image_generator: resolveImageGenerator(cfg, use) });
-  return use === "4x5" && fb === "antigravity" ? undefined : fb;
+  const noAgyReserve = use === "4x5" || (CAROUSEL_IMAGE_USES as readonly unknown[]).includes(use);
+  return noAgyReserve && fb === "antigravity" ? undefined : fb;
 }
 
 /**

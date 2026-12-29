@@ -30,10 +30,15 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   classifyDesbloqueioCandidate,
   scanDesbloqueioCandidates,
   SEM_DIRECAO_LABEL,
+  SEM_TRABALHO_MARKER,
+  soSemTrabalhoDesde,
+  type TimelineDaIssue,
   type DesbloqueioIssueInput,
 } from "../scripts/lib/desbloqueia-scan.ts";
 import { MOTIVO_LABEL, formatRouteIssueMarker, formatRouteOrigemMarker, hasRouteOrigem } from "../scripts/lib/issue-route.ts";
@@ -1725,5 +1730,166 @@ describe("#16350 — depends-on no corpo sem bloqueio-execucao", () => {
     }));
     assert.equal(candidate?.status, "bloqueio-confirmado");
     assert.equal(candidate?.semMudancaDesdeUltimaRevisao, false);
+  });
+});
+
+describe("#17737 — comentário só de 'não trabalhada' não conta como mudança", () => {
+  const revisao = "Revisado por /diaria-desbloqueia (29/12): segue esperando #17578. Nada a perguntar.";
+  const naoTrabalhada = `${SEM_TRABALHO_MARKER}\nSessão develop de 29/12/2026: não trabalhada. Dependência ainda aberta: #17578.`;
+  const tRev = "2026-12-29T00:39:00Z";
+  const tNota = "2026-12-29T05:35:00Z";
+  const owner = (body: string, createdAt: string) => ({
+    body,
+    createdAt,
+    authorAssociation: "OWNER",
+    author: { login: "vjpixel" },
+  });
+  const no = (body: string, createdAt: string, extra: Record<string, unknown> = {}) => ({
+    __typename: "IssueComment",
+    createdAt,
+    lastEditedAt: null,
+    body,
+    authorAssociation: "OWNER",
+    ...extra,
+  });
+
+  function scan(
+    opts: {
+      ultimo?: string;
+      autor?: string;
+      eventos?: unknown[];
+      lastEditedAt?: string;
+      timelineFalha?: boolean;
+      revisaoBody?: string;
+      janelaCortada?: boolean;
+      nodes?: unknown[];
+      chamadas?: { timeline: number };
+      dep?: { state: string; closedAt?: string };
+    } = {},
+  ) {
+    const ultimo = opts.ultimo ?? naoTrabalhada;
+    const autor = opts.autor ?? "OWNER";
+    const runGh: GhRunFn = (args) => {
+      const ok = (v: unknown) => ({ status: 0, stdout: JSON.stringify(v), stderr: "" });
+      if (args[0] === "api") {
+        if (opts.chamadas) opts.chamadas.timeline++;
+        if (opts.timelineFalha) return { status: 1, stdout: "", stderr: "sem rede" };
+        const nodes = opts.nodes ?? [
+          no(revisao, tRev),
+          { __typename: "CrossReferencedEvent" },
+          ...(opts.eventos ?? []),
+          no(ultimo, tNota, { authorAssociation: autor }),
+        ];
+        return ok({ data: { repository: { issue: { lastEditedAt: opts.lastEditedAt ?? null, timelineItems: { pageInfo: { hasPreviousPage: opts.janelaCortada ?? false }, nodes } } } } });
+      }
+      if (args[1] === "list") {
+        return ok([
+          {
+            number: 17579,
+            title: "t",
+            labels: [{ name: "dependencia-aberta" }],
+            body: "<!-- depends-on: #17578 -->",
+            state: "OPEN",
+            updatedAt: tNota,
+          },
+        ]);
+      }
+      if (args.includes("state,closedAt")) return ok(opts.dep ?? { state: "OPEN" });
+      return ok({ comments: [owner(opts.revisaoBody ?? revisao, tRev), { ...owner(ultimo, tNota), authorAssociation: autor }] });
+    };
+    const r = runDesbloqueioScan(".", { runGh });
+    const c = [...r.bloqueioConfirmado, ...r.bloqueioObsoleto][0];
+    assert.ok(c, "candidata ausente");
+    return c;
+  }
+
+  it("revisão + comentário de rodada sem trabalho → sem mudança", () => {
+    assert.equal(scan().semMudancaDesdeUltimaRevisao, true);
+  });
+
+  it("comentário com conteúdo novo, inclusive curto do editor, ou citando o marcador → mudança", () => {
+    for (const ultimo of ["ok", `> ${SEM_TRABALHO_MARKER}\nfaz`, `${naoTrabalhada}\n<!-- outro-marcador -->`]) {
+      assert.equal(scan({ ultimo }).semMudancaDesdeUltimaRevisao, false, ultimo);
+    }
+  });
+
+  it("comentário sem marcador já publicado não é reconhecido por prosa", () => {
+    const antigo = "Sessão develop de 29/12/2026: não trabalhada nesta rodada. Dependência ainda aberta: #17578.";
+    assert.equal(scan({ ultimo: antigo }).semMudancaDesdeUltimaRevisao, false);
+  });
+
+  it("marcador de autor sem vínculo não conta como ruído", () => {
+    assert.equal(scan({ autor: "NONE" }).semMudancaDesdeUltimaRevisao, false);
+  });
+
+  it("dependência que fechou → mudança", () => {
+    const c = scan({ dep: { state: "CLOSED", closedAt: "2026-12-29T04:00:00Z" } });
+    assert.equal(c.status, "bloqueio-obsoleto");
+    assert.equal(c.semMudancaDesdeUltimaRevisao, false);
+  });
+
+  it("label, corpo editado, comentário editado ou timeline ilegível → mudança", () => {
+    const depois = "2026-12-29T03:00:00Z";
+    for (const o of [
+      { eventos: [{ __typename: "LabeledEvent" }] },
+      { eventos: [no(naoTrabalhada, depois, { lastEditedAt: "2026-12-29T03:10:00Z" })] },
+      { eventos: [no("resposta", depois)] },
+      { lastEditedAt: depois },
+      { timelineFalha: true },
+    ]) {
+      assert.equal(scan(o).semMudancaDesdeUltimaRevisao, false, JSON.stringify(o));
+    }
+  });
+
+  it("uma entre várias dependências fechou depois da revisão → mudança", () => {
+    const base = baseInput({
+      updatedAt: tRev,
+      comments: [revisao],
+      ultimoComentario: { body: revisao, createdAt: tRev, confiavel: true },
+    });
+    const fechada = (dependenciaFechadaEm: string) =>
+      classifyDesbloqueioCandidate({ ...base, dependenciaFechadaEm })?.semMudancaDesdeUltimaRevisao;
+    assert.equal(fechada("2026-12-29T04:00:00Z"), false);
+    assert.equal(fechada("2026-12-28T04:00:00Z"), true);
+  });
+
+  it("timeline real da #17584: commit que cita a issue não é mudança", () => {
+    const { items } = JSON.parse(
+      readFileSync(join(import.meta.dirname, "fixtures", "timeline-17584-17737.json"), "utf8"),
+    ) as { items: TimelineDaIssue["items"] };
+    // A nota publicada em 29/12 é anterior ao marcador: só ele é acrescentado.
+    const comMarcador = items.map((i) =>
+      i.body?.startsWith("Sessão develop") ? { ...i, body: `${SEM_TRABALHO_MARKER}\n${i.body}` } : i,
+    );
+    assert.ok(comMarcador.some((i) => i.__typename === "ReferencedEvent"));
+    assert.equal(soSemTrabalhoDesde({ lastEditedAt: null, items: comMarcador }, "2026-12-29T00:38:53Z"), true);
+  });
+
+  it("janela de 100 itens que não cobre a thread → mudança", () => {
+    assert.equal(scan({ janelaCortada: true }).semMudancaDesdeUltimaRevisao, false);
+  });
+
+  it("nó null na timeline não derruba o scan: conta como mudança", () => {
+    const nodes = [no(revisao, tRev), null, no(naoTrabalhada, tNota)];
+    assert.equal(scan({ nodes }).semMudancaDesdeUltimaRevisao, false);
+  });
+
+  it("timeline só é lida quando o último conteúdo pode ser revisão", () => {
+    const chamadas = { timeline: 0 };
+    scan({ revisaoBody: "resposta do editor", chamadas });
+    assert.equal(chamadas.timeline, 0);
+    scan({ chamadas });
+    assert.equal(chamadas.timeline, 1);
+  });
+
+  it("a prosa das rodadas cita o marcador que o código reconhece", () => {
+    for (const rel of [
+      "context/overnight-coordinator-rules.md",
+      ".claude/skills/diaria-overnight/SKILL.md",
+      ".claude/skills/diaria-develop/SKILL.md",
+      ".claude/skills/diaria-continuo/SKILL.md",
+    ]) {
+      assert.ok(readFileSync(join(import.meta.dirname, "..", rel), "utf8").includes(SEM_TRABALHO_MARKER), rel);
+    }
   });
 });

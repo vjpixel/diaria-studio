@@ -132,7 +132,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadBeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
 import {
   isSubscribersSnapshotUsable,
@@ -1018,7 +1018,8 @@ async function main(): Promise<void> {
   if (failed > 0 || warned > 0 || !apoiadores.ok) process.exitCode = 1;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "sunset-dead-subscribers.ts", ["push"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     process.stderr.write(`[sunset-dead-subscribers] erro fatal: ${(e as Error).message}\n`);
     process.exitCode = 1;

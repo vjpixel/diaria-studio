@@ -5,11 +5,13 @@
 // argv: raiz do repo, evento (JSON) e marcador de vaga (apagado ao sair).
 
 import { unlinkSync } from "node:fs";
-import { writeHookRunLogLine } from "./hook-run-log.mjs";
+import { drainHookRunLogSpool, hookDataSyncMode, writeHookRunLogLine } from "./hook-run-log.mjs";
 
 const [, , repoRoot, event, marker] = process.argv;
 try {
   writeHookRunLogLine(repoRoot, JSON.parse(event));
+  // Sob a suíte, o spool do tmpdir é o da máquina e aponta para `data/` real.
+  if (!hookDataSyncMode()) drainHookRunLogSpool();
 } catch {
   // ninguém lê a saída deste processo
 }

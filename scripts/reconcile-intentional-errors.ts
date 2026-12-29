@@ -40,7 +40,7 @@ import {
   type IntentionalError,
 } from "./lib/intentional-errors.ts";
 import { checkIntentionalError } from "./lint-newsletter-md.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -197,6 +197,7 @@ function main(): void {
   console.log(`\n✓ ${result.jsonlPath} re-escrito com ${result.drift.length} fix(es).`);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "reconcile-intentional-errors.ts", ["fix"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   try {
     main();

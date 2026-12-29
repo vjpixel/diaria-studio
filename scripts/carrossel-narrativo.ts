@@ -1,8 +1,10 @@
 #!/usr/bin/env tsx
 /**
  * carrossel-narrativo.ts (#16273) — produz o carrossel narrativo pintado de um
- * destaque, pela assinatura do Codex; a API do Google só entra como último
- * recurso, depois da falha real do Codex (#17649).
+ * destaque, pelo gerador do uso (`image_generator_by_use.carrossel` ou `.video`,
+ * #17645): `agy` ou Codex, os dois por assinatura. Com o `agy` de principal, o
+ * Codex é a reserva. A API do Google só entra como último recurso, depois da
+ * falha real do Codex (#17649).
  *
  * Uso, um passo por vez (cada um pula o que já está pronto):
  *   npx tsx scripts/carrossel-narrativo.ts personagens --dir DIR [--refazer]   (gera a `referencia` da spec)
@@ -42,7 +44,9 @@ import { generateWithCodex } from "./codex-image.js";
 // @ts-expect-error — módulo JS sem tipos
 import { generateWithGemini } from "./gemini-image.js";
 import { withCodexSlot, withCodexSolo, type CodexLockOptions } from "./lib/codex-solo-lock.ts";
-import { LAST_RESORT_GENERATOR, blocksLastResort, resolveImageLastResort, runWithImageFallback, type ImageGeneratorConfig } from "./lib/image-backends.ts";
+// @ts-expect-error — módulo JS sem tipos
+import { classifyAgyFailure, generateWithAntigravity } from "./antigravity-image.js";
+import { LAST_RESORT_GENERATOR, blocksLastResort, resolveImageFallbackForUse, resolveImageGenerator, resolveImageLastResort, runWithImageFallback, type CarouselImageUse, type ImageGeneratorConfig } from "./lib/image-backends.ts";
 import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
@@ -252,16 +256,28 @@ export function carouselEditionContext(dir: string): { editionDir: string; editi
   return { editionDir, edition: /^\d{6}$/.test(name) ? name : null };
 }
 
+/** `QUOTA` = cota de imagem esgotada; `CAPACITY` = servidor cheio na hora (falha em ~35 s e costuma passar na repetição). */
+function agyFailure(e: unknown): "QUOTA" | "CAPACITY" | undefined {
+  return (e as { agyFailure?: "QUOTA" | "CAPACITY" } | null)?.agyFailure ?? classifyAgyFailure(e instanceof Error ? e.message : String(e));
+}
+
+/** Cota do `agy` esgotada neste processo: as imagens seguintes vão direto ao Codex. */
+const agyState = { exhausted: false };
+
 export interface CarouselImageDeps {
+  /** Uso que escolhe o gerador (#17645). Padrão: `carrossel`. */
+  use?: CarouselImageUse;
+  agy?: (sd: object, out: string, cfg: object) => Promise<unknown>;
+  agyState?: { exhausted: boolean };
   codex?: (sd: object, out: string, cfg: object) => Promise<unknown>;
   gemini?: (sd: object, out: string, opts: object) => Promise<unknown>;
   lock?: CodexLockOptions;
-  config?: ImageGeneratorConfig & { codex?: object; gemini?: { model?: string } };
+  config?: ImageGeneratorConfig & { antigravity?: object; codex?: object; gemini?: { model?: string } };
 }
 
 /**
- * Uma imagem: Codex (com a repetição) e, só se ele falhar, a API do Google
- * (#17649). As referências vão por uma pasta temporária: o CLI não aceita
+ * Uma imagem: o `agy`, se for o principal do uso (#17645), o Codex (com a
+ * repetição) e, só se ele falhar, a API do Google (#17649). As referências vão por uma pasta temporária: o CLI não aceita
  * espaço no caminho.
  */
 export async function generateCarouselImage(
@@ -270,6 +286,9 @@ export async function generateCarouselImage(
   const config = deps.config ?? (JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as NonNullable<CarouselImageDeps["config"]>);
   const { editionDir, edition } = carouselEditionContext(dir);
   const lastResort = resolveImageLastResort(config, edition);
+  const use = deps.use ?? "carrossel";
+  const generator = resolveImageGenerator(config, use);
+  const fallback = resolveImageFallbackForUse(config, use);
   // Folha de 16 poses com a máquina ocupada passa dos 300 s do padrão.
   const timeout_seconds = 600;
   const tmp = mkdtempSync(join(tmpdir(), "carrossel-"));
@@ -284,23 +303,52 @@ export async function generateCarouselImage(
     const codex = () => (deps.codex ?? generateWithCodex)(sd, out, { ...(config.codex ?? {}), timeout_seconds });
     const sidecar = `${out}.generator.json`;
     rmSync(sidecar, { force: true });
-    await runWithImageFallback({
-      generator: "codex",
-      fallback: undefined,
-      runPrimary: async () => {
-        if (!lastResort) {
-          await retryNoImage(codex);
-          return;
-        }
-        // #17649: antes de gastar, 1 repetição sozinha na máquina (entre processos).
-        const lock = { onWait: () => keepProductionAlive(dir), ...deps.lock };
-        try {
-          await withCodexSlot(codex, lock);
-        } catch (e) {
-          if (blocksLastResort(e)) throw e;
-          console.warn(`${(e as Error).message}; repetindo uma vez, sozinho, antes da API paga`);
-          await withCodexSolo(codex, lock);
-        }
+    const runCodex = async () => {
+      if (!lastResort) {
+        await retryNoImage(codex);
+        return;
+      }
+      // #17649: antes de gastar, 1 repetição sozinha na máquina (entre processos).
+      const lock = { onWait: () => keepProductionAlive(dir), ...deps.lock };
+      try {
+        await withCodexSlot(codex, lock);
+      } catch (e) {
+        if (blocksLastResort(e)) throw e;
+        console.warn(`${(e as Error).message}; repetindo uma vez, sozinho, antes da API paga`);
+        await withCodexSolo(codex, lock);
+      }
+    };
+    const quota = deps.agyState ?? agyState;
+    const runAgy = async () => {
+      if (quota.exhausted) throw new Error("ANTIGRAVITY_QUOTA: cota de imagem do agy esgotada nesta rodada");
+      try {
+        // O agy não faz 4:5: na pintura única, 1.08 aceita o 3:4 (razão 1,067) e recusa 1:1 e 9:16. A folha
+        // de quadros do vídeo mantém a tolerância, porque o corte desalinha a grade.
+        // Corta só embaixo: o topo vazio é onde o texto do slide vai.
+        const agySd = use === "carrossel" ? { ...sd, max_aspect_mismatch: 1.08, crop_position: "top" } : sd;
+        const agy = () => (deps.agy ?? generateWithAntigravity)(agySd, out, config.antigravity ?? {});
+        await agy().catch((e: unknown) => {
+          // Outra imagem em paralelo pode ter esgotado a cota nesse meio-tempo.
+          if (agyFailure(e) !== "CAPACITY" || quota.exhausted) throw e;
+          console.warn(`${basename(out)}: agy sem capacidade no servidor; repetindo uma vez`);
+          return agy();
+        });
+      } catch (e) {
+        if (agyFailure(e) === "QUOTA") quota.exhausted = true;
+        throw e;
+      }
+    };
+    const runners: Record<string, (() => Promise<void>) | undefined> = { antigravity: runAgy, codex: runCodex };
+    const primary = runners[generator];
+    if (!primary) throw new Error(`gerador "${generator}" não produz o carrossel (válidos: ${Object.keys(runners).join(", ")})`);
+    const result = await runWithImageFallback({
+      generator,
+      fallback: fallback && runners[fallback] ? fallback : undefined,
+      runPrimary: primary,
+      runFallback: (fb) => runners[fb]!(),
+      onFallback: (fb, e) => {
+        keepProductionAlive(dir);
+        console.warn(`${basename(out)}: ${generator} falhou (${(e as Error).message}); indo para o ${fb}`);
       },
       lastResort,
       onLastResort: (causes) => console.warn(`${basename(out)}: último recurso, API paga do Google. ${causes.join(" | ")}`),
@@ -321,10 +369,10 @@ export async function generateCarouselImage(
         } finally {
           logPaidImageUsage(editionDir, before, { edition, stage: 4, agent: "carrossel-narrativo" });
         }
-        writeFileSync(sidecar, JSON.stringify({ generator: LAST_RESORT_GENERATOR, generated_at: new Date().toISOString() }) + "\n");
       },
     });
-    console.log(`${basename(out)}: ${Math.round((Date.now() - t0) / 1000)} s`);
+    writeFileSync(sidecar, JSON.stringify({ generator: result.backend, generated_at: new Date().toISOString() }) + "\n");
+    console.log(`${basename(out)}: ${Math.round((Date.now() - t0) / 1000)} s (${result.backend})`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -482,10 +530,11 @@ async function main(): Promise<number> {
 
   const still = spec.formato === "desenho";
   const ref = spec.referencia ? at(spec.referencia) : null;
+  const use: CarouselImageUse = spec.formato === "desenho" ? "carrossel" : "video";
   if (step === "personagens") {
     if (!ref) throw new Error('a spec não tem "referencia"');
     if (existsSync(ref) && !redo) console.log("referencia já existe (use --refazer)");
-    else await generateCarouselImage(buildCastPrompt(spec), ref, [], [2160, 1600], dir);
+    else await generateCarouselImage(buildCastPrompt(spec), ref, [], [2160, 1600], dir, { use });
     return 0;
   }
   if (ref && !existsSync(ref)) throw new Error(`referencia não encontrada: ${ref}`);
@@ -502,7 +551,7 @@ async function main(): Promise<number> {
     skipped(ready);
     return report(
       await runPool(scenes.filter((n) => !ready.includes(n)), limit, async (n) => {
-        await generateCarouselImage(prompt(n), at(`roteiro-${n}.jpg`), ref ? [ref] : [], STORY_SIZE, dir).finally(() => keepProductionAlive(dir));
+        await generateCarouselImage(prompt(n), at(`roteiro-${n}.jpg`), ref ? [ref] : [], STORY_SIZE, dir, { use }).finally(() => keepProductionAlive(dir));
         dropPaint(n);
         writeFileSync(hashFile(n), hash(n));
       }),
@@ -538,7 +587,7 @@ async function main(): Promise<number> {
       }
       todo.push(...ks.map((k) => ({ n, k })));
     }
-    const failures = await runPool(todo, limit, ({ n, k }) => generateCarouselImage(PAINT_PROMPT, paintFile(dir, n, k), [join(wip, `guia-${n}-${k}.jpg`)], STORY_SIZE, dir).finally(() => keepProductionAlive(dir)));
+    const failures = await runPool(todo, limit, ({ n, k }) => generateCarouselImage(PAINT_PROMPT, paintFile(dir, n, k), [join(wip, `guia-${n}-${k}.jpg`)], STORY_SIZE, dir, { use }).finally(() => keepProductionAlive(dir)));
     return report([...badStoryboards, ...failures]);
   }
 

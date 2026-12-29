@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isMainModule, parseArgs } from './lib/cli-args.ts';
+import { isMainModule, parseArgs, refuseDryRun } from './lib/cli-args.ts';
 import { loadProjectEnv } from './lib/env-loader.ts';
 import { getBroadcast } from './lib/kit-client.ts';
 import { updateBroadcast, KitCorruptedTextError } from './lib/kit-broadcasts.ts';
@@ -117,4 +117,5 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     now: Date.now,
   });
 }
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "propagate-post-schedule-edit.ts", ["apply-post-schedule-edit"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1; });

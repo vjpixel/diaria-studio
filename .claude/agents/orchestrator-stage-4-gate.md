@@ -356,7 +356,7 @@ Liberar a trava da edição (#10309, standalone, exit ≠ 0 é log-only): `npx t
 ```bash
 npx tsx scripts/carrossel-rodizio.ts iniciar --edition-dir {EDITION_DIR}
 ```
-Define os formatos do dia e dispara a produção em segundo plano, em processos próprios (de 30 min a 1h30, só assinaturas do Codex e do Claude). Não esperar nem fazer polling. Exit ≠ 0 ou item `falhou` → logar warn e seguir: sai o carrossel de sempre.
+Define os formatos do dia e dispara a produção em segundo plano, em processos próprios (de 30 min a 1h30, assinaturas do `agy`, do Codex e do Claude). Não esperar nem fazer polling. Exit ≠ 0 ou item `falhou` → logar warn e seguir: sai o carrossel de sempre.
 
 **Derivar pedidos editoriais do diff (#5731).** No gate de aprovação (`sim` ou `auto_approve`), derivar os pedidos comparando snapshots pós-Stage 2 vs estado atual:
 ```bash

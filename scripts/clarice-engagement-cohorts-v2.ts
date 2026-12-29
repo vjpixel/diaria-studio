@@ -141,7 +141,7 @@ import { brevoGet, brevoPost } from "./lib/brevo-client.ts";
 import { pollProcessUntilTerminal, type PollOptions } from "./lib/brevo-process-poll.ts"; // #4577
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { openClariceDb, DEFAULT_DB_PATH } from "./lib/clarice-db.ts";
 import { buildCohortsV2Artifact } from "./lib/cohorts-v2-artifact.ts";
@@ -922,7 +922,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-engagement-cohorts-v2.ts", ["push"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   // #9911: main() devolve 1 nas falhas de credencial/anti-clobber e runCli
   // grava process.exitCode (1 no erro fatal) — process.exit() depois do
   // fetch da Brevo sai 127 no Windows.

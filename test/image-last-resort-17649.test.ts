@@ -47,6 +47,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REAL = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as ImageGeneratorConfig;
 const ON: ImageGeneratorConfig = { ...REAL, image_generator_last_resort: "gemini", image_generator_last_resort_from: undefined };
 
+/** Carrossel com o Codex de principal: aqui se testa só o degrau do Codex para a API (o agy está em carousel-generator-17645). */
+const CAROUSEL_CODEX: ImageGeneratorConfig = { ...ON, image_generator_by_use: { carrossel: "codex" } };
 const tmp = () => mkdtempSync(join(tmpdir(), "last-resort-"));
 const LOCKS = tmp();
 const platform = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as { antigravity: { timeout_seconds: number }; codex: { timeout_seconds?: number } };
@@ -186,7 +188,7 @@ describe("#17649: carrossel e registro de uso", () => {
   it("Codex ok: a API não é chamada", async () => {
     const { ed, dir, ref, out } = setup();
     let paid = 0;
-    await generateCarouselImage("p", out, [ref], [1728, 2160], dir, { config: ON, lock: { dir: LOCKS, pollMs: 2 }, codex: async () => {}, gemini: async () => { paid++; } });
+    await generateCarouselImage("p", out, [ref], [1728, 2160], dir, { config: CAROUSEL_CODEX, lock: { dir: LOCKS, pollMs: 2 }, codex: async () => {}, gemini: async () => { paid++; } });
     assert.equal(paid, 0);
     assert.equal(formatPaidImageNotice(ed), "");
   });
@@ -197,7 +199,7 @@ describe("#17649: carrossel e registro de uso", () => {
     const bodies: unknown[] = [];
     const fetchImpl = await fakeApi(800, 1000, bodies);
     await generateCarouselImage("Use the built-in image generation tool exactly once. Produce X", out, [ref], [1728, 2160], dir, {
-      config: ON, lock: { dir: LOCKS, pollMs: 2 },
+      config: CAROUSEL_CODEX, lock: { dir: LOCKS, pollMs: 2 },
       codex: async () => { codex++; assert.equal(bodies.length, 0); throw new Error("CODEX_FAILED exit=1"); },
       gemini: (sd, o, opts) => generateWithGemini(sd, o, { ...opts, apiKey: "k", fetchImpl }),
     });
@@ -234,7 +236,7 @@ describe("#17649: carrossel e registro de uso", () => {
     };
     await Promise.all([1, 2, 3].map(() => {
       const { dir, ref, out } = setup();
-      return generateCarouselImage("p", out, [ref], [1728, 2160], dir, { config: ON, lock: { dir: LOCKS, pollMs: 2 }, codex, gemini: async () => { paid++; } });
+      return generateCarouselImage("p", out, [ref], [1728, 2160], dir, { config: CAROUSEL_CODEX, lock: { dir: LOCKS, pollMs: 2 }, codex, gemini: async () => { paid++; } });
     }));
     assert.equal(peak, 1);
     assert.equal(paid, 0);
@@ -244,7 +246,7 @@ describe("#17649: carrossel e registro de uso", () => {
     const { ed, dir, ref, out } = setup();
     await assert.rejects(
       generateCarouselImage("p", out, [ref], [1728, 2160], dir, {
-        config: ON, lock: { dir: LOCKS, pollMs: 2 },
+        config: CAROUSEL_CODEX, lock: { dir: LOCKS, pollMs: 2 },
         codex: async () => { throw new Error("CODEX_FAILED exit=1"); },
         gemini: (sd, o, opts) => generateWithGemini(sd, o, { ...opts, apiKey: "k", fetchImpl: async () => new Response(JSON.stringify({ candidates: [] })) }),
       }),
@@ -308,7 +310,7 @@ describe("#17649: casos que não autorizam a API", () => {
     mkdirSync(dir, { recursive: true });
     let paid = 0;
     const result = await generateCarouselImage("p", join(dir, "a.jpg"), [], [1728, 2160], dir, {
-      config: ON, lock, codex, gemini: async () => { paid++; },
+      config: CAROUSEL_CODEX, lock, codex, gemini: async () => { paid++; },
     }).then(() => "ok", (e: Error) => e);
     return { paid: () => paid, result };
   };

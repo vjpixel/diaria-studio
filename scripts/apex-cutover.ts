@@ -95,7 +95,7 @@
  */
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { parseArgs, isMainModule, type ParsedArgs } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, type ParsedArgs, refuseDryRun } from "./lib/cli-args.ts";
 import {
   ZONE_ID,
   APEX_HOSTNAME,
@@ -787,7 +787,8 @@ export async function main(argv: string[] = process.argv.slice(2), fetchFn: type
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "apex-cutover.ts", ["apply"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   // Windows fix (#4638): process.exitCode + return em vez de process.exit(),
   // deixando o event loop drenar sozinho (evita UV_HANDLE_CLOSING com sockets
   // keep-alive do fetch ainda abertos).

@@ -130,7 +130,7 @@ criado lá passa a ter prioridade sobre ele.
 
 Windows (PowerShell, sem `uv`, #17349). O mesmo venv e o ffmpeg servem ao
 rodízio de formatos do carrossel do Instagram (`docs/carrossel-narrativo.md`),
-que pede ainda o Codex CLI logado:
+que pede ainda o Codex CLI logado (vídeo) e o `agy` ou o Codex (ilustrado, #17645):
 
 ```powershell
 winget install --id Gyan.FFmpeg -e   # abrir um terminal novo depois

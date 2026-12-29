@@ -32,7 +32,7 @@
 
 import { readdirSync, renameSync, existsSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import {
   isValidYymm,
   isValidMonthlyCycle,
@@ -194,6 +194,7 @@ function main(): void {
   if (failed > 0) process.exit(1);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "migrate-monthly-cycle-dirs.ts", ["execute"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

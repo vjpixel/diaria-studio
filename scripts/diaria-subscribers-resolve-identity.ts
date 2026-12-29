@@ -51,7 +51,7 @@
 
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { DEFAULT_DB_PATH, getStoreCounts, openDiariaSubscribersDb } from "./lib/diaria-subscribers-db.ts";
 import {
   resolveIdentitiesByEmail,
@@ -155,6 +155,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   );
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "diaria-subscribers-resolve-identity.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

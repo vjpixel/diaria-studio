@@ -67,7 +67,7 @@ import { fileURLToPath } from "node:url";
 import Papa from "papaparse";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { getArg, hasFlag, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { DEFAULT_OUTPUT_PATH as SCORED_CSV_PATH } from "./score-pending-origin.ts";
 
@@ -383,10 +383,11 @@ async function main(): Promise<number | void> {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "verify-pending-emails-mv.ts")) process.exitCode = 2; // #17730 (sem process.exit: #9911)
 // #9911: main() devolve 2 nos guards de uso/credencial/custo e runCli grava
 // process.exitCode (1 no erro fatal) — process.exit() depois do fetch da
 // MillionVerifier sai 127 no Windows.
-if (isMainModule(import.meta.url)) {
+else if (isMainModule(import.meta.url)) {
   runCli(main, {
     onError: (e) => process.stderr.write(`[verify-pending-emails-mv] erro fatal: ${(e as Error).message}\n`),
   });

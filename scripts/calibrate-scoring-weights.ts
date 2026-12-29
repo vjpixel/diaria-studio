@@ -80,7 +80,7 @@
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { buildPowerReport, loadEditionRows, CANDIDATE_FEATURES, type CandidateFeature, type EditionRows } from "./calibration-power-report.ts";
 import { analyzeAllEditions, type LabeledEvent } from "./analyze-destaque-overrides.ts";
 import { fitL2LogisticRegression } from "./lib/logistic-regression.ts";
@@ -709,6 +709,7 @@ function formatReport(result: CalibrateResult): string {
   return lines.join("\n");
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "calibrate-scoring-weights.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   const { values, flags } = parseArgs(process.argv.slice(2));
   const editionsRoot = resolve(ROOT, values["editions-dir"] ?? "data/editions");

@@ -64,7 +64,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve, join } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { buildTrackAPowerReport, buildTrackAPopulation, type TrackAEditionRows } from "./calibration-power-report-track-a.ts";
 import { trackAFeatureValue, type TrackACandidateFeature } from "./lib/track-a-features.ts";
 import { COVERAGE_BONUS_PER_SOURCE } from "./lib/coverage-bonus.ts";
@@ -454,6 +454,7 @@ function formatReport(result: CalibrateTrackAResult): string {
   return lines.join("\n");
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "calibrate-track-a-weights.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   const { values, flags } = parseArgs(process.argv.slice(2));
   const editionsRoot = resolve(ROOT, values["editions-dir"] ?? "data/editions");

@@ -228,7 +228,7 @@ import { checkEiaGuard, applyVerifyResults, isScheduledStatus, markScheduleAccep
 // (comparação, nunca string literal "09:00").
 import { scheduledAtForDate, SEND_HOUR_UTC } from "./lib/clarice-wave-plan.ts";
 import { groupListsRegistryPath, type GroupListEntry } from "./clarice-import-waves.ts";
-import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { applyHourCellUtm } from "./lib/shared/utm-registry.ts";
 import { checkKeyAgainstHourTest } from "./lib/clarice-group-cells.ts";
 import { readClariceHourTestState } from "./lib/clarice-hour-test.ts";
@@ -1917,6 +1917,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   );
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-schedule-group.ts", ["create", "schedule", "reschedule", "send-now", "send-test", "update-html"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(String(e?.stack || e));

@@ -55,14 +55,14 @@ describe("#16125 resolveImageGenerator", () => {
   it("uso desconhecido na chamada lança com mensagem clara", () => {
     assert.throws(
       () => resolveImageGenerator({}, "3x2" as never),
-      /uso de imagem desconhecido "3x2" \(válidos: eia, 2x1, 4x5\)/,
+      /uso de imagem desconhecido "3x2" \(válidos: eia, 2x1, 4x5, carrossel, video\)/,
     );
   });
 
   it("uso desconhecido na config lança com mensagem clara", () => {
     assert.throws(
       () => resolveImageGenerator({ image_generator_by_use: { capa: "codex" } }, "eia"),
-      /image_generator_by_use: uso desconhecido "capa" \(válidos: eia, 2x1, 4x5\)/,
+      /image_generator_by_use: uso desconhecido "capa" \(válidos: eia, 2x1, 4x5, carrossel, video\)/,
     );
   });
 

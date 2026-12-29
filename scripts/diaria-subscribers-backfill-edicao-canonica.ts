@@ -51,7 +51,7 @@
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { DEFAULT_DB_PATH, openDiariaSubscribersDb } from "./lib/diaria-subscribers-db.ts";
 import { backfillCanonicalEdicaoColumn } from "./lib/diaria-subscribers-edicao-canonica.ts";
 import { backupStoreFile } from "./lib/diaria-subscribers-identity-resolve.ts";
@@ -201,6 +201,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   );
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "diaria-subscribers-backfill-edicao-canonica.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }
