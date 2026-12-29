@@ -179,6 +179,7 @@ import {
   parseDecisionMarkers,
   type IssueDecision,
 } from "./issue-decisions.ts";
+import { isTrustedCommentAuthor } from "./trusted-comment-author.ts";
 import { parseDependsOn } from "./issue-depends-on.ts";
 import { hasRouteOrigem, parseRouteIssueMarkerAtStart } from "./issue-route.ts";
 import type { ItemAuthor } from "./trusted-item-author.ts";
@@ -268,6 +269,13 @@ export interface DesbloqueioIssueInput {
    * `semMudancaDesdeUltimaRevisao` sai `false`.
    */
   ultimoComentario?: UltimoComentario | null;
+  /** #17737 — presente só quando a thread TERMINA em comentário(s)
+   * `SEM_TRABALHO_MARKER`: aí `ultimoComentario` é o último com conteúdo e o
+   * `updatedAt` não serve (o comentário marcado o move), então "nada mudou"
+   * sai da timeline. `timeline: null` = não lida, conta como mudança. */
+  semTrabalhoDepois?: { timeline: TimelineDaIssue | null } | null;
+  /** #17737 — `closedAt` mais recente entre as dependências declaradas. */
+  dependenciaFechadaEm?: string | null;
   /** #16606 — claim ativa de OUTRA sessão (`assessGithubClaims().claimedByOther`,
    * resolvida pelo caller, que tem os comentários com o vínculo do autor). */
   claimDeOutraSessao?: ClaimDeOutraSessao | null;
@@ -343,6 +351,54 @@ export interface UltimoComentario {
   confiavel: boolean;
 }
 
+/** #17737 — 1ª linha do comentário de rodada que só diz que a issue não foi
+ * trabalhada. Espelhado na prosa do item 44 de
+ * `context/overnight-coordinator-rules.md` (teste de paridade). */
+export const SEM_TRABALHO_MARKER = "<!-- diaria-sem-trabalho -->";
+
+/** #17737 — autor confiável, marcador no INÍCIO (citação não conta) e nenhum
+ * outro marcador no corpo (decisão/bloqueio/rota é conteúdo). */
+export function isComentarioSemTrabalho(c: Pick<UltimoComentario, "body" | "confiavel">): boolean {
+  if (!c.confiavel) return false;
+  const body = c.body.trimStart();
+  return body.startsWith(SEM_TRABALHO_MARKER) && !body.slice(SEM_TRABALHO_MARKER.length).includes("<!--");
+}
+
+/** #17737 — `lastEditedAt` + `timelineItems` (ordem cronológica) da issue. */
+export interface TimelineDaIssue {
+  lastEditedAt: string | null;
+  items: Array<{
+    __typename: string;
+    createdAt?: string | null;
+    lastEditedAt?: string | null;
+    body?: string | null;
+    authorAssociation?: string | null;
+  }>;
+}
+
+/**
+ * #17737 — depois do comentário criado em `desde`, só houve comentário marcado
+ * sem edição? `CrossReferencedEvent` é ignorado porque não move o `updatedAt`
+ * (conferido na #12546 em 29/12/2026); qualquer outro evento, corpo ou
+ * comentário editado, ou `desde` fora da janela lida, é mudança.
+ */
+export function soSemTrabalhoDesde(timeline: TimelineDaIssue | null, desde: string): boolean {
+  if (!timeline) return false;
+  const marco = Date.parse(desde);
+  if (Number.isNaN(marco)) return false;
+  const editadoDepois = (v: string | null | undefined) => !!v && !(Date.parse(v) <= marco);
+  if (editadoDepois(timeline.lastEditedAt)) return false;
+  if (timeline.items.some((i) => editadoDepois(i.lastEditedAt))) return false;
+  const inicio = timeline.items.findIndex((i) => i.__typename === "IssueComment" && i.createdAt === desde);
+  if (inicio < 0) return false;
+  return timeline.items.slice(inicio + 1).every(
+    (i) =>
+      i.__typename === "CrossReferencedEvent" ||
+      (i.__typename === "IssueComment" &&
+        isComentarioSemTrabalho({ body: i.body ?? "", confiavel: isTrustedCommentAuthor(i) })),
+  );
+}
+
 /** Início do comentário de revisão que a skill posta (Passo 2 / Passo 3b
  * destino b): `Revisado por /diaria-desbloqueia (08/11): …`. */
 export const REVISAO_COMMENT_PREFIX = "Revisado por /diaria-desbloqueia";
@@ -366,6 +422,9 @@ export const REVISAO_UPDATED_AT_TOLERANCE_MS = 120_000;
  * estado. Se o último comentário é a revisão e o `updatedAt` não passou
  * dele (mais a folga), nada aconteceu desde então.
  *
+ * #17737 — com `semTrabalhoDepois`, o `updatedAt` é trocado pela timeline
+ * (`soSemTrabalhoDesde`). Dependência fechada depois da revisão é mudança.
+ *
  * Fica `false` (e o playbook comenta como antes) quando:
  *   - falta dado (sem último comentário, datas ausentes ou inválidas);
  *   - o último comentário não é a revisão, ou é de autor não confiável
@@ -386,7 +445,10 @@ export const REVISAO_UPDATED_AT_TOLERANCE_MS = 120_000;
  * editor tem que continuar sendo perguntada.
  */
 export function semMudancaDesdeUltimaRevisao(
-  input: Pick<DesbloqueioIssueInput, "updatedAt" | "ultimoComentario" | "dependencyState">,
+  input: Pick<
+    DesbloqueioIssueInput,
+    "updatedAt" | "ultimoComentario" | "dependencyState" | "semTrabalhoDepois" | "dependenciaFechadaEm"
+  >,
   status: DesbloqueioStatus,
   rotaComoRevisao: "develop" | null = null,
 ): boolean {
@@ -400,6 +462,8 @@ export function semMudancaDesdeUltimaRevisao(
     hasRouteOrigem(ultimo.body, "desbloqueia");
   if (!roteada && !ultimo.body.trimStart().startsWith(REVISAO_COMMENT_PREFIX)) return false;
   const criado = Date.parse(ultimo.createdAt);
+  if (input.dependenciaFechadaEm && !(Date.parse(input.dependenciaFechadaEm) <= criado)) return false;
+  if (input.semTrabalhoDepois) return soSemTrabalhoDesde(input.semTrabalhoDepois.timeline, ultimo.createdAt);
   const atualizado = Date.parse(input.updatedAt);
   if (Number.isNaN(criado) || Number.isNaN(atualizado)) return false;
   return atualizado - criado <= REVISAO_UPDATED_AT_TOLERANCE_MS;

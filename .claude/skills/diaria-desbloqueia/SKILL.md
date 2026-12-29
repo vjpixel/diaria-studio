@@ -311,7 +311,8 @@ execução de {recorded_at} ("{motivo}") segue valendo, nenhuma mudança.`
 > scan traz `semMudancaDesdeUltimaRevisao`. `true` = o último comentário da
 > issue já é um "Revisado por /diaria-desbloqueia" de autor confiável e o
 > `updatedAt` da issue não passou dele (nenhum comentário, label, edição ou
-> mudança de estado depois). Aí **não postar** um novo comentário de
+> mudança de estado depois; comentário `diaria-sem-trabalho` de rodada não
+> conta, #17737). Aí **não postar** um novo comentário de
 > revisão, aqui nem no destino (b) do Passo 3b: a issue continua contada
 > como revisada no relatório (Passo 5), com a nota "sem mudança desde a
 > revisão anterior". O que o sinal não vê é o toggle em `data/`, então a

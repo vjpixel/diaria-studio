@@ -194,7 +194,10 @@ normalmente. Nenhum dos 4 → status terminal `pulada` motivo
 comentário durável na issue (diferente de `nao-destravavel-na-sessao`: isto
 não é bloqueio, é só "não é esta sessão que trabalha isto" — o `300`
 pega normalmente na próxima rodada, e comentar em cada issue deferida seria
-ruído sem valor quando dezenas ficam nesse status na mesma sessão). Conta
+ruído sem valor quando dezenas ficam nesse status na mesma sessão). Se um
+comentário só de "não trabalhada" sair mesmo assim, ele abre com
+`<!-- diaria-sem-trabalho -->` (item 44 de
+`context/overnight-coordinator-rules.md`, #17737). Conta
 como terminal pro Goal (soma no `remaining`→0/`reached`, mesmo padrão de
 `entregue-fora-de-codigo`/`nao-tentada` — ver "Nenhuma issue aberta" na
 seção Goal abaixo). Registrar em `plan.json` (`status: "pulada"`,
