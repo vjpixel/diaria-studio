@@ -53,7 +53,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { brevoListAllLists } from "./lib/brevo-client.ts"; // #2018: brevoListAllLists
 import { clariceCycleDir, parseCycleArg } from "./lib/clarice-paths.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import {
   normalizeImportCsv,
   findExistingConflicts,
@@ -388,6 +388,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   console.log(JSON.stringify({ mode: "execute", folder_id: args.folderId, label: args.label, results }, null, 2));
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-import-sends.ts", ["execute"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(e);

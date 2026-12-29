@@ -45,7 +45,7 @@ import {
   mkdirSync,
 } from "node:fs";
 import { join } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 
 const EXECUTE = process.argv.includes("--execute");
 const UNDO = process.argv.includes("--undo");
@@ -290,6 +290,7 @@ function main(): void {
   if (failed > 0) process.exit(1);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "migrate-edition-layout.ts", ["execute"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

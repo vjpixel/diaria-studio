@@ -40,7 +40,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadR2UploadConfig, type R2UploadConfig, type R2UploadDeps } from "./lib/r2-object-upload.ts";
 import {
@@ -187,6 +187,7 @@ async function main(): Promise<number> {
   return result.ok ? 0 : 1;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "probe-public-images-r2.ts", ["write"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   runCli(main, { onError: (e) => console.error("probe-public-images-r2:", e) });
 }

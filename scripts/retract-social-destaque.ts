@@ -44,7 +44,7 @@ loadProjectEnv();
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { readSocialPublished, rewriteSocialPosts, type PostEntry } from "./lib/social-published-store.ts";
 import {
   loadResolvedFacebookPages,
@@ -331,7 +331,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   return confirm && pending.length > 0 ? 1 : 0;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "retract-social-destaque.ts", ["confirm"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   main().then((code) => (process.exitCode = code)).catch((e) => {
     console.error(`retract-social-destaque: ${(e as Error).message}`);
     process.exitCode = 2;

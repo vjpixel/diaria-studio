@@ -33,7 +33,7 @@ import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { readExistingManifest, highlightSourceUrls } from "./run-fact-checker.ts";
 import { outrosCount as _outrosCount } from "./lib/outros-count.ts";
-import { parseArgs as parseArgsStructured, isMainModule } from "./lib/cli-args.ts"; // #2834
+import { parseArgs as parseArgsStructured, isMainModule, refuseDryRun } from "./lib/cli-args.ts"; // #2834
 
 // ---------------------------------------------------------------------------
 // Pure helpers — exportados pra teste
@@ -560,6 +560,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "lint-social-numbers.ts", ["fix"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

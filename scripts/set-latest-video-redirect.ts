@@ -32,7 +32,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
@@ -309,6 +309,7 @@ async function main(): Promise<number> {
   return outcome.status === "no_link" && apply ? 1 : 0;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "set-latest-video-redirect.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   runCli(main, { onError: (e) => console.error("set-latest-video-redirect:", e instanceof Error ? e.message : e) });
 }

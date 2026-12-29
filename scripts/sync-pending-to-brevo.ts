@@ -167,7 +167,7 @@ import { fileURLToPath } from "node:url";
 import Papa from "papaparse";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { loadBeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
-import { hasFlag, isMainModule, getIntArg } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, getIntArg, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { hasMorePages } from "./sync-cursos-subscribers-kv.ts";
 import { assertNotForgotten, loadForgetGuard } from "./lib/lgpd-forget-ledger.ts";
@@ -964,7 +964,8 @@ async function main(): Promise<number | void> {
   if (failed > 0) return 1;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "sync-pending-to-brevo.ts", ["push"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   // Windows fix (#4651/#9911): main() pode lançar depois de já ter feito
   // await fetch — runCli grava process.exitCode (1 no erro fatal), nunca
   // process.exit().

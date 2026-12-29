@@ -26,7 +26,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { hasFlag, isMainModule, getStringArg } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, getStringArg, refuseDryRun } from "./lib/cli-args.ts";
 import { parseCicloVotacao } from "./lib/shared/voto-tema-core.ts";
 import { VotoTemaGuardError, resolveVotoTemaKvConfig, writeResultToKv, type ResultadoFinal } from "./lib/voto-tema-channel.ts";
 import { computeStats } from "./voto-tema-stats.ts";
@@ -121,6 +121,7 @@ async function main(): Promise<void> {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "voto-tema-close.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

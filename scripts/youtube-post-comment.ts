@@ -34,7 +34,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
@@ -184,6 +184,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   return 0;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "youtube-post-comment.ts", ["run", "run-now"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().then((code) => process.exit(code));
 }

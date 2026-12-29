@@ -45,7 +45,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import { assessStage2BaselineOnDisk, readSnapshots, STAGE2_BASELINE_LABEL, STAGE2_SNAPSHOT_FILES } from "./lib/editor-request-snapshots.ts";
 import { normalizeNewsletterForComparison } from "./lib/manual-edit-diff.ts";
@@ -306,4 +306,5 @@ function main(): void {
   if (pending.length === 0) console.error("[editorial-domain-cuts] nada a aplicar.");
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "editorial-domain-cuts.ts", ["report", "questions", "record", "apply-to-code", "open-apply-issue"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) main();

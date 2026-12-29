@@ -97,7 +97,7 @@ import { clariceCycleDir, ensureDir, parseCycleArg } from "./lib/clarice-paths.t
 import { openClariceDb, DEFAULT_DB_PATH, MV_NEVER_VERIFIED_SQL } from "./lib/clarice-db.ts";
 import { COHORT_ASSINANTES_ATIVOS, isMvExemptCohort } from "./lib/cohorts.ts";
 import { resolveCohortArg } from "./lib/clarice-segment.ts";
-import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 
 // .env — loader canônico do projeto (#923, consolidado pra arquivo único #4820).
@@ -1175,7 +1175,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   console.log(JSON.stringify(summary, null, 2));
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "verify-emails-mv.ts")) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   // #9911: main() devolve 1 nos guards; verifyCohortList lança CliExit(130)
   // na interrupção e CliExit(1) no erro fatal da API; runCli grava
   // process.exitCode (1 no erro fatal) — process.exit() depois do fetch da

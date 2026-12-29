@@ -129,7 +129,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve, join, dirname } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { extractFrontmatter } from "./validate-agent-frontmatter.ts";
 import { classifyAgentEvalEligibility, evaluateAgentEvalTrigger, AGENT_FILE_RE, type AgentEvalTriggerVerdict, type PromptEvalAgent } from "./lib/agent-eval-trigger-allowlist.ts";
 import { withTemporaryEvalFixtures } from "./lib/replay-stage-input.ts";
@@ -1357,6 +1357,7 @@ async function main(): Promise<void> {
   console.log(`[#12830] check "Check agent-eval gate" verde (run ${check.runId}${check.action === "none" ? "" : `, via ${check.action}`}).`);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "run-agent-eval-for-pr.ts", ["live"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((err) => {
     // #8405: quando o erro vem do subprocesso `claude` (ClaudeCliError),

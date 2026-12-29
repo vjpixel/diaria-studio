@@ -118,7 +118,7 @@ import {
 import { brevoPost, brevoGet, brevoDelete, resolveOrCreateBrevoFolder, BrevoRateLimitError } from "./lib/brevo-client.ts";
 import { assertBrevoCampaignPayloadTemplateValid } from "./lib/brevo-template-lint.ts";
 import { isPreSendNetworkError } from "./lib/facebook-publish-retry.ts"; // #16427
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { maskForLog } from "./lib/shared/email-mask.ts";
 import { loadForgetGuard, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts"; // #16499
 import { CliExit, runCli } from "./lib/cli-exit.ts";
@@ -1567,6 +1567,7 @@ async function main(): Promise<number | void> {
   return unconfirmed > 0 ? 1 : undefined;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "onboarding-welcome-run.ts", ["send"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
 // #6158: guard de import — testes unitários novos importam `sendTransactionalEmail`/
 // `applySendResult`/`runCancelPending` diretamente deste módulo (pra mockar
 // `fetch` em vez de spawnar subprocesso); sem este guard, `main()` disparava
@@ -1577,7 +1578,7 @@ async function main(): Promise<number | void> {
 // semeadura inválido) e `parseArgs` lança `CliExit(2)`; runCli grava
 // process.exitCode — process.exit() depois do fetch Brevo/Kit sai 127 no
 // Windows.
-if (isMainModule(import.meta.url)) {
+else if (isMainModule(import.meta.url)) {
   runCli(main, {
     onError: (e) => process.stderr.write(`[onboarding] fatal: ${(e as Error).stack ?? e}\n`),
   });
