@@ -27,8 +27,8 @@
  * `getKitWebhookEventsForSubscriber` (diaria-subscribers-db.ts).
  */
 
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { getArg, hasFlag, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
@@ -40,7 +40,7 @@ import {
   recordIngestRun,
   KIT_WEBHOOK_INGEST_SOURCE,
 } from "./lib/diaria-subscribers-db.ts";
-import { detectSiblingConflictFiles } from "./diaria-subscribers-ingest-kit.ts";
+import { dbConflictAbortMessage } from "./lib/single-writer-guard.ts";
 import {
   fetchKitWebhookEvents,
   incrementalSinceFromDb,
@@ -92,14 +92,11 @@ export async function main(
     return 1;
   }
   if (!existsSync(dbDir)) mkdirSync(dbDir, { recursive: true });
-  // Escritor único (#10746): cópia de conflito de sync ao lado do banco
-  // indica que outra máquina gravou nele. Mesmo guard do roster.
-  if (shouldWrite) {
-    const conflicts = detectSiblingConflictFiles(readdirSync(dbDir), basename(dbPath));
-    if (conflicts.length > 0) {
-      console.error(`❌ cópias de conflito de sync em ${dbDir}: ${conflicts.join(", ")} — abortando a escrita (escritor único). Conferir as cópias e mover para _conflitos-AAMMDD/.`);
-      return 1;
-    }
+  // Escritor único (#10746): mesmo guard do roster.
+  const dbConflict = shouldWrite ? dbConflictAbortMessage(dbPath) : null;
+  if (dbConflict) {
+    console.error(dbConflict);
+    return 1;
   }
 
   // #13649: com `--write`, grava numa cópia de trabalho que o bisync de

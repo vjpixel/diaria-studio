@@ -51,7 +51,14 @@ import { mergeModelUsage } from "./usage-breakdown.ts";
 import { BACKEND_ENV } from "./agy-stage-exec.ts";
 import { loadDoc, saveDoc, applyUpdate, type CliRunLogEntry, type StageRow, type UpdateOpts } from "./stage-status.ts";
 import { checkStage4Pregate } from "./stage4-pregate.ts";
-import { stageChildEnv } from "./stage-child-env.ts";
+import {
+  DOTENV_FAILURE_FILE_ENV,
+  finishDotenvCapture,
+  formatDotenvWarning,
+  stageChildEnv,
+  startDotenvCapture,
+  type DotenvFailure,
+} from "./stage-child-env.ts";
 import {
   AGENT_COST_CAPTURE_ENV,
   buildAgentCostHooks,
@@ -467,6 +474,11 @@ export interface RunEditionStagesResult {
    * destacado no resumo pra deixar de ser silencioso.
    */
   mcpPermissionWarnings: string[];
+  /**
+   * #17769: um aviso por stage em que algum script não carregou o `.env`
+   * (inclusive stage que terminou bem). Nunca muda exitCode.
+   */
+  dotenvWarnings?: string[];
 }
 
 /**
@@ -1108,6 +1120,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
   const outcomes: StageOutcome[] = [];
   let exitCode = 0;
   let failedStage: number | null = null;
+  const dotenvWarnings: string[] = [];
 
   // #6088: snapshot do run-log antes/depois — só linhas NOVAS desta execução
   // geram aviso (um mcp_disconnect de ontem não é culpa deste laço).
@@ -1161,6 +1174,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
     onProgress(`Stage ${stage}: ${env[BACKEND_ENV] === "agy" ? "agy" : "claude"} -p '${prompt.slice(0, 80)}…'`);
 
     let stageOutcome: StageOutcome | null = null;
+    const dotenvFailures: DotenvFailure[] = [];
     // #14034: ids de sessão dados aos spawns do pré-gate (1 por tentativa).
     const pregateSessionIds: string[] = [];
     // Defesa em profundidade (#6045): se MESMO com a diretiva a sub-sessão
@@ -1182,6 +1196,8 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
         sessionIdArgs.push("--session-id", id);
       }
       const costCapture = startCostCapture(editionDir);
+      const dotenvFile = startDotenvCapture();
+      if (!dotenvFile) onProgress(`⚠ Stage ${stage}: sem arquivo temporário — falha de .env nos scripts não será reportada (#17769)`);
       try {
       // Capturado sempre (#5791), mesmo que o caminho feliz descarte a
       // variável logo abaixo sem nunca a incluir em `outcomes`. O ponto do
@@ -1236,6 +1252,8 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
             ...stageChildEnv(env),
             ...HEADLESS_SYNC_ENV,
             ...(costCapture.file ? { [AGENT_COST_CAPTURE_ENV]: costCapture.file } : {}),
+            // Vazio anula um valor herdado quando não há arquivo desta tentativa.
+            [DOTENV_FAILURE_FILE_ENV]: dotenvFile ?? "",
           },
         },
       );
@@ -1362,7 +1380,23 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
     } finally {
       // Vale nos caminhos ok, falha e retry: o gasto aconteceu nos três.
       recordAgentCosts(costCapture, editionDir, aammdd, stage, onProgress, repoRootAbs);
+      dotenvFailures.push(...finishDotenvCapture(dotenvFile));
     }
+    }
+    if (dotenvFailures.length > 0) {
+      const message = formatDotenvWarning(stage, dotenvFailures);
+      dotenvWarnings.push(message);
+      // Um `try` por destino: o aviso nunca derruba a etapa nem impede o run-log.
+      try {
+        onProgress(`⚠ ${message}`);
+      } catch {
+        // segue para o run-log
+      }
+      try {
+        logEvent({ edition: aammdd, stage, agent: "edition-stage-runner", level: "warn", message }, repoRootAbs);
+      } catch {
+        // o resumo final ainda leva o aviso
+      }
     }
     if (preGate && (assertSentinelFn(editionDir, 4).ok || existsSync(join(editionDir, "_internal", ".step-4-done.json")))) {
       // #14034 (P1 do review da #14103): o pré-gate escreveu o sentinel do
@@ -1416,7 +1450,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
     );
   }
 
-  return { outcomes, exitCode, failedStage, mcpPermissionWarnings };
+  return { outcomes, exitCode, failedStage, mcpPermissionWarnings, dotenvWarnings };
 }
 
 /**
@@ -1449,5 +1483,6 @@ export function formatStagesSummary(result: RunEditionStagesResult, aammdd: stri
         `Rodar as seções afetadas na sessão interativa (top-level), onde a aprovação de permissão é possível.`,
     );
   }
+  for (const warning of result.dotenvWarnings ?? []) lines.push(`⚠ ATENÇÃO (#17769): ${warning}`);
   return lines.join("\n");
 }

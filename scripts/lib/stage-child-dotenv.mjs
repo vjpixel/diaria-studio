@@ -1,21 +1,35 @@
 /**
  * Preload (`NODE_OPTIONS=--import`) do spawn de stage (#16362, ver
  * `stage-child-env.ts`): o ambiente do filho não leva chaves, e cada processo
- * cujo script de entrada está em `scripts/` as lê do `.env` do checkout. Como
+ * cujo script de entrada está em `scripts/` (não `-e`/`-p`) as lê do `.env` do checkout. Como
  * `loadProjectEnv`, não sobrescreve e não carrega na suíte de teste, mas não
  * equivale a ele: não avisa divergência nem adota o valor do dotenv nas chaves
  * que o systemd leu. Aqui o valor vem do parser do dotenv, que pode divergir do
  * `EnvironmentFile=` (docs/systemd-env-divergence.md).
  */
-import { realpathSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { appendFileSync, realpathSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "dotenv";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-export function loadDotenvForScript(entry, { root = ROOT, env = process.env } = {}) {
+/**
+ * #17771: infraestrutura de `scripts/` que não usa chave e fica sem o `.env`.
+ * O supervisor repassa o próprio `process.env` ao `agy`: carregar aqui
+ * entregaria todas as chaves ao modelo. Relativo a `scripts/`, em minúsculas.
+ */
+const NO_DOTENV = new Set(["lib/tree-kill-exec.mjs", "agent-cost-hook.mjs"]);
+
+/**
+ * #17774: com código no argv, `argv[1]` é o primeiro argumento, não o script de
+ * entrada. O `tsx -e` chega aqui como `--eval`. Reduz descuido, não ataque.
+ */
+const INLINE_CODE = /^(-e|-p|-pe|--eval|--print)(=|$)/;
+
+export function loadDotenvForScript(entry, { root = ROOT, env = process.env, execArgv = process.execArgv } = {}) {
   if (!entry || env.DIARIA_TEST_SUITE || env.NODE_TEST_CONTEXT) return false;
+  if (execArgv.some((a) => INLINE_CODE.test(a))) return false;
   // Caminho real dos dois lados: `import.meta.url` já vem resolvido e `argv[1]` não.
   const norm = (p) => {
     let full = resolve(p);
@@ -26,14 +40,36 @@ export function loadDotenvForScript(entry, { root = ROOT, env = process.env } = 
     }
     return process.platform === "win32" ? full.toLowerCase() : full;
   };
-  if (!norm(entry).startsWith(join(norm(root), "scripts") + sep)) return false;
+  const scripts = join(norm(root), "scripts");
+  if (!norm(entry).startsWith(scripts + sep)) return false;
+  if (NO_DOTENV.has(relative(scripts, norm(entry)).replaceAll("\\", "/").toLowerCase())) return false;
   const envFile = join(root, ".env");
   const result = config({ path: envFile, override: false, processEnv: env, quiet: true });
   // Só stderr (o stdout dos scripts é JSON) e só o código do erro, nunca valores.
   if (result.error) {
     process.stderr.write(`[stage-child-dotenv] .env não carregado (${result.error.code ?? "erro"}): ${envFile}\n`);
+    recordFailure(env, result.error.code ?? "erro", relative(scripts, norm(entry)));
+  } else if (Object.keys(result.parsed ?? {}).length === 0) {
+    // Arquivo vazio não é erro para o dotenv, mas o script fica sem chave do mesmo jeito.
+    process.stderr.write(`[stage-child-dotenv] .env não carregado (VAZIO): ${envFile}\n`);
+    recordFailure(env, "VAZIO", relative(scripts, norm(entry)));
   }
   return !result.error;
+}
+
+/**
+ * #17769: o stderr acima se perde quando o stage termina bem; o runner lê este
+ * arquivo (ver `stage-child-env.ts`). Nunca valor nem nome de chave. Uma linha
+ * por `append`, porque vários processos gravam ao mesmo tempo.
+ */
+function recordFailure(env, code, script) {
+  const file = env.DIARIA_DOTENV_FAILURE_FILE;
+  if (!file) return;
+  try {
+    appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), code, script: script.replaceAll("\\", "/") })}\n`);
+  } catch {
+    // diagnóstico nunca derruba o script
+  }
 }
 
 loadDotenvForScript(process.argv[1]);

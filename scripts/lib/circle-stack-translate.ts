@@ -37,6 +37,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callClaudeCli, type ClaudeCliCallOptions } from "./claude-cli-subprocess.ts";
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
+import { restrictedChildEnv } from "./stage-child-env.ts";
 import { hasPortugueseSignal, looksEnglishTitle } from "./circle-stack-select.ts";
 import type { CircleStackItem, CircleStackSelection } from "./circle-stack-render.ts";
 
@@ -227,6 +228,8 @@ export function translateTitlesViaAgent(
     sandboxDir = mkdtempSync(join(tmpdir(), "stack-title-translate-"));
     const text = call(buildStackTitlePrompt(stripAgentFrontmatter(md), items), {
       cwd: sandboxDir,
+      // #17771: a capa do 4º post chama daqui dentro de um stage, com o `.env` carregado.
+      env: restrictedChildEnv(process.env),
       model: spec.model,
       effort: spec.effort,
       maxTurns: 3,

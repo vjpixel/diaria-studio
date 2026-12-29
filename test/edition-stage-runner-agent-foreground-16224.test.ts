@@ -45,10 +45,11 @@ describe("#16224 spawn de stage: subagente em primeiro plano", () => {
   it("não acrescenta var de auth (#5608)", () => {
     const { env } = spawn({});
     // NODE_OPTIONS é o preload do `.env` para os scripts (#16362) e
-    // DIARIA_AGENT_COST_CAPTURE o arquivo do hook de custo (#17246); nenhum é auth.
+    // DIARIA_AGENT_COST_CAPTURE o arquivo do hook de custo (#17246) e
+    // DIARIA_DOTENV_FAILURE_FILE o registro de falha do `.env` (#17769); nenhum é auth.
     assert.deepEqual(
       Object.keys(env).sort(),
-      [...Object.keys(HEADLESS_SYNC_ENV), "DIARIA_AGENT_COST_CAPTURE", "NODE_OPTIONS"].sort(),
+      [...Object.keys(HEADLESS_SYNC_ENV), "DIARIA_AGENT_COST_CAPTURE", "DIARIA_DOTENV_FAILURE_FILE", "NODE_OPTIONS"].sort(),
     );
   });
 

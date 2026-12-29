@@ -131,6 +131,7 @@ import { resolve } from "node:path";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { brevoGet, brevoPut, brevoGetList, isTerminalSendStatus } from "./lib/brevo-client.ts";
 import { parseCycleArg, clariceSegmentsDir } from "./lib/clarice-paths.ts";
+import { groupCampaignsConflictWarnings } from "./lib/clarice-group-campaigns-store.ts";
 import { applyQueroPhrase, buildContentEnvioHistory, describeQueroApplication, resolveEnvioIndex, type EnvioHistoryEntry } from "./lib/clarice-quero-phrase.ts"; // #10189, #10212
 import { monthlyDir as resolveMonthlyDir, cycleToYymm } from "./lib/mensal/monthly-paths.ts";
 import { assertNoAbTestForSingleHtmlPath } from "./lib/clarice-ab-test.ts";
@@ -975,8 +976,10 @@ export function collectCycleOutKeys(
 }
 
 /** Lê `segments/group-campaigns.json` do ciclo; ausente → histórico vazio. */
-function readGroupCampaignsHistory(cycle: string, segmentsDir = clariceSegmentsDir(cycle)): GroupCampaignHistoryEntry[] {
+export function readGroupCampaignsHistory(cycle: string, segmentsDir = clariceSegmentsDir(cycle)): GroupCampaignHistoryEntry[] {
   const path = resolve(segmentsDir, "group-campaigns.json");
+  // #17767: só aviso — envio que ficou só na cópia não entra na contagem do "quero".
+  for (const w of groupCampaignsConflictWarnings(path)) console.error(w);
   if (!existsSync(path)) return [];
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));

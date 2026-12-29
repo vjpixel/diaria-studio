@@ -35,6 +35,8 @@ import { DEFAULT_DB_PATH, KIT_WEBHOOK_INGEST_SOURCE } from "./diaria-subscribers
 import { getIntArg, getStringArg } from "./cli-args.ts";
 import { appendFileWithRetry } from "./source-runs.ts";
 import { brtDayKey } from "./shared/brt.ts";
+import { conflictChainOriginalName } from "./sync-conflict-copy.ts";
+import { listFileVersions } from "./file-conflict-versions.ts";
 import {
   listSubscriberStateSnapshotDates,
   readSubscriberStateSnapshotFile,
@@ -111,8 +113,18 @@ export interface RetencaoStore {
 }
 
 export function retencaoStore(path: string = DEFAULT_RETIDOS_PATH): RetencaoStore {
+  // #17767: vale a última ação de cada id, então unir original e cópia não serve.
+  const recusarCopiaDeConflito = () => {
+    const copias = listFileVersions(path).filter((v) => !v.original);
+    if (copias.length === 0) return;
+    throw new Error(
+      `cópia de conflito do log de retenção: ${copias.map((c) => c.path).join(", ")} — reconciliar em ${path} ` +
+        "e mover a cópia para _conflitos-AAMMDD/",
+    );
+  };
   return {
     retidos() {
+      recusarCopiaDeConflito();
       let raw: string;
       try {
         raw = readFileSync(path, "utf8");
@@ -142,7 +154,9 @@ export function retencaoStore(path: string = DEFAULT_RETIDOS_PATH): RetencaoStor
       const ts = new Date().toISOString();
       const line = (acao: string) => (id: number) => JSON.stringify({ ts, acao, kit_subscriber_id: id }) + "\n";
       const lines = [...reter.map(line("reter")), ...liberar.map(line("liberar"))].join("");
-      if (lines) appendFileWithRetry(path, lines);
+      if (!lines) return;
+      recusarCopiaDeConflito();
+      appendFileWithRetry(path, lines);
     },
   };
 }
@@ -321,7 +335,7 @@ export async function conferirInscricaoAposSaida(
       return at > exitDay;
     }
     const ms = Date.parse(at);
-    if (!Number.isFinite(ms)) throw new Error("cancelamento do Kit com data ilegível");
+    if (!Number.isFinite(ms)) throw new ErroSemDadoPessoal("cancelamento do Kit com data ilegível");
     return ms >= saidaMs;
   });
   if (canceladoDepois || nossos.some((ms) => ms >= saidaMs)) {
@@ -336,8 +350,22 @@ export async function conferirInscricaoAposSaida(
   return semHoraNoDia || (automated && createdMs > saidaMs) ? "ambigua" : "nao_confirmada";
 }
 
+/** Falha cuja mensagem não leva dado pessoal: pode ir para o log da rodada (#17767). */
+export class ErroSemDadoPessoal extends Error {}
+
+/** Roda `fn` e troca a falha por uma que nomeia o arquivo, sem citar o conteúdo dele. */
+function lendo<T>(what: string, fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    if (e instanceof ErroSemDadoPessoal) throw e;
+    const code = (e as NodeJS.ErrnoException).code;
+    throw new ErroSemDadoPessoal(`${what} ilegível${code ? ` (${code})` : ""}`);
+  }
+}
+
 function openStoreReadOnly(dbPath: string): DatabaseSync {
-  if (!existsSync(dbPath)) throw new Error("store de assinantes ausente: sinais de inscrição ilegíveis");
+  if (!existsSync(dbPath)) throw new ErroSemDadoPessoal("store de assinantes ausente: sinais de inscrição ilegíveis");
   const { DatabaseSync: Ctor } = createRequire(import.meta.url)("node:sqlite") as {
     DatabaseSync: typeof DatabaseSync;
   };
@@ -347,7 +375,10 @@ function openStoreReadOnly(dbPath: string): DatabaseSync {
 /** Ids e e-mails reativados em lote por nós; `null` se não der pra ler tudo. */
 function readBulkReactivations(dir: string): { ids: Set<number>; emails: Set<string> } | null {
   try {
-    const files = readdirSync(dir).filter((f) => f.startsWith("reativacao-") && f.endsWith(".jsonl"));
+    // #17767: cópia de conflito conta — reativado em lote só nela não pode sair "confirmada".
+    const files = readdirSync(dir).filter(
+      (f) => f.startsWith("reativacao-") && (conflictChainOriginalName(f) ?? f).endsWith(".jsonl"),
+    );
     if (files.length === 0) return null;
     const ids = new Set<number>();
     const emails = new Set<string>();
@@ -369,16 +400,23 @@ function readBulkReactivations(dir: string): { ids: Set<number>; emails: Set<str
 const OUR_UNSUB_LOGS = ["brevo-diaria/transactional-unsubs-log.jsonl", "brevo-diaria/kit-sem-abertura-log.jsonl", "brevo-diaria/envio-brevo-orphans-log.jsonl"];
 const OUR_UNSUB_EVENTS: unknown[] = ["kit_unsubscribed", "orphan_opted_out"];
 
-/** Instantes dos descadastros feitos por nós. Arquivo ausente = nenhum; ilegível LANÇA. */
-function readOurCancellations(paths: string[], kitSubscriberId: number): number[] {
-  const out: number[] = [];
-  for (const path of paths) {
+/**
+ * Instantes dos descadastros feitos por nós, nos logs e nas cópias de conflito
+ * deles (#17767). Arquivo ausente = nenhum; qualquer versão ilegível LANÇA.
+ */
+function readOurCancellations(paths: string[], kitSubscriberId: number, relist = true): number[] {
+  const out = new Set<number>(); // o original e a cópia repetem as linhas
+  for (const { path } of paths.flatMap((p) => listFileVersions(p))) {
     let raw: string;
     try {
       raw = readFileSync(path, "utf8");
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw e;
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new ErroSemDadoPessoal(`${path}: ilegível (${(e as NodeJS.ErrnoException).code})`);
+      }
+      // Sumiu entre listar e ler (bisync em curso): relista 1 vez.
+      if (relist) return readOurCancellations(paths, kitSubscriberId, false);
+      continue;
     }
     for (const [i, line] of raw.split("\n").entries()) {
       if (!line.trim()) continue;
@@ -387,15 +425,15 @@ function readOurCancellations(paths: string[], kitSubscriberId: number): number[
         rec = JSON.parse(line);
       } catch {
         // A mensagem do JSON.parse cita a linha, que tem e-mail.
-        throw new Error(`${path}: linha ${i + 1} ilegível`);
+        throw new ErroSemDadoPessoal(`${path}: linha ${i + 1} ilegível`);
       }
       if (!OUR_UNSUB_EVENTS.includes(rec.event) || rec.kit_subscriber_id !== kitSubscriberId) continue;
       const ms = typeof rec.ts === "string" ? Date.parse(rec.ts) : NaN;
-      if (!Number.isFinite(ms)) throw new Error(`${path}: linha ${i + 1} sem ts válido`);
-      out.push(ms);
+      if (!Number.isFinite(ms)) throw new ErroSemDadoPessoal(`${path}: linha ${i + 1} sem ts válido`);
+      out.add(ms);
     }
   }
-  return out;
+  return [...out];
 }
 
 /** Cancelamentos vistos no store (roster e webhook), e nos snapshots diários; os nossos logs saem em `descadastrosNossos`. */
@@ -409,7 +447,9 @@ export function kitCancellationsFromStore(
   const cancelledOn = (date: string) => {
     let ids = byDate.get(date);
     if (!ids) {
-      const records = readSubscriberStateSnapshotFile(snapshotRoot, date);
+      const records = lendo(`snapshot de estado do Kit de ${date} em ${snapshotRoot}`, () =>
+        readSubscriberStateSnapshotFile(snapshotRoot, date),
+      );
       ids = new Set(records.filter((r) => r.state === "cancelled").map((r) => r.id));
       byDate.set(date, ids);
     }
@@ -417,7 +457,7 @@ export function kitCancellationsFromStore(
   };
   let bulk: ReturnType<typeof readBulkReactivations> | undefined;
   const read: ReadKitCancellations = async (kitSubscriberId) => {
-    const db = openStoreReadOnly(dbPath);
+    const db = lendo(`store ${dbPath}`, () => openStoreReadOnly(dbPath));
     let fromStore: string[];
     try {
       const rows = db
@@ -454,7 +494,7 @@ export function kitActivationsFromStore(dbPath: string = DEFAULT_DB_PATH, nowMs?
         | { succeeded_at: string }
         | undefined;
       if (!run || !((nowMs ?? Date.now()) - Date.parse(run.succeeded_at) <= WEBHOOK_INGEST_MAX_AGE_MS)) {
-        throw new Error("ingestão dos webhooks do Kit sem prova recente");
+        throw new ErroSemDadoPessoal("ingestão dos webhooks do Kit sem prova recente");
       }
       const rows = db
         .prepare("SELECT received_at FROM kit_webhook_event WHERE kit_subscriber_id = ? AND type = 'activate'")
