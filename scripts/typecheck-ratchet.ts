@@ -12,6 +12,13 @@
  * ou uma chave conhecida ganha MAIS ocorrências que o baseline aceita — ver
  * `evaluateRatchet` pro contrato exato.
  *
+ * **Workers (#17601):** além de `tsconfig.test.json`, cada
+ * `workers/{nome}/tsconfig.json` é compilado como projeto próprio (lib/types
+ * diferentes do programa de testes) e entra na mesma `tsc-baseline.json`, com
+ * a chave prefixada por `worker:{nome}|`. Sem o prefixo, um erro já aceito no
+ * programa de testes esconderia um novo no do Worker (mesmo arquivo+código).
+ * Os `@cloudflare/workers-types` vêm do `npm ci` da raiz (npm workspaces).
+ *
  * Uso:
  *   npx tsx scripts/typecheck-ratchet.ts                 # checa contra a baseline (exit 1 se regrediu)
  *   npx tsx scripts/typecheck-ratchet.ts --update-baseline  # regrava tsc-baseline.json com o estado ATUAL
@@ -32,11 +39,18 @@
  * já impõe pro job inteiro.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseTscErrors, computeErrorCounts, evaluateRatchet, serializeBaseline, type TscBaseline } from "./lib/tsc-baseline.ts";
+import {
+  parseTscErrors,
+  computeErrorCounts,
+  evaluateRatchet,
+  serializeBaseline,
+  type TscBaseline,
+  type TscErrorKey,
+} from "./lib/tsc-baseline.ts";
 import { isMainModule, hasFlag } from "./lib/cli-args.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -115,29 +129,55 @@ export function assessTscRun(
   return { ok: true };
 }
 
-/** Roda `tsc -p tsconfig.test.json --noEmit` e devolve a saída combinada
+export interface TscProject {
+  /** Relativo à raiz do repo, sempre com `/`. */
+  tsconfig: string;
+  /** Prefixo do path nas chaves da baseline (vazio no programa de testes). */
+  keyPrefix: string;
+}
+
+/** O programa de testes mais um projeto por `workers/*\/tsconfig.json` (#17601). */
+export function listTscProjects(cwd: string = ROOT): TscProject[] {
+  const workersDir = resolve(cwd, "workers");
+  const workers = existsSync(workersDir)
+    ? readdirSync(workersDir)
+        .filter((name) => existsSync(resolve(workersDir, name, "tsconfig.json")))
+        .sort()
+    : [];
+  return [
+    { tsconfig: TSCONFIG, keyPrefix: "" },
+    ...workers.map((name) => ({ tsconfig: `workers/${name}/tsconfig.json`, keyPrefix: `worker:${name}|` })),
+  ];
+}
+
+/** Roda `tsc -p <tsconfig> --noEmit` e devolve a saída combinada
  * (stdout+stderr — o `tsc` normalmente escreve erros em stdout, mas
  * combinar os dois é fail-soft contra variação de versão/plataforma) junto
  * com `status`/`signal`. Nunca lança por causa do exit code do `tsc` (≠0 é o
  * caso NORMAL quando há erros) — quem julga abort é `assessTscRun` (#12058).
  * Só propaga se o próprio spawn falhar em executar (`error` setado, ex:
  * binário não encontrado). */
-export function runTscTest(cwd: string = ROOT, spawn: SpawnLike = spawnSync as unknown as SpawnLike): TscRun {
+export function runTscTest(
+  cwd: string = ROOT,
+  spawn: SpawnLike = spawnSync as unknown as SpawnLike,
+  tsconfig: string = TSCONFIG,
+): TscRun {
   // `shell: true` é necessário aqui (diferente do `spawnSync("gh", [...])`
   // visto em `check-develop-label-cleared.ts`): `npx` é um wrapper `.cmd` no
   // Windows, não um executável direto, e `spawnSync` sem shell não resolve
   // isso — falha com `spawnSync npx ENOENT` (#6777). Portátil: `shell: true`
   // não quebra nada em Linux/Mac, onde `npx` já é resolvido normalmente.
-  // Sem input de usuário nos argumentos (todos literais), então o não-escape
-  // de array args com `shell: true` (aviso `DEP0190`) não é um risco aqui.
-  const res = spawn("npx", ["tsc", "-p", TSCONFIG, "--noEmit"], {
+  // Sem input de usuário nos argumentos (literais ou nomes de pasta de
+  // `workers/`), então o não-escape de array args com `shell: true` (aviso
+  // `DEP0190`) não é um risco aqui.
+  const res = spawn("npx", ["tsc", "-p", tsconfig, "--noEmit"], {
     cwd,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     shell: true,
   });
   if (res.error) {
-    throw new Error(`${LOG_PREFIX} falha ao executar 'npx tsc -p ${TSCONFIG} --noEmit': ${res.error.message}`);
+    throw new Error(`${LOG_PREFIX} falha ao executar 'npx tsc -p ${tsconfig} --noEmit': ${res.error.message}`);
   }
   return { output: `${res.stdout ?? ""}\n${res.stderr ?? ""}`, status: res.status, signal: res.signal };
 }
@@ -171,19 +211,24 @@ export function runRatchet(argv: readonly string[], deps: RatchetDeps = {}): num
   const updateBaseline = hasFlag([...argv], "update-baseline");
   const baselinePath = deps.baselinePath ?? BASELINE_PATH;
 
-  const run = runTscTest(deps.cwd ?? ROOT, deps.spawn);
-  const errors = parseTscErrors(run.output);
-  const assessment = assessTscRun(run, errors.length);
-  if (!assessment.ok) {
-    // Falha de infraestrutura (#12058): nunca comparar com a baseline nem
-    // regravá-la — "0 erros" aqui é ausência de resultado, não código limpo.
-    const tail = run.output.trim().split("\n").slice(-15).join("\n");
-    console.error(
-      `${LOG_PREFIX} FALHOU — ${assessment.reason}. Resultado descartado: baseline não comparada nem regravada. ` +
-        `Rode 'npx tsc -p ${TSCONFIG} --noEmit' para ver o erro.`,
-    );
-    if (tail) console.error(`${LOG_PREFIX} fim da saída do tsc:\n${tail}`);
-    return 2;
+  const cwd = deps.cwd ?? ROOT;
+  const errors: TscErrorKey[] = [];
+  for (const { tsconfig, keyPrefix } of listTscProjects(cwd)) {
+    const run = runTscTest(cwd, deps.spawn, tsconfig);
+    const found = parseTscErrors(run.output);
+    const assessment = assessTscRun(run, found.length);
+    if (!assessment.ok) {
+      // Falha de infraestrutura (#12058): nunca comparar com a baseline nem
+      // regravá-la — "0 erros" aqui é ausência de resultado, não código limpo.
+      const tail = run.output.trim().split("\n").slice(-15).join("\n");
+      console.error(
+        `${LOG_PREFIX} FALHOU — ${tsconfig}: ${assessment.reason}. Resultado descartado: baseline não comparada nem regravada. ` +
+          `Rode 'npx tsc -p ${tsconfig} --noEmit' para ver o erro.`,
+      );
+      if (tail) console.error(`${LOG_PREFIX} fim da saída do tsc:\n${tail}`);
+      return 2;
+    }
+    errors.push(...found.map((e) => ({ file: `${keyPrefix}${e.file}`, code: e.code })));
   }
   const current = computeErrorCounts(errors);
 
@@ -199,7 +244,7 @@ export function runRatchet(argv: readonly string[], deps: RatchetDeps = {}): num
   const result = evaluateRatchet(current, baseline);
 
   console.log(
-    `${LOG_PREFIX} ${errors.length} erro(s) de 'tsc -p ${TSCONFIG}' (${Object.keys(current).length} chave(s) distinta(s)); baseline tem ${Object.keys(baseline).length} chave(s).`,
+    `${LOG_PREFIX} ${errors.length} erro(s) de 'tsc' em ${TSCONFIG} + workers (${Object.keys(current).length} chave(s) distinta(s)); baseline tem ${Object.keys(baseline).length} chave(s).`,
   );
 
   if (result.newKeys.length > 0) {
@@ -221,7 +266,7 @@ export function runRatchet(argv: readonly string[], deps: RatchetDeps = {}): num
 
   if (!result.ok) {
     console.error(
-      `${LOG_PREFIX} FALHOU — erro de tipo NOVO detectado em 'scripts/**' ou 'test/**'. ` +
+      `${LOG_PREFIX} FALHOU — erro de tipo NOVO detectado em 'scripts/**', 'test/**' ou 'workers/*\/src/**'. ` +
         `Se for intencional (baseline pré-existente que você decidiu não corrigir agora), ` +
         `rode 'npx tsx scripts/typecheck-ratchet.ts --update-baseline' e commite o tsc-baseline.json.`,
     );

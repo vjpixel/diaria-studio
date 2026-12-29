@@ -150,6 +150,7 @@ import { PUSH_IO_TIMEOUT_MS } from "./lib/push-notify.ts";
 import { notifyEditor, notifyEditorResultReachedEditor, type NotifyEditorDeps } from "./lib/editor-notify.ts";
 import {
   ALARM_LABEL,
+  closeAlarmIssueWithComment,
   defaultAlarmGhRun,
   extractAlarmFingerprintForCheck,
   type GhRunFn,
@@ -1138,7 +1139,7 @@ export function closeEndedRunStallAlarms(
       `Fechada automaticamente pelo watchdog (#11502): a rodada ${c.round} (${kind}) não é mais a vigiada ` +
       `(${activeRound === null ? "nenhuma rodada ativa" : `rodada ativa: ${activeRound}`}) — terminou, foi ` +
       "superada por uma mais nova ou foi abandonada, então este alarme não recebe mais sinal.";
-    const closeRes = run(["issue", "close", String(c.issueNumber), "--comment", comment, "--reason", "not planned"], rootDir);
+    const closeRes = closeAlarmIssueWithComment(c.issueNumber, comment, "not planned", rootDir, run);
     (closeRes.status === 0 ? closed : failed).push(c.issueNumber);
   }
   return { listed: true, closed, failed };
@@ -1397,10 +1398,7 @@ export async function checkSessionOom(
   } else {
     if (read.warning) process.stderr.write(`[watchdog] journalctl avisou: ${read.warning}\n`);
     if (journalIssue !== undefined && !dryRun) {
-      const res = (notifyDeps.ghRun ?? defaultAlarmGhRun)(
-        ["issue", "close", String(journalIssue), "--comment", "Fechada automaticamente pelo watchdog: o journal voltou a ser lido.", "--reason", "not planned"],
-        rootDir,
-      );
+      const res = closeAlarmIssueWithComment(journalIssue, "Fechada automaticamente pelo watchdog: o journal voltou a ser lido.", "not planned", rootDir, notifyDeps.ghRun);
       if (res.status === 0) journalIssue = undefined;
       else process.stderr.write(`[watchdog] Falha ao fechar a issue do journal #${journalIssue}: ${res.stderr}\n`);
     }

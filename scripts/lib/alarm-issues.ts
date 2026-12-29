@@ -1022,6 +1022,97 @@ function syncRoutingLabels(
 }
 
 /**
+ * #17611 — `bloqueio-execucao` descreve o impedimento de UM episódio do alarme:
+ * sai quando a issue fecha e não volta junto na reabertura. Os bloqueios que
+ * atravessam episódios (`external-blocker`, `dependencia-aberta`, etc.) não
+ * passam por aqui.
+ */
+const EPISODE_BLOCK_LABEL = "bloqueio-execucao";
+
+/** Fail-soft: nunca lança nem muda o resultado do fechamento/reabertura. */
+function removeEpisodeBlockLabel(issueNumber: number, cwd: string, run: GhRunFn): void {
+  const warn = (why: string) =>
+    console.error(`[alarm-issues] #${issueNumber}: label ${EPISODE_BLOCK_LABEL} não removida: ${why}`);
+  try {
+    const res = run(["api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${issueNumber}/labels/${EPISODE_BLOCK_LABEL}`], cwd);
+    // 404 "Label does not exist" = a issue já não tinha a label.
+    if (res.status !== 0 && !/label does not exist/i.test(`${res.stderr} ${res.stdout}`)) {
+      warn(res.stderr.trim() || `status ${res.status}`);
+    }
+  } catch (err) {
+    warn((err as Error).message);
+  }
+}
+
+/** Fail-soft, como a remoção. */
+function restoreEpisodeBlockLabel(issueNumber: number, cwd: string, run: GhRunFn): void {
+  const warn = (why: string) =>
+    console.error(`[alarm-issues] #${issueNumber}: label ${EPISODE_BLOCK_LABEL} não reposta: ${why}`);
+  try {
+    const res = run(
+      ["api", "-X", "POST", `repos/{owner}/{repo}/issues/${issueNumber}/labels`, "-f", `labels[]=${EPISODE_BLOCK_LABEL}`],
+      cwd,
+    );
+    if (res.status !== 0) warn(res.stderr.trim() || `status ${res.status}`);
+  } catch (err) {
+    warn((err as Error).message);
+  }
+}
+
+/**
+ * Na reabertura: remove a label aplicada ANTES do último fechamento (issue
+ * fechada por fora deste módulo, que não passou por `closeAlarmIssueWithComment`).
+ * Aplicada depois dele, é do episódio atual e fica. Sem conseguir ler os
+ * eventos, não remove.
+ */
+function dropEndedEpisodeBlock(issueNumber: number, cwd: string, run: GhRunFn): void {
+  const warn = (why: string) =>
+    console.error(`[alarm-issues] #${issueNumber}: eventos não lidos, ${EPISODE_BLOCK_LABEL} não conferida: ${why}`);
+  try {
+    const res = run(
+      [
+        "api",
+        `repos/{owner}/{repo}/issues/${issueNumber}/events`,
+        "--paginate",
+        "--jq",
+        '.[] | [.event, .created_at, (.label.name // "")] | join("\\t")',
+      ],
+      cwd,
+    );
+    if (res.status !== 0) return warn(res.stderr.trim() || `status ${res.status}`);
+    let labeledAt: string | null = null;
+    let closedAt: string | null = null;
+    // Os eventos vêm do mais antigo ao mais novo.
+    for (const line of res.stdout.split("\n")) {
+      const [event, at, label] = line.trim().split("\t");
+      if (event === "closed") closedAt = at;
+      else if (label === EPISODE_BLOCK_LABEL && event === "labeled") labeledAt = at;
+      else if (label === EPISODE_BLOCK_LABEL && event === "unlabeled") labeledAt = null;
+    }
+    if (labeledAt && closedAt && labeledAt <= closedAt) removeEpisodeBlockLabel(issueNumber, cwd, run);
+  } catch (err) {
+    warn((err as Error).message);
+  }
+}
+
+/**
+ * Caminho comum de fechamento de issue de alarme: fecha com comentário e, só
+ * se o fechamento deu certo, tira o bloqueio do episódio encerrado (#17611).
+ */
+export function closeAlarmIssueWithComment(
+  issueNumber: number,
+  comment: string,
+  reason: "completed" | "not planned",
+  cwd: string,
+  run: GhRunFn = defaultAlarmGhRun,
+): ReturnType<GhRunFn> {
+  const masked = maskingGhRun(run);
+  const res = masked(["issue", "close", String(issueNumber), "--comment", comment, "--reason", reason], cwd);
+  if (res.status === 0) removeEpisodeBlockLabel(issueNumber, cwd, masked);
+  return res;
+}
+
+/**
  * Reabre (#5978) uma issue de achado localizada `CLOSED` — via `gh issue
  * reopen --comment`, nunca silenciosamente tratada como "reused". Fail-soft
  * na mesma linha do resto do módulo: se `gh issue reopen` falhar, devolve
@@ -1053,6 +1144,10 @@ function reopenAlarmIssue(
       error: `gh issue reopen falhou pra #${issueNumber}: ${res.stderr.trim() || `status ${res.status}`}`,
     };
   }
+  // #17611: achado que declara o bloqueio como SEU o quer no episódio novo (o
+  // fechamento o tirou); os demais não herdam o do episódio encerrado.
+  if (finding.labels?.includes(EPISODE_BLOCK_LABEL)) restoreEpisodeBlockLabel(issueNumber, cwd, run);
+  else dropEndedEpisodeBlock(issueNumber, cwd, run);
   return { issueNumber, url, action: "reopened" };
 }
 
@@ -1262,8 +1357,7 @@ export function closeAlarmIssue(
   run: GhRunFn = defaultAlarmGhRun,
 ): boolean {
   const comment = `Fechada automaticamente: achado não reproduz há ${closeAfterRuns} execuções consecutivas.`;
-  const res = maskingGhRun(run)(["issue", "close", String(issueNumber), "--comment", comment, "--reason", "not planned"], cwd);
-  return res.status === 0;
+  return closeAlarmIssueWithComment(issueNumber, comment, "not planned", cwd, run).status === 0;
 }
 
 // ─── Fechamento de issues superadas — alarmes de fingerprint-de-conjunto ────
@@ -1374,7 +1468,7 @@ export function closeSupersededAlarmIssues(
         : sameSet
           ? `Fechada automaticamente: duplicada — o mesmo conjunto de achados está ${where} (#16399).`
           : `Fechada automaticamente: o conjunto de achados mudou — o estado atual está ${where} (#10062).`;
-    const closeRes = run(["issue", "close", String(issue.number), "--comment", comment, "--reason", "not planned"], cwd);
+    const closeRes = closeAlarmIssueWithComment(issue.number, comment, "not planned", cwd, run);
     (closeRes.status === 0 ? closed : failed).push(issue.number);
   }
   return { closed, failed, listed: true };

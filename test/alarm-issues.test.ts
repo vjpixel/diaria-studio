@@ -893,7 +893,8 @@ describe("commentAlarmIssueResolved / closeAlarmIssue (#5112 item 3)", () => {
   it("close: usa --reason \"not planned\" (#6798 — auto-close nunca é correção real, distinguir de fechamento por PR mergeado)", () => {
     let capturedArgs: string[] | undefined;
     const run: GhRunFn = (args) => {
-      capturedArgs = args;
+      // #17611: depois do close vem o DELETE da label de bloqueio.
+      if (args[1] === "close") capturedArgs = args;
       return ok("");
     };
     closeAlarmIssue(42, 2, CWD, run);

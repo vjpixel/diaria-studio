@@ -42,7 +42,7 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
-import { findExistingAlarmIssue } from "./lib/alarm-issues.ts";
+import { closeAlarmIssueWithComment, findExistingAlarmIssue } from "./lib/alarm-issues.ts";
 import { spawnGhSync } from "./lib/shared/gh-run.ts";
 import { publicPrTitle } from "./lib/trusted-item-author.ts";
 import {
@@ -228,10 +228,7 @@ function commentIfSetChanged(issueNumber: number, setKey: string, body: string):
 function closeResolvedAlarmIssue(): void {
   const existing = findExistingAlarmIssue(ALARM_CHECK, STALE_RED_PR_ALARM_FINGERPRINT, ROOT);
   if (!existing || existing.state !== "OPEN") return;
-  spawnGhSync(
-    ["issue", "close", String(existing.issueNumber), "--comment", "Nenhuma PR aberta está vermelha e parada — alarme resolvido.", "--reason", "completed"],
-    ROOT,
-  );
+  closeAlarmIssueWithComment(existing.issueNumber, "Nenhuma PR aberta está vermelha e parada — alarme resolvido.", "completed", ROOT);
 }
 
 
