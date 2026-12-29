@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, isMainModule } from "./lib/cli-args.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -70,6 +70,8 @@ export function staleAgySkills(root: string): string[] {
 }
 
 function main(): number {
+  const cli = applyCliAction(process.argv.slice(2), { script: "scripts/generate-agy-skills.ts", booleans: ["check"] });
+  if (cli !== null) return cli;
   if (process.argv.includes("--check")) {
     const stale = staleAgySkills(ROOT);
     for (const p of stale) console.error(`defasado: ${p}`);
