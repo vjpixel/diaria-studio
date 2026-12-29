@@ -12,9 +12,9 @@
  * |---|---|---|
  * | `stage1` | `01-categorized.json` × `01-approved.json` | no gate humano do Stage 1: destaque trocado/promovido/cortado e pool; depois do Stage 2: item de pool cortado/adicionado/movido |
  * | `destaques` | destaques da saída da pipeline (baseline da newsletter, ou `02-draft.md`) × `02-reviewed.md`, POR URL | `destaque-swap`/`-cut`/`-promote`, e `destaque-reorder` (ordem relativa dos mantidos mudou) |
- * | `newsletter` | baseline (snapshot `stage2-post-gate` ou reconstruído) × `02-reviewed.md` | qualquer linha de texto adicionada/removida, por seção |
+ * | `newsletter` | baseline (snapshot `stage2-post-gate` ou reconstruído) × `02-reviewed.md` | qualquer linha de texto adicionada/removida, por seção; caixa de divulgação vai pra `boxes` e destaque rebaixado pro pool é cascata (#17639) |
  * | `titles` | `02-title-picks.json` (escolha do `title-picker`, ligada ao destaque pela URL) × título final | destaque MANTIDO com título ≠ o escolhido pela pipeline, ou poda manual (sem pick) |
- * | `social` | snapshot `stage2-post-gate/03-social.md` × `03-social.md`, por (bloco, seção), destaque POR URL (#9754) | qualquer linha de texto de seção mantida; texto de destaque trocado é cascata |
+ * | `social` | snapshot `stage2-post-gate/03-social.md` × `03-social.md`, por (bloco, seção), destaque POR URL (#9754) | qualquer linha de texto de seção mantida; texto (e `dN-cards`) de destaque trocado e o post `um` de item que saiu do USE MELHOR são cascata |
  * | `images` | mtime das artes × `completed_at` do sentinel do Stage 3 | arte/recorte regerado depois do Stage 3 de destaque mantido na mesma posição |
  *
  * **Destaques por URL (#9647).** Até aqui destaque, título e arte eram
@@ -62,6 +62,10 @@
  * Sumário: sequência atual sem modificação, sequência atual sem inclusão e
  * média de inclusões nas últimas 10 edições.
  *
+ * **Caixa de divulgação não conta (#17639).** Quem troca a caixa depois do
+ * Stage 2 é o editor, no gate (`apply-box-slot.ts`, painel Caixas ou à mão).
+ * Premissa: é escolha de campanha, não correção do texto da pipeline.
+ *
  * Somente leitura: nunca escreve em `data/`.
  *
  * Uso:
@@ -88,17 +92,21 @@ import {
   applyAutofixReplacements,
   applyIntentionalError,
   diffBySection,
+  diffDivulgacaoBoxes,
   extractDestaques,
   extractNewsletterItems,
   findCutItems,
+  isPoolSection,
   findIncludedItems,
   destaqueUrlKey,
+  isCorrectedUrl,
   matchDestaquesByUrl,
   normalizeItemUrl,
   normalizeNewsletterForComparison,
   removeCutItemBlocks,
   sectionHeaderName,
   sectionNames,
+  splitDivulgacaoBoxes,
   type DestaqueEntry,
   type DestaqueMatch,
 } from "./lib/manual-edit-diff.ts";
@@ -118,6 +126,7 @@ import {
   parseSocialSections,
   type SectionPair,
 } from "./lib/social-rewrite-diff.ts";
+import { renderedUseMelhorUrls, selectUseMelhorItem, useMelhorCandidatesFromApproved } from "./lib/use-melhor-post.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -135,6 +144,8 @@ export interface ManualChange {
   detail: string;
   /** URL do item, quando a mudança é sobre um item (ex.: `pool-cut`). */
   url?: string;
+  /** Linha adicionada inteira (`text-edit` da newsletter), sem o corte do `detail`. */
+  line?: string;
 }
 
 export interface GateResult {
@@ -143,12 +154,15 @@ export interface GateResult {
   baseline?: "snapshot" | "reconstructed" | "draft" | "categorized" | "title-picks" | "stage3-sentinel";
   changes: ManualChange[];
   /**
-   * #9647: mudança que é consequência de outra já contada (título/arte de
-   * destaque trocado ou mudado de posição). Fica fora de `changes`.
+   * #9647: mudança que é consequência de outra já contada (título/arte/cards
+   * de destaque trocado, destaque rebaixado pro pool, post `um` de item que
+   * saiu). Fica fora de `changes`.
    */
   cascades?: ManualChange[];
   /** #9641: cortes vistos por este gate e tirados de `changes` (só sem `countCuts`). */
   cuts?: ManualChange[];
+  /** #17639: troca de caixa de divulgação, fora de `changes`. */
+  boxes?: ManualChange[];
   note?: string;
 }
 
@@ -239,6 +253,14 @@ function splitCuts(gate: GateResult, countCuts: boolean): GateResult {
   const cuts = gate.changes.filter((c) => c.kind === "pool-cut");
   if (cuts.length === 0) return gate;
   return { ...gate, changes: gate.changes.filter((c) => c.kind !== "pool-cut"), cuts };
+}
+
+/** #17639: `pool-add` de destaque rebaixado (`01-approved.json` regravado) é cascata. */
+function splitDemoted(gate: GateResult, demoted: ReadonlySet<string>): GateResult {
+  const is = (c: ManualChange) => c.kind === "pool-add" && c.url !== undefined && demoted.has(destaqueUrlKey(c.url));
+  const cascades = gate.changes.filter(is);
+  if (cascades.length === 0) return gate;
+  return { ...gate, changes: gate.changes.filter((c) => !is(c)), cascades: [...(gate.cascades ?? []), ...cascades] };
 }
 
 function stage1Gate(
@@ -383,13 +405,25 @@ interface NewsletterMeasurement {
 function newsletterGate(
   raw: { baseline: string; source: "snapshot" | "reconstructed" } | null,
   finalMd: string,
-  opts: { countCuts: boolean; stage1EditorAddedUrls: ReadonlySet<string> },
+  opts: { countCuts: boolean; stage1EditorAddedUrls: ReadonlySet<string>; demoted: ReadonlySet<string> },
 ): NewsletterMeasurement {
   if (raw === null) {
     return { gate: unmeasured("sem snapshot confiável nem arquivo da pipeline (02-humanized/02-clarice-corrected)"), cuts: [], inclusions: null };
   }
-  const final = normalizeNewsletterForComparison(finalMd);
-  const cutItems = findCutItems(raw.baseline, final);
+  const before = splitDivulgacaoBoxes(raw.baseline);
+  const after = splitDivulgacaoBoxes(normalizeNewsletterForComparison(finalMd));
+  const boxes = diffDivulgacaoBoxes(before.boxes, after.boxes).map((detail) => ({ kind: "box-swap", detail }));
+  // #17639: destaque rebaixado pro pool é a mesma troca já contada em `destaques`.
+  const demotedItems = extractNewsletterItems(after.md).filter(
+    (it) => isPoolSection(it.section) && opts.demoted.has(destaqueUrlKey(it.url)),
+  );
+  const final = removeCutItemBlocks(after.md, new Set(demotedItems.map((it) => it.url)), sectionNames(before.md));
+  const cascades = demotedItems.map((it) => ({
+    kind: "text-edit",
+    detail: `${it.section}: destaque rebaixado "${it.title}" (cascata de destaque-swap)`,
+    url: it.url,
+  }));
+  const cutItems = findCutItems(before.md, final);
   const pipelineUrls = new Set(
     extractNewsletterItems(raw.baseline)
       .map((it) => normalizeItemUrl(it.url))
@@ -397,11 +431,12 @@ function newsletterGate(
   );
   const inclusions = findIncludedItems(final, pipelineUrls);
   const baseline = opts.countCuts
-    ? raw.baseline
-    : removeCutItemBlocks(raw.baseline, new Set(cutItems.map((c) => c.url)), sectionNames(final));
+    ? before.md
+    : removeCutItemBlocks(before.md, new Set(cutItems.map((c) => c.url)), sectionNames(final));
   const changes = diffBySection(baseline, final).map((c) => ({
     kind: "text-edit",
     detail: `${c.section}: +${c.added}/-${c.removed}${c.sample_added[0] ? ` (ex.: "${c.sample_added[0]}")` : ""}`,
+    ...(c.first_added ? { line: c.first_added } : {}),
   }));
   const cutChanges = cutItems.map((c) => ({ kind: "item-cut", detail: `${c.section}: ${c.title}`, url: c.url }));
   return {
@@ -409,6 +444,8 @@ function newsletterGate(
       status: "measured",
       baseline: raw.source,
       changes,
+      ...(cascades.length > 0 ? { cascades } : {}),
+      ...(boxes.length > 0 ? { boxes } : {}),
       ...(opts.countCuts || cutChanges.length === 0 ? {} : { cuts: cutChanges }),
     },
     cuts: cutItems,
@@ -536,17 +573,26 @@ const socialLines = (body: string | undefined): string[] =>
  * Destaque sem par com URL conhecida dos dois lados é troca de destaque: o
  * texto novo é CASCATA (`cascades`), já contada no gate `destaques`. Sem URL
  * de um dos lados, o destaque sem par é comparado com o de MESMO NOME (como
- * `classifySocialDiff`). Seção não-destaque sem par conta como edição.
- * Pura.
+ * `classifySocialDiff`). `dN-cards` segue a mesma regra de `dN` (#17639).
+ * `umItemLeft`: o item do `um` saiu do USE MELHOR, então o post é cascata.
+ * Seção não-destaque sem par conta como edição. Pura.
  */
 export function diffSocialSections(
   baselineMd: string,
   finalMd: string,
   baselineUrls?: ReadonlyMap<string, string>,
   finalUrls?: ReadonlyMap<string, string>,
+  umItemLeft = false,
 ): { changes: ManualChange[]; cascades: ManualChange[] } {
   const haveUrls = (baselineUrls?.size ?? 0) > 0 && (finalUrls?.size ?? 0) > 0;
-  const pairs = matchSections(parseSocialSections(baselineMd), parseSocialSections(finalMd), baselineUrls, finalUrls);
+  // `dN-cards` entra num bloco à parte com o nome `dN`: assim casa por URL como o destaque.
+  const CARDS = "\u0000cards";
+  const sections = (md: string) =>
+    parseSocialSections(md).map((x) => {
+      const n = /^(d\d+)-cards$/.exec(x.section)?.[1];
+      return n ? { ...x, block: x.block + CARDS, section: n } : x;
+    });
+  const pairs = matchSections(sections(baselineMd), sections(finalMd), baselineUrls, finalUrls);
   const changes: ManualChange[] = [];
   const cascades: ManualChange[] = [];
   const consumed = new Set<SectionPair>();
@@ -559,7 +605,15 @@ export function diffSocialSections(
   };
   for (const p of pairs) {
     if (consumed.has(p)) continue;
-    const name = `${p.block}/${p.baselineSection ? `${p.baselineSection}→` : ""}${p.section}`;
+    const cards = p.block.endsWith(CARDS);
+    const label = (x: string) => (cards ? `${x}-cards` : x);
+    const name = `${cards ? p.block.slice(0, -CARDS.length) : p.block}/${p.baselineSection ? `${label(p.baselineSection)}→` : ""}${label(p.section)}`;
+    if (p.section === "um" && umItemLeft) {
+      if (socialLines(p.before).join("\n") !== socialLines(p.after).join("\n")) {
+        cascades.push({ kind: "text-edit", detail: `${name}: item saiu do USE MELHOR (cascata)` });
+      }
+      continue;
+    }
     if (p.kind === "mesma-historia") {
       lineDiff(name, p.before, p.after, p.url);
       continue;
@@ -589,7 +643,32 @@ export function diffSocialSections(
   return { changes, cascades };
 }
 
-function socialGate(editionDir: string, health: BaselineHealth, snapshots: ReadonlyMap<string, string>): GateResult {
+/**
+ * #17639: o item do post `um` da pipeline (o de maior score no USE MELHOR do
+ * baseline, a regra do Stage 2) saiu do USE MELHOR final? Sem como saber o
+ * item → `false` (a mudança conta).
+ */
+function useMelhorPostItemLeft(snapshots: ReadonlyMap<string, string>, finalMd: string | null): boolean {
+  const snapshotMd = snapshots.get("02-reviewed.md");
+  const approved = snapshots.get("_internal/01-approved.json");
+  if (finalMd === null || snapshotMd === undefined || approved === undefined) return false;
+  let candidates;
+  try {
+    candidates = useMelhorCandidatesFromApproved(JSON.parse(approved));
+  } catch {
+    return false;
+  }
+  const item = selectUseMelhorItem(candidates, renderedUseMelhorUrls(snapshotMd)).item;
+  if (!item) return false;
+  return !renderedUseMelhorUrls(finalMd).some((u) => destaqueUrlKey(u) === destaqueUrlKey(item.url) || isCorrectedUrl(u, item.url));
+}
+
+function socialGate(
+  editionDir: string,
+  health: BaselineHealth,
+  snapshots: ReadonlyMap<string, string>,
+  finalMd: string | null,
+): GateResult {
   const snapshotSocial = snapshots.get("03-social.md");
   const finalPath = join(editionDir, "03-social.md");
   if (!existsSync(finalPath)) return unmeasured("03-social.md ausente");
@@ -600,7 +679,13 @@ function socialGate(editionDir: string, health: BaselineHealth, snapshots: Reado
   const approvedPath = join(editionDir, "_internal", "01-approved.json");
   const finalUrls = destaqueUrlMapFromApproved(existsSync(approvedPath) ? readFileSync(approvedPath, "utf8") : undefined);
   const baselineUrls = destaqueUrlMapFromApproved(snapshots.get("_internal/01-approved.json"));
-  const { changes, cascades } = diffSocialSections(baseline, readFileSync(finalPath, "utf8"), baselineUrls, finalUrls);
+  const { changes, cascades } = diffSocialSections(
+    baseline,
+    readFileSync(finalPath, "utf8"),
+    baselineUrls,
+    finalUrls,
+    useMelhorPostItemLeft(snapshots, finalMd),
+  );
   return { status: "measured", baseline: "snapshot", changes, ...(cascades.length > 0 ? { cascades } : {}) };
 }
 
@@ -738,24 +823,28 @@ export function computeEditionManualEdits(editionDir: string, edition: string, o
   const snapshotApproved = snapshots.get("_internal/01-approved.json");
 
   const rawBaseline = finalMd === null ? null : newsletterBaseline(editionDir, health, snapshots.get("02-reviewed.md"), finalMd);
+  // #9647: destaques da saída da pipeline (o mesmo baseline da newsletter; sem
+  // ele, o `02-draft.md` do writer) × final, casados por URL.
+  const pipeline = pipelineDestaques(editionDir, rawBaseline);
+  const finalDestaques = finalMd === null ? [] : extractDestaques(finalMd);
+  const match = pipeline === null || finalMd === null ? null : matchDestaquesByUrl(pipeline.destaques, finalDestaques);
+  const demoted = new Set(
+    [...(match?.swaps.map((x) => x.out) ?? []), ...(match?.cuts ?? [])].map((d) => destaqueUrlKey(d.url)),
+  );
   const newsletter: NewsletterMeasurement =
     finalMd === null
       ? { gate: unmeasured("02-reviewed.md ausente"), cuts: [], inclusions: null }
       : newsletterGate(rawBaseline, finalMd, {
           countCuts,
           stage1EditorAddedUrls: stage1EditorAddedUrls(editionDir, snapshotApproved),
+          demoted,
         });
-  // #9647: destaques da saída da pipeline (o mesmo baseline da newsletter; sem
-  // ele, o `02-draft.md` do writer) × final, casados por URL.
-  const pipeline = pipelineDestaques(editionDir, rawBaseline);
-  const finalDestaques = finalMd === null ? [] : extractDestaques(finalMd);
-  const match = pipeline === null || finalMd === null ? null : matchDestaquesByUrl(pipeline.destaques, finalDestaques);
   const gates: Record<GateName, GateResult> = {
-    stage1: stage1Gate(editionDir, health, snapshotApproved, pipeline?.destaques ?? null, countCuts),
+    stage1: splitDemoted(stage1Gate(editionDir, health, snapshotApproved, pipeline?.destaques ?? null, countCuts), demoted),
     destaques: finalMd === null ? unmeasured("02-reviewed.md ausente") : destaquesGate(editionDir, pipeline, finalDestaques, match),
     newsletter: newsletter.gate,
     titles: finalMd === null ? unmeasured("02-reviewed.md ausente") : titlesGate(editionDir, finalDestaques, pipeline?.destaques ?? null, match),
-    social: socialGate(editionDir, health, snapshots),
+    social: socialGate(editionDir, health, snapshots, finalMd),
     images: imagesGate(editionDir, finalDestaques, match),
   };
   // Cortes: os da newsletter (por URL) + `pool-cut` do Stage 1 que o texto não
@@ -926,8 +1015,9 @@ function main(): void {
       g.status === "unmeasured" ? `${name}=?` : `${name}=${g.changes.length}`,
     );
     const inc = r.inclusions === null ? "?" : String(r.inclusions.length);
+    const boxes = r.gates.newsletter.boxes?.length ?? 0;
     console.log(
-      `${r.edition}  braço=${r.arm.padEnd(7)} ${verdict(r.zero_manual_edits).padEnd(16)} baseline=${r.baseline_status.padEnd(7)} ${parts.join(" ")}  cortes=${r.cuts.length} inclusões=${inc}`,
+      `${r.edition}  braço=${r.arm.padEnd(7)} ${verdict(r.zero_manual_edits).padEnd(16)} baseline=${r.baseline_status.padEnd(7)} ${parts.join(" ")}  cortes=${r.cuts.length} inclusões=${inc} caixas=${boxes}`,
     );
   }
   console.log(

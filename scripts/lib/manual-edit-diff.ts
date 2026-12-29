@@ -39,6 +39,7 @@
  */
 
 import { BEEHIIV_BASE_URL } from "./edition-url.ts";
+import { locateIsolatedBoxRanges } from "./newsletter-parse.ts";
 
 /** Seções cujo conteúdo é preenchimento de template/pipeline, não texto revisável. */
 export const PIPELINE_OWNED_SECTIONS = ["É IA?", "ERRO INTENCIONAL", "SORTEIO", "PARA ENCERRAR"] as const;
@@ -248,6 +249,8 @@ export interface SectionChange {
   /** Até 2 linhas de amostra de cada lado, cortadas em 120 chars. */
   sample_removed: string[];
   sample_added: string[];
+  /** 1ª linha adicionada inteira: quem publica mascara ANTES de cortar (#17639). */
+  first_added?: string;
 }
 
 function splitSections(md: string): Map<string, string[]> {
@@ -300,9 +303,35 @@ export function diffBySection(baseline: string, final: string): SectionChange[] 
       removed: removed.length,
       sample_removed: removed.slice(0, 2).map(cut),
       sample_added: added.slice(0, 2).map(cut),
+      ...(added[0] ? { first_added: added[0] } : {}),
     });
   }
   return changes;
+}
+
+/**
+ * Separa as caixas de divulgação (os blocos que o render trata como caixa) do
+ * resto do texto. Caixa é escolha de campanha do editor, não correção do texto
+ * da pipeline (#17639). Caixa colada no destaque, sem `---`, fica no texto e
+ * segue contando. Entrada já normalizada.
+ */
+export function splitDivulgacaoBoxes(md: string): { md: string; boxes: string[] } {
+  const ranges = locateIsolatedBoxRanges(md).sort((a, b) => a.start - b.start);
+  let rest = md;
+  for (const r of [...ranges].reverse()) rest = rest.slice(0, r.start) + rest.slice(r.end);
+  return { md: rest, boxes: ranges.map((r) => md.slice(r.start, r.end).trim()) };
+}
+
+/** Caixas que saíram × entraram, pareadas na ordem. Pura. */
+export function diffDivulgacaoBoxes(baseline: readonly string[], final: readonly string[]): string[] {
+  const removed = multisetMinus(baseline, final);
+  const added = multisetMinus(final, baseline);
+  const title = (box: string) => `"${box.split("\n")[0].replace(/\*\*/g, "").slice(0, 80)}"`;
+  return Array.from({ length: Math.max(removed.length, added.length) }, (_, i) => {
+    if (removed[i] === undefined) return `caixa incluída: ${title(added[i])}`;
+    if (added[i] === undefined) return `caixa removida: ${title(removed[i])}`;
+    return `caixa: ${title(removed[i])} → ${title(added[i])}`;
+  });
 }
 
 // ---------------------------------------------------------------------------
