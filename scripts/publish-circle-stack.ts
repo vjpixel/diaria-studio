@@ -119,6 +119,7 @@ import { notifyEditor, type NotifyEditorFinding } from "./lib/editor-notify.ts";
 import { CIRCLE_STACK_PUBLISH_HOUR, circleStackPostLinkLine, isCircleStackScheduledRunPast } from "./lib/circle-stack-schedule.ts";
 import {
   ALARM_LABEL,
+  closeAlarmIssueWithComment,
   defaultAlarmGhRun,
   extractAlarmFingerprintForCheck,
   findExistingAlarmIssue,
@@ -905,7 +906,7 @@ export function closeCircleStackNotifyIssues(
     const existing = findExistingAlarmIssue(CIRCLE_STACK_NOTIFY_CHECK, fingerprint, cwd, run);
     if (!existing || existing.state !== "OPEN") continue;
     const comment = `Ciclo ${cycle} publicado no Radar de Notícias Stack em ${publishedAt} (state confirmado pelo webhook).`;
-    const res = run(["issue", "close", String(existing.issueNumber), "--comment", comment, "--reason", "completed"], cwd);
+    const res = closeAlarmIssueWithComment(existing.issueNumber, comment, "completed", cwd, run);
     if (res.status === 0) closed.push(existing.issueNumber);
     else failed.push(`#${existing.issueNumber}`);
   }
@@ -984,19 +985,17 @@ export function closeStaleCircleStackNotifyIssues(
   const closed: number[] = [];
   const failed: number[] = [];
   for (const item of plan.close) {
-    const args =
+    const [comment, reason] =
       item.kind === "unpublished"
-        ? [
-            "issue", "close", String(item.issueNumber),
-            "--comment", `Semana não publicada: o ciclo ${item.cycle} não foi enviado ao Radar de Notícias Stack e a prévia do ciclo ${currentCycle} já substituiu esta (fechada automaticamente, #10965).`,
-            "--reason", "not planned",
-          ]
-        : [
-            "issue", "close", String(item.issueNumber),
-            "--comment", `Ciclo ${item.cycle} consta como publicado no state local — fechada automaticamente pela task do ciclo ${currentCycle} (#10965).`,
-            "--reason", "completed",
-          ];
-    (run(args, cwd).status === 0 ? closed : failed).push(item.issueNumber);
+        ? ([
+            `Semana não publicada: o ciclo ${item.cycle} não foi enviado ao Radar de Notícias Stack e a prévia do ciclo ${currentCycle} já substituiu esta (fechada automaticamente, #10965).`,
+            "not planned",
+          ] as const)
+        : ([
+            `Ciclo ${item.cycle} consta como publicado no state local — fechada automaticamente pela task do ciclo ${currentCycle} (#10965).`,
+            "completed",
+          ] as const);
+    (closeAlarmIssueWithComment(item.issueNumber, comment, reason, cwd, run).status === 0 ? closed : failed).push(item.issueNumber);
   }
   return { closed, failed, kept: plan.keep.map((k) => k.issueNumber), listed: true };
 }

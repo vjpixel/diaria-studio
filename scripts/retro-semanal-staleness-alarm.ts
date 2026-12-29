@@ -76,6 +76,7 @@ import {
   type AlarmReconcileAction,
   type AlarmFindingOutcome,
   type GhRunFn,
+  closeAlarmIssueWithComment,
 } from "./lib/alarm-issues.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -226,7 +227,7 @@ export function applyProvenScheduledCloses(
     const comment =
       `Fechada automaticamente: o carrossel "highlights" do sábado ${p.saturday} consta agendado em ` +
       `data/weekly/${p.saturday}/06-weekly-published.json (#15333).`;
-    const res = run(["issue", "close", String(p.issueNumber), "--comment", comment, "--reason", "not planned"], opts.cwd);
+    const res = closeAlarmIssueWithComment(p.issueNumber, comment, "not planned", opts.cwd, run);
     if (res.status !== 0) {
       failed.push(p.issueNumber);
       continue;
