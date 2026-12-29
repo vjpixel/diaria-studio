@@ -8,7 +8,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,8 @@ import {
   codexLockArgs,
   parseCodexLockArgs,
   runCodexLocked,
+  GATE_MAX_AGE_MS,
+  SLOT_MAX_AGE_MS,
   withCodexSlot,
   withCodexSolo,
   withCodexSoloRetry,
@@ -24,7 +26,7 @@ import {
 import { lockHostId } from "../scripts/lib/file-lock.ts";
 import { runImageScript } from "../scripts/lib/run-image-script.ts";
 import { runWithImageFallback } from "../scripts/lib/image-backends.ts";
-import { eiaSoloWaitS } from "../scripts/eia-compose.ts";
+import { eiaCodexLockArgs, eiaImageSteps, eiaSoloWaitS, runNode } from "../scripts/eia-compose.ts";
 import { generateCarouselImage } from "../scripts/carrossel-narrativo.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -65,7 +67,7 @@ async function fakeCodexEnv({ fail = false, gated = false } = {}) {
 const fs = require("node:fs"), path = require("node:path");
 const dir = ${JSON.stringify(dir)};
 const id = "11111111-2222-3333-4444-555555555555";
-fs.writeFileSync(path.join(dir, "started"), "1");
+fs.appendFileSync(path.join(dir, "started"), "1");
 const born = Date.now();
 const timer = setInterval(() => {
   if (Date.now() - born > 20000) process.exit(9); // teste que falhou não deixa processo órfão
@@ -88,17 +90,20 @@ const timer = setInterval(() => {
     const child = spawn(process.execPath, [CLI, "p.json", "out.jpg", ...flags], {
       cwd: dir,
       env: { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, CODEX_HOME: join(home, ".codex") },
-      stdio: ["ignore", "ignore", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
     });
+    let stdout = "";
+    child.stdout.on("data", (c) => (stdout += c));
     let stderr = "";
     child.stderr.on("data", (c) => (stderr += c));
-    return new Promise<{ code: number | null; stderr: string }>((r) => child.on("close", (code) => r({ code, stderr })));
+    return new Promise<{ code: number | null; stdout: string; stderr: string }>((r) => child.on("close", (code) => r({ code, stdout, stderr })));
   };
   return {
     dir,
     lockDir,
     run,
     started: () => existsSync(join(dir, "started")),
+    calls: () => (existsSync(join(dir, "started")) ? readFileSync(join(dir, "started"), "utf8").length : 0),
     go: () => writeFileSync(join(dir, "go"), "1"),
     output: () => existsSync(join(dir, "out.jpg")),
   };
@@ -144,14 +149,26 @@ describe("#17783: CLI do codex-image.js (Etapa 3 e É IA?)", posix, () => {
     assert.equal(env.output(), true);
   });
 
-  it("prazo vencido: não gera e a API paga não é usada (exit 75 atravessa o processo)", async () => {
+  it("prazo vencido: gera uma vez assim mesmo; se falhar, a API paga não é usada (exit 75)", async () => {
+    for (const fail of [false, true]) {
+      const env = await fakeCodexEnv({ fail });
+      const carousel = await hold((fn) => withCodexSlot(fn, { dir: env.lockDir }));
+      const { code, stderr } = await env.run("--solo", "--lock-wait", "0.1");
+      await carousel.release();
+      assert.match(stderr, /gerando sem trava solo/);
+      assert.equal(env.calls(), 1);
+      assert.equal(code, fail ? 75 : 0, stderr);
+    }
+  });
+
+  it("stdout do CLI leva só o caminho, mesmo com aviso de trava", async () => {
     const env = await fakeCodexEnv();
-    const carousel = await hold((fn) => withCodexSlot(fn, { dir: env.lockDir }));
-    const { code, stderr } = await env.run("--solo", "--lock-wait", "0.1");
-    await carousel.release();
-    assert.equal(code, 75, stderr);
-    assert.match(stderr, /não veio no prazo/);
-    assert.equal(env.started(), false);
+    const solo = await hold((fn) => withCodexSolo(fn, { dir: env.lockDir }));
+    const { code, stdout, stderr } = await env.run("--lock-wait", "0.1");
+    await solo.release();
+    assert.equal(code, 0, stderr);
+    assert.match(stderr, /gerando sem vaga/);
+    assert.equal(stdout, "out.jpg\n");
   });
 
   it("edição sozinha: gera sem esperar e não deixa vaga para trás", async () => {
@@ -241,10 +258,45 @@ describe("#17783: dono morto, repetição e ligações", () => {
     assert.throws(() => parseCodexLockArgs(["--lock-wait"]), /--lock-wait/);
   });
 
-  it("É IA?: a espera solo encolhe com o tempo já gasto da janela de 10 min", () => {
-    assert.equal(eiaSoloWaitS(10, 300), 180);
-    assert.equal(eiaSoloWaitS(200, 300), 70);
-    assert.equal(eiaSoloWaitS(400, 300), 15);
+  it("É IA?: a espera solo desconta vaga, 1ª tentativa e API; sem tempo, não repete", () => {
+    assert.equal(eiaSoloWaitS(0, 100), 150);
+    assert.equal(eiaSoloWaitS(10, 300), 125);
+    assert.equal(eiaSoloWaitS(90, 300), 45);
+    assert.equal(eiaSoloWaitS(135, 300), 0);
+    assert.equal(eiaSoloWaitS(136, 300), undefined);
+    assert.deepEqual(eiaCodexLockArgs("scripts/codex-image.js", "gemini", 10, 300), ["--retry-solo", "--lock-wait", "125"]);
+    assert.deepEqual(eiaCodexLockArgs("scripts/codex-image.js", "gemini", 240, 300), ["--lock-wait", "15"]);
+    assert.deepEqual(eiaCodexLockArgs("scripts/codex-image.js", undefined, 10, 300), ["--lock-wait", "15"]);
+    assert.deepEqual(eiaCodexLockArgs("scripts/antigravity-image.js", "gemini", 10, 300), []);
+  });
+
+  it("É IA? com o Codex de principal: o degrau não repete por fora do CLI", async () => {
+    let primary = 0;
+    const steps = eiaImageSteps("gemini", "codex", {
+      primary: () => { primary++; throw new Error("429"); },
+      preparePrompt: async () => {},
+      fallback: () => {},
+    });
+    await assert.rejects(async () => steps.runPrimary(), /429/);
+    assert.equal(primary, 1);
+  });
+
+  it("É IA?: exit 75 do filho chega pelo runNode como falha que não autoriza a API", () => {
+    const script = join(tmp(), "falha.cjs");
+    writeFileSync(script, "process.exit(75)");
+    assert.throws(() => runNode(script, []), (e: { noLastResort?: boolean }) => e.noLastResort === true);
+  });
+
+  it("trava com PID reaproveitado vence por idade no mesmo host", async () => {
+    const dir = tmp();
+    mkdirSync(join(dir, "slots"), { recursive: true });
+    const alive = JSON.stringify({ pid: process.pid, host: lockHostId(), ts: 0, token: "t" });
+    for (const [file, ageMs] of [[join(dir, "gate.lock"), GATE_MAX_AGE_MS], [join(dir, "slots", "velho.lock"), SLOT_MAX_AGE_MS]] as const) {
+      writeFileSync(file, alive);
+      const old = (Date.now() - ageMs - 60_000) / 1000;
+      utimesSync(file, old, old);
+    }
+    assert.equal(await withCodexSolo(async () => "ok", { dir, pollMs: 2, waitMs: 500 }), "ok");
   });
 });
 
@@ -266,13 +318,69 @@ describe("#17783: quem chama o Codex pede a trava", () => {
     await carousel;
     assert.equal(calls, 1);
   });
+});
 
-  // Rodar esses dois de ponta a ponta chamaria o gerador principal de verdade.
-  it("image-generate e eia-compose passam as flags de trava ao gerador", () => {
-    const source = (f: string) => readFileSync(join(ROOT, "scripts", f), "utf8");
-    assert.match(source("image-generate.ts"), /codexLockArgs\(script, lastResort \? "solo" : undefined\)[\s\S]*\.\.\.lockArgs/);
-    const eia = source("eia-compose.ts");
-    assert.match(eia, /codexLockArgs\(script, lastResort \? "retry-solo" : undefined/);
-    assert.equal(eia.match(/\.\.\.lockArgs\(/g)?.length, 2);
+/**
+ * `image-generate.ts` de ponta a ponta, com `agy` e `codex` falsos no PATH, HOME
+ * temporário e sem chave da API: o `agy` falha e o Codex de reserva gera.
+ */
+async function imageGenerateEnv() {
+  const dir = tmp();
+  const bin = join(dir, "bin");
+  const home = join(dir, "home");
+  const edition = join(dir, "261230");
+  for (const d of [bin, home, edition]) mkdirSync(d, { recursive: true });
+  await sharp({ create: { width: 1600, height: 800, channels: 3, background: "#00a0a0" } }).png().toFile(join(dir, "wide.png"));
+  await sharp({ create: { width: 864, height: 1080, channels: 3, background: "#00a0a0" } }).png().toFile(join(dir, "tall.png"));
+  writeFileSync(join(bin, "agy"), "#!/usr/bin/env node\nprocess.exit(1);\n");
+  writeFileSync(join(bin, "codex"), `#!/usr/bin/env node
+const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
+const dir = ${JSON.stringify(dir)};
+const prompt = fs.readFileSync(0, "utf8");
+const src = path.join(dir, prompt.includes("Format: portrait 4:5") ? "tall.png" : "wide.png");
+const id = crypto.randomUUID();
+fs.appendFileSync(path.join(dir, "started"), "1");
+const born = Date.now();
+const timer = setInterval(() => {
+  // Só termina quando as duas gerações estão em voo (ou desiste, sem deixar órfão).
+  if (fs.readFileSync(path.join(dir, "started"), "utf8").length < 2) {
+    if (Date.now() - born > 20000) process.exit(9);
+    return;
+  }
+  clearInterval(timer);
+  const out = path.join(dir, "home", ".codex", "generated_images", id);
+  fs.mkdirSync(out, { recursive: true });
+  fs.copyFileSync(src, path.join(out, "a.png"));
+  fs.copyFileSync(src, "image.png");
+  console.log(JSON.stringify({ type: "thread.started", thread_id: id }));
+  console.log(JSON.stringify({ type: "turn.completed" }));
+}, 10);
+`);
+  for (const f of ["agy", "codex"]) chmodSync(join(bin, f), 0o755);
+  writeFileSync(join(dir, "02-d1-prompt.md"), "Uma cena de teste.");
+  const run = (...flags: string[]) => {
+    const child = spawn(process.execPath, [
+      "--import", "tsx", join(ROOT, "scripts", "image-generate.ts"),
+      "--editorial", join(dir, "02-d1-prompt.md"), "--out-dir", `${edition}/`, "--destaque", "d1", ...flags,
+    ], {
+      cwd: ROOT,
+      env: { ...process.env, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, CODEX_HOME: join(home, ".codex"), GEMINI_API_KEY: "" },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (c) => (stderr += c));
+    return new Promise<{ code: number | null; stderr: string }>((r) => child.on("close", (code) => r({ code, stderr })));
+  };
+  return { dir, edition, run };
+}
+
+describe("#17783: gate 4 com o agy fora", posix, () => {
+  it("2x1 e 4x5 do mesmo destaque, ao mesmo tempo, geram os dois pelo Codex", async () => {
+    const env = await imageGenerateEnv();
+    const results = await Promise.all([env.run("--keep-4x5-nativo"), env.run("--ratio", "4x5", "--force")]);
+    for (const r of results) assert.equal(r.code, 0, r.stderr);
+    assert.equal(readFileSync(join(env.dir, "started"), "utf8"), "11");
+    assert.ok(existsSync(join(env.edition, "04-d1-2x1.jpg")));
+    assert.doesNotMatch(results.map((r) => r.stderr).join(""), /trava solo|último recurso/);
   });
 });

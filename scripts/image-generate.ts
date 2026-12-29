@@ -323,6 +323,8 @@ async function main() {
   const force = parsed.flags.has("force") || !!args["force"];
   // #14036: o 4x5 do mesmo destaque roda junto, com --force — não purgar o nativo.
   const keep4x5Nativo = parsed.flags.has("keep-4x5-nativo") || !!args["keep-4x5-nativo"];
+  // #17783: só o `stage-3-run.ts` passa, na repetição das que falharam em paralelo.
+  const serialRetry = parsed.flags.has("serial-retry") || !!args["serial-retry"];
 
   if (!editorialPath || !outDir || !destaque) {
     console.error(
@@ -481,8 +483,9 @@ async function main() {
     ? undefined
     : resolveImageLastResort(platformCfg, edition);
   const runBackend = (script: string, extra: string[] = []): void => {
-    // #17783: com a API paga à frente, o Codex roda sozinho na máquina (é a repetição em série da Etapa 3).
-    const lockArgs = codexLockArgs(script, lastResort ? "solo" : undefined);
+    // #17783: com a API paga à frente, só a repetição em série da Etapa 3 vai direto
+    // sozinha; os demais tentam em paralelo (o gate 4 gera 2x1 e 4x5 juntos).
+    const lockArgs = codexLockArgs(script, lastResort ? (serialRetry ? "solo" : "retry-solo") : undefined);
     runImageScript(resolve(ROOT, "scripts", script), [sdPromptPath, outJpgPath, filenamePrefix, ...lockArgs, ...extra], ROOT);
   };
   try {
