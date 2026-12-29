@@ -55,7 +55,7 @@ const REFUSES_WITH_EFFECT: Record<string, { effects: string[]; code: number }> =
   "publish-linkedin-personal.ts": { effects: ["arm"], code: 4 },
   "publish-manual-de-bolso-kit.ts": { effects: ["push"], code: 2 },
   "publish-manual-de-bolso.ts": { effects: ["push"], code: 2 },
-  "publish-shorts.ts": { effects: ["publish", "mark", "mark-replaced", "confirm-instagram", "confirm"], code: 2 },
+  "publish-shorts.ts": { effects: ["publish", "mark", "mark-replaced", "mark-not-sent", "confirm-instagram", "confirm"], code: 2 },
   "publish-voto-tema-kit.ts": { effects: ["push"], code: 2 },
 };
 

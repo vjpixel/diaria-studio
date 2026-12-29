@@ -18,6 +18,7 @@ export const USAGE =
   "                       [--edition-dir DIR] [--edition-url URL] [--edition AAMMDD]\n" +
   "     publish-shorts.ts AAMMDD --mark youtube_shorts=URL | facebook_profile=URL | linkedin_page_repost=URL | linkedin_profile=URL | threads_profile=URL\n" +
   "     publish-shorts.ts AAMMDD --mark x=buffer:ID | x_profile=buffer:ID | tiktok=buffer:ID [--scheduled-at ISO] [--thumbnail-offset MS]\n" +
+  "     publish-shorts.ts AAMMDD | --corte SLUG  --mark-not-sent DEST              # #17879: send_unknown conferido na rede que NÃO saiu: libera o reenvio\n" +
   "     publish-shorts.ts AAMMDD --replace-scheduled --video PATH_PROPRIO [--only ...] [--publish --confirm-publish AAMMDD]\n" +
   "                                                                                 # troca o VÍDEO dos posts JÁ AGENDADOS (V1 por V2) no mesmo horário (#12279): plano sem --publish;\n" +
   "                                                                                 # o --publish só sai com o grant --replace-scheduled do plano; Buffer via skill (--mark-replaced x=buffer:ANTIGO, depois --mark ... --replaces buffer:ANTIGO --video-sha256 H)\n" +
@@ -46,6 +47,18 @@ export const USAGE =
 
 /** Flags booleanas do `publish-shorts.ts` (não levam valor). */
 export const SHORTS_BOOLEAN_FLAGS = ["publish", "now", "confirm-instagram", "linkedin-timer", "instagram-timer", "threads-timer", "force-youtube", "keep-video", "update-scheduled", "replace-scheduled", "require-corte-authorization", "cancel", "reschedule", "update-published", ALLOW_UNWATCHED_DIR_FLAG] as const;
+
+/** #17879: `--mark-not-sent` é um passo próprio. `null` = ok. */
+export function markNotSentArgsError(flags: ReadonlySet<string>, values: Readonly<Record<string, string>>): string | null {
+  if (flags.has("mark-not-sent")) return "--mark-not-sent precisa do destino (ex.: --mark-not-sent linkedin_profile)";
+  if (values["mark-not-sent"] === undefined) return null;
+  const allowed = new Set(["mark-not-sent", "corte", "edition", "edition-dir"]);
+  const bad = [
+    ...[...flags].filter((f) => f !== ALLOW_UNWATCHED_DIR_FLAG),
+    ...Object.keys(values).filter((k) => !allowed.has(k)),
+  ];
+  return bad.length ? `--mark-not-sent é um passo próprio: não combina com ${bad.map((k) => `--${k}`).join(", ")} (#17879)` : null;
+}
 
 /** #12279: flags que não combinam com `--replace-scheduled` (corte, timers, publicação na hora, outras trocas). */
 export const REPLACE_SCHEDULED_FORBIDDEN_FLAGS = [

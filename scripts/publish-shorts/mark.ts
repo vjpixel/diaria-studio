@@ -1,7 +1,7 @@
 /**
  * #14327: `--mark-replaced` e `--mark` (registro à mão de destino guiado, da
- * Buffer e da troca agendada), extraídos de `mainUnlocked` (`run.ts`) sem
- * mudar a lógica. Cada um é uma rodada inteira: grava, imprime o JSON e
+ * Buffer e da troca agendada), extraídos de `mainUnlocked` (`run.ts`), e o
+ * `--mark-not-sent` (#17879). Cada um é uma rodada inteira: grava, imprime o JSON e
  * devolve o exit code.
  */
 import { readFileSync } from "node:fs";
@@ -16,8 +16,11 @@ import {
   readShortsRegistry,
   readShortReplacements,
   recordShortReplacement,
+  removeUnconfirmedShortEntry,
 } from "../lib/diaria/shorts-published-store.ts";
+import { clearShortSendingAll, readShortsSending } from "../lib/diaria/shorts-sending-marker.ts";
 import { carryOverCover } from "../lib/diaria/short-cover.ts";
+import { SHORTS_TIMER_LOCK_STALE_MS } from "../lib/diaria/vertical-download-guard.ts";
 import { ROOT } from "./_shared.ts";
 import { parseMarkArg, buildMarkEntry, parseThumbnailOffsetArg } from "./run-checks.ts";
 import { type ReplacementStoreArg, bufferDeletedRefusal, bufferReplacementMarkRefusal, applyBufferReplacementMark } from "./buffer.ts";
@@ -99,7 +102,8 @@ export function runMark(input: {
     console.error(offset.error);
     return 2;
   }
-  const built = buildMarkEntry(mark, values["scheduled-at"], new Date().toISOString(), offset.value);
+  const previous = published.entries.find((e) => e.destination === mark.destination);
+  const built = buildMarkEntry(mark, values["scheduled-at"], new Date().toISOString(), offset.value, previous);
   if (!built.ok) {
     console.error(built.error);
     return 2;
@@ -117,18 +121,8 @@ export function runMark(input: {
     }
   };
   // #11547: a confirmação (`x=URL`) mantém o registro da capa do agendamento.
-  const markEntry = carryOverCover(built.entry, values["replaces"] !== undefined ? undefined : published.entries.find((e) => e.destination === mark.destination));
-  // O `video_id` e o horário do envio ficam: com o horário no futuro o Reel ainda está agendado, e o `--cancel` precisa dos dois.
-  const resolved = facebookUnknown
-    ? {
-        ...facebookUnknown,
-        ...markEntry,
-        id: facebookUnknown.id,
-        scheduled_at: facebookUnknown.scheduled_at,
-        status: Date.parse(facebookUnknown.scheduled_at ?? "") > Date.now() ? ("scheduled" as const) : ("published" as const),
-      }
-    : markEntry;
-  const newEntry = videoSha ? { ...resolved, video_sha256: videoSha } : resolved;
+  const markEntry = carryOverCover(built.entry, values["replaces"] !== undefined ? undefined : previous);
+  const newEntry = videoSha ? { ...markEntry, video_sha256: videoSha } : markEntry;
   if (values["replaces"] !== undefined) {
     // #12279: o post novo da Buffer que troca o agendado antigo (criado pela skill depois da rodada de troca).
     let replaced: ReturnType<typeof readShortReplacements>;
@@ -178,5 +172,39 @@ export function runMark(input: {
   if (firstCommentReminder) console.error(`[aviso] instagram: ${firstCommentReminder}`);
   console.log(JSON.stringify({ marked: mark.destination, url: mark.url, ...(mark.bufferId ? { buffer_id: mark.bufferId } : {}), ...(firstCommentReminder ? { first_comment_reminder: firstCommentReminder } : {}) }));
   cleanup();
+  return 0;
+}
+
+/**
+ * #17879: `--mark-not-sent DEST`, depois de conferir na rede que o envio
+ * ambíguo (`send_unknown`) NÃO saiu: tira a entrada do registro (todos os
+ * arquivos) e a marca de envio, e o destino volta a poder ser enviado.
+ */
+export function runMarkNotSent(input: { dir: string; aammdd: string; destination: string; now?: Date }): number {
+  const { dir, aammdd, destination } = input;
+  const now = input.now ?? new Date();
+  try {
+    // O YouTube grava `send_unknown` ANTES do upload: marca recente pode ser envio vivo, não ambíguo.
+    const live = readShortsSending(dir, aammdd).some((m) => {
+      if (m.destination !== destination) return false;
+      const age = now.getTime() - Date.parse(m.started_at);
+      return Number.isNaN(age) || age <= SHORTS_TIMER_LOCK_STALE_MS;
+    });
+    if (live) {
+      console.error(`publish-shorts: ${destination} tem envio iniciado há menos de ${SHORTS_TIMER_LOCK_STALE_MS / 60_000} min e pode ainda estar em curso: nada feito; repita depois (#17879)`);
+      return 2;
+    }
+    const removed = removeUnconfirmedShortEntry(dir, aammdd, destination, now.toISOString());
+    if (!removed.ok) {
+      console.error(`publish-shorts: ${removed.error}`);
+      return 2;
+    }
+    clearShortSendingAll(dir, aammdd, destination);
+  } catch (e) {
+    console.error(`publish-shorts: ${(e as Error).message}`);
+    return 2;
+  }
+  console.error(`[aviso] ${destination}: liberado para reenvio. Se o destino é de um timer do 300 e o horário ainda está na janela dele, o timer pode publicar sozinho.`);
+  console.log(JSON.stringify({ marked_not_sent: destination }));
   return 0;
 }

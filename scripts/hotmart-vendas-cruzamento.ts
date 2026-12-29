@@ -117,6 +117,9 @@ async function main(): Promise<number> {
   }
   let assinantes: AssinanteStore[];
   try {
+    // #17880: decisão — sem filtro de conta interna/de teste. É conferência de
+    // vendas reais contra a base: tirar um comprador interno do store o faria
+    // aparecer como "fora da base".
     assinantes = assinantesDoStore(getAllAliasesBySubscriber(db), getAllSubscriptionsBySubscriber(db));
   } finally {
     db.close();

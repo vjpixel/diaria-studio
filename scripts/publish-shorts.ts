@@ -19,7 +19,13 @@
  *   npx tsx scripts/publish-shorts.ts AAMMDD --from-drive FILE_ID
  *                                                           # baixa o vertical do Drive (OAuth do projeto, não o conector)
  *   npx tsx scripts/publish-shorts.ts AAMMDD --mark youtube_shorts=URL
- *                                                           # registra destino GUIADO já feito
+ *                                                           # registra destino GUIADO já feito (com URL, o
+ *                                                           # scheduled_at anterior fica; no futuro, segue scheduled, #17879)
+ *   npx tsx scripts/publish-shorts.ts AAMMDD --mark-not-sent DEST
+ *                                                           # #17879: conferi na rede e o send_unknown NÃO saiu: tira a
+ *                                                           # entrada e a marca de envio e libera o reenvio (no corte,
+ *                                                           # --corte SLUG --mark-not-sent DEST). Não publica nada; um
+ *                                                           # timer do 300 dono do destino pode publicar em seguida.
  *   npx tsx scripts/publish-shorts.ts AAMMDD --confirm-instagram [--since ISO] [--media-id ID] [--url URL]
  *                                                           # registra o Reels postado no Chrome (lê /media, #10915;
  *                                                           # #11794: a autora à mão é a @diar.ia.br, a conta da API;
@@ -498,6 +504,6 @@ export {
 export type { WorkerInstagramAccount } from "./lib/diaria/short-video.ts";
 
 if (isMainModule(import.meta.url)) {
-  if (refuseDryRun(process.argv.slice(2), "publish-shorts.ts", ["publish", "mark", "mark-replaced", "confirm-instagram", "confirm"])) process.exit(2); // #17292
+  if (refuseDryRun(process.argv.slice(2), "publish-shorts.ts", ["publish", "mark", "mark-replaced", "mark-not-sent", "confirm-instagram", "confirm"])) process.exit(2); // #17292
   runCli(main, { onError: (e) => console.error("publish-shorts:", e instanceof Error ? e.message : e) });
 }
