@@ -55,11 +55,11 @@ test("comando reescrito pelo hook chega ao shell", () => {
   });
 });
 
-test("o id do runner vence o da conversa; sem Git Bash no Windows o comando não muda", () => {
+test("o id do runner vence o da conversa; sem Git Bash no Windows o comando é negado", () => {
   const run = () => ({ status: 0, stdout: "" });
   const r = decide(sh("x"), { settings, run, bash: null, env: { DIARIA_AGY_SESSION_ID: "do-runner" }, platform: "linux" });
   assert.match(r.overwrite.CommandLine, /CLAUDE_CODE_SESSION_ID=do-runner; x$/);
-  assert.deepEqual(decide(sh("x"), { settings, run, bash: null, env: {}, platform: "win32" }), {});
+  assert.equal(decide(sh("x"), { settings, run, bash: null, env: {}, platform: "win32" }).decision, "deny");
 });
 
 test("hook que não termina, prazo estourado e chamada malformada negam", () => {
