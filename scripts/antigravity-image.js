@@ -169,6 +169,8 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
     throw new Error('ANTIGRAVITY_INVALID_CONFIG: model e timeout_seconds positivo são obrigatórios');
   }
   const refs = Array.isArray(sd.reference_images) ? sd.reference_images : [];
+  // `reference_mode: "identity"` (retrato da capa do YouTube) só existe no Codex: aqui sairia sem a instrução de manter a pessoa.
+  if (sd.reference_mode) throw new Error(`ANTIGRAVITY_REFERENCE_MODE_UNSUPPORTED: reference_mode "${sd.reference_mode}" só no Codex`);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-img-'));
   const cleanupTmp = trackTempDir(tmp, cleanupOptions); // #16501: também em sinal e na saída
   let isolated;

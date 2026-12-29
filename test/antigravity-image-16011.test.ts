@@ -153,6 +153,12 @@ describe('Antigravity #16011', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it('#17645: reference_mode (retrato da capa) é recusado antes de chamar o agy', async () => {
+    await assert.rejects(generateWithAntigravity({ ...sd, reference_images: ['ref.jpg'], reference_mode: 'identity' }, 'unused.jpg', {}, () => {
+      assert.fail('must not invoke agy');
+    }), /ANTIGRAVITY_REFERENCE_MODE_UNSUPPORTED/);
+  });
+
   it('#17645: referência ausente ou que não é imagem falha antes de chamar o agy', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ref-'));
     try {
