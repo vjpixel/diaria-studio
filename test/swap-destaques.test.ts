@@ -575,6 +575,8 @@ describe("swap-destaques.ts CLI (#8995)", () => {
         "https://novo.com/x",
         "--d1-title",
         "X",
+        "--d1-negative-impact",
+        "nao",
       ]);
       assert.equal(status, 0);
       const parsed = JSON.parse(stdout);
@@ -630,6 +632,8 @@ describe("swap-destaques.ts CLI (#8995)", () => {
         "https://novo.com/x",
         "--d1-title",
         "X",
+        "--d1-negative-impact",
+        "nao",
       ]);
       assert.equal(status, 0);
       const parsed = JSON.parse(stdout);

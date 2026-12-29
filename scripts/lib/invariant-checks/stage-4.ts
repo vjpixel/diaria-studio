@@ -72,6 +72,7 @@ import {
   checkTruncatedSecondaryItemSummary,
 } from "./stage-4/conteudo.ts";
 import {
+  checkDestaqueRankMatchesPosition,
   checkClaricePending,
   checkClaricePendingFooterCredit,
   checkEditionSyncConflicts,
@@ -486,6 +487,13 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#3916",
     stage: 4,
     run: checkHasNegativeImpactHighlight,
+  },
+  {
+    id: "destaque-rank-matches-position",
+    description: "highlights[].rank igual à posição em 01-approved*.json (#17637, warning-only)",
+    source_issue: "#17637",
+    stage: 4,
+    run: checkDestaqueRankMatchesPosition,
   },
   {
     id: "fact-recurrence", description: "Possível mesmo fato em todas as seções (heurístico, warning-only)",
