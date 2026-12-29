@@ -107,7 +107,8 @@ describe("evaluateAndAlarmDrift — ciclo abre/fecha (#9016)", () => {
       if (i === 0) assert.deepEqual(verbs(), ["issue comment"], "1ª execução limpa comenta 'não reproduz'");
       if (i === 1) assert.deepEqual(verbs(), [], "meio da faixa só avança o streak, sem gh");
       if (i === cleanDays.length - 1) {
-        assert.deepEqual(verbs(), ["issue close"], "N-ésima execução limpa fecha");
+        // #17611: o fechamento é seguido da remoção da label de bloqueio.
+        assert.deepEqual(verbs(), ["issue close", "api -X"], "N-ésima execução limpa fecha");
         assert.equal(calls[0]![2], "777");
         assert.ok(entry.closedAt, "closedAt setado após fechar");
       }

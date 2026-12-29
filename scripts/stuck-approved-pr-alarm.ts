@@ -39,7 +39,7 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
-import { findExistingAlarmIssue } from "./lib/alarm-issues.ts";
+import { closeAlarmIssueWithComment, findExistingAlarmIssue } from "./lib/alarm-issues.ts";
 import { publicPrTitle } from "./lib/trusted-item-author.ts";
 import { spawnGhSync } from "./lib/shared/gh-run.ts";
 import { isDefaultIssueRepo, loadIssueRepos } from "./lib/issue-repos.ts";
@@ -261,10 +261,7 @@ function commentIfSetChanged(issueNumber: number, setKey: string, body: string):
 function closeResolvedAlarmIssue(): boolean {
   const existing = findExistingAlarmIssue(ALARM_CHECK, STUCK_APPROVED_PR_ALARM_FINGERPRINT, ROOT);
   if (!existing || existing.state !== "OPEN") return true;
-  const closed = spawnGhSync(
-    ["issue", "close", String(existing.issueNumber), "--comment", "Nenhuma PR aprovada e verde está parada: alarme resolvido.", "--reason", "completed"],
-    ROOT,
-  );
+  const closed = closeAlarmIssueWithComment(existing.issueNumber, "Nenhuma PR aprovada e verde está parada: alarme resolvido.", "completed", ROOT);
   if (closed.status !== 0) {
     console.error(`${LOG_PREFIX} gh issue close ${existing.issueNumber} falhou (status ${closed.status}).`);
     return false;
