@@ -8,7 +8,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +30,9 @@ import { eiaCodexLockArgs, eiaImageSteps, eiaSoloWaitS, runNode } from "../scrip
 import { generateCarouselImage } from "../scripts/carrossel-narrativo.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// O `image-generate.ts` real grava o run-log a partir do seu ROOT: desviado para o tmp.
+const RUN_LOG = join(mkdtempSync(join(tmpdir(), "codex-lock-log-")), "run-log.jsonl");
+process.env.DIARIA_RUN_LOG_PATH = RUN_LOG;
 const CLI = join(ROOT, "scripts", "codex-image.js");
 const posix = { skip: process.platform === "win32" && "o Codex falso é um script com shebang" };
 const tmp = () => mkdtempSync(join(tmpdir(), "codex-lock-"));
@@ -167,7 +170,7 @@ describe("#17783: CLI do codex-image.js (Etapa 3 e É IA?)", posix, () => {
     const { code, stdout, stderr } = await env.run("--lock-wait", "0.1");
     await solo.release();
     assert.equal(code, 0, stderr);
-    assert.match(stderr, /gerando sem vaga/);
+    assert.match(stderr, /gerando sem passar pelo portão/);
     assert.equal(stdout, "out.jpg\n");
   });
 
@@ -189,7 +192,7 @@ describe("#17783: CLI do codex-image.js (Etapa 3 e É IA?)", posix, () => {
     writeFileSync(join(env.lockDir, "gate.lock"), JSON.stringify({ pid: process.pid, host: lockHostId(), ts: 0, token: "t" }));
     const { code, stderr } = await env.run("--lock-wait", "0.1");
     assert.equal(code, 0, stderr);
-    assert.match(stderr, /gerando sem vaga do Codex/);
+    assert.match(stderr, /gerando sem passar pelo portão/);
   });
 
   it("pasta de trava inacessível: gera; se falhar, a falha não autoriza a API", async () => {
@@ -328,7 +331,7 @@ async function imageGenerateEnv() {
   const dir = tmp();
   const bin = join(dir, "bin");
   const home = join(dir, "home");
-  const edition = join(dir, "261230");
+  const edition = join(dir, "991231");
   for (const d of [bin, home, edition]) mkdirSync(d, { recursive: true });
   await sharp({ create: { width: 1600, height: 800, channels: 3, background: "#00a0a0" } }).png().toFile(join(dir, "wide.png"));
   await sharp({ create: { width: 864, height: 1080, channels: 3, background: "#00a0a0" } }).png().toFile(join(dir, "tall.png"));
@@ -381,6 +384,39 @@ describe("#17783: gate 4 com o agy fora", posix, () => {
     for (const r of results) assert.equal(r.code, 0, r.stderr);
     assert.equal(readFileSync(join(env.dir, "started"), "utf8"), "11");
     assert.ok(existsSync(join(env.edition, "04-d1-2x1.jpg")));
-    assert.doesNotMatch(results.map((r) => r.stderr).join(""), /trava solo|último recurso/);
+    assert.doesNotMatch(results.map((r) => r.stderr).join(""), /trava solo|último recurso|log-event/);
+    assert.match(readFileSync(RUN_LOG, "utf8"), /"edition":"991231"/);
+  });
+});
+
+describe("#17783: geração sem o portão continua visível", () => {
+  const liveOwner = () => JSON.stringify({ pid: process.pid, host: lockHostId(), ts: 0, token: "t" });
+  const slots = (dir: string) => readdirSync(join(dir, "slots"));
+
+  it("registra a vaga: a repetição solo seguinte espera por ela", async () => {
+    const dir = tmp();
+    writeFileSync(join(dir, "gate.lock"), liveOwner());
+    const unlocked = await hold((fn) => runCodexLocked("slot", 0, fn, { dir }));
+    assert.equal(slots(dir).length, 1);
+    unlinkSync(join(dir, "gate.lock"));
+    let soloRan = false;
+    const solo = withCodexSolo(async () => { soloRan = true; }, { dir, pollMs: 2 });
+    await sleep(40);
+    assert.equal(soloRan, false);
+    await unlocked.release();
+    await solo;
+    assert.equal(soloRan, true);
+    assert.deepEqual(slots(dir), []);
+  });
+
+  it("solo que falha com vaga viva não autoriza a API; sozinho, autoriza", async () => {
+    for (const intruder of [false, true]) {
+      const dir = tmp();
+      const error = await withCodexSolo(async () => {
+        if (intruder) writeFileSync(join(dir, "slots", "outra.lock"), liveOwner());
+        throw new Error("429");
+      }, { dir }).then(() => undefined, (e: { noLastResort?: boolean }) => e);
+      assert.equal(error?.noLastResort === true, intruder);
+    }
   });
 });

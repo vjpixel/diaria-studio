@@ -44,6 +44,9 @@ import { checkApiKeyLocks, isBlockingLock } from "../scripts/lib/preflight-exter
 import { checkImageGenerators, formatImageGeneratorNotice } from "../scripts/lib/image-generator-availability.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// #17783: o carrossel com a API registra o uso no run-log do cwd: desviado para o tmp.
+const RUN_LOG = join(mkdtempSync(join(tmpdir(), "last-resort-log-")), "run-log.jsonl");
+process.env.DIARIA_RUN_LOG_PATH = RUN_LOG;
 const REAL = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as ImageGeneratorConfig;
 const ON: ImageGeneratorConfig = { ...REAL, image_generator_last_resort: "gemini", image_generator_last_resort_from: undefined };
 
@@ -211,6 +214,7 @@ describe("#17649: carrossel e registro de uso", () => {
     assert.equal((await sharp(out).metadata()).width, 1728);
     assert.match(readFileSync(`${out}.generator.json`, "utf8"), /"gemini"/);
     assert.deepEqual(readPaidImageUsage(ed).map((e) => [e.target, e.cost_usd, e.ok]), [["roteiro-1.jpg", 0.0504, true]]);
+    assert.match(readFileSync(RUN_LOG, "utf8"), /API paga do Google/);
 
     const notice = formatPaidImageNotice(ed);
     assert.match(notice, /1 imagem\(ns\), custo estimado US\$ 0\.0504/);

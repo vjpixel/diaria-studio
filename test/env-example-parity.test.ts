@@ -34,6 +34,8 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   DIARIA_PREFLIGHT_BODY_UNKNOWN: "sinal interno do hook block-pr-create-preflight",
   // Override de teste do safe-fetch (#16379): só vale com NODE_TEST_CONTEXT e só para loopback.
   DIARIA_SAFE_FETCH_ALLOW_HOSTS: "override de teste para servidor local",
+  // Override de teste do run-log (#17783): no .env desviaria o log de produção.
+  DIARIA_RUN_LOG_PATH: "override de teste do run-log",
   // Sistema operacional / terminal / Node.
   PATH: "sistema",
   COMSPEC: "sistema (Windows)",

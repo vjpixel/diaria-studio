@@ -34,6 +34,17 @@ export const SLOT_MAX_AGE_MS = 12 * 60_000;
 export const GATE_MAX_AGE_MS = 45 * 60_000;
 
 const lockDir = (o: CodexLockOptions) => o.dir ?? join(homedir(), ".cache", "diaria-codex-lock");
+const slotsDir = (o: CodexLockOptions) => join(lockDir(o), "slots");
+const newSlotPath = (o: CodexLockOptions) => join(slotsDir(o), `${process.pid}-${randomBytes(4).toString("hex")}.lock`);
+
+/** Nenhuma geração registrada em `slots/` (vaga órfã é removida no caminho). */
+function slotsFree(o: CodexLockOptions): boolean {
+  return readdirSync(slotsDir(o)).filter((n) => n.endsWith(".lock")).every((n) => {
+    const path = join(slotsDir(o), n);
+    tryStealOrphan(path, SLOT_MAX_AGE_MS, Date.now(), null, SLOT_MAX_AGE_MS);
+    return !existsSync(path);
+  });
+}
 
 async function waitFor(tryOnce: () => boolean, o: CodexLockOptions, deadline: number, what: string): Promise<void> {
   for (;;) {
@@ -74,7 +85,7 @@ async function acquireGate(o: CodexLockOptions, deadline: number): Promise<strin
 /** Geração comum: roda em paralelo com as outras, mas não durante uma repetição solo. */
 export async function withCodexSlot<T>(fn: () => Promise<T>, o: CodexLockOptions = {}): Promise<T> {
   const gate = await acquireGate(o, Date.now() + (o.waitMs ?? 30 * 60_000));
-  const slot = join(lockDir(o), "slots", `${process.pid}-${randomBytes(4).toString("hex")}.lock`);
+  const slot = newSlotPath(o);
   try {
     if (!tryLock(slot, SLOT_MAX_AGE_MS)) throw withoutLastResort(new Error(`vaga do Codex já ocupada: ${slot}`));
   } finally {
@@ -92,13 +103,19 @@ export async function withCodexSolo<T>(fn: () => Promise<T>, o: CodexLockOptions
   const deadline = Date.now() + (o.waitMs ?? 30 * 60_000);
   const gate = await acquireGate(o, deadline);
   try {
-    const slots = join(lockDir(o), "slots");
-    await waitFor(() => readdirSync(slots).filter((n) => n.endsWith(".lock")).every((n) => {
-      const path = join(slots, n);
-      tryStealOrphan(path, SLOT_MAX_AGE_MS, Date.now(), null, SLOT_MAX_AGE_MS);
-      return !existsSync(path);
-    }), o, deadline, "outra geração em voo");
-    return await fn();
+    await waitFor(() => slotsFree(o), o, deadline, "outra geração em voo");
+    try {
+      return await fn();
+    } catch (e) {
+      // #17783: quem gerou sem passar pelo portão pode ter causado a falha.
+      let alone = false;
+      try {
+        alone = slotsFree(o);
+      } catch {
+        /* sem como conferir: não autoriza a API */
+      }
+      throw alone ? e : withoutLastResort(e);
+    }
   } finally {
     releaseLock(gate);
   }
@@ -123,13 +140,33 @@ async function lockedOr<T>(
 }
 
 /**
+ * #17783: gera sem o portão, mas registra a vaga: a repetição solo seguinte
+ * precisa enxergar esta geração. Falha ao registrar só avisa.
+ */
+async function registeredWithoutGate<T>(fn: () => Promise<T>, o: CodexLockOptions): Promise<T> {
+  const slot = newSlotPath(o);
+  let registered = false;
+  try {
+    mkdirSync(slotsDir(o), { recursive: true });
+    registered = tryLock(slot, SLOT_MAX_AGE_MS);
+  } catch (e) {
+    console.warn(`aviso: vaga do Codex não registrada (${(e as Error).message})`);
+  }
+  try {
+    return await fn();
+  } finally {
+    if (registered) releaseLock(slot);
+  }
+}
+
+/**
  * #17783: geração cuja falha não leva direto à API paga. A vaga só avisa as
  * repetições solo de que há geração em voo: sem ela, gera assim mesmo.
  */
 export async function withCodexSlotIfAvailable<T>(fn: () => Promise<T>, o: CodexLockOptions = {}): Promise<T> {
   return lockedOr((run) => withCodexSlot(run, o), fn, (e) => {
-    console.warn(`aviso: gerando sem vaga do Codex (${e.message.split(";")[0]})`);
-    return fn();
+    console.warn(`aviso: gerando sem passar pelo portão do Codex (${e.message.split(";")[0]})`);
+    return registeredWithoutGate(fn, o);
   });
 }
 
@@ -142,7 +179,7 @@ export async function withCodexSoloOrUnlocked<T>(fn: () => Promise<T>, o: CodexL
   return lockedOr((run) => withCodexSolo(run, o), fn, async (e) => {
     console.warn(`aviso: gerando sem trava solo do Codex (${e.message.split(";")[0]})`);
     try {
-      return await fn();
+      return await registeredWithoutGate(fn, o);
     } catch (err) {
       throw withoutLastResort(err);
     }
