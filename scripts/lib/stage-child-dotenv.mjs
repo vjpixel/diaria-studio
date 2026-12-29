@@ -1,7 +1,7 @@
 /**
  * Preload (`NODE_OPTIONS=--import`) do spawn de stage (#16362, ver
  * `stage-child-env.ts`): o ambiente do filho não leva chaves, e cada processo
- * cujo script de entrada está em `scripts/` as lê do `.env` do checkout. Como
+ * cujo script de entrada está em `scripts/` (não `-e`/`-p`) as lê do `.env` do checkout. Como
  * `loadProjectEnv`, não sobrescreve e não carrega na suíte de teste, mas não
  * equivale a ele: não avisa divergência nem adota o valor do dotenv nas chaves
  * que o systemd leu. Aqui o valor vem do parser do dotenv, que pode divergir do
@@ -21,8 +21,15 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
  */
 const NO_DOTENV = new Set(["lib/tree-kill-exec.mjs", "agent-cost-hook.mjs"]);
 
-export function loadDotenvForScript(entry, { root = ROOT, env = process.env } = {}) {
+/**
+ * #17774: com código no argv, `argv[1]` é o primeiro argumento, não o script de
+ * entrada. O `tsx -e` chega aqui como `--eval`. Reduz descuido, não ataque.
+ */
+const INLINE_CODE = /^(-e|-p|-pe|--eval|--print)(=|$)/;
+
+export function loadDotenvForScript(entry, { root = ROOT, env = process.env, execArgv = process.execArgv } = {}) {
   if (!entry || env.DIARIA_TEST_SUITE || env.NODE_TEST_CONTEXT) return false;
+  if (execArgv.some((a) => INLINE_CODE.test(a))) return false;
   // Caminho real dos dois lados: `import.meta.url` já vem resolvido e `argv[1]` não.
   const norm = (p) => {
     let full = resolve(p);

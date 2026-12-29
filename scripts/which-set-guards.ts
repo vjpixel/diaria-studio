@@ -139,6 +139,13 @@ const PLAYBOOK_READER_TESTS: readonly string[] = [
  */
 export const SET_GUARDS: readonly SetGuardRule[] = [
   {
+    id: "agent-spawn-env",
+    description: "arquivo de scripts/ que abre claude, agy ou codex filtra o ambiente ou está nas exceções (#17774)",
+    testFiles: ["test/agent-spawn-env-guard-17774.test.ts"],
+    triggerPatterns: ["scripts/**"],
+    reason: "varre scripts/ inteiro: um ponto novo que abre um CLI de modelo muda o veredito sem tocar o teste",
+  },
+  {
     id: "unknown-flags-ratchet",
     description: "script de scripts/ que escreve recusa flag desconhecida; lista de exceções só encolhe (#16789)",
     testFiles: ["test/unknown-flags-ratchet-16789.test.ts"],
