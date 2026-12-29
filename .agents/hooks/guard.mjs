@@ -416,10 +416,11 @@ export function readClaudeHook(r, log = (m) => process.stderr.write(`guard do ag
 /**
  * No Windows o shell do `agy` é o PowerShell 5, e os playbooks são bash: o
  * comando segue inteiro e legível para o Git Bash. O PowerShell 5 não escapa
- * aspas duplas ao chamar programa, daí as barras.
+ * aspas duplas ao chamar programa, daí as barras. Aspa simples tipográfica
+ * (U+2018 a U+201B) também fecha a string dele: dobrar todas (#17652).
  */
 export function wrapForGitBash(command, bash) {
-  const arg = command.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1").replaceAll("'", "''");
+  const arg = command.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1").replace(/['\u2018-\u201b]/g, "$&$&");
   return `& '${bash}' -c '${arg}'; exit $LASTEXITCODE`;
 }
 
