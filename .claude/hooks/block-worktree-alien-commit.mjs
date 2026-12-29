@@ -64,6 +64,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
 // lib/, nunca o hook de PII: um guard não importa outro (#14321).
 import { normalizeMsysPath } from "./lib/msys-path.mjs";
+import { gitDirFromFs, headStateFromFs } from "./lib/git-head-fs.mjs";
 
 // #14909: parser de shell (`unbash`, dependência direta fixada). Import
 // dinâmico com fallback: este módulo é carregado pelo despachante único dos
@@ -3492,23 +3493,9 @@ export function findConflictingClaimSessionId(repoRoot, checkoutRoot, callerSess
   return findConflictingClaimSessionIdFromRecord(record, callerSessionId);
 }
 
-/**
- * #17536: com a máquina carregada o git passa do prazo de 1 s (59 de 428
- * chamadas com duas suítes em paralelo). Sem resposta dele, o mesmo dado sai
- * direto do disco: `.git` (pasta, ou arquivo `gitdir: X`) aponta o diretório
- * git do checkout, onde ficam `HEAD`, `commondir` e os marcadores de operação.
- * `null` quando não dá para ler.
- */
-export function gitDirFromFs(checkoutRoot) {
-  try {
-    const dotGit = join(checkoutRoot, ".git");
-    if (statSync(dotGit).isDirectory()) return dotGit;
-    const m = /^gitdir: (.+?)\s*$/m.exec(readFileSync(dotGit, "utf8"));
-    return m ? resolvePath(checkoutRoot, m[1]) : null;
-  } catch {
-    return null;
-  }
-}
+// #17536: com a máquina carregada o git passa do prazo de 1 s (59 de 428
+// chamadas com duas suítes em paralelo). Sem resposta dele, o mesmo dado sai
+// direto do disco (`lib/git-head-fs.mjs`).
 
 /** `git rev-parse --git-common-dir` de um worktree vinculado, pelo disco (#17536). */
 function commonDirFromFs(checkoutRoot) {
@@ -3522,28 +3509,13 @@ function commonDirFromFs(checkoutRoot) {
   }
 }
 
-/** `getHeadState` pelo disco (#17536). `.invalid` é o HEAD falso do reftable. */
-function headStateFromFs(checkoutRoot) {
-  const gitDir = gitDirFromFs(checkoutRoot);
-  if (!gitDir) return { kind: "error" };
-  try {
-    const head = readFileSync(join(gitDir, "HEAD"), "utf8").trim();
-    const name = /^ref: refs\/heads\/(.+)$/.exec(head)?.[1];
-    if (name && name !== ".invalid") return { kind: "branch", name };
-    if (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head)) return { kind: "detached" };
-  } catch {
-    // ilegível: cai no erro abaixo
-  }
-  return { kind: "error" };
-}
-
 /**
  * Estado do HEAD do worktree (`cwd: checkoutRoot`), separando os três casos
  * que o check de branch trata de forma diferente (#14214, review da PR #14303):
  * - `{ kind: "branch", name }`: HEAD numa branch;
- * - `{ kind: "detached" }`: `git rev-parse --abbrev-ref HEAD` devolveu o
- *   literal `"HEAD"` (rebase com conflito, bisect, cherry-pick, ou checkout
- *   destacado de propósito);
+ * - `{ kind: "detached" }`: `git symbolic-ref -q HEAD` saiu com status 1
+ *   (rebase com conflito, bisect, cherry-pick, ou checkout destacado de
+ *   propósito);
  * - `{ kind: "error" }`: nem o git (falha ou timeout) nem o disco responderam
  *   (#17536) — fail-open.
  */
@@ -3551,16 +3523,18 @@ export function getHeadState(checkoutRoot) {
   try {
     // windowsHide (#7959): sem isso, este `execFileSync("git", ...)` aloca
     // console próprio no Windows a cada `git commit` interceptado.
-    const out = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+    // #17583: nunca `--abbrev-ref`/`--short`, que devolvem `heads/x` quando há
+    // tag com o mesmo nome da branch.
+    const out = execFileSync("git", ["symbolic-ref", "-q", "HEAD"], {
       cwd: checkoutRoot,
       encoding: "utf8",
       timeout: 1000,
       windowsHide: true,
     }).trim();
     if (out === "") return headStateFromFs(checkoutRoot);
-    if (out === "HEAD") return { kind: "detached" };
-    return { kind: "branch", name: out };
-  } catch {
+    return { kind: "branch", name: out.replace(/^refs\/heads\//, "") };
+  } catch (err) {
+    if (err?.status === 1) return { kind: "detached" };
     return headStateFromFs(checkoutRoot);
   }
 }

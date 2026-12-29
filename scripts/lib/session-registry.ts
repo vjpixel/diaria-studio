@@ -1142,12 +1142,14 @@ async function main(): Promise<void> {
         // git. `--renew` não precisa — preserva a branch já gravada.
         let branch: string | undefined = values.branch;
         if (branch === undefined && mode !== "renew") {
-          const head = gitOutput(["rev-parse", "--abbrev-ref", "HEAD"], path);
-          if (head.out && head.out !== "HEAD") {
-            branch = head.out;
+          // #17583: sem `--abbrev-ref`, que grava `heads/x` com tag homônima. A
+          // mesma leitura do hook; `exit 1` mudo do `-q` é HEAD destacado.
+          const head = gitOutput(["symbolic-ref", "-q", "HEAD"], path);
+          if (head.out) {
+            branch = head.out.replace(/^refs\/heads\//, "");
           } else {
             const why =
-              head.out === "HEAD"
+              head.error === "exit 1"
                 ? "HEAD destacado (sem branch para gravar; faça o checkout da branch de trabalho ou passe --branch)"
                 : `falha do git ao ler a branch do HEAD: ${head.error}`;
             process.stdout.write(`session-registry: claim-worktree erro — ${why}; claim NÃO gravada (${path})\n`);
