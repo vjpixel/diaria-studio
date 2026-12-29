@@ -5,7 +5,7 @@
  * enviada pela Beehiiv — e, pior, carregar o **link de afiliado da
  * concorrente** dentro da edição que a nova plataforma entregou.
  *
- * A degradação segura aqui é o texto NEUTRO ("enviei por e-mail"), nunca o
+ * Sem link configurado o crédito é "enviei via Kit" (#17627), nunca o
  * crédito errado: se o link de afiliado do Kit não estiver configurado, a
  * edição sai sem link nenhum — jamais com o link da Beehiiv.
  */
@@ -15,7 +15,7 @@ import {
   aplicarCreditoKit,
   buildCreditoKit,
   contemResiduoBeehiiv,
-  CREDITO_NEUTRO,
+  CREDITO_KIT,
 } from "../scripts/lib/shared/sending-platform-credit.ts";
 import { buildKitHtml } from "../scripts/publish-newsletter-kit.ts";
 import { extractContent } from "../scripts/lib/newsletter-parse.ts";
@@ -27,12 +27,12 @@ const CREDITO_ORIGINAL =
   "enviei via Beehiiv ([ganhe um mês grátis e 20% de desconto por 3 meses](https://www.beehiiv.com?via=Diaria))";
 const ENCERRAR = `Nesta edição da **diar.ia.br**, usei Claude Code (...), dei o toque final e ${CREDITO_ORIGINAL}.`;
 
-describe("#6195 buildCreditoKit — sem link configurado degrada pra neutro", () => {
-  it("url vazia ⇒ texto neutro, SEM link", () => {
+describe("#6195 buildCreditoKit — sem link configurado sai sem link", () => {
+  it("url vazia ⇒ crédito do Kit, SEM link", () => {
     for (const url of [undefined, "", "   "]) {
       const c = buildCreditoKit({ kitAffiliateUrl: url });
-      assert.equal(c, CREDITO_NEUTRO);
-      assert.doesNotMatch(c, /\]\(http/, "neutro não pode carregar link nenhum");
+      assert.equal(c, CREDITO_KIT);
+      assert.doesNotMatch(c, /\]\(http/, "sem URL não pode carregar link nenhum");
     }
   });
 
@@ -54,11 +54,11 @@ describe("#6195 buildCreditoKit — sem link configurado degrada pra neutro", ()
 });
 
 describe("#6195 aplicarCreditoKit — a troca no markdown do 'Para encerrar'", () => {
-  it("sem link: o crédito da Beehiiv SOME e vira neutro", () => {
+  it("sem link: o crédito da Beehiiv SOME e vira o do Kit", () => {
     const r = aplicarCreditoKit(ENCERRAR);
     assert.equal(r.substituido, true);
     assert.doesNotMatch(r.markdown, /beehiiv/i, "nenhum vestígio da Beehiiv, nem o link de afiliado");
-    assert.match(r.markdown, /enviei por e-mail/);
+    assert.match(r.markdown, /enviei via Kit/);
   });
 
   it("com link: vira crédito do Kit, e o link da Beehiiv some junto", () => {
@@ -89,7 +89,7 @@ describe("#6195 aplicarCreditoKit — a troca no markdown do 'Para encerrar'", (
     const dois = aplicarCreditoKit(um.markdown);
     assert.equal(dois.substituido, false);
     assert.equal(dois.markdown, um.markdown);
-    assert.equal((um.markdown.match(/enviei por e-mail/g) ?? []).length, 1);
+    assert.equal((um.markdown.match(/enviei via Kit/g) ?? []).length, 1);
   });
 
   it("REGRESSÃO: o link de afiliado nunca fica órfão", () => {
@@ -142,10 +142,10 @@ describe("#6207 review P0 — contemResiduoBeehiiv é o guard real", () => {
   });
 });
 
-describe("#6207 review P3 — URL de afiliado inválida cai no neutro", () => {
+describe("#6207 review P3 — URL de afiliado inválida sai sem link", () => {
   it("valores não-http não viram link", () => {
     for (const bad of ["javascript:alert(1)", "não é url", "ftp://x.com", "/relativo"]) {
-      assert.equal(buildCreditoKit({ kitAffiliateUrl: bad }), CREDITO_NEUTRO, `aceitou: ${bad}`);
+      assert.equal(buildCreditoKit({ kitAffiliateUrl: bad }), CREDITO_KIT, `aceitou: ${bad}`);
     }
   });
 
@@ -206,12 +206,12 @@ describe("#6207 review P2 — integração real via buildKitHtml", () => {
     return dir;
   }
 
-  it("SEM link configurado: HTML sai neutro e SEM resíduo da concorrente", () => {
+  it("SEM link configurado: HTML credita o Kit sem link e SEM resíduo da concorrente", () => {
     const dir = edicaoCom(`Nesta edição, dei o toque final e ${CREDITO_ORIGINAL}.`);
     const r = buildKitHtml(extractContent(dir), {}, {});
     assert.equal(r.creditoSubstituido, true);
     assert.equal(r.residuoBeehiiv, false, "o guard tem de confirmar HTML limpo");
-    assert.match(r.html, /enviei por e-mail/);
+    assert.match(r.html, /enviei via Kit/);
     assert.doesNotMatch(r.html, /via=Diaria/);
   });
 
