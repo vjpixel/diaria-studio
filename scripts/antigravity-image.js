@@ -89,7 +89,8 @@ function listBrainFiles(home) {
 
 /**
  * #17590: instante de geração em ms: o carimbo de 13 dígitos no fim do nome que
- * o `agy` grava; sem carimbo, o mtime do arquivo.
+ * o `agy` grava; sem carimbo, o mtime do arquivo. Nome real, visto em 28/12/2026
+ * (#17308): `copper_robots_impasto_1798502422719.jpg`.
  */
 function generatedAt(file, stat) {
   const stamp = path.basename(file).match(/_(\d{13})\.(?:png|jpe?g)$/i);
@@ -156,17 +157,23 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
       if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`ANTIGRAVITY_INVALID_FILE: ${path.basename(file)} deve ser arquivo regular`);
       return { file, at: generatedAt(file, stat) };
     });
-    // #17590: o agy às vezes gera várias versões. Fica a mais antiga: nas saídas
-    // reais conferidas a primeira era melhor (a última encolhia o assunto).
-    const image = candidates.reduce((oldest, c) => (c.at < oldest.at ? c : oldest)).file;
+    // #17590: o agy às vezes gera várias versões. Vale a mais antiga com a proporção
+    // certa: nas saídas reais conferidas a primeira era melhor (a última encolhia o assunto).
+    candidates.sort((a, b) => a.at - b.at);
+    let image;
+    let firstBad;
+    for (const { file } of candidates) {
+      const meta = await sharp(file).metadata();
+      const bad = checkAspect(meta.width, meta.height, sd.final_width, sd.final_height, 'Antigravity');
+      if (!bad) { image = file; break; }
+      firstBad ??= bad;
+    }
+    if (!image) throw new Error(`ANTIGRAVITY_${firstBad}`);
     // Cópias idênticas da mesma imagem não pedem aviso.
     const bytes = fs.readFileSync(image);
     if (found.some((file) => !fs.readFileSync(file).equals(bytes))) {
-      console.error(`ANTIGRAVITY_MULTIPLE_IMAGES: ${found.length} imagens numa execução só; usando a mais antiga, ${path.basename(image)}`);
+      console.error(`ANTIGRAVITY_MULTIPLE_IMAGES: ${found.length} imagens numa execução só; usando a mais antiga com proporção válida, ${path.basename(image)}`);
     }
-    const meta = await sharp(image).metadata();
-    const bad = checkAspect(meta.width, meta.height, sd.final_width, sd.final_height, 'Antigravity');
-    if (bad) throw new Error(`ANTIGRAVITY_${bad}`);
     let pipeline = sharp(image);
     if (sd.final_width && sd.final_height) {
       pipeline = pipeline.resize(sd.final_width, sd.final_height, buildResizeOptions());

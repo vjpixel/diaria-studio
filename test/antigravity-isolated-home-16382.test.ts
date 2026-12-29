@@ -322,13 +322,14 @@ describe("#16382 — sem pular permissões, imagem recolhida do brain/", () => {
 
   it("#17590: imagens diferentes: usa a mais antiga pelo carimbo do nome e avisa", () => withOut(async (out) => {
     const stderr = await capturingStderr(() => generateWithAntigravity(wide, out, {}, fakeAgy(async (brain) => {
-      const { older, newer } = await twoImages(brain, "img_1790000000000.jpg", "img_v2_1790000009999.jpg");
+      // Nomes reais do agy numa mesma chamada, 28/12/2026 (#17308).
+      const { older, newer } = await twoImages(brain, "copper_robots_impasto_1798502422719.jpg", "copper_robots_vangogh_v2_1798502444866.jpg");
       // mtime invertido: o carimbo do nome manda.
       fs.utimesSync(older, new Date(2_000_000), new Date(2_000_000));
       fs.utimesSync(newer, new Date(1_000_000), new Date(1_000_000));
     })));
     await assertRed(out);
-    assert.match(stderr, /ANTIGRAVITY_MULTIPLE_IMAGES: 2 imagens.*img_1790000000000\.jpg/);
+    assert.match(stderr, /ANTIGRAVITY_MULTIPLE_IMAGES: 2 imagens.*copper_robots_impasto_1798502422719\.jpg/);
   }));
 
   it("#17590: sem carimbo no nome, vale o mtime mais antigo", () => withOut(async (out) => {
@@ -338,7 +339,27 @@ describe("#16382 — sem pular permissões, imagem recolhida do brain/", () => {
       fs.utimesSync(newer, new Date(2_000_000), new Date(2_000_000));
     })));
     await assertRed(out);
-    assert.match(stderr, /usando a mais antiga, img\.jpg/);
+    assert.match(stderr, /usando a mais antiga com proporção válida, img\.jpg/);
+  }));
+
+  it("#17590: mais antiga com proporção errada: usa a próxima que passa", () => withOut(async (out) => {
+    const stderr = await capturingStderr(() => generateWithAntigravity(wide, out, {}, fakeAgy(async (brain) => {
+      await jpg(brain, "quadrada_1790000000000", 1024, 1024);
+      await jpg(brain, "larga_1790000009999");
+    })));
+    assert.equal(fs.existsSync(out), true);
+    assert.match(stderr, /proporção válida, larga_1790000009999\.jpg/);
+  }));
+
+  it("#17590: nenhuma com a proporção certa: erro", () => withOut(async (out) => {
+    await assert.rejects(
+      generateWithAntigravity(wide, out, {}, fakeAgy(async (brain) => {
+        await jpg(brain, "a_1790000000000", 1024, 1024);
+        await jpg(brain, "b_1790000009999", 800, 1000);
+      })),
+      /ANTIGRAVITY_/,
+    );
+    assert.equal(fs.existsSync(out), false);
   }));
 
   it("#17590: candidata não regular que não seria escolhida também é recusada", () => withOut(async (out) => {
