@@ -12,6 +12,7 @@ export function killGroupIfOrphaned(child) {
   const reaper = spawn("/bin/sh", ["-c", 'read _ || kill -KILL "-$1"', "sh", String(child.pid)], {
     detached: true,
     stdio: ["pipe", "ignore", "ignore"],
+    windowsHide: true,
   });
   // Sem `/bin/sh` o comando roda como antes, sem vigia.
   reaper.on("error", (e) => process.stderr.write(`[aviso] sem vigia do grupo ${child.pid}: ${e.message}\n`));
