@@ -52,9 +52,10 @@ describe("#17690 — página de listagem fora do pool", () => {
     assert.equal(seen.flat().length, 1);
   });
 
-  it("link que o editor mandou fica", () => {
-    const out = clusterCategorized(bucket([{ ...listing, flag: "editor_submitted" }]), 0.5);
-    assert.equal(out.radar.length, 1);
+  it("link pinado pelo editor fica", () => {
+    for (const pin of [{ flag: "editor_submitted" }, { flag: "editor_added" }, { editor_submitted: true }]) {
+      assert.equal(clusterCategorized(bucket([{ ...listing, ...pin }]), 0.5).radar.length, 1, JSON.stringify(pin));
+    }
   });
 });
 

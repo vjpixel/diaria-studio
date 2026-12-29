@@ -41,6 +41,7 @@ import { groupTopicsWithAgy } from "./lib/topic-agy.ts"; // #16604
 import { isNonDescriptiveTitle } from "./lib/placeholder-title-guard.ts"; // #10440, #10929
 import { isGenericListingPage } from "./lib/index-page-dedup.ts"; // #17690
 import { splitByModelPage } from "./lib/model-page.ts"; // #17690
+import { isEditorPinned } from "./lib/pool-quality.ts"; // #17690
 
 export interface Article {
   url: string;
@@ -428,8 +429,8 @@ const BUCKETS: readonly BucketName[] = ["lancamento", "radar", "use_melhor", "vi
 
 /**
  * Buckets sem página de listagem (#17690): o resumo dela cita a notícia do
- * topo, e ela se agrupava com a notícia e podia vencer. Link que o editor
- * mandou fica. Os índices do agy valem sobre ESTE resultado.
+ * topo, e ela se agrupava com a notícia e podia vencer. Link pinado pelo
+ * editor fica. Os índices do agy valem sobre ESTE resultado.
  */
 function poolBuckets(input: CategorizedInput): { buckets: Record<BucketName, Article[]>; removed: string[] } {
   const buckets = normalizeCategorizedBuckets<Article>(input as unknown as Record<string, unknown>);
@@ -437,7 +438,7 @@ function poolBuckets(input: CategorizedInput): { buckets: Record<BucketName, Art
   const removed: string[] = [];
   for (const b of BUCKETS) {
     out[b] = buckets[b].filter((a) => {
-      const listing = a.flag !== "editor_submitted" && isGenericListingPage(a.url, a.title);
+      const listing = !isEditorPinned(a) && isGenericListingPage(a.url, a.title);
       if (listing) removed.push(a.url);
       return !listing;
     });
