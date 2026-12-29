@@ -145,6 +145,7 @@ import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import {
   foraDoEscopoItem,
   isComentarioSemTrabalho,
+  podeSerRevisao,
   resolveDesbloqueioEscopo,
   scanDesbloqueioCandidates,
   type ClaimDeOutraSessao,
@@ -331,7 +332,7 @@ export function ultimoComentarioComConteudo(comments: unknown): {
 
 const TIMELINE_QUERY =
   "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){" +
-  "lastEditedAt timelineItems(last:100){nodes{__typename " +
+  "lastEditedAt timelineItems(last:100){pageInfo{hasPreviousPage} nodes{__typename " +
   "... on IssueComment{createdAt lastEditedAt body authorAssociation}}}}}}";
 
 /** #17737 — `null` em qualquer falha (o miolo conta como mudança). */
@@ -344,8 +345,14 @@ function fetchTimeline(issueNumber: number, repo: string, cwd: string, runGh: Gh
   try {
     if (result.status !== 0) throw new Error(result.stderr.trim() || `status ${result.status ?? "null"}`);
     const issue = JSON.parse(result.stdout).data.repository.issue;
-    if (!Array.isArray(issue.timelineItems.nodes)) throw new Error("resposta sem timelineItems.nodes");
-    return { lastEditedAt: issue.lastEditedAt ?? null, items: issue.timelineItems.nodes };
+    const { nodes, pageInfo } = issue.timelineItems;
+    if (!Array.isArray(nodes)) throw new Error("resposta sem timelineItems.nodes");
+    if (nodes.some((n) => typeof n?.__typename !== "string")) throw new Error("nó ilegível em timelineItems.nodes");
+    return {
+      lastEditedAt: issue.lastEditedAt ?? null,
+      incompleta: pageInfo?.hasPreviousPage !== false,
+      items: nodes,
+    };
   } catch (err) {
     console.error(
       `[desbloqueia-scan] timeline de #${issueNumber} não lida (conta como mudança): ${err instanceof Error ? err.message : String(err)}`,
@@ -697,7 +704,7 @@ export function runDesbloqueioScan(
   const inputs: DesbloqueioIssueInput[] = fetched.map(({ issue, comments, ultimoComentario, raw, error }) => {
     const bloco = error ? null : latestExecutionBlockFor(comments);
     const depIssue = bloco?.condicao.tipo === "depends_on" ? bloco.condicao.issue : null;
-    // #17737 — a timeline só é lida quando há comentário marcado no fim.
+    // #17737 — a timeline só é lida com comentário marcado no fim de uma possível revisão.
     const conteudo = ultimoComentarioComConteudo(raw);
     const fechadas = [...parseDependsOn(issue.body, issue.number), ...(depIssue === null ? [] : [depIssue])]
       .map((n) => dependencyClosedAt.get(n))
@@ -713,7 +720,11 @@ export function runDesbloqueioScan(
       updatedAt: issue.updatedAt,
       comments,
       semTrabalhoDepois: conteudo.pulou
-        ? { timeline: fetchTimeline(issue.number, scanRepo, cwd, baseRunGh) }
+        ? {
+            timeline: podeSerRevisao(conteudo.ultimoComentario)
+              ? fetchTimeline(issue.number, scanRepo, cwd, baseRunGh)
+              : null,
+          }
         : null,
       dependenciaFechadaEm: fechadas.at(-1) ?? null,
       commentsFetchError: error,

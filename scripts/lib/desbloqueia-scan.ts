@@ -364,9 +364,19 @@ export function isComentarioSemTrabalho(c: Pick<UltimoComentario, "body" | "conf
   return body.startsWith(SEM_TRABALHO_MARKER) && !body.slice(SEM_TRABALHO_MARKER.length).includes("<!--");
 }
 
+/** #17737 — o comentário pode valer como revisão (prefixo ou rota)? Quem
+ * decide de fato é `semMudancaDesdeUltimaRevisao`; aqui só se evita ler a
+ * timeline à toa. */
+export function podeSerRevisao(c: UltimoComentario | null): boolean {
+  if (!c || !c.confiavel) return false;
+  return c.body.trimStart().startsWith(REVISAO_COMMENT_PREFIX) || parseRouteIssueMarkerAtStart(c.body) !== null;
+}
+
 /** #17737 — `lastEditedAt` + `timelineItems` (ordem cronológica) da issue. */
 export interface TimelineDaIssue {
   lastEditedAt: string | null;
+  /** A janela lida deixou itens antigos de fora: edição ali não é vista. */
+  incompleta?: boolean;
   items: Array<{
     __typename: string;
     createdAt?: string | null;
@@ -378,12 +388,13 @@ export interface TimelineDaIssue {
 
 /**
  * #17737 — depois do comentário criado em `desde`, só houve comentário marcado
- * sem edição? `CrossReferencedEvent` é ignorado porque não move o `updatedAt`
- * (conferido na #12546 em 29/12/2026); qualquer outro evento, corpo ou
- * comentário editado, ou `desde` fora da janela lida, é mudança.
+ * sem edição? `CrossReferencedEvent` e `ReferencedEvent` (commit que cita a
+ * issue) são ignorados porque não movem o `updatedAt` (conferido em 29/12/2026
+ * na #12546 e na #17146); qualquer outro evento, corpo ou comentário editado,
+ * ou janela que não cobre a thread inteira, é mudança.
  */
 export function soSemTrabalhoDesde(timeline: TimelineDaIssue | null, desde: string): boolean {
-  if (!timeline) return false;
+  if (!timeline || timeline.incompleta) return false;
   const marco = Date.parse(desde);
   if (Number.isNaN(marco)) return false;
   const editadoDepois = (v: string | null | undefined) => !!v && !(Date.parse(v) <= marco);
@@ -394,6 +405,7 @@ export function soSemTrabalhoDesde(timeline: TimelineDaIssue | null, desde: stri
   return timeline.items.slice(inicio + 1).every(
     (i) =>
       i.__typename === "CrossReferencedEvent" ||
+      i.__typename === "ReferencedEvent" ||
       (i.__typename === "IssueComment" &&
         isComentarioSemTrabalho({ body: i.body ?? "", confiavel: isTrustedCommentAuthor(i) })),
   );

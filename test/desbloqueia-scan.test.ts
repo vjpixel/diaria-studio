@@ -37,6 +37,8 @@ import {
   scanDesbloqueioCandidates,
   SEM_DIRECAO_LABEL,
   SEM_TRABALHO_MARKER,
+  soSemTrabalhoDesde,
+  type TimelineDaIssue,
   type DesbloqueioIssueInput,
 } from "../scripts/lib/desbloqueia-scan.ts";
 import { MOTIVO_LABEL, formatRouteIssueMarker, formatRouteOrigemMarker, hasRouteOrigem } from "../scripts/lib/issue-route.ts";
@@ -1758,6 +1760,10 @@ describe("#17737 — comentário só de 'não trabalhada' não conta como mudan�
       eventos?: unknown[];
       lastEditedAt?: string;
       timelineFalha?: boolean;
+      revisaoBody?: string;
+      janelaCortada?: boolean;
+      nodes?: unknown[];
+      chamadas?: { timeline: number };
       dep?: { state: string; closedAt?: string };
     } = {},
   ) {
@@ -1766,14 +1772,15 @@ describe("#17737 — comentário só de 'não trabalhada' não conta como mudan�
     const runGh: GhRunFn = (args) => {
       const ok = (v: unknown) => ({ status: 0, stdout: JSON.stringify(v), stderr: "" });
       if (args[0] === "api") {
+        if (opts.chamadas) opts.chamadas.timeline++;
         if (opts.timelineFalha) return { status: 1, stdout: "", stderr: "sem rede" };
-        const nodes = [
+        const nodes = opts.nodes ?? [
           no(revisao, tRev),
           { __typename: "CrossReferencedEvent" },
           ...(opts.eventos ?? []),
           no(ultimo, tNota, { authorAssociation: autor }),
         ];
-        return ok({ data: { repository: { issue: { lastEditedAt: opts.lastEditedAt ?? null, timelineItems: { nodes } } } } });
+        return ok({ data: { repository: { issue: { lastEditedAt: opts.lastEditedAt ?? null, timelineItems: { pageInfo: { hasPreviousPage: opts.janelaCortada ?? false }, nodes } } } } });
       }
       if (args[1] === "list") {
         return ok([
@@ -1788,7 +1795,7 @@ describe("#17737 — comentário só de 'não trabalhada' não conta como mudan�
         ]);
       }
       if (args.includes("state,closedAt")) return ok(opts.dep ?? { state: "OPEN" });
-      return ok({ comments: [owner(revisao, tRev), { ...owner(ultimo, tNota), authorAssociation: autor }] });
+      return ok({ comments: [owner(opts.revisaoBody ?? revisao, tRev), { ...owner(ultimo, tNota), authorAssociation: autor }] });
     };
     const r = runDesbloqueioScan(".", { runGh });
     const c = [...r.bloqueioConfirmado, ...r.bloqueioObsoleto][0];
@@ -1844,6 +1851,35 @@ describe("#17737 — comentário só de 'não trabalhada' não conta como mudan�
       classifyDesbloqueioCandidate({ ...base, dependenciaFechadaEm })?.semMudancaDesdeUltimaRevisao;
     assert.equal(fechada("2026-12-29T04:00:00Z"), false);
     assert.equal(fechada("2026-12-28T04:00:00Z"), true);
+  });
+
+  it("timeline real da #17584: commit que cita a issue não é mudança", () => {
+    const { items } = JSON.parse(
+      readFileSync(join(import.meta.dirname, "fixtures", "timeline-17584-17737.json"), "utf8"),
+    ) as { items: TimelineDaIssue["items"] };
+    // A nota publicada em 29/12 é anterior ao marcador: só ele é acrescentado.
+    const comMarcador = items.map((i) =>
+      i.body?.startsWith("Sessão develop") ? { ...i, body: `${SEM_TRABALHO_MARKER}\n${i.body}` } : i,
+    );
+    assert.ok(comMarcador.some((i) => i.__typename === "ReferencedEvent"));
+    assert.equal(soSemTrabalhoDesde({ lastEditedAt: null, items: comMarcador }, "2026-12-29T00:38:53Z"), true);
+  });
+
+  it("janela de 100 itens que não cobre a thread → mudança", () => {
+    assert.equal(scan({ janelaCortada: true }).semMudancaDesdeUltimaRevisao, false);
+  });
+
+  it("nó null na timeline não derruba o scan: conta como mudança", () => {
+    const nodes = [no(revisao, tRev), null, no(naoTrabalhada, tNota)];
+    assert.equal(scan({ nodes }).semMudancaDesdeUltimaRevisao, false);
+  });
+
+  it("timeline só é lida quando o último conteúdo pode ser revisão", () => {
+    const chamadas = { timeline: 0 };
+    scan({ revisaoBody: "resposta do editor", chamadas });
+    assert.equal(chamadas.timeline, 0);
+    scan({ chamadas });
+    assert.equal(chamadas.timeline, 1);
   });
 
   it("a prosa das rodadas cita o marcador que o código reconhece", () => {
