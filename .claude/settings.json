@@ -321,6 +321,7 @@
           {
             "type": "command",
             "command": "node",
+            "async": true,
             "timeout": 10,
             "args": [
               "${CLAUDE_PROJECT_DIR}/.claude/hooks/consume-merge-grant-on-merge.mjs"

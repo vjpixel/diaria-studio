@@ -52,7 +52,7 @@ export const READ_SQL = `SELECT holder, acquired_at, expires_at, ${nowParam(2)} 
 export const READ_META_SQL =
   `SELECT holder, acquired_at, expires_at, meta, ${nowParam(2)} AS now_ms FROM locks WHERE name = ?1`;
 
-/** Timeout por chamada nos hooks (o hook inteiro tem 10 s no settings). */
+/** Timeout por chamada nos hooks (o guard de merge inteiro tem 10 s no settings; o de consumo é async e não tem teto, #17142). */
 export const D1_HOOK_TIMEOUT_MS = 3_000;
 export const MERGE_GRANT_CONSUMED_D1_TTL_MS = 24 * 60 * 60 * 1000;
 
