@@ -44,10 +44,11 @@ import { rotateRunLogIfNeeded } from "./lib/run-log-segments.ts";
 import { isTimelineEvent, recordUnitTimeline, unitsNotRetracted } from "./lib/overnight-unit-timeline.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
-import { expandFileArgs, parseArgs as parseCliArgs } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs as parseCliArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 import { resolveTimelinePlanTarget } from "./lib/timeline-plan-target.ts";
 import { currentSessionId } from "./lib/session-transcript.ts";
+refuseDryRunEntrypoint(import.meta.url, "log-event.ts"); // #17821
 
 type Level = "info" | "warn" | "error";
 

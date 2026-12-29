@@ -176,15 +176,38 @@ export function hasFlag(argv: string[], flag: string): boolean {
 }
 
 /** #17747: scripts cujo ensaio tem outro nome; a recusa cita o nome. */
-const REHEARSAL_HINTS: Record<string, string> = {
+export const REHEARSAL_HINTS: Record<string, string> = {
   "clarice-envio-run.ts": "--plan-only",
   "run-merge-train.ts": "scripts/plan-merge-train.ts (só mostra o plano)",
+  "build-conteudo-autentico-jsonld.ts": "--check",
+  "build-cursos-page.ts": "--check",
+  "build-entity-page.ts": "--check",
+  "build-hub-divulgacao-box.ts": "--check",
+  "build-hub-page.ts": "--check",
+  "build-livros-page.ts": "--check",
+  "check-coordinator-territory.ts": "--check",
+  "generate-arquivo-titles.ts": "--check",
+  "list-invariants.ts": "--check",
+  "reconcile-overnight-report.ts": "--check",
+  "reconcile-site-sitemap.ts": "--check",
+  "refresh-destaque-sources.ts": "--check",
+  "resolve-review-threads.ts": "--check",
+  "setup-data-permission.ts": "--check",
+  "sync-coverage-line.ts": "--check",
+  "voto-tema-marcar-revisado.ts": "--check",
+  "weekly-feed-post-review.ts": "--check",
+  "meta-publicos-remove-cancelados.ts": "rodar sem --write (o padrão só lê; --write é o que remove)",
+  "stage4-cascade-status.ts": "--status (--start, --mark, --clear e --apply-badge é que gravam)",
+  "extract-hub-facts.ts": "rodar sem --out (só imprime)",
+  "fetch-source-text.ts": "rodar sem --out (só imprime)",
+  "send-edition-report.ts": "rodar sem --out (só imprime o HTML)",
 };
 
 /**
  * #17292: recusa `--dry-run` num script que a ignoraria e escreveria de verdade.
- * Sem `effectFlags`, o script não tem modo de ensaio e qualquer `--dry-run`
- * (ou `--dry-run=…`) é recusada. Com `effectFlags`, o ensaio é o default e só a
+ * Sem `effectFlags`, o script não lê a flag e qualquer `--dry-run`
+ * (ou `--dry-run=…`) é recusada; quem tem modo sem efeito entra em
+ * `REHEARSAL_HINTS`, para a mensagem apontar qual. Com `effectFlags`, o ensaio é o default e só a
  * combinação com uma dessas flags de escrita é recusada. Imprime o motivo e
  * devolve `true`; o caller sai com exit != 0 antes de credencial ou API.
  */
@@ -198,13 +221,26 @@ export function refuseDryRun(
   if (!has("dry-run")) return false;
   if (effectFlags === undefined) {
     const rehearsal = REHEARSAL_HINTS[script];
-    err(`[${script}] --dry-run recusado: este script ${rehearsal ? `não aceita essa flag, o ensaio é ${rehearsal}` : "não tem modo de ensaio"}. Nada foi feito (#17292).`);
+    err(`[${script}] --dry-run recusado: este script ${rehearsal ? `não aceita essa flag, o ensaio é ${rehearsal}` : "não aceita essa flag (o cabeçalho do script diz se há como rodar sem efeito)"}. Nada foi feito (#17292).`);
     return true;
   }
   const effect = effectFlags.find(has);
   if (effect === undefined) return false;
   err(`[${script}] --dry-run recusado junto de --${effect}: o script escreveria de verdade. Passe só uma das duas. Nada foi feito (#17292).`);
   return true;
+}
+
+/**
+ * #17821: `refuseDryRun` para o topo do módulo, logo depois dos imports: quando
+ * `importMetaUrl` é o entrypoint, sai 2 antes de qualquer efeito; importado,
+ * não faz nada. `beforeSeparator`: em wrapper, o que vem depois de `--` é do
+ * comando filho e não é conferido.
+ */
+export function refuseDryRunEntrypoint(importMetaUrl: string, script: string, opts: { beforeSeparator?: boolean } = {}): void {
+  if (!isEntrypoint(importMetaUrl)) return;
+  let argv = process.argv.slice(2);
+  if (opts.beforeSeparator && argv.includes("--")) argv = argv.slice(0, argv.indexOf("--"));
+  if (refuseDryRun(argv, script)) process.exit(2);
 }
 
 /**

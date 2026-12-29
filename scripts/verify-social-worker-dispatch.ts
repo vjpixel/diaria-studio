@@ -81,9 +81,10 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyReconciledPosts, type PostEntry, type SocialPublished } from "./lib/social-published-store.ts";
 import type { VideoFallbackItem } from "./lib/worker-dlq-alarm.ts";
-import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseArgsLib, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { resolveSocialWorkerToken, resolveSocialWorkerUrlFromRoot } from "./lib/worker-queue-client.ts"; // #14062
+refuseDryRunEntrypoint(import.meta.url, "verify-social-worker-dispatch.ts"); // #17821
 export type { PostEntry, SocialPublished };
 
 loadProjectEnv();

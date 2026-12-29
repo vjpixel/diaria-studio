@@ -26,8 +26,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSy
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { editionsRoot } from "./lib/edition-paths.ts";
-import { isMainModule, parseArgs as parseCliArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs as parseCliArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { findLatestEditionEntry } from "./lib/edition-utils.ts"; // #3054: filtra sentinels calendário-inválidos (ex: 260999)
+refuseDryRunEntrypoint(import.meta.url, "benchmark-e2e.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

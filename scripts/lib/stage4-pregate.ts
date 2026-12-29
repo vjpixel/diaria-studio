@@ -62,8 +62,9 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./cli-args.ts";
 import { injectNewsletterBlocks } from "./stage4-newsletter-blocks.ts";
+refuseDryRunEntrypoint(import.meta.url, "lib/stage4-pregate.ts"); // #17821
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 

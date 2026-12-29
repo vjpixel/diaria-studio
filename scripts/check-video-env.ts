@@ -40,7 +40,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } 
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { isBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
 import {
@@ -82,6 +82,7 @@ import { assessDeepFilterProbe, deepFilterBin } from "./lib/diaria/audio-denoise
 import { DRIVE_API } from "./lib/drive-constants.ts";
 import { checkBrutosLocal, defaultBrutoLocalDeps, type BrutoLocalDeps } from "./lib/diaria/video-bruto-local.ts";
 import { pickRawSource } from "./lib/diaria/video-montage.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-video-env.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

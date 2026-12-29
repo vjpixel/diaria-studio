@@ -25,7 +25,8 @@
  */
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-cloudflare-token.ts"); // #17821
 
 loadProjectEnv(); // carrega .env antes de ler process.env
 

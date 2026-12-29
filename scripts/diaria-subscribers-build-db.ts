@@ -26,12 +26,13 @@
 
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   DEFAULT_DB_PATH,
   getStoreCounts,
   openDiariaSubscribersDb,
 } from "./lib/diaria-subscribers-db.ts";
+refuseDryRunEntrypoint(import.meta.url, "diaria-subscribers-build-db.ts"); // #17821
 
 export function main(argv: string[] = process.argv.slice(2)): void {
   const dbPath = getArg(argv, "db") || DEFAULT_DB_PATH;

@@ -48,7 +48,8 @@ import {
   extractCurrentDeclarationFromMd,
   extractPreviousRevealFromRecord,
 } from "./render-erro-intencional.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts"; // #2834
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts"; // #2834
+refuseDryRunEntrypoint(import.meta.url, "sync-intentional-error.ts"); // #17821
 
 export interface Flags {
   md: string;

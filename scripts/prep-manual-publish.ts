@@ -27,7 +27,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { loadBeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
@@ -35,6 +35,7 @@ import { isWorkerReachable } from "./lib/worker-reachability.ts"; // #2551
 import { dohFetch } from "./lib/doh-fetch.ts"; // #2551: stats fetch via DoH quando DNS local filtra
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #3491: layout flat+nested
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #3904
+refuseDryRunEntrypoint(import.meta.url, "prep-manual-publish.ts"); // #17821
 
 loadProjectEnv(); // #1219 — carrega .env antes de ler process.env.
 

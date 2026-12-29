@@ -49,10 +49,11 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { GSC_DEFAULT_SITE } from "./lib/gsc.ts";
 import { gFetch } from "./google-auth.ts";
 import { fetchWithRetry } from "./lib/fetch-retry.ts";
+refuseDryRunEntrypoint(import.meta.url, "seo-pull.ts"); // #17821
 
 /** Dimensões suportadas pelas chamadas deste script (#5119). `query` só é
  * válida em `type: "web"` — Discover/News não têm dado de query. */

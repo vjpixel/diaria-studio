@@ -36,9 +36,10 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { buildCarouselPdf, downloadJpeg, LINKEDIN_DOC_MAX_BYTES } from "./lib/shared/carousel-pdf.ts";
+refuseDryRunEntrypoint(import.meta.url, "gen-weekly-carousel-pdf.ts"); // #17821
 
 // #12584 — o miolo (download + tetos + montagem) foi extraído para
 // `lib/shared/carousel-pdf.ts`, onde a diária também o usa. Reexportado aqui

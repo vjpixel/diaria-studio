@@ -44,7 +44,7 @@
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { expandFileArgs, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { editionDir as editionDirFor, editionsRoot } from "./lib/edition-paths.ts";
 import { YOUTUBE_THUMB_FILE } from "./lib/diaria/youtube-video.ts";
 import { YOUTUBE_PUBLISHED_FILE } from "./lib/diaria/youtube-upload.ts";
@@ -67,6 +67,7 @@ import {
   type ThumbAbVariantKey,
   type ThumbAbWinner,
 } from "./lib/diaria/youtube-thumb-ab-test.ts";
+refuseDryRunEntrypoint(import.meta.url, "youtube-thumb-ab-test.ts"); // #17821
 
 const USAGE =
   "uso: youtube-thumb-ab-test.ts plan AAMMDD [--copy-atual] [--edition-dir DIR]\n" +

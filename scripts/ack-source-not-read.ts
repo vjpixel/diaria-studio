@@ -18,9 +18,10 @@
 
 import { existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { SOURCE_NOT_READ_ACK_FILE, readSourceNotReadAcks, type SourceNotReadAck } from "./lib/diaria/source-readability.ts";
+refuseDryRunEntrypoint(import.meta.url, "ack-source-not-read.ts"); // #17821
 
 const USAGE = 'Uso: ack-source-not-read.ts --edition-dir DIR --url URL (--reason "motivo" | --remove)';
 

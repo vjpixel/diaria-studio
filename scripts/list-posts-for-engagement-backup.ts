@@ -35,7 +35,7 @@
 import { readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   buildInitialManifest,
   mergeManifestPosts,
@@ -44,6 +44,7 @@ import {
   extractPostRefFromBackupFile,
   type EngagementManifest,
 } from "./lib/beehiiv-engagement-manifest.ts";
+refuseDryRunEntrypoint(import.meta.url, "list-posts-for-engagement-backup.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BACKUP_ROOT = resolve(ROOT, "data/beehiiv-backup");

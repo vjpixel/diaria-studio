@@ -155,7 +155,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, hasFlag, getStringArg } from "./lib/cli-args.ts";
+import { isMainModule, hasFlag, getStringArg, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   latestSnapshotDate,
   listSnapshotDates,
@@ -228,6 +228,7 @@ import {
   type ChurnRateResult,
   type KitLifecycleRow,
 } from "./lib/ltv.ts";
+refuseDryRunEntrypoint(import.meta.url, "cac-report.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_BACKUP_ROOT = resolve(ROOT, "data", "beehiiv-backup");

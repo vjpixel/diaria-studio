@@ -32,7 +32,7 @@ import type { ScheduledSlot } from "./lib/social-slot-planner.ts";
 import { localIsoAt } from "./lib/mensal/retrospectiva-schedule.ts";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { parseAnnualDraft } from "./lib/anual/annual-parse.ts";
 import { tipoFromSlug } from "./lib/anual/annual-window.ts";
 import { anualPathFromSlug } from "./lib/shared/retrospectiva-path.ts";
@@ -51,6 +51,7 @@ import {
   themeImageFile,
 } from "./lib/anual/annual-social-plan.ts";
 import { RESUME_SKIP_STATUSES, type PostEntry } from "./lib/social-published-store.ts";
+refuseDryRunEntrypoint(import.meta.url, "prep-annual-social.ts"); // #17821
 
 // As previsões são para os próximos MESES, não para o próximo ano (editor, 12/09/2026).
 const PREVISOES_TITLE = "Previsões para os próximos meses";

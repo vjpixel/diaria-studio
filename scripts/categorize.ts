@@ -31,7 +31,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { exitWithError } from "./lib/exit-handler.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts"; // #535
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts"; // #535
 import { applySemanticTiebreaker, type CategorizedBuckets } from "./lib/semantic-tiebreaker.ts"; // #8211
 import { looksEnglish } from "./lib/lang-detect.ts"; // #1473/#1790 (era inline)
 import { normalizeItemTitle } from "./lib/strip-publisher-suffix.ts"; // #9380
@@ -77,6 +77,7 @@ import {
   ESSAY_ANALYSIS_TITLE_RE,
 } from "./lib/launch-heuristics.ts"; // #2833: extraído — movimentação pura
 import type { CategorizationResult, CategorizationRule, FallbackCategorizationRule } from "./lib/launch-heuristics.ts"; // #6647
+refuseDryRunEntrypoint(import.meta.url, "categorize.ts"); // #17821
 
 export { AI_RELEVANT_TERMS, isArticleAIRelevant };
 export type { Article };

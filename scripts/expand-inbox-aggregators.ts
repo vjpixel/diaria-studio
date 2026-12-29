@@ -35,8 +35,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { CONFIG } from "./lib/config.ts";
 import { canonicalize } from "./lib/url-utils.ts";
 import { runMain } from "./lib/exit-handler.ts";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { safeFetch, readTextCapped } from "./lib/safe-fetch.ts"; // #16379, #16380
+refuseDryRunEntrypoint(import.meta.url, "expand-inbox-aggregators.ts"); // #17821
 
 // ---------------------------------------------------------------------------
 // Types

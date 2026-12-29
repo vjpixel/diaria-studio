@@ -33,7 +33,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import { listShortsRegistryFiles, updateShortEntry } from "./lib/diaria/shorts-published-store.ts";
 import type { ShortPublishedEntry } from "./lib/diaria/short-video.ts";
@@ -48,6 +48,7 @@ import {
   youtubeVideoIdOf,
   type ShortVerticalCoverStep,
 } from "./lib/diaria/short-vertical-cover-step.ts";
+refuseDryRunEntrypoint(import.meta.url, "short-vertical-cover.ts"); // #17821
 
 const USAGE =
   "uso: short-vertical-cover.ts status AAMMDD [--edition-dir DIR]\n" +

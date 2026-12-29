@@ -15,9 +15,10 @@
  * não-2xx sai 1.
  */
 import { dashboardRequestInit, DASHBOARD_TOKEN_ENV, DASHBOARD_TRUSTED_ORIGIN } from "./lib/clarice-dashboard-auth.ts";
-import { getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getIntArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-dashboard-get.ts"); // #17821
 
 export async function main(argv: string[] = process.argv.slice(2), fetchImpl: typeof fetch = fetch): Promise<number> {
   const limit = getIntArg(argv, "limit", { min: 1 }) ?? 5;

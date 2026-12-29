@@ -58,7 +58,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   addPendingToPlan,
   checkStateChangedPending,
@@ -80,6 +80,7 @@ import type { IssueKey } from "./lib/issue-key.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
 import { GH_SPAWN_MAX_BUFFER } from "./lib/shared/gh-run.ts";
 import { fetchOpenItemAuthors } from "./lib/trusted-item-author.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-state-changed-pending.ts"); // #17821
 
 /** #10407 — `claimed-por-outra-sessao` só conta na re-classificação numa
  * sessão develop (overnight/continuo não pegam develop/bloqueada, seria

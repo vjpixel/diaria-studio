@@ -47,7 +47,7 @@
  * exit 1 = recusado (motivo no stderr); exit 2 = uso.
  */
 import { resolve } from "node:path";
-import { expandFileArgs, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import {
   checkTaskAuthorization,
@@ -61,6 +61,7 @@ import {
 import { readVideoPlanManifest, VIDEO_PLAN_PARTS, type VideoPlanPart } from "./lib/diaria/video-publish-plan.ts";
 import { readShortsRegistry } from "./lib/diaria/shorts-published-store.ts";
 import { openSendingMarks, readShortsSending } from "./lib/diaria/shorts-sending-marker.ts";
+refuseDryRunEntrypoint(import.meta.url, "video-publish-authorize.ts"); // #17821
 
 const USAGE =
   "uso: video-publish-authorize.ts grant AAMMDD --part horizontal|vertical --plan-sha256 HASH --confirmation TEXTO [--only d1,d2] [--override-uncertain TEXTO] [--replace-scheduled] [--edition-dir DIR]\n" +

@@ -36,10 +36,11 @@ import {
 } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { editionsRoot } from "./lib/edition-paths.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import { editionDateMs, estimateAggregateCostUsd } from "./lib/pricing.ts";
+refuseDryRunEntrypoint(import.meta.url, "aggregate-costs.ts"); // #17821
 
 export interface StageCost {
   stage: number;

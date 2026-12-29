@@ -62,6 +62,7 @@ import type { BeehiivBackupSubscriber } from "./beehiiv-backup-snapshots.ts";
 // deps) — ao contrário de `cac.ts`, não arrasta `dotenv/config` (ver
 // `normalizeEmailLocal` abaixo), então importar daqui preserva a pureza.
 import { INTERNAL_EMAILS, isTestAccount } from "./cohorts.ts";
+import { loadInternalSubscriberEmails } from "./internal-subscribers.ts";
 // Miolos puros (sem fs/rede/dotenv) das vendas Hotmart (#10734 4b).
 import { saldoReceita, type VendaRecord } from "./shared/hotmart-vendas.ts";
 import { periodoCoberto, recortarCoberturaDesde, type Periodo } from "./hotmart-vendas-espelho.ts";
@@ -936,14 +937,16 @@ export function computeHotmartMonthRevenue(input: {
 /**
  * Lê as assinaturas Kit do store com o e-mail do alias Kit (#10703). Linha
  * sem alias com e-mail ganha um identificador sintético, pra não sumir da
- * contagem. Leitura pura sobre um `db` já aberto — morava em `cac-report.ts`
+ * contagem. Pessoa com QUALQUER e-mail interno ou de teste, em qualquer
+ * plataforma, sai com esse e-mail, pra `excludeInternalAndTestSubscribers` a
+ * tirar (#17849). Leitura pura sobre um `db` já aberto — morava em `cac-report.ts`
  * e veio pra cá (#10713) pra o Studio reusar sem importar um script com
  * `main`.
  */
 export function loadKitLifecycleRows(db: DatabaseSync): KitLifecycleRow[] {
   const raw = db
     .prepare(
-      `SELECT s.id AS id, MIN(ia.email) AS email, s.status AS status,
+      `SELECT s.id AS id, s.subscriber_id AS subscriberId, MIN(ia.email) AS email, s.status AS status,
               s.entered_at AS enteredAt, s.exited_at AS exitedAt
        FROM subscription s
        LEFT JOIN identity_alias ia
@@ -951,9 +954,10 @@ export function loadKitLifecycleRows(db: DatabaseSync): KitLifecycleRow[] {
        WHERE s.platform = 'kit'
        GROUP BY s.id`,
     )
-    .all() as Array<{ id: number; email: string | null; status: string | null; enteredAt: string | null; exitedAt: string | null }>;
+    .all() as Array<{ id: number; subscriberId: number; email: string | null; status: string | null; enteredAt: string | null; exitedAt: string | null }>;
+  const internal = loadInternalSubscriberEmails(db);
   return raw.map((r) => ({
-    email: r.email ?? `kit-subscription:${r.id}`,
+    email: internal.get(r.subscriberId) ?? r.email ?? `kit-subscription:${r.id}`,
     status: r.status,
     enteredAt: r.enteredAt,
     exitedAt: r.exitedAt,

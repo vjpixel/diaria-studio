@@ -33,7 +33,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
 import { currentSessionId } from "./lib/session-transcript.ts";
 import { COORDINATOR_ESTIMATE_MESSAGE, estimateCoordinatorUsage, estimateToDetails } from "./coordinator-usage-estimate.ts";
@@ -52,6 +52,7 @@ import { resolveWaveOpenPrSlots, waveOpenPrCapError } from "./lib/open-pr-cap.ts
 import { readOpenPrCap } from "./check-open-pr-cap.ts";
 import { runMemoryGuard, systemMemoryGuardDeps, tmpAlarmMessage, type MemoryGuardDeps } from "./check-memory-guard.ts";
 import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
+refuseDryRunEntrypoint(import.meta.url, "record-overnight-wave.ts"); // #17821
 
 const INT = /^\d+$/;
 

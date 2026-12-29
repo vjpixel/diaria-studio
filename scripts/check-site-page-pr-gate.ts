@@ -95,7 +95,7 @@
  */
 import { join, resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandFileArgs, getArg, getIntArg, getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, getArg, getIntArg, getStringArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { readSitePageState } from "./check-site-page-merge.ts";
 import { notifyEditor, type NotifyEditorFinding } from "./lib/editor-notify.ts";
@@ -116,6 +116,7 @@ import {
   type SitePageMergeLock,
   type SleepFn,
 } from "./publish-edition-site-page.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-site-page-pr-gate.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

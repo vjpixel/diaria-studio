@@ -40,7 +40,8 @@
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { assertCampaignQuotaHeadroom, brevoGet, refreshCampaignQuotaStateFromKv } from "./lib/brevo-client.ts";
 import { getBroadcast, listAllBroadcasts } from "./lib/kit-client.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "verify-scheduled-email.ts"); // #17821
 
 export interface ScheduledEmail {
   source: string;

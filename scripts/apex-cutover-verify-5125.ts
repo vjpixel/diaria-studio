@@ -19,7 +19,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   extractHtmlLang,
   checkArchivePostPage,
@@ -31,6 +31,7 @@ import {
   allChecksPassed,
   type ApexCutoverReportInput,
 } from "./lib/apex-cutover-verify.ts";
+refuseDryRunEntrypoint(import.meta.url, "apex-cutover-verify-5125.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_PATH = resolve(ROOT, "docs", "apex-cutover-status-5125.md");

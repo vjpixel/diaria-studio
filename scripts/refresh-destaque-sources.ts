@@ -60,7 +60,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { logEvent } from "./lib/run-log.ts";
 import {
@@ -78,6 +78,7 @@ import {
 } from "./lib/writer-inputs-record.ts";
 import { syncExtraSources, type ExtraSourceEntry } from "./lib/fact-check-extra-sources.ts";
 import { prefetchPoolSources, type PoolPrefetchResult } from "./lib/diaria/pool-sources.ts";
+refuseDryRunEntrypoint(import.meta.url, "refresh-destaque-sources.ts"); // #17821
 
 export interface RefreshResult {
   /** true se as URLs do manifest em disco NÃO correspondiam às dos destaques atuais (ou manifest/txt ausente). */

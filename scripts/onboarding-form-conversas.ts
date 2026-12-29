@@ -40,7 +40,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 import { latestFormResponses, otherTextFieldId, splitMultiAnswer, unsentFormDrafts, type FormDraft, type FormResponse } from "./lib/onboarding-form-contract.ts";
 import { resolveFollowupConfig, type FollowupConfigRaw } from "./lib/onboarding-followup.ts";
@@ -49,6 +49,7 @@ import { resolveKitConfig } from "./lib/kit-config.ts";
 import { competenceMonth, CURRENT_MONTH_CACHE_TTL_HOURS, defaultCacheDir, isCacheEntryStale, readMonthCacheDetailed, type BackerStatus } from "./lib/apoia-se.ts";
 import { loadContacts, normalizeEmailList, type ApoioContact } from "./lib/apoio-contacts-store.ts";
 import { fetchFormDraftsReal, fetchFormResponsesReal } from "./onboarding-followup-run.ts";
+refuseDryRunEntrypoint(import.meta.url, "onboarding-form-conversas.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

@@ -25,7 +25,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getIntArg, getStringArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { askJevBatch } from "./lib/jev.ts";
 import { TIEBREAKER_EXTENDED_8419 } from "./lib/jev-questions.ts";
@@ -49,6 +49,7 @@ import {
   type GradedDecision,
   type RuleTally,
 } from "./lib/tiebreaker-production-eval.ts";
+refuseDryRunEntrypoint(import.meta.url, "jev-tiebreaker-production-8419.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

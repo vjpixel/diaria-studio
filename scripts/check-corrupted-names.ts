@@ -31,9 +31,10 @@
 
 import { allRows } from "./lib/sqlite-rows.ts";
 import { existsSync } from "node:fs";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { openClariceDb, DEFAULT_DB_PATH } from "./lib/clarice-db.ts";
 import { hasCorruptedName } from "./lib/clarice-name.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-corrupted-names.ts"); // #17821
 
 export interface CorruptedNameAuditRow {
   email: string;

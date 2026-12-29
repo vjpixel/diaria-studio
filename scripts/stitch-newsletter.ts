@@ -25,7 +25,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { cleanSummary } from "./lib/clean-summary.ts";
 import { looksEnglish } from "./lib/lang-detect.ts"; // #1790 (era inline divergente)
@@ -57,6 +57,7 @@ import { isPaywall } from "./lib/paywalls.ts"; // #12537
 import { destaqueTitleUrl, ensurePaidLinkMarker, isPaidHighlightArticle, isPaidUrl, normalizeUrlForMatch } from "./lib/diaria/paywall-section-policy.ts"; // #12537
 import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts"; // #12537
 import { readTextCapped, safeFetch } from "./lib/safe-fetch.ts";
+refuseDryRunEntrypoint(import.meta.url, "stitch-newsletter.ts"); // #17821
 
 // #14529/#14607: remoção do bloco "Aprofunde:" aposentado — lógica em lib/
 // para o `swap-destaque.ts --restore` reusar. Só nos drafts, nunca no reviewed.

@@ -92,7 +92,7 @@ import { appendSocialPosts, isHandedToEditor, readSocialPublished, RESUME_SKIP_S
 import { parseDestaqueHeaders } from "./lint-social-md.ts";
 import { extractSection, extractDestaqueBlock, assertNoScaffolding } from "./lib/extract-section.ts"; // #4309 — extração do `## dN` + guard de scaffolding
 import { toSocialPostText } from "./lib/social-post-text.ts"; // #10441 — X não renderiza markdown
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { computeScheduledAt } from "./compute-social-schedule.ts";
 import { isNoVideoEdition } from "./lib/diaria/d1-no-video.ts"; // #15025: sem vídeo, sem desvio do vertical
 import { tagEditionUrlInText } from "./lib/edition-url.ts"; // #4295 — UTM per-channel na URL já resolvida
@@ -113,6 +113,7 @@ import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #805
 import { TWITTER_CHAR_LIMIT, TWITTER_URL_WEIGHT, computeTwitterWeightedLength } from "./lib/twitter-weight.ts"; // #10180
 import { buildTwitterVideoReplyText, injectVideoLinkWithinLimit, textHasVideoLink } from "./lib/diaria/d1-video-link.ts"; // #10772, #12762
 import { readD1VideoUrlForPosts as readD1VideoUrl } from "./lib/diaria/d1-video-link-file.ts"; // #10772; no-video.json vence a URL (#12588)
+refuseDryRunEntrypoint(import.meta.url, "prep-twitter-posts.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

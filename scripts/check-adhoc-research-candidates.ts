@@ -21,12 +21,13 @@
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import {
   classifyAdhocCandidates,
   type AdhocCandidate,
 } from "./lib/adhoc-research-gate.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-adhoc-research-candidates.ts"); // #17821
 
 export function parseCandidatesJson(raw: string): AdhocCandidate[] {
   const parsed: unknown = JSON.parse(raw);

@@ -80,7 +80,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import { withFileLock } from "./lib/file-lock.ts";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
@@ -124,6 +124,7 @@ import { assessVideoBeforePublish, STAGE5_DONE_FILE } from "./lib/diaria/video-b
 import { YOUTUBE_PUBLISHED_FILE } from "./lib/diaria/youtube-upload.ts";
 import { readPublishedRecord } from "./publish-youtube.ts";
 import { describeShortVerticalCoverStep, readShortVerticalCoverStep, type ShortVerticalCoverStep } from "./lib/diaria/short-vertical-cover-step.ts";
+refuseDryRunEntrypoint(import.meta.url, "publica-phase.ts", { beforeSeparator: true }); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STAGE6_DONE_FILE = "_internal/.step-6-done.json";

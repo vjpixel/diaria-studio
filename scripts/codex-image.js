@@ -31,6 +31,8 @@ import { buildResizeOptions } from './gemini-image.js';
 import { sanitizedCodexEnv } from './lib/codex-env.js';
 import { killProcessTree, runWithTreeKill } from './lib/tree-kill.js';
 import { exitCodeFor } from './lib/exit-code.js';
+import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "codex-image.js"); // #17821
 
 export { killProcessTree, runWithTreeKill };
 

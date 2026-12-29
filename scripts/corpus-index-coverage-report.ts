@@ -32,7 +32,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { loadPosts, type HubSourceEntry } from "./generate-hub-sources.ts";
 import {
   computeCorpusIndexCoverage,
@@ -41,6 +41,7 @@ import {
   type ThemeCoverageInput,
 } from "./lib/corpus-index-coverage.ts";
 import { HUB_META } from "./lib/shared/hub-meta.ts";
+refuseDryRunEntrypoint(import.meta.url, "corpus-index-coverage-report.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HUBS_DIR = resolve(ROOT, "scripts", "lib", "hubs");

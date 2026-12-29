@@ -40,7 +40,7 @@
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { expandFileArgs, parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   extractVersionMentions,
   detectInconsistencies,
@@ -54,6 +54,7 @@ import {
 } from "./lib/intentional-errors.ts";
 import { decodeKitClickUrl } from "./lib/kit-click-url.ts";
 import { checkRevealAgainstPreviousEdition } from "./lib/intentional-error-reveal-check.ts";
+refuseDryRunEntrypoint(import.meta.url, "lint-test-email.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

@@ -15,7 +15,8 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { ensureHtmlDocument, hasHtmlDoctype } from "./lib/shared/html-document.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "ensure-html-document.ts"); // #17821
 
 export function ensureHtmlDocumentFiles(paths: readonly string[]): { changed: string[]; unchanged: string[] } {
   const changed: string[] = [];

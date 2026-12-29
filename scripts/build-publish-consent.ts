@@ -30,7 +30,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #3491: layout flat+nested
 import {
   autoApproveConsent,
@@ -41,6 +41,7 @@ import {
   parseSkipFlag,
   type PublishConsent,
 } from "./lib/publish-consent.ts";
+refuseDryRunEntrypoint(import.meta.url, "build-publish-consent.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

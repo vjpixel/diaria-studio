@@ -38,7 +38,7 @@ import { fetchRss, parseFeed } from "./fetch-rss.ts";
 import { enrichEntry, parseSitemap } from "./lib/fetch-sitemap.ts";
 import { processThreads, type CapturedThread } from "./capture-newsletter-urls.ts";
 import { extractPastUrlsUnbounded, readPastEditionsMd, readReviewedDestaqueUrls } from "./lib/past-editions-extract.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { runTsx } from "./lib/run-tsx.ts";
 import { stripHtmlBasic } from "./lib/strip-html.ts";
@@ -71,6 +71,7 @@ import {
   type LateThreadInput,
 } from "./lib/late-refresh.ts";
 import { readFeedText, readTextCapped, safeFetch } from "./lib/safe-fetch.ts";
+refuseDryRunEntrypoint(import.meta.url, "late-refresh-candidates.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 const FEED_TIMEOUT_MS = 20_000;

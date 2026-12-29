@@ -41,7 +41,7 @@ import { editionsRoot } from "./lib/edition-paths.ts";
 // analyze-h4.ts. Importado para uso interno + re-exportado para manter
 // compatibilidade com testes e importadores externos.
 import { isAprofundeAnchor, isNonEditorialHost } from "./lib/ctr-utils.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { SURVEY_MATCHERS, isOnboardingFormResponse, type SurveyResponseRecord } from "./lib/audience-survey-questions.ts";
 import { FORM_OPTION_SINCE } from "./lib/onboarding-form-contract.ts";
 import {
@@ -64,6 +64,7 @@ import {
   formatH4Trend,
 } from "./analyze-h4.ts";
 import { ehNossoVideo, idsDosNossosVideos } from "./lib/link-ctr-nosso-video.ts"; // #17496
+refuseDryRunEntrypoint(import.meta.url, "update-audience.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = resolve(ROOT, "context/audience-profile.md");

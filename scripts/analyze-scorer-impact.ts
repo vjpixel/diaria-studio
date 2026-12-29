@@ -40,7 +40,7 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import Papa from "papaparse";
 import { canonicalize } from "./lib/url-utils.ts";
-import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts"; // #2834
+import { parseArgsWithTrueDefault as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts"; // #2834
 import {
   loadCtrRowsH4,
   loadHistoryEditions,
@@ -50,6 +50,7 @@ import {
   computeH4Trend,
   type H4Trend,
 } from "./analyze-h4.ts";
+refuseDryRunEntrypoint(import.meta.url, "analyze-scorer-impact.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

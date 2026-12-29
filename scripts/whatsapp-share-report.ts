@@ -27,12 +27,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import Papa from "papaparse";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { createKvRestOps, kvRestBulkGet, KV_BULK_GET_MAX_KEYS, type KvRestConfig } from "./lib/cloudflare-kv-rest.ts";
 import { DEFAULT_DB_PATH, openDiariaSubscribersDbSafe } from "./lib/diaria-subscribers-db.ts";
 import { isInternalOrTestEmail } from "./lib/cac.ts";
 import { WHATSAPP_SHARE_UTM } from "./lib/shared/utm-registry.ts";
 import { parseShareVisitKey, SHARE_VISIT_KEY_PREFIX, type ShareVisitClass } from "./lib/shared/whatsapp-share-visits.ts";
+refuseDryRunEntrypoint(import.meta.url, "whatsapp-share-report.ts"); // #17821
 
 /** Amostra mínima antes de ler o resultado, e o corte de visitas por clique
  * (premissa inicial da issue, não número medido). */

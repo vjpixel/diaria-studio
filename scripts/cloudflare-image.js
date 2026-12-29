@@ -25,6 +25,8 @@ import 'dotenv/config';
 import fs from "node:fs";
 import sharp from "sharp";
 import { ALLOW_PAID_FLAG, requirePaidImageOptIn } from "./lib/paid-image-flag.js";
+import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "cloudflare-image.js"); // #17821
 
 const argv = process.argv.slice(2);
 const [promptPath, outPath] = argv.filter((a) => a !== ALLOW_PAID_FLAG);

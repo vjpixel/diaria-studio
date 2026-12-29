@@ -33,7 +33,7 @@ import { readFileSync, writeFileSync, readdirSync, unlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import Papa from "papaparse";
 import { deriveLeadCohort } from "./lib/clarice-segment.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { maskForLog } from "./lib/shared/email-mask.ts";
 import {
   COHORT_ASSINANTES_ATIVOS,
@@ -42,6 +42,7 @@ import {
   cohortSendRank,
   cohortDisplayLabel,
 } from "./lib/cohorts.ts";
+refuseDryRunEntrypoint(import.meta.url, "merge-clarice-subscribers.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DATA_DIR = resolve(ROOT, "data/clarice-subscribers");

@@ -70,7 +70,7 @@ import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import { rederiveStage2FileRequests } from "./derive-editor-requests.ts";
 // #2834: parseArgs local era byte-idêntico (exceto `positional`, não usado
 // aqui) ao helper genérico de lib/cli-args.ts — migrado.
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { sanitizePublicOrOmit as sanitizePublic } from "./lib/public-sanitize.ts";
 import { PLACEHOLDER_GUARD_LOG_MESSAGE_PREFIX } from "./lib/edition-url.ts";
 import { PUBLIC_IMAGES_R2_INERT_LOG_PREFIX } from "./lib/public-images-r2.ts"; // #12194
@@ -85,6 +85,7 @@ import {
   type WriterInputSnapshotIssue,
 } from "./lib/writer-inputs-record.ts";
 import { readRunLogLines, runLogExists } from "./lib/run-log-segments.ts";
+refuseDryRunEntrypoint(import.meta.url, "collect-edition-signals.ts"); // #17821
 
 /**
  * Lê os nomes das fontes ativas de `context/sources.md` (gerado de

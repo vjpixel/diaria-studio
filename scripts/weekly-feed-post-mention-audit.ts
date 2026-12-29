@@ -38,7 +38,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { isValidWeeklyCycle, weeklyLinkedinRelDir } from "./lib/weekly-linkedin-cycle.ts";
 import { feedPostPath } from "./lib/weekly-feed-post-review.ts";
@@ -54,6 +54,7 @@ import {
   type FeedMentionDom,
   type FeedMentionTarget,
 } from "./lib/linkedin-feed-mention-audit.ts";
+refuseDryRunEntrypoint(import.meta.url, "weekly-feed-post-mention-audit.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[weekly-feed-post-mention-audit]";

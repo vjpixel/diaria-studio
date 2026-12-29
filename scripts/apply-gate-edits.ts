@@ -47,11 +47,12 @@ import {
   renderCaptureFailedLine,
 } from "./lib/inbox-stats.ts"; // #592, #609, #1864, #3696, #3709
 import type { Article, Highlight, CategorizedJson, ApprovedJson } from "./lib/schemas/edition-state.ts";
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { collectAlreadyPublished, dropDestaqueOnlyFromBuckets } from "./lib/destaque-upgrade.ts"; // #12193, #16602
 import { dedupUrlKey } from "./lib/url-utils.ts";
 import { isPlaceholderHighlightItem } from "./lib/placeholder-title-guard.ts";
 import { DEFAULT_MAX_PER_DOMAIN, editorialDomain } from "./lib/domain-diversity.ts";
+refuseDryRunEntrypoint(import.meta.url, "apply-gate-edits.ts"); // #17821
 
 // #658 review: paths consistentes contra ROOT (não cwd) — segue padrão de
 // inbox-drain.ts e drive-sync.ts.

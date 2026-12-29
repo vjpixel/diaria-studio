@@ -24,7 +24,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { listIntentionalErrorCandidates } from "./lib/propose-intentional-error-candidate.ts";
 import {
   intentionalErrorJsonPath,
@@ -35,6 +35,7 @@ import {
 import { intentionalErrorsJsonlPathForEditionDir } from "./lib/intentional-error-repeat.ts";
 import { NARRATIVE_PLACEHOLDER, plantIntentionalError } from "./lib/plant-intentional-error.ts";
 import type { IntentionalErrorCandidate } from "./lib/propose-intentional-error-candidate.ts";
+refuseDryRunEntrypoint(import.meta.url, "plant-intentional-error.ts"); // #17821
 
 const REQUIRED = ["description", "location", "category", "correct_value", "reveal"] as const;
 

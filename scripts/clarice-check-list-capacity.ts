@@ -7,8 +7,9 @@
  */
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { brevoGet } from "./lib/brevo-client.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-check-list-capacity.ts"); // #17821
 
 export function listCapacityAlarm(count: unknown): string | null {
   if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {

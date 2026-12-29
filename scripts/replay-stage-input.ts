@@ -83,8 +83,9 @@
  */
 
 import { resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { createReplayFixture } from "./lib/replay-stage-input.ts";
+refuseDryRunEntrypoint(import.meta.url, "replay-stage-input.ts"); // #17821
 
 function main(): void {
   const { values, flags } = parseArgs(process.argv.slice(2));

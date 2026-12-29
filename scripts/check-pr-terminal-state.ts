@@ -50,7 +50,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { normalizeIssues, type IssuesBearing } from "./lib/plan-issues-normalize.ts";
 import { listActiveSessions } from "./lib/session-registry.ts";
 import { DEFAULT_ISSUE_REPO, ISSUE_REPOS_CONFIG_ROOT, loadIssueRepos } from "./lib/issue-repos.ts";
@@ -73,6 +73,7 @@ import {
   type PlanIssueWithPrLike,
 } from "./lib/pr-terminal-state.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-pr-terminal-state.ts"); // #17821
 
 interface GhFetchResult<T> {
   value: T | null;

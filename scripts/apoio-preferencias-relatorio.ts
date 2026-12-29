@@ -17,9 +17,10 @@
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { defaultPrefStoreDeps, readOptOutReport, type PrefStoreDeps } from "./lib/apoio-preferencias-store.ts";
 import { APOIO_EMAIL_KINDS, APOIO_EMAIL_KIND_INFO, isApoioOptInKind, type ApoioEmailKind } from "./lib/shared/apoio-preferencias.ts";
+refuseDryRunEntrypoint(import.meta.url, "apoio-preferencias-relatorio.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

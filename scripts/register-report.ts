@@ -55,9 +55,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { registerReport, isReportKind, isAvulsoSessionId, REPORT_KINDS } from "./lib/reports-registry.ts";
 import { compareTitleWithReport, UNITS_TABLE_MARKER } from "./lib/overnight-report-counts.ts";
+refuseDryRunEntrypoint(import.meta.url, "register-report.ts"); // #17821
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_STUDIO_PORT = "4174";

@@ -35,7 +35,7 @@ import {
   parseMonthlyCycleArg,
 } from "./lib/mensal/monthly-paths.ts";
 import { parseEdition, normalizeHeader } from "./monthly-click-sections.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts"; // #2463/#3025: layout flat+nested
 import {
   loadIntentionalErrorPair,
@@ -48,6 +48,7 @@ import {
   type BrazilJevReason,
   type FetchBrazilOptions,
 } from "./lib/jev-brazil.ts";
+refuseDryRunEntrypoint(import.meta.url, "collect-monthly.ts"); // #17821
 
 // Alias para compat com usos internos (path join na MONTHLY_BASE).
 const MONTHLY_DIR = MONTHLY_BASE;

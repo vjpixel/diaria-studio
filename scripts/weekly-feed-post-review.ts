@@ -35,7 +35,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { parseClariceSuggestions, type ClariceSuggestion } from "./lib/schemas/clarice-suggestions.ts";
 import { isValidWeeklyCycle, weeklyLinkedinRelDir } from "./lib/weekly-linkedin-cycle.ts";
@@ -48,6 +48,7 @@ import {
   feedPostReviewPath,
   type ClariceBinding,
 } from "./lib/weekly-feed-post-review.ts";
+refuseDryRunEntrypoint(import.meta.url, "weekly-feed-post-review.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[weekly-feed-post-review]";

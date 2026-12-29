@@ -26,11 +26,12 @@
 
 import { existsSync } from "node:fs";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   checkExecTrackCoverage,
   EXEC_TRACK_VALUES,
 } from "./lib/develop-exec-track-coverage.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-develop-exec-track-coverage.ts"); // #17821
 
 if (isMainModule(import.meta.url)) {
   const { values } = parseArgs(process.argv.slice(2));

@@ -35,9 +35,10 @@
  * exit 2 em uso errado ou arquivo ilegível.
  */
 import { readFileSync } from "node:fs";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { checkGuideSelos, defaultFetchSourceHtml, type FetchSourceHtml } from "./lib/plano-gratuito-guia.ts";
 import { countGuideSelos } from "./lib/plano-gratuito-selo.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-plano-gratuito-selo.ts"); // #17821
 
 export { countGuideSelos };
 

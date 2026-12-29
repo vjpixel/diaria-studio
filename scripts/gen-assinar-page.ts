@@ -13,8 +13,9 @@
 import { writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { buildAssinarHtml } from "./lib/site-assinar-page.ts";
+refuseDryRunEntrypoint(import.meta.url, "gen-assinar-page.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_OUT_PATH = resolve(ROOT, "workers", "site", "public", "assinar", "index.html");

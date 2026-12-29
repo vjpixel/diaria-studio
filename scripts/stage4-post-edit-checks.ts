@@ -54,7 +54,8 @@ import { fileURLToPath } from "node:url";
 import { runStage4PostEditChecks } from "./lib/stage4-post-edit-checks-core.ts";
 import { claimGeneration, isCheckRunning, readLock, releaseGeneration } from "./lib/stage4-check-lock.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "stage4-post-edit-checks.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

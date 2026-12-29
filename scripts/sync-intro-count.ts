@@ -41,10 +41,11 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { lintIntroCount } from "./lint-newsletter-md.ts";
 import { replaceIntroClaimedCount } from "./lib/newsletter-count.ts";
-import { parseArgs as parseArgsShared, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseArgsShared, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { refreshEiaPollStats, type PollRefreshResult } from "./lib/eia-poll-refresh.ts";
 import { fetchPollStats } from "./fetch-poll-stats.ts";
 import { buildPrevResultLine, PREV_RESULT_LINE_PREFIX } from "./eia-compose.ts";
+refuseDryRunEntrypoint(import.meta.url, "sync-intro-count.ts"); // #17821
 
 // #2834: local original consumia valor só quando o próximo token existia e
 // não começava com "--" — idêntico ao parseArgs canônico (sem flags

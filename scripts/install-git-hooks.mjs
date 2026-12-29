@@ -61,4 +61,8 @@ export function main(
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // #17821: import dinâmico, para quem só importa `main` não carregar TypeScript.
+  (await import("./lib/cli-args.ts")).refuseDryRunEntrypoint(import.meta.url, "install-git-hooks.mjs");
+  main();
+}

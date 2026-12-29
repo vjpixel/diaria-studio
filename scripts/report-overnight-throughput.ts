@@ -18,9 +18,10 @@
  * @uso-manual: vazão do overnight, lida antes e depois de mudança
  */
 import { existsSync } from "node:fs";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { aggregateThroughput, renderThroughputMarkdown } from "./lib/overnight-throughput-report.ts";
 import { selectRounds } from "./report-overnight-waves.ts";
+refuseDryRunEntrypoint(import.meta.url, "report-overnight-throughput.ts"); // #17821
 
 if (isMainModule(import.meta.url)) {
   const { values, flags } = parseArgs(process.argv.slice(2));

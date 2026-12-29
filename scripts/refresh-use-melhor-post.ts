@@ -35,7 +35,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { expandFileArgs, parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   loadUseMelhorPostConfigState,
   readUseMelhorPostState,
@@ -52,6 +52,7 @@ import { checkSentinel, writeSentinelDetailed } from "./check-humanizer-social.t
 import { gatherUseMelhorStatusInput } from "./lib/use-melhor-status.ts";
 import { buildUseMelhorRefreshPlan } from "./lib/use-melhor-refresh-plan.ts";
 import { PickError, pickIgnoredWarning, runSelectionWithSteps } from "./select-use-melhor-post.ts";
+refuseDryRunEntrypoint(import.meta.url, "refresh-use-melhor-post.ts"); // #17821
 
 const PENDING_REL = "_internal/use-melhor-refresh-pending.json";
 
