@@ -10,6 +10,7 @@
 # 10 são duas semanas de edições (seg a sex) sem nenhum dos dois. Mudança no
 # template da nav reescreve o acervo inteiro e vai em PR própria, com as páginas.
 set -euo pipefail
+shopt -s inherit_errexit # falha do cat-file dentro de $(without_nav) também derruba
 export LC_ALL=C # comparação por byte; em UTF-8 a expansão do bash fica lenta
 
 MAX=10
