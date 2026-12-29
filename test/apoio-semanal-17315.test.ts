@@ -321,8 +321,12 @@ describe("#17315 — POST preserva a escolha escondida", () => {
       POLL: ns(kv),
       ARTIGOS_APOIO_NIVEL: ns(new Map([[await apoioLevelKvKey(SO_SEMANAL), "apoiador"]])),
       PREF_DIARIA_ATIVA: "1",
+      SEMANAL_ATIVA_TESTE: false,
     };
-    const res = await handlePost(new Request(`https://apoiador.example/?t=${TOKEN}`, { method: "POST", body: body() }), env);
+    // Formulário aberto com a chave ligada e enviado depois de desligar.
+    const form = body();
+    form.append("mostrado", "semanal");
+    const res = await handlePost(new Request(`https://apoiador.example/?t=${TOKEN}`, { method: "POST", body: form }), env);
     assert.equal(res.status, 200);
     assert.deepEqual(parsePrefRecord(kv.get(key) ?? null)?.optins, ["semanal"]);
   });
