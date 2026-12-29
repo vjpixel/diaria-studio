@@ -49,7 +49,7 @@ const REFUSES: Record<string, number> = {
 
 /** Ensaio é o default: recusa `--dry-run` junto da flag de escrita. */
 const REFUSES_WITH_EFFECT: Record<string, { effects: string[]; code: number }> = {
-  "publish-apoio-semanal-kit.ts": { effects: ["send"], code: 2 },
+  "publish-apoio-semanal-kit.ts": { effects: ["send", "avisar-pendente"], code: 2 },
   "publish-claude-semanal-kit.ts": { effects: ["send", "mark-sent"], code: 2 },
   "publish-kit-semanal-frio.ts": { effects: ["push"], code: 2 },
   "publish-linkedin-personal.ts": { effects: ["arm"], code: 4 },

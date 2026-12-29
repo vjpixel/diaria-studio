@@ -30,7 +30,7 @@ import { runKitFrioSync, type KitFrioDeps } from "../scripts/sync-kit-frio.ts";
 import { handlePreferenciasPost } from "../workers/artigos/src/preferencias.ts";
 import { computePrefToken, prefTokenKvKey } from "../scripts/lib/shared/apoio-preferencias.ts";
 import { apoioSemanalWindow, renderApoioSemanalEmail, selectApoioSemanal } from "../scripts/lib/apoio-semanal.ts";
-import { defaultSaturday, runApoioSemanal, type ApoioSemanalDeps } from "../scripts/publish-apoio-semanal-kit.ts";
+import { avisarPendente, defaultSaturday, runApoioSemanal, type ApoioSemanalDeps } from "../scripts/publish-apoio-semanal-kit.ts";
 import { handleGet, handlePost, type Env } from "../workers/apoiador/src/index.ts";
 import { apoiadorTokenKvKey, type ApoiadorToken } from "../scripts/lib/shared/apoiador-token.ts";
 import { apoioLevelKvKey } from "../scripts/lib/shared/apoio-level-verify.ts";
@@ -444,10 +444,15 @@ describe("#17315 — envio", () => {
       deleteBroadcast: async () => {},
       ...override,
     });
-    const run = async (send: boolean, now = NOW) =>
-      runApoioSemanal({ rootDir: root, saturday: "270102", send, log: silent, now: () => now, deps: await deps() });
+    const semRascunho = async (send: boolean, now = NOW, rebuild = false) =>
+      runApoioSemanal({ rootDir: root, saturday: "270102", send, rebuild, log: silent, now: () => now, deps: await deps() });
+    // O envio exige rascunho: a revisão do editor vem antes.
+    const run = async (send: boolean, now = NOW) => {
+      if (send) await semRascunho(false, now);
+      return semRascunho(send, now);
+    };
     const record = () => join(root, "data/apoio-semanal/270102/published.json");
-    return { root, kit, created, run, record };
+    return { root, kit, created, run, semRascunho, record };
   }
 
   it("chave desligada: --send não toca o Kit", async () => {
@@ -464,14 +469,78 @@ describe("#17315 — envio", () => {
     assert.equal(created.length + kit.calls.created, 0);
   });
 
-  it("agenda sábado 08:00 BRT, privado, só na tag, e não repete a semana", async () => {
+  it("agenda domingo 09:00 BRT, privado, só na tag, e não repete a semana", async () => {
     const { run, created } = setup(ON);
     const r = await run(true);
-    assert.deepEqual(r, { kind: "agendado", broadcastId: 99, sendAt: "2027-01-02T11:00:00.000Z", members: 2 });
+    assert.deepEqual(r, { kind: "agendado", broadcastId: 99, sendAt: "2027-01-03T12:00:00.000Z", members: 2 });
     assert.equal(created[0].public, false);
     assert.deepEqual(created[0].subscriber_filter, [{ all: [{ type: "tag", ids: [7] }] }]);
     assert.equal((await run(true)).kind, "ja-enviado");
     assert.equal(created.length, 1);
+  });
+
+  it("sem rascunho revisado, --send recusa e nada é criado", async () => {
+    const { semRascunho, created, kit } = setup(ON);
+    await assert.rejects(() => semRascunho(true), /sem rascunho revisado/);
+    assert.equal(created.length + kit.calls.created, 0);
+  });
+
+  it("o envio usa o rascunho ajustado, que só --rebuild descarta", async () => {
+    const { root, semRascunho, created } = setup(ON);
+    await semRascunho(false);
+    const dir = join(root, "data/apoio-semanal/270102");
+    const meta = JSON.parse(readFileSync(join(dir, "draft.json"), "utf8"));
+    writeFileSync(join(dir, "draft.json"), JSON.stringify({ ...meta, subject: "Assunto do editor" }));
+    writeFileSync(join(dir, "draft.html"), readFileSync(join(dir, "draft.html"), "utf8").replace("O que saiu", "Texto do editor"));
+
+    const previa = await semRascunho(false);
+    assert.equal(previa.kind === "dry-run" && previa.subject, "Assunto do editor");
+    assert.ok(readFileSync(join(dir, "preview.html"), "utf8").includes("Texto do editor"));
+    await semRascunho(true);
+    assert.equal(created[0].subject, "Assunto do editor");
+    assert.ok(String(created[0].content).includes("Texto do editor"));
+
+    await semRascunho(false, NOW, true);
+    assert.ok(!readFileSync(join(dir, "draft.html"), "utf8").includes("Texto do editor"));
+  });
+
+  it("rascunho pela metade recusa", async () => {
+    const { root, semRascunho, created } = setup(ON);
+    await semRascunho(false);
+    writeFileSync(join(root, "data/apoio-semanal/270102/draft.html"), "");
+    await assert.rejects(() => semRascunho(true), /rascunho incompleto/);
+    assert.equal(created.length, 0);
+  });
+
+  it("nenhuma task envia: só o gate do editor chama --send", () => {
+    for (const task of SCHEDULED_TASKS) {
+      for (const step of task.steps.filter((s) => s.script === "scripts/publish-apoio-semanal-kit.ts")) {
+        assert.ok(!(step.args ?? []).includes("--send"), task.name);
+      }
+    }
+  });
+
+  it("avisa o editor só enquanto a semana não está resolvida", async () => {
+    const avisar = async (root: string, ok = true) => {
+      const enviados: string[] = [];
+      const sendPush = async (m: { body: string }) => (enviados.push(m.body), ok ? { ok } : { ok, error: "sem rede" });
+      const avisou = await avisarPendente({ rootDir: root, saturday: "270102", log: silent, sendPush });
+      assert.equal(enviados.length, avisou ? 1 : 0);
+      return avisou ? enviados[0] : null;
+    };
+    const { root, run, record } = setup(ON);
+    await run(false);
+    assert.match((await avisar(root)) ?? "", /ainda não foi aprovado/);
+    await assert.rejects(() => avisar(root, false), /não enviado: sem rede/);
+    await run(true);
+    assert.equal(await avisar(root), null);
+    writeFileSync(record(), JSON.stringify({ status: "pending" }));
+    assert.match((await avisar(root)) ?? "", /status pending/);
+
+    const vazia = setup(ON, [NAO_ESCOLHEU]);
+    await vazia.run(true);
+    assert.equal(await avisar(vazia.root), null);
+    assert.equal(await avisar(setup(PILOTO).root), null);
   });
 
   it("audiência não confirmada: apaga o broadcast e não grava sent", async () => {
@@ -479,7 +548,7 @@ describe("#17315 — envio", () => {
     const { run, record } = setup(ON, APOIAM, {
       getBroadcast: async () => {
         if (gone) throw new KitApiError("não existe", 404, "");
-        return { subscriber_filter: [], status: "scheduled", send_at: "2027-01-02T11:00:00Z", public: false };
+        return { subscriber_filter: [], status: "scheduled", send_at: "2027-01-03T12:00:00Z", public: false };
       },
       deleteBroadcast: async () => void (gone = true),
     });
@@ -491,7 +560,7 @@ describe("#17315 — envio", () => {
   // #17592 — releitura sem `status` (opcional na doc do Kit) não apaga o agendado.
   const reread = (created: Record<string, unknown>[], extra: Record<string, unknown>) => ({
     subscriber_filter: created[0]?.subscriber_filter,
-    send_at: "2027-01-02T11:00:00Z",
+    send_at: "2027-01-03T12:00:00Z",
     public: false,
     ...extra,
   });
@@ -515,7 +584,7 @@ describe("#17315 — envio", () => {
   for (const [nome, extra, motivo] of [
     ["status draft", { status: "draft" }, /não ficou agendado/],
     ["send_at nulo", { send_at: null }, /não ficou agendado/],
-    ["send_at divergente", { send_at: "2027-01-03T11:00:00Z" }, /send_at divergente/],
+    ["send_at divergente", { send_at: "2027-01-04T11:00:00Z" }, /send_at divergente/],
     ["filtro divergente sem status", { subscriber_filter: [] }, /audiência não confirmada/],
   ] as const) {
     it(`#17592: ${nome} cancela o broadcast`, async () => {

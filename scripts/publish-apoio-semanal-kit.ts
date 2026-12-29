@@ -2,14 +2,20 @@
 /**
  * scripts/publish-apoio-semanal-kit.ts (#17315)
  *
- * Resumo semanal dos apoiadores, sábado 08:00 BRT, pelo Kit (broadcast
+ * Resumo semanal dos apoiadores, domingo 09:00 BRT, pelo Kit (broadcast
  * `public: false`) para a tag de quem marcou o resumo na página do apoiador.
- * Sem gate: o texto é o já publicado nas edições da semana. A regra da
- * seleção está em `lib/apoio-semanal.ts`.
+ * A regra da seleção está em `lib/apoio-semanal.ts`.
+ *
+ * O editor revisa antes: `--send` só roda depois do sim no gate do
+ * `/diaria-pacote-semanal`, nunca por task, e envia o rascunho revisado
+ * (`draft.html` + `draft.json`), sem montar outro. Ajuste do editor se faz
+ * nesses dois arquivos; rodar sem flag de novo só refaz a prévia a partir
+ * deles, e `--rebuild` descarta o rascunho e monta outro.
  *
  * Uso:
- *   npx tsx scripts/publish-apoio-semanal-kit.ts [--saturday AAMMDD]   # dry-run, só grava a prévia
- *   npx tsx scripts/publish-apoio-semanal-kit.ts --send                # sync da tag + broadcast
+ *   npx tsx scripts/publish-apoio-semanal-kit.ts [--saturday AAMMDD] [--rebuild]   # rascunho + prévia, sem Kit
+ *   npx tsx scripts/publish-apoio-semanal-kit.ts --send                # sync da tag + broadcast do rascunho
+ *   npx tsx scripts/publish-apoio-semanal-kit.ts --avisar-pendente     # e-mail ao editor se a semana não foi aprovada
  *
  * `--saturday` default = o sábado mais recente (hoje, se for sábado). Com
  * `apoio_preferencias.semanal.enabled = false`, `--send` sai 0 sem nenhuma
@@ -48,6 +54,7 @@ import {
 } from "./lib/apoio-preferencias-store.ts";
 import type { KitApoioTagSyncDeps } from "./lib/kit-apoio-tag-sync.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { sendPushNotification } from "./lib/push-notify.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import { formatAAMMDD, parseAAMMDD } from "./lib/weekly-linkedin-cycle.ts";
 import { matchPostsToWindow, type ClickWindowPost } from "./lib/weekly-linkedin-clicks.ts";
@@ -63,7 +70,6 @@ import {
   apoioSemanalWindow,
   renderApoioSemanalEmail,
   selectApoioSemanal,
-  type ApoioSemanalEmail,
 } from "./lib/apoio-semanal.ts";
 import { syncApoioSemanalTag } from "./sync-apoio-semanal-tag-kit.ts";
 import { loadUnifiedPostsForRanking } from "./select-linkedin-weekly.ts";
@@ -105,6 +111,8 @@ export interface ApoioSemanalRunOptions {
   rootDir: string;
   saturday: string;
   send: boolean;
+  /** Descarta o rascunho existente e monta outro (só sem `send`). */
+  rebuild?: boolean;
   log: (msg: string) => void;
   now?: () => Date;
   deps?: Partial<ApoioSemanalDeps>;
@@ -129,10 +137,35 @@ export function defaultSaturday(now: Date): string {
   return formatAAMMDD(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 1) % 7)));
 }
 
-function buildEmail(
-  opts: ApoioSemanalRunOptions,
-  loadPosts: ApoioSemanalDeps["loadPosts"],
-): { email: ApoioSemanalEmail; porClique: boolean } {
+interface Draft {
+  subject: string;
+  previewText: string;
+  porClique: boolean;
+  html: string;
+}
+
+const weekDir = (rootDir: string, saturday: string) => join(rootDir, "data/apoio-semanal", saturday);
+
+/** `null` = sem rascunho. Rascunho pela metade ou sem assunto recusa. */
+function readDraft(dir: string): Draft | null {
+  const [metaPath, htmlPath] = [join(dir, "draft.json"), join(dir, "draft.html")];
+  if (!existsSync(metaPath)) return null;
+  let meta: Partial<Draft>;
+  let html: string;
+  try {
+    meta = JSON.parse(readFileSync(metaPath, "utf8"));
+    html = readFileSync(htmlPath, "utf8");
+  } catch (e) {
+    throw new ApoioSemanalGuardError(`rascunho ilegível em ${dir} (${(e as Error).message}).`);
+  }
+  const { subject, previewText, porClique } = meta;
+  if (typeof subject !== "string" || !subject.trim() || typeof previewText !== "string" || !html.trim()) {
+    throw new ApoioSemanalGuardError(`rascunho incompleto em ${dir}: faltam assunto, texto de prévia ou corpo.`);
+  }
+  return { subject, previewText, porClique: porClique === true, html };
+}
+
+function buildDraft(opts: ApoioSemanalRunOptions, loadPosts: ApoioSemanalDeps["loadPosts"]): Draft {
   const editionsRootDir = join(opts.rootDir, "data/editions");
   const window = apoioSemanalWindow(opts.saturday);
   const editions = window.flatMap((date) => {
@@ -155,7 +188,7 @@ function buildEmail(
   const { blocking, advisory } = findScopedIntentionalErrorLeaks(email.segments, loadWindowIntentionalErrors(editionsRootDir, window));
   if (advisory.length > 0) opts.log(`AVISO: ${formatIntentionalErrorAdvisory(advisory, "resumo semanal")}`);
   if (blocking.length > 0) throw new ApoioSemanalGuardError(formatIntentionalErrorLeaks(blocking, "resumo semanal"));
-  return { email, porClique: sel.porClique };
+  return { subject: email.subject, previewText: email.previewText, porClique: sel.porClique, html: email.html };
 }
 
 export async function runApoioSemanal(opts: ApoioSemanalRunOptions): Promise<ApoioSemanalResult> {
@@ -169,14 +202,23 @@ export async function runApoioSemanal(opts: ApoioSemanalRunOptions): Promise<Apo
   }
   const sat = parseAAMMDD(saturday);
   if (!sat || sat.getDay() !== 6) throw new ApoioSemanalGuardError(`--saturday "${saturday}" não é um sábado (AAMMDD).`);
-  const dir = join(opts.rootDir, "data/apoio-semanal", saturday);
+  const dir = weekDir(opts.rootDir, saturday);
 
   if (!opts.send) {
-    const { email, porClique } = buildEmail(opts, deps.loadPosts);
-    const previewPath = join(dir, "preview.html");
+    // O rascunho existente pode já ter ajuste do editor: só `--rebuild` o troca.
+    let draft = opts.rebuild ? null : readDraft(dir);
     mkdirSync(dir, { recursive: true });
-    writeFileAtomic(previewPath, withApoioPrefFooter(opts.rootDir, email.html, log));
-    return { kind: "dry-run", previewPath, subject: email.subject, porClique };
+    if (draft) {
+      log("rascunho existente mantido (use --rebuild para montar outro).");
+    } else {
+      draft = buildDraft(opts, deps.loadPosts);
+      const { html, ...meta } = draft;
+      writeFileAtomic(join(dir, "draft.html"), html);
+      writeFileAtomic(join(dir, "draft.json"), JSON.stringify(meta, null, 2) + "\n");
+    }
+    const previewPath = join(dir, "preview.html");
+    writeFileAtomic(previewPath, withApoioPrefFooter(opts.rootDir, draft.html, log));
+    return { kind: "dry-run", previewPath, subject: draft.subject, porClique: draft.porClique };
   }
 
   // De sexta (véspera) a domingo: antes a semana não fechou; depois o resumo está velho.
@@ -205,7 +247,8 @@ export async function runApoioSemanal(opts: ApoioSemanalRunOptions): Promise<Apo
         `${recordPath} não confirma o envio (status ${String(prior.status)}): confira Broadcasts no Kit e só então apague o arquivo.`,
       );
     }
-    const { email } = buildEmail(opts, deps.loadPosts);
+    const email = readDraft(dir);
+    if (!email) throw new ApoioSemanalGuardError(`sem rascunho revisado em ${dir}: rode sem --send e leve a prévia ao editor.`);
     const kit = deps.resolveKitConfig();
     if (!kit.ok) throw new ApoioSemanalGuardError(kit.reason);
 
@@ -224,6 +267,8 @@ export async function runApoioSemanal(opts: ApoioSemanalRunOptions): Promise<Apo
     const members = sync.diff.unchanged.length + sync.diff.toAdd.length;
     if (members === 0) {
       log("ninguém marcou o resumo semanal: nada a enviar.");
+      // Só para o aviso de revisão pendente: não impede um novo --send.
+      writeFileAtomic(join(dir, "sem-destinatarios.json"), JSON.stringify({ at: now.toISOString() }) + "\n");
       return { kind: "sem-destinatarios" };
     }
 
@@ -299,14 +344,53 @@ export async function runApoioSemanal(opts: ApoioSemanalRunOptions): Promise<Apo
   }
 }
 
+type SendPush = typeof sendPushNotification;
+
+/** E-mail ao editor quando a semana não foi aprovada. `true` = avisou. */
+export async function avisarPendente(
+  opts: { rootDir: string; saturday: string; log: (msg: string) => void; sendPush?: SendPush },
+): Promise<boolean> {
+  const { rootDir, saturday, log } = opts;
+  if (!loadApoioPreferenciasConfig(rootDir).semanal.enabled) {
+    log("resumo semanal desligado: nada a avisar.");
+    return false;
+  }
+  const dir = weekDir(rootDir, saturday);
+  const recordPath = join(dir, "published.json");
+  let status = "ausente";
+  if (existsSync(recordPath)) {
+    try {
+      status = String((JSON.parse(readFileSync(recordPath, "utf8")) as { status?: unknown }).status);
+    } catch {
+      status = "ilegível";
+    }
+  }
+  if (status === "sent" || (status === "ausente" && existsSync(join(dir, "sem-destinatarios.json")))) {
+    log(`semana ${saturday} resolvida: nada a avisar.`);
+    return false;
+  }
+  const body =
+    status === "ausente"
+      ? `O resumo semanal dos apoiadores (semana do sábado ${saturday}) ainda não foi aprovado e não vai sair sem a sua revisão.\n\n` +
+        `Para sair domingo às 09:00, rode /diaria-pacote-semanal ${saturday}.`
+      : `O registro do resumo semanal ${saturday} não confirma o envio (status ${status}). Confira Broadcasts no Kit antes de tentar de novo.`;
+  const res = await (opts.sendPush ?? sendPushNotification)(
+    { subject: "[diar.ia.br] Resumo semanal dos apoiadores espera a sua revisão", body },
+    { platformConfigPath: join(rootDir, "platform.config.json") },
+  );
+  if (!res.ok) throw new Error(`aviso de revisão pendente não enviado: ${res.error}`);
+  log(`aviso de revisão pendente enviado (${saturday}).`);
+  return true;
+}
+
 export const CLI_SPEC: CliSpec = {
   script: "scripts/publish-apoio-semanal-kit.ts",
-  booleans: ["send", "dry-run"],
+  booleans: ["send", "rebuild", "avisar-pendente", "dry-run"],
   values: ["saturday"],
   usage: [
-    "uso: npx tsx scripts/publish-apoio-semanal-kit.ts [--saturday AAMMDD] [--send] [--help | -h]",
+    "uso: npx tsx scripts/publish-apoio-semanal-kit.ts [--saturday AAMMDD] [--rebuild | --send | --avisar-pendente] [--help | -h]",
     "",
-    "Sem --send é dry-run (só grava a prévia). Flag desconhecida sai 2 sem rodar nada.",
+    "Sem --send só grava o rascunho e a prévia, sem tocar o Kit. Flag desconhecida sai 2 sem rodar nada.",
   ].join("\n"),
 };
 
@@ -316,11 +400,22 @@ export async function main(rootDir: string = ROOT, argv: string[] = process.argv
   loadProjectEnv(rootDir);
   const log = (msg: string) => process.stderr.write(`${LOG_PREFIX} ${msg}\n`);
   const { values } = parseArgs(argv);
+  const modos = ["send", "rebuild", "avisar-pendente"].filter((f) => hasFlag(argv, f));
+  if (modos.length > 1) {
+    log(`ERRO: use uma flag por vez (${modos.map((m) => `--${m}`).join(", ")}).`);
+    return 2;
+  }
+  const saturday = values["saturday"] ?? defaultSaturday(new Date());
   try {
+    if (modos[0] === "avisar-pendente") {
+      console.log(JSON.stringify({ kind: "aviso", avisou: await avisarPendente({ rootDir, saturday, log }) }));
+      return 0;
+    }
     const result = await runApoioSemanal({
       rootDir,
-      saturday: values["saturday"] ?? defaultSaturday(new Date()),
-      send: hasFlag(argv, "send"),
+      saturday,
+      send: modos[0] === "send",
+      rebuild: modos[0] === "rebuild",
       log,
     });
     console.log(JSON.stringify(result));
@@ -332,6 +427,6 @@ export async function main(rootDir: string = ROOT, argv: string[] = process.argv
 }
 
 if (isMainModule(import.meta.url)) {
-  if (refuseDryRun(process.argv.slice(2), "publish-apoio-semanal-kit", ["send"])) process.exit(2);
+  if (refuseDryRun(process.argv.slice(2), "publish-apoio-semanal-kit", ["send", "avisar-pendente"])) process.exit(2);
   main().then((code) => process.exit(code));
 }
