@@ -27,8 +27,8 @@ const CONTINUATION = /\\\r?\n/g;
  * O ÚNICO comando isento de `destructive`: um `git commit` sozinho com mensagem
  * literal, que o shell não executa (aspas duplas só sem `$`, crase, barra nem
  * `!`), sem nada antes nem depois. Alargar isto abre bypass: na dúvida, negar.
- * Aspa tipográfica fica de fora: no Windows o PowerShell a lê como fim da
- * string de `wrapForGitBash`, e o resto da mensagem viraria comando.
+ * Aspa tipográfica fica de fora por segurança: o PowerShell a lê como aspa, e
+ * só `wrapForGitBash` impede que ela feche a string.
  */
 const LITERAL = String.raw`(?:'[^'\\\u2018-\u201f]*'|"[^"$\x60\\!\u2018-\u201f]*")`;
 const PLAIN_COMMIT = new RegExp(
@@ -418,6 +418,8 @@ export function readClaudeHook(r, log = (m) => process.stderr.write(`guard do ag
  * comando segue inteiro e legível para o Git Bash. O PowerShell 5 não escapa
  * aspas duplas ao chamar programa, daí as barras. Aspa simples tipográfica
  * (U+2018 a U+201B) também fecha a string dele: dobrar todas (#17652).
+ * O `agy` 1.6 chama `powershell.exe -Command`, sem arquivo .ps1, que o PowerShell 5
+ * leria em cp1252 e reabriria o furo.
  */
 export function wrapForGitBash(command, bash) {
   const arg = command.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1").replace(/['\u2018-\u201b]/g, "$&$&");

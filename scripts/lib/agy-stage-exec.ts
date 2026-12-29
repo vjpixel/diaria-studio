@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findAgyResult, type AgyUsage } from "./agy-agent-call.ts";
+import { failedTools, findAgyResult, type AgyUsage } from "./agy-agent-call.ts";
 import { restrictedChildEnv, STAGE_ALLOWED_SECRETS } from "./stage-child-env.ts";
 import { NOT_FOUND, TIMED_OUT } from "./tree-kill-exec.mjs";
 
@@ -65,7 +65,9 @@ export function toClaudeEnvelope(stdout: string): { envelope: string; ok: boolea
   const ok = r?.status === "SUCCESS";
   const error = typeof r?.error === "string" ? r.error : r?.error ? JSON.stringify(r.error) : "";
   // `finished_reason` e `denied_actions` são opcionais: só enriquecem a causa e o registro.
-  const denied = Array.isArray(r?.denied_actions) && r.denied_actions.length ? r.denied_actions : undefined;
+  // A negação medida (#17652) não traz `denied_actions`: só o passo com erro.
+  const refused = failedTools(stdout).filter((f) => /permission (?:denied|check failed)/i.test(f.reason));
+  const denied = Array.isArray(r?.denied_actions) && r.denied_actions.length ? r.denied_actions : refused.length ? refused : undefined;
   const why = [error, r?.finished_reason, denied && `negado: ${JSON.stringify(denied)}`].filter(Boolean).join(" | ");
   const reason = ok ? "" : `agy ${r?.status ?? "sem resultado"}${why ? `: ${why}` : ""}`.slice(0, 600);
   const u = r?.usage ?? {};
