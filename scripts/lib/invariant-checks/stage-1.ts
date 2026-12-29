@@ -385,6 +385,29 @@ function checkHasNegativeImpactHighlight(editionDir: string): InvariantViolation
   if (highlights.length === 0) return []; // coberto por approved-has-3-highlights
   if (highlights.some(isNegativeImpactHighlight)) return [];
 
+  // #17636: destaque promovido no gate sem classificação não é o mesmo que
+  // "nenhum destaque negativo" — a tag só está faltando.
+  const unclassified = highlights
+    .map((h, i) => ({ h, d: i + 1 }))
+    .filter(({ h }) => h.negative_impact_unclassified === true || h.article?.negative_impact_unclassified === true);
+  if (unclassified.length > 0) {
+    const list = unclassified
+      .map(({ h, d }) => `D${d} "${h.title ?? h.article?.title ?? h.url ?? h.article?.url ?? "(sem título)"}"`)
+      .join(", ");
+    return [
+      {
+        rule: "has-negative-impact-highlight",
+        message:
+          `Destaque promovido sem classificação de impacto negativo: ${list}. Nenhum outro destaque está ` +
+          `tagueado negative_impact:true, então não dá para saber se a regra foi cumprida. Conferir e gravar ` +
+          `article.negative_impact (true ou false) nos dois 01-approved*.json.`,
+        source_issue: "#3916",
+        severity: "warning",
+        file: path,
+      },
+    ];
+  }
+
   // Sugestão de swap: melhor candidato tagueado disponível no pool de runners_up.
   const runnersUp = Array.isArray(data.runners_up) ? data.runners_up : [];
   const suggestion = runnersUp.find(isNegativeImpactHighlight);
