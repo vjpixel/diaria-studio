@@ -438,7 +438,7 @@ test("#14335 branch-cleanup.ts: a remoção passa snapshot de processos e resgat
   const src = readFileSync(join(import.meta.dirname, "..", "scripts", "branch-cleanup.ts"), "utf8");
   assert.match(
     src,
-    /resolveWorktreeRemoval\(removeResult, w\.path, \{\s*getLiveProcesses: \(\) => listProcessesStrict\(\),\s*rescue: makeOrphanRescuer\(cwd\),/,
+    /resolveWorktreeRemoval\(removeResult, w\.path, \{\s*getLiveProcesses: \(\) => listProcessesStrict\(\),\s*rescue: makeOrphanRescuer\(resolveMainCheckoutRoot\(cwd\)\),/,
   );
 });
 

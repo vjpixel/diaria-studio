@@ -222,6 +222,7 @@ import {
 import { checkTrainClosedUnit } from "./lib/merge-train-branch-delete.ts"; // #15809
 import { citeOwnDataFiles, describeRescue, listOwnDataFiles, makeOrphanRescuer, rescueOwnData, type OrphanRescueFn } from "./lib/orphan-rescue.ts"; // #14335, #17815
 import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts"; // #17864
+import { requireSessionRegistryRoot } from "./lib/shared-session-guard.ts"; // #17864
 import {
   annotateLiveSessions,
   describeCwdHolder,
@@ -1594,7 +1595,8 @@ function listActiveSessionsSafe(repoRoot: string): ActiveSessionsProbe {
   try {
     // Sem teto de idade (#17815): sessão parada há mais de 24h com o processo
     // vivo tem de entrar; a sem processo segue fora por `stale`.
-    return { sessions: annotateLiveSessions(listActiveSessions(repoRoot, Date.now(), Infinity)), readable: true };
+    const root = requireSessionRegistryRoot(repoRoot); // #17864
+    return { sessions: annotateLiveSessions(listActiveSessions(root, Date.now(), Infinity)), readable: true };
   } catch (e) {
     console.warn(
       `[cleanup-merged-worktrees] listActiveSessions lançou (registro ILEGÍVEL, tratando como indeterminado — fallback conservador): ${(e as Error).message}`,

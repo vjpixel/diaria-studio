@@ -35,7 +35,8 @@
  *    commitar/pushar e está em wrap-up — comentar na issue, reivindicar a
  *    próxima, escrever relatório).
  */
-import { isCoordinatorKind, listActiveSessions, type SessionRecord } from "./session-registry.ts";
+import { isCoordinatorKind, listActiveSessions, sessionsRegistryUnverifiableReason, type SessionRecord } from "./session-registry.ts";
+import { resolveMainCheckoutRoot } from "./main-checkout-root.ts";
 
 /**
  * Decide se a varredura destrutiva deve ser pulada por segurança (#5156 item
@@ -81,6 +82,18 @@ import { isCoordinatorKind, listActiveSessions, type SessionRecord } from "./ses
 export function shouldSkipForSharedSession(activeSessions: SessionRecord[], confirmShared: boolean): boolean {
   const coordinators = activeSessions.filter((s) => isCoordinatorKind(s.kind) && !s.stale);
   return coordinators.length > 0 && !confirmShared;
+}
+
+/**
+ * #17864 — raiz onde o registro de sessões vive: `data/sessions/` só existe no
+ * checkout principal. LANÇA se o registro não puder ser lido, porque
+ * `listActiveSessions` devolveria `[]` e quem limpa worktree leria "ninguém".
+ */
+export function requireSessionRegistryRoot(repoRoot: string): string {
+  const root = resolveMainCheckoutRoot(repoRoot);
+  const reason = sessionsRegistryUnverifiableReason(root);
+  if (reason) throw new Error(reason);
+  return root;
 }
 
 /** `listActiveSessions` fail-soft — qualquer exceção (data/ ausente,
