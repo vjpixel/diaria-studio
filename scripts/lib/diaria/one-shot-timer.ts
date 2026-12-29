@@ -334,16 +334,38 @@ const NO_SUMMARY_FLAGS = /^--(cancel|reschedule|mark|mark-replaced|update-publis
 
 /**
  * `publish-shorts.ts` sai 0 com `send_unknown`, destino pulado, pendente, guiado
- * ou só entregue à Buffer; o único sinal é o `summary` (plano) no stdout.
+ * ou só entregue à Buffer; o sinal é o `summary` (plano) no stdout e, para o
+ * `send_unknown` de rodada anterior, o array do topo (`hasRequestedSendUnknown`).
  * Publicador sem `summary` é resultado desconhecido (#17820), nunca sucesso;
  * os outros scripts não precisam imprimir um.
  */
 export function hasIncompleteSend(stdout: string, command: readonly string[] = []): boolean {
+  if (hasRequestedSendUnknown(stdout)) return true;
   const last = [...stdout.matchAll(/"summary":\s*(\{[^{}]*\})/g)].pop();
   if (!last) return SUMMARY_SCRIPTS.has(command[0] ?? "") && !command.some((a) => NO_SUMMARY_FLAGS.test(a));
   try {
     const summary = JSON.parse(last[1]) as Record<string, unknown>;
     return Object.entries(summary).some(([k, v]) => !SENT_SUMMARY_KEYS.has(k) && typeof v === "number" && v > 0);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * `send_unknown` do topo do JSON em destino pedido nesta execução (`items`, já
+ * filtrado pelo `--only`). O de rodada anterior vira `skip_done` e não entra no
+ * `summary` (#17863). O array lista o registro inteiro, daí o cruzamento.
+ * Saída que não dá para ler conta qualquer ambíguo.
+ */
+function hasRequestedSendUnknown(stdout: string): boolean {
+  if (!/"send_unknown":\s*\[\s*"/.test(stdout)) return false;
+  try {
+    // `{` na coluna 0 só abre o documento; o aninhado vem indentado.
+    const start = [...stdout.matchAll(/^\{\r?$/gm)].pop()?.index;
+    const doc = JSON.parse(stdout.slice(start, stdout.lastIndexOf("}") + 1)) as { send_unknown?: unknown[]; items?: { destination?: unknown }[] };
+    if (!Array.isArray(doc.send_unknown) || !Array.isArray(doc.items)) return true;
+    const requested = new Set(doc.items.map((i) => i.destination));
+    return doc.send_unknown.some((d) => requested.has(d));
   } catch {
     return true;
   }
