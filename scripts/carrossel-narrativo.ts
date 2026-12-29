@@ -44,7 +44,7 @@ import sharp from "sharp";
 import { generateWithCodex } from "./codex-image.js";
 // @ts-expect-error — módulo JS sem tipos
 import { generateWithGemini } from "./gemini-image.js";
-import { withCodexSlot, withCodexSolo, type CodexLockOptions } from "./lib/codex-solo-lock.ts";
+import { withCodexSlot, withCodexSlotIfAvailable, withCodexSolo, type CodexLockOptions } from "./lib/codex-solo-lock.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { classifyAgyFailure, generateWithAntigravity } from "./antigravity-image.js";
 import { LAST_RESORT_GENERATOR, blocksLastResort, resolveImageFallbackForUse, resolveImageGenerator, resolveImageLastResort, runWithImageFallback, type CarouselImageUse, type ImageGeneratorConfig } from "./lib/image-backends.ts";
@@ -305,12 +305,13 @@ export async function generateCarouselImage(
     const sidecar = `${out}.generator.json`;
     rmSync(sidecar, { force: true });
     const runCodex = async () => {
+      const lock = { onWait: () => keepProductionAlive(dir), ...deps.lock };
       if (!lastResort) {
-        await retryNoImage(codex);
+        // #17783: a vaga avisa a repetição solo de outro processo que há geração em voo.
+        await retryNoImage(() => withCodexSlotIfAvailable(codex, lock));
         return;
       }
       // #17649: antes de gastar, 1 repetição sozinha na máquina (entre processos).
-      const lock = { onWait: () => keepProductionAlive(dir), ...deps.lock };
       try {
         await withCodexSlot(codex, lock);
       } catch (e) {

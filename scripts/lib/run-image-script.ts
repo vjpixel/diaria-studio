@@ -6,6 +6,8 @@
 import { spawnSync } from "node:child_process";
 import { signalFromExit } from "./image-backends.ts";
 import { redactSecrets } from "./redact-secrets.ts";
+// @ts-expect-error — módulo JS sem tipos
+import { EXIT_NO_LAST_RESORT } from "./exit-code.js";
 
 export function runImageScript(script: string, args: string[], cwd: string): void {
   const r = spawnSync(process.execPath, [script, ...args], {
@@ -17,5 +19,6 @@ export function runImageScript(script: string, args: string[], cwd: string): voi
   throw Object.assign(new Error(`exit ${r.status ?? "?"}${tail ? ` — ${tail}` : ""}`), {
     status: r.status ?? 1,
     signal: r.signal ?? signalFromExit(r.status), // 128+N: o neto morreu por sinal
+    noLastResort: r.status === EXIT_NO_LAST_RESORT, // #17783
   });
 }

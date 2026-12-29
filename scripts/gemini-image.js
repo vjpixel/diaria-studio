@@ -155,12 +155,9 @@ export const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-2.1';
 // de comparar — mesma técnica de `isMainModule` em `scripts/lib/cli-args.ts`,
 // mas implementada inline em vez de importada: este arquivo é invocado via
 // `node` puro (não `tsx` — ver `execFileSync(process.execPath, ...)` em
-// `image-generate.ts`), e importar um `.ts` a partir de um `.js` rodado por
-// `node` puro quebraria em qualquer versão de Node abaixo da que suporta
-// type-stripping nativo sem flag (o floor declarado do repo, `engines.node
-// >=22.5.0`, é anterior a isso) — precedente documentado em
-// um backfill one-shot (removido na #16520) pro caso inverso (`.ts` importando `.ts`,
-// seguro só porque o runner ali é sempre `tsx`).
+// `image-generate.ts`). O piso do repo (`engines.node >=22.19.0`) já faz
+// type-stripping sem flag (`codex-image.js` importa `.ts` assim, #17783); a
+// cópia inline fica para não carregar o módulo só por esta comparação.
 // #15026: o Node resolve symlink/junction ao montar `import.meta.url`, mas
 // `process.argv[1]` guarda o caminho digitado; sem o fallback por realpath o
 // script rodado por um caminho com junction saía 0 sem fazer nada.
