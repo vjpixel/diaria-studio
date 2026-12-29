@@ -28,6 +28,7 @@ import { resolveNarrativeVideo } from "./lib/narrative-carousel.ts";
 import { safeFetch, readBytesCapped } from "./lib/safe-fetch.ts";
 import { rewriteSocialPosts, appendSocialPosts, readSocialPublished, RESUME_SKIP_STATUSES, type PostEntry } from "./lib/social-published-store.ts";
 import { computeScheduledAt } from "./compute-social-schedule.ts";
+import { isNoVideoEdition } from "./lib/diaria/d1-no-video.ts";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { readReviewedMdScrubbed } from "./lib/intentional-error-scrub.ts";
 import { sanitizeForYouTube, stripInlineMarkdown } from "./lib/diaria/youtube-video.ts";
@@ -113,7 +114,7 @@ export async function publishDestaqueShort(input: DestaqueShortInput): Promise<D
   const body = text.includes(editionUrl) ? text.replaceAll(editionUrl, link) : `${text}\n\n${link}`;
   const description = sanitizeForYouTube(`${body}\n\n#Shorts`);
   if (/[→←]/.test(title + description)) throw new Error("seta no título ou na descrição (#9721): corrigir o texto");
-  const scheduledAt = computeScheduledAt({ config: input.config, editionDate: aammdd, destaque, platform: "instagram" });
+  const scheduledAt = computeScheduledAt({ config: input.config, editionDate: aammdd, destaque, platform: "instagram", noVideo: isNoVideoEdition(editionDir) });
   if (input.dryRun) return { status: "dry_run", destaque, title, description, scheduledAt };
 
   const base = { platform: "youtube", destaque, url: null, media_format: "video", video_url: url } as const;

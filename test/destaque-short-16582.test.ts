@@ -128,3 +128,18 @@ test("sem credencial: registra failed; send_unknown continua saindo como resulta
   writeFileSync(e.published, JSON.stringify({ posts: [{ platform: "youtube", destaque: "d2", status: "scheduled", url: null, scheduled_at: null, youtube_video_id: "abc" }] }));
   assert.deepEqual(destaqueShortIds(e.dir), ["abc"]);
 });
+
+test("#17664: sem vídeo na edição o Short fica no horário do destaque; com vídeo desvia do vertical", async (t) => {
+  const real = JSON.parse(readFileSync(new URL("../platform.config.json", import.meta.url), "utf8")) as { publishing: { shorts: unknown } };
+  const withShorts = { publishing: { ...config.publishing, shorts: real.publishing.shorts } } as typeof config;
+  const e = edition(t);
+  const at = async () => {
+    const r = await publishDestaqueShort({ editionDir: e.dir, publishedPath: e.published, config: withShorts, env, dryRun: true });
+    assert.ok(r.status === "dry_run");
+    return r.scheduledAt;
+  };
+  // d2 às 12:00 cai em cima do vertical das 12:00 (#12748).
+  assert.match(await at(), /T10:00/);
+  writeFileSync(join(e.dir, "_internal", "no-video.json"), JSON.stringify({ no_video: true }));
+  assert.match(await at(), /T12:00/);
+});
