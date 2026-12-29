@@ -205,13 +205,16 @@ export interface ChildResult {
   started: boolean;
   code: number | null;
   error?: string;
-  /** Exit 0 com envio sem confirmação (`hasUnconfirmedSend`). */
+  /** Exit 0 sem tudo ter saído (`hasIncompleteSend`). */
   unconfirmed?: boolean;
 }
 
-/** `publish-shorts.ts` sai 0 com `send_unknown`; o único sinal é `summary.unknown` no stdout. */
-export function hasUnconfirmedSend(stdout: string): boolean {
-  return /"summary":\s*\{[^{}]*"unknown":\s*[1-9]/.test(stdout);
+/**
+ * `publish-shorts.ts` sai 0 com `send_unknown`, destino pulado ou pendente e
+ * post só entregue à Buffer; o único sinal é o `summary` no stdout.
+ */
+export function hasIncompleteSend(stdout: string): boolean {
+  return /"summary":\s*\{[^{}]*"(unknown|skipped|pending|buffer)":\s*[1-9]/.test(stdout);
 }
 
 export interface RunOneShotDeps extends OneShotUnitDeps {
@@ -285,7 +288,7 @@ export async function runOneShotJob(jobDir: string, deps: RunOneShotDeps): Promi
   for (;;) {
     const r = deps.run(job.command);
     if (r.started && r.code === 0 && r.unconfirmed) {
-      return fail(jobDir, job, "sem-confirmacao", `O comando terminou, mas há envio sem confirmação (send_unknown): confira a conta antes de qualquer novo envio.\n\nComando: ${cmd}`, deps);
+      return fail(jobDir, job, "envio-incompleto", `O comando terminou sem tudo ter saído (envio sem confirmação, destino pulado ou pendente, ou post só entregue à Buffer): veja o summary no log e confira a conta antes de qualquer novo envio.\n\nComando: ${cmd}`, deps);
     }
     if (r.started && r.code === 0) {
       writeFileSync(join(jobDir, ONE_SHOT_CLOSED_FILE), "ok\n");

@@ -37,7 +37,7 @@ import {
   buildOneShotUnits,
   disarmOneShot,
   displayCommand,
-  hasUnconfirmedSend,
+  hasIncompleteSend,
   parseOneShotCommand,
   runOneShotJob,
   type ChildResult,
@@ -61,14 +61,14 @@ function runChild(root: string, command: string[]): ChildResult {
   const r = spawnSync(process.execPath, ["--import", "tsx", join(root, script), ...args], {
     cwd: root,
     env: stageChildEnv(process.env, []),
-    // stdout capturado para ver `send_unknown`; o teto folgado evita o ENOBUFS matar um envio.
+    // stdout capturado para ver o `summary`; o teto folgado evita o ENOBUFS matar um envio.
     stdio: ["ignore", "pipe", "inherit"],
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
   });
   const stdout = r.stdout ?? "";
   if (stdout) process.stdout.write(stdout);
-  return { started: Boolean(r.pid), code: r.status, unconfirmed: hasUnconfirmedSend(stdout), ...(r.error ? { error: r.error.message } : {}) };
+  return { started: Boolean(r.pid), code: r.status, unconfirmed: hasIncompleteSend(stdout), ...(r.error ? { error: r.error.message } : {}) };
 }
 
 function defaultDeps(): OneShotCliDeps {
