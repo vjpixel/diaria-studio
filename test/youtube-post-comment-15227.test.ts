@@ -14,7 +14,6 @@ import assert from "node:assert/strict";
 import {
   YT_COMMENT_RETRY_INTERVAL_MS,
   YT_COMMENT_WINDOW_MS,
-  buildSystemdRunArgs,
   buildYouTubeCommentJob,
   findOwnComment,
   isYouTubeCommentJobDir,
@@ -25,6 +24,7 @@ import {
   youtubeCommentJobName,
   type YouTubeCommentDeps,
 } from "../scripts/lib/diaria/youtube-comment.ts";
+import { buildYouTubeCommentUnits } from "../scripts/youtube-post-comment.ts";
 
 const VIDEO = "v1AC7xEk8CY";
 const CHANNEL = "UCdiaria000000000000000";
@@ -168,18 +168,17 @@ describe("#15227 job e timer", () => {
     assert.throws(() => parseYouTubeCommentJob("{", "job.json"), /ilegível/);
   });
 
-  it("systemd-run: OnCalendar em UTC explícito, unit e pasta com o vídeo e o horário, node + tsx no repo", () => {
+  it("unidades: OnCalendar em UTC explícito, pasta com o vídeo e o horário, node + tsx no repo", () => {
     const j = buildYouTubeCommentJob({ videoId: VIDEO, text: TEXT, at: "2026-12-10T12:05:00-03:00", now: NOW });
     assert.equal(systemdOnCalendarUtc(j.at), "2026-12-10 15:05:00 UTC");
     const name = youtubeCommentJobName(j);
     assert.equal(name, `yt-comment-${VIDEO}-20261210-150500Z`);
-    const args = buildSystemdRunArgs({ job: j, jobDir: `/home/x/.local/state/diaria/yt-comment-jobs/${name}`, root: "/repo", nodePath: "/usr/bin/node" });
-    assert.ok(args.includes("--user"));
-    assert.ok(args.includes(`--unit=diaria-${name}`));
-    assert.ok(args.includes("--on-calendar=2026-12-10 15:05:00 UTC"));
-    assert.ok(args.includes("--working-directory=/repo"));
-    const cmd = args.slice(args.indexOf("--") + 1);
-    assert.deepEqual(cmd, ["/usr/bin/node", "--import", "tsx", "/repo/scripts/youtube-post-comment.ts", "--run", "--job", `/home/x/.local/state/diaria/yt-comment-jobs/${name}`]);
+    const jobDir = `/home/x/.local/state/diaria/yt-comment-jobs/${name}`;
+    const { service, timer } = buildYouTubeCommentUnits({ job: j, jobDir, root: "/repo", nodePath: "/usr/bin/node" });
+    assert.match(timer, /^OnCalendar=2026-12-10 15:05:00 UTC$/m);
+    assert.match(service, /^WorkingDirectory=\/repo$/m);
+    assert.ok(service.includes(`ExecStart="/usr/bin/node" "--import" "tsx" "/repo/scripts/youtube-post-comment.ts" "--run" "--job" "${jobDir}"`), service);
+    assert.ok(!service.includes(TEXT), "o texto fica só no job.json");
   });
 
   it("a limpeza só reconhece pasta de job (nunca apaga outra coisa)", () => {

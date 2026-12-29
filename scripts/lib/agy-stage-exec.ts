@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { failedTools, findAgyResult, type AgyUsage } from "./agy-agent-call.ts";
+import { redactDenialSecrets } from "./redact-secrets.ts";
 import { restrictedChildEnv, STAGE_ALLOWED_SECRETS } from "./stage-child-env.ts";
 import { NOT_FOUND, TIMED_OUT } from "./tree-kill-exec.mjs";
 
@@ -67,7 +68,7 @@ export function toClaudeEnvelope(stdout: string): { envelope: string; ok: boolea
   const r = findAgyResult(stdout) as { status?: string; response?: string; error?: unknown; num_turns?: number; usage?: AgyUsage; finished_reason?: string; denied_actions?: unknown } | undefined;
   const ok = r?.status === "SUCCESS";
   const error = typeof r?.error === "string" ? r.error : r?.error ? JSON.stringify(r.error) : "";
-  // Negação cita o comando inteiro: fica fora do `why`, que vai para o disco sem tarja, e só em
+  // Negação cita o comando inteiro: fica fora do `why` (que corta em 600 chars) e só em
   // `permission_denials`, que o resumo da etapa tarja (#13909, #17803).
   // `denied_actions` é opcional, não apareceu em nenhuma captura real e a forma dos itens é desconhecida;
   // item que não é objeto vira `reason`, senão o resumo o descarta.
@@ -78,13 +79,15 @@ export function toClaudeEnvelope(stdout: string): { envelope: string; ok: boolea
   // São duas visões das mesmas negações: somar contaria em dobro. Vence a lista maior; no empate, a dos passos.
   const denials = denied.length > steps.length ? denied : steps;
   const why = [error, r?.finished_reason].filter(Boolean).join(" | ");
-  const reason = ok ? "" : `agy ${r?.status ?? "sem resultado"}${why ? `: ${why}` : ""}`.slice(0, 600);
+  // #17809: `error` e o `response` de uma falha vão para o disco; tarjar ANTES do corte, que partiria o segredo.
+  const reason = ok ? "" : redactDenialSecrets(`agy ${r?.status ?? "sem resultado"}${why ? `: ${why}` : ""}`).slice(0, 600);
+  const result = ok ? r?.response || "" : redactDenialSecrets(r?.response || "") || reason;
   const u = r?.usage ?? {};
   // `input_tokens` do `agy` já vem sem o cache, como no Claude (#17652: passo com 2.420 de entrada e 10.691 de cache).
   const cached = u.cache_read_tokens ?? 0;
   const usage = { input_tokens: u.input_tokens ?? 0, cache_read_input_tokens: cached, output_tokens: u.output_tokens ?? 0 };
   const envelope = JSON.stringify({
-    type: "result", subtype: ok ? "success" : "error", is_error: !ok, result: r?.response || reason,
+    type: "result", subtype: ok ? "success" : "error", is_error: !ok, result,
     ...(ok ? {} : { terminal_reason: reason }),
     ...(denials.length ? { permission_denials: denials } : {}),
     num_turns: r?.num_turns, total_cost_usd: 0,
@@ -175,7 +178,7 @@ export function execWithTreeKill(run: Exec = execFileSync): Exec {
       const stderr = String(err.stderr ?? "").trim();
       const [code, why] = stderr.endsWith(TIMED_OUT) ? ["ETIMEDOUT", "prazo esgotado, grupo de processos encerrado"]
         : stderr.endsWith(NOT_FOUND) ? ["ENOENT", "comando não encontrado"]
-        : [undefined, stderr.slice(-600)];
+        : [undefined, redactDenialSecrets(stderr).slice(-600)]; // tarjar ANTES do corte (#17809)
       // A mensagem original é a linha de comando inteira do supervisor: esconderia a causa.
       err.message = `${command} saiu ${err.status}: ${why}`;
       if (code) err.code = code;
@@ -204,7 +207,10 @@ export function createAgyStageExec(run: Exec = execWithTreeKill(), exists: (p: s
     } catch (e) {
       const err = e as { stdout?: unknown; status?: number | null; message?: string };
       const t = toClaudeEnvelope(String(err.stdout ?? ""));
-      throw Object.assign(e as object, { stdout: t.envelope, status: err.status ?? 1, message: t.ok ? err.message : `${t.reason} | ${err.message ?? ""}`.slice(0, 900) });
+      // #17809: a mensagem e o stderr do `agy` também citam comandos.
+      const message = redactDenialSecrets(t.ok ? err.message ?? "" : `${t.reason} | ${err.message ?? ""}`).slice(0, 900);
+      const stderr = redactDenialSecrets(String((e as { stderr?: unknown }).stderr ?? ""));
+      throw Object.assign(e as object, { stdout: t.envelope, status: err.status ?? 1, message, stderr });
     }
     const t = toClaudeEnvelope(stdout);
     if (!t.ok) throw Object.assign(new Error(t.reason), { status: 1, stdout: t.envelope, stderr: "" });

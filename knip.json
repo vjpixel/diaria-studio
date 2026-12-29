@@ -52,8 +52,6 @@
   // linha de comando de um PID antes de sinalizá-lo -- no Linux lê
   // /proc/{pid}/cmdline e no Windows usa PowerShell; `ps` é utilitário do
   // SO, só o fallback das demais plataformas, não uma dependência npm.
-  // scripts/youtube-post-comment.ts (#15224) arma o timer do comentário via
-  // `systemd-run --user` (só no 300/Linux) -- binário do SO, não npm.
   // scripts/lib/tmux-oom-journal.ts (#16803) lê o journal com `journalctl`
   // (só Linux) -- binário do SO, não npm.
   // #12544: testes do gdrive-bisync rodam `spawnSync("/bin/sh", ...)`. No Linux

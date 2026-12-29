@@ -63,6 +63,11 @@ describe("parseSystemctlListTimersOutput", () => {
 });
 
 describe("evaluateTaskNeverArmed", () => {
+  it("timers de uma execução só (#17802) nunca são órfãos", () => {
+    const ev = evaluateTaskNeverArmed([], ["diaria-yt-comment-v1AC7xEk8CY-20301015-150000Z", "diaria-oneshot-x-20301015-150000Z", "diaria-sobra"]);
+    assert.deepEqual(ev.orphanTimers, ["diaria-sobra"]);
+  });
+
   it("registro vazio, sem timers armados → ok", () => {
     const ev = evaluateTaskNeverArmed([], []);
     assert.deepEqual(ev, { verdict: "ok", neverArmed: [], stoppedDeliberately: [], orphanTimers: [] });

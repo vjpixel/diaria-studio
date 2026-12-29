@@ -21,8 +21,8 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule, refuseDryRunValue, refuseDryRun, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
@@ -37,6 +37,9 @@ import {
   ONE_SHOT_JOB_FILE,
   claimOwnerAlive,
   armOneShot,
+  defaultTimerHostDeps,
+  failOneShotOnException,
+  removeJobDir,
   buildOneShotJob,
   buildOneShotUnits,
   disarmOneShot,
@@ -46,17 +49,13 @@ import {
   runOneShotJob,
   type ChildResult,
   type RunOneShotDeps,
+  type TimerHostDeps,
 } from "./lib/diaria/one-shot-timer.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-export interface OneShotCliDeps extends RunOneShotDeps {
-  platform: NodeJS.Platform;
+export interface OneShotCliDeps extends RunOneShotDeps, TimerHostDeps {
   jobsRoot: string;
-  nodePath: string;
-  path?: string;
-  /** `false` = o gerenciador `--user` morre no logout e não volta no boot. */
-  lingerEnabled: () => boolean;
 }
 
 export function runChild(root: string, command: string[], spawn: typeof spawnSync = spawnSync): ChildResult {
@@ -78,40 +77,13 @@ export function runChild(root: string, command: string[], spawn: typeof spawnSyn
 }
 
 function defaultDeps(): OneShotCliDeps {
-  const log = (l: string) => console.error(l);
+  const host = defaultTimerHostDeps();
+  const { log } = host;
   return {
+    ...host,
     root: ROOT,
-    platform: process.platform,
     jobsRoot: join(homedir(), ".local", "state", "diaria", "oneshot-jobs"),
-    unitsDir: join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user"),
-    stampDir: join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "systemd", "timers"),
-    nodePath: process.execPath,
-    path: process.env.PATH,
-    log,
-    now: () => new Date(),
-    sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
-    systemctl: (args) => {
-      const r = spawnSync("systemctl", ["--user", ...args], { encoding: "utf8" });
-      return r.status === 0 ? { ok: true } : { ok: false, error: (r.stderr || r.error?.message || `exit ${r.status}`).trim() };
-    },
-    lingerEnabled: () => spawnSync("loginctl", ["show-user", userInfo().username, "-p", "Linger"], { encoding: "utf8" }).stdout?.trim() === "Linger=yes",
     run: (command) => runChild(ROOT, command),
-    pid: process.pid,
-    bootId: () => {
-      try {
-        return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-      } catch {
-        return "";
-      }
-    },
-    pidAlive: (pid) => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (e) {
-        return (e as NodeJS.ErrnoException).code === "EPERM";
-      }
-    },
     alarm: async (a) => {
       try {
         const res = await notifyEditor({ check: "one-shot-timer", family: "evento", severity: "urgente", ...a }, { cwd: ROOT });
@@ -164,12 +136,16 @@ export async function main(argv: string[] = process.argv.slice(2), deps: OneShot
       }
       if (ran) deps.log("[aviso] este job começou a rodar e não registrou desfecho: confira o que saiu");
       disarmOneShot(basename(dir), deps);
-      rmSync(dir, { recursive: true, force: true });
+      removeJobDir(dir, deps);
       deps.log(`[ok] cancelado: ${basename(dir)}`);
       return 0;
     }
-    loadProjectEnv(deps.root); // credenciais do alarme (e-mail)
-    return runOneShotJob(resolve(jobDir), deps);
+    try {
+      loadProjectEnv(deps.root); // credenciais do alarme (e-mail)
+      return await runOneShotJob(resolve(jobDir), deps);
+    } catch (e) {
+      return failOneShotOnException(resolve(jobDir), e, deps);
+    }
   }
 
   const cmd = parseOneShotCommand(split === -1 ? [] : argv.slice(split + 1), deps.root);
