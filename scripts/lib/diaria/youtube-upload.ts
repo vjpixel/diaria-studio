@@ -355,6 +355,26 @@ async function classifyUploadResponse(res: Response, total: number): Promise<Upl
 }
 
 /**
+ * #17667: `fetch failed` sozinho não diz nada; o motivo do undici vem em
+ * `error.cause` (às vezes aninhado). A query de URL sai mascarada: a URL da
+ * sessão resumable carrega o `upload_id`, que autoriza o envio.
+ */
+export function describeFetchError(e: unknown): string {
+  const parts: string[] = [];
+  let cur: unknown = e;
+  for (let depth = 0; cur && depth < 4; depth++) {
+    const err = cur as { message?: unknown; code?: unknown; cause?: unknown; errors?: unknown };
+    const message = typeof err.message === "string" ? err.message : typeof cur === "string" ? cur : "";
+    const code = typeof err.code === "string" && !message.includes(err.code) ? err.code : "";
+    const part = [code, message].filter(Boolean).join(" ");
+    if (part) parts.push(part);
+    // AggregateError (falha em todos os endereços): o motivo está em `errors`.
+    cur = err.cause ?? (Array.isArray(err.errors) ? err.errors[0] : undefined);
+  }
+  return (parts.join(" <- causa: ") || String(e)).replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1?…");
+}
+
+/**
  * PUT dos bytes na sessão resumable; devolve o resource `videos` criado.
  *
  * Retomável (#10875): em falha transitória (rede caindo, 500/502/503/504) ou
@@ -392,7 +412,7 @@ export async function putVideoBytes(
         redirect: "manual",
       });
     } catch (e) {
-      return { kind: "transient", why: `envio dos bytes do vídeo falhou (rede): ${(e as Error).message}` };
+      return { kind: "transient", why: `envio dos bytes do vídeo falhou (rede): ${describeFetchError(e)}` };
     }
     return classifyUploadResponse(res, total);
   };
@@ -407,7 +427,7 @@ export async function putVideoBytes(
         redirect: "manual",
       });
     } catch (e) {
-      return { kind: "transient", why: `consulta da sessão de upload falhou (rede): ${(e as Error).message}` };
+      return { kind: "transient", why: `consulta da sessão de upload falhou (rede): ${describeFetchError(e)}` };
     }
     return classifyUploadResponse(res, total);
   };
@@ -416,8 +436,11 @@ export async function putVideoBytes(
   let resumes = 0;
   let next: "send" | "query" = "send";
   let res: Response;
+  // #17667: a causa do 1º envio que falhou; a última falha costuma ser só a da consulta.
+  let firstSendFailure: string | null = null;
   for (;;) {
     const attempt = next === "send" ? await sendFrom(offset) : await queryStatus();
+    if (next === "send" && attempt.kind === "transient") firstSendFailure ??= attempt.why;
     if (attempt.kind === "done") {
       res = attempt.res;
       break;
@@ -432,7 +455,8 @@ export async function putVideoBytes(
     resumes++;
     const why = attempt.kind === "transient" ? attempt.why : `a sessão confirmou só ${attempt.received} de ${total} bytes`;
     if (resumes > maxResumes) {
-      throw new YouTubeUploadError(`${why} — upload interrompido após ${maxResumes} retomadas da mesma sessão`, "upload");
+      const origin = firstSendFailure && firstSendFailure !== why ? ` (1ª falha de envio: ${firstSendFailure})` : "";
+      throw new YouTubeUploadError(`${why}${origin} — upload interrompido após ${maxResumes} retomadas da mesma sessão`, "upload");
     }
     if (attempt.kind === "incomplete" && attempt.received < total) {
       offset = attempt.received;
@@ -634,14 +658,25 @@ export async function rescheduleScheduledVideo(
     body: JSON.stringify({ id: videoId, status: next }),
   });
   if (!put.ok) throw new Error(explainYouTubeUploadError(put.status, await errorSnippet(put), "update"));
-  const after = await read();
-  const afterAt = typeof after.publishAt === "string" ? after.publishAt : null;
-  const sameInstant = publishAt === null ? afterAt === null : afterAt !== null && Date.parse(afterAt) === Date.parse(publishAt);
-  if (after.privacyStatus !== "private" || !sameInstant) {
+  // #17668: o videos.list é eventualmente consistente (como no #13391) e logo
+  // após o PUT ainda devolve o publishAt antigo; só acusa após as tentativas.
+  const sleep = deps.sleep ?? (async () => {});
+  for (let tentativa = 1; ; tentativa++) {
+    const after = await read();
+    const afterAt = typeof after.publishAt === "string" ? after.publishAt : null;
+    const sameInstant = publishAt === null ? afterAt === null : afterAt !== null && Date.parse(afterAt) === Date.parse(publishAt);
+    if (after.privacyStatus === "private" && sameInstant) return { previousPublishAt: previous, publishAt: afterAt };
+    if (tentativa < RESCHEDULE_REREAD_ATTEMPTS) {
+      await sleep(RESCHEDULE_REREAD_WAIT_MS);
+      continue;
+    }
     throw new Error(`videos.update aceitou, mas a releitura do vídeo ${videoId} mostra privacy ${String(after.privacyStatus ?? "?")} e publishAt ${afterAt ?? "nenhum"} — confira no YouTube Studio`);
   }
-  return { previousPublishAt: previous, publishAt: afterAt };
 }
+
+/** #17668: tentativas e espera (ms) da releitura após o `videos.update` do status. */
+export const RESCHEDULE_REREAD_ATTEMPTS = 4;
+export const RESCHEDULE_REREAD_WAIT_MS = 3000;
 
 /** Relê `status` do vídeo. `null` se a API não devolver o item. */
 export async function fetchVideoStatus(
@@ -704,6 +739,8 @@ export interface ExistingEditionVideo {
   matchedBy: EditionVideoMatch;
   publishedAt: string | null;
   status: UploadedVideoResource["status"] | null;
+  /** #17667: `uploadStatus: uploaded` com duração zero — ver `INCOMPLETE_VIDEO_MIN_AGE_MS`. */
+  incomplete?: boolean;
   /** Todos os candidatos fracos, para seleção explícita pelo editor (#11147). */
   periodCandidates?: ExistingEditionVideo[];
 }
@@ -722,6 +759,33 @@ interface VideoListItem {
   id?: string;
   snippet?: { title?: string; description?: string; tags?: string[]; publishedAt?: string };
   status?: UploadedVideoResource["status"];
+  contentDetails?: { duration?: string };
+}
+
+/**
+ * #17667: idade (desde `snippet.publishedAt`, que num vídeo privado é o envio) a
+ * partir da qual um vídeo `uploaded` com duração `P0D` é dado como envio
+ * interrompido. Abaixo disso pode só estar processando. Nos dois casos ele não
+ * é aceito como publicado/agendado; a idade só muda o que o erro manda fazer.
+ */
+export const INCOMPLETE_VIDEO_MIN_AGE_MS = 30 * 60_000;
+
+function isIncompleteVideo(v: VideoListItem): boolean {
+  return v.status?.uploadStatus === "uploaded" && v.contentDetails?.duration === "P0D";
+}
+
+/** #17667: o que dizer quando o vídeo reconhecido no canal não tem duração. Puro. */
+export function incompleteVideoMessage(video: ExistingEditionVideo, now: Date): string {
+  const sentMs = Date.parse(video.publishedAt ?? "");
+  const ageMs = Number.isNaN(sentMs) ? null : now.getTime() - sentMs;
+  const what =
+    `o canal já tem ${video.url} ("${video.title || "sem título"}", reconhecido por ${video.matchedBy}) sem duração ` +
+    `(uploadStatus uploaded, P0D, ${ageMs === null ? "idade desconhecida" : `enviado há ${Math.max(0, Math.round(ageMs / 60_000))} min`})`;
+  const todo =
+    ageMs !== null && ageMs < INCOMPLETE_VIDEO_MIN_AGE_MS
+      ? `pode ainda estar processando: rode de novo em alguns minutos (depois de ${INCOMPLETE_VIDEO_MIN_AGE_MS / 60_000} min sem duração, é envio interrompido)`
+      : "parece envio interrompido: confira no YouTube Studio, apague-o se for o caso e rode de novo";
+  return `${what} — não conta como publicado nem agendado; nada foi enviado. ${todo}`;
 }
 
 function normalizeTitle(s: string): string {
@@ -780,6 +844,7 @@ export function matchEditionVideo(videos: VideoListItem[], criteria: EditionVide
     if (!v.id) continue;
     if (criteria.ignoreVideoIds?.includes(v.id)) continue;
     if (failedUploadStatus(v.status ?? null)) continue;
+    const flag = isIncompleteVideo(v) ? { incomplete: true } : {};
     const title = v.snippet?.title ?? "";
     const description = v.snippet?.description ?? "";
     const tags = v.snippet?.tags ?? [];
@@ -788,7 +853,7 @@ export function matchEditionVideo(videos: VideoListItem[], criteria: EditionVide
     const destaqueShortOf = [...description.matchAll(destaqueShortRe)].map((m) => m[1]);
     if (criteria.destaqueShort) {
       if (destaqueShortOf.includes(aammdd)) {
-        found.push({ videoId: v.id, url: `https://youtu.be/${v.id}`, title, matchedBy: "edition-tag", publishedAt: v.snippet?.publishedAt ?? null, status: v.status ?? null });
+        found.push({ videoId: v.id, url: `https://youtu.be/${v.id}`, title, matchedBy: "edition-tag", publishedAt: v.snippet?.publishedAt ?? null, status: v.status ?? null, ...flag });
       }
       continue;
     }
@@ -803,7 +868,7 @@ export function matchEditionVideo(videos: VideoListItem[], criteria: EditionVide
       else if (titleMatches(title)) matchedBy = "title";
       else if (inDay(v.status?.publishAt) || inDay(v.snippet?.publishedAt)) matchedBy = "period";
       if (matchedBy) {
-        found.push({ videoId: v.id, url: `https://youtu.be/${v.id}`, title, matchedBy, publishedAt: v.snippet?.publishedAt ?? null, status: v.status ?? null });
+        found.push({ videoId: v.id, url: `https://youtu.be/${v.id}`, title, matchedBy, publishedAt: v.snippet?.publishedAt ?? null, status: v.status ?? null, ...flag });
       }
       continue;
     }
@@ -830,11 +895,14 @@ export function matchEditionVideo(videos: VideoListItem[], criteria: EditionVide
         matchedBy,
         publishedAt: v.snippet?.publishedAt ?? null,
         status: v.status ?? null,
+        ...flag,
       });
     }
   }
   const rank: Record<EditionVideoMatch, number> = { "edition-tag": 0, title: 1, period: 2 };
-  found.sort((a, b) => rank[a.matchedBy] - rank[b.matchedBy]);
+  // #17667: entre os sinais fortes, o vídeo inteiro vence a sobra incompleta do mesmo vídeo.
+  const weak = (v: ExistingEditionVideo): number => (v.matchedBy === "period" ? 1 : 0);
+  found.sort((a, b) => weak(a) - weak(b) || Number(!!a.incomplete) - Number(!!b.incomplete) || rank[a.matchedBy] - rank[b.matchedBy]);
   const best = found[0];
   return best?.matchedBy === "period"
     ? { ...best, periodCandidates: found.filter((v) => v.matchedBy === "period") }
@@ -886,7 +954,7 @@ export async function findExistingEditionVideo(
     .map((i) => i.contentDetails?.videoId)
     .filter((id): id is string => typeof id === "string" && id !== "");
   if (ids.length === 0) return null;
-  const details = await get(`${YOUTUBE_API_BASE}/videos?part=snippet,status&id=${ids.map(encodeURIComponent).join(",")}`, "videos.list");
+  const details = await get(`${YOUTUBE_API_BASE}/videos?part=snippet,status,contentDetails&id=${ids.map(encodeURIComponent).join(",")}`, "videos.list");
   return matchEditionVideo((details.items ?? []) as VideoListItem[], criteria);
 }
 
@@ -960,7 +1028,15 @@ export async function uploadYouTubeVideo(deps: YouTubeUploadDeps, input: YouTube
   await assertExpectedChannel(deps, token, input.creds.channelId);
   if (input.existingVideoCheck) {
     const existing = await findExistingEditionVideo(deps, token, input.creds.channelId, input.existingVideoCheck);
-    if (existing) throw new ExistingEditionVideoError(existing);
+    if (existing) {
+      // #17667: no sinal fraco (period) só o candidato que o editor aceitou é julgado.
+      const target =
+        existing.matchedBy !== "period"
+          ? existing
+          : existing.periodCandidates?.find((v) => v.videoId === input.existingVideoCheck?.acceptedPeriodVideoId);
+      if (target?.incomplete) throw new YouTubeUploadError(incompleteVideoMessage(target, deps.now()), "channel");
+      throw new ExistingEditionVideoError(existing);
+    }
     if (input.existingVideoCheck.acceptedPeriodVideoId) {
       throw new YouTubeUploadError("VIDEO_ID aceito não é candidato por período — nada foi enviado", "channel");
     }
