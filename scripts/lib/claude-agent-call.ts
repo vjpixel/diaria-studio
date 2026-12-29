@@ -39,6 +39,9 @@ export interface AgentCallOptions {
   spawn?: typeof spawnSync;
 }
 
+/** O lookbehind mantém o custo linear em texto longo sem espaço. */
+const imageNames = (text: string): string[] => text.match(/(?<![\w.-])[\w.-]+\.(?:jpe?g|png|webp)\b/gi) ?? [];
+
 /**
  * Mesmo agente pelo `agy` (`scripts/agy-agent.ts`). Lá não há leitura de disco:
  * as imagens que o pedido cita e existem em `cwd` seguem anexadas.
@@ -48,10 +51,13 @@ function askAgyAgent(agent: string, input: string, opts: AgentCallOptions): stri
   try {
     const file = join(dir, "input.txt");
     writeFileSync(file, input);
-    const cited = opts.tools.includes("Read") ? [...new Set(input.match(/[\w.-]+\.(?:jpe?g|png|webp)\b/gi) ?? [])] : [];
-    const missing = cited.filter((n) => !existsSync(join(opts.cwd, n)));
+    const cited = opts.tools.includes("Read") ? [...new Set(imageNames(input))] : [];
+    // Nome que só aparece dentro de URL não é pedido de anexo: não avisa (#17727).
+    const asked = new Set(imageNames(input.replace(/(?::\/\/|\bwww\.)[^\s"'<>()[\]{},;|`]*/gi, " ")));
+    const absent = cited.filter((n) => !existsSync(join(opts.cwd, n)));
+    const missing = absent.filter((n) => asked.has(n));
     if (missing.length) console.error(`[aviso] ${agent}: imagem citada não existe em ${opts.cwd} e não foi anexada: ${missing.join(", ")}`);
-    const images = cited.filter((n) => !missing.includes(n)).map((n) => join(opts.cwd, n));
+    const images = cited.filter((n) => !absent.includes(n)).map((n) => join(opts.cwd, n));
     const r = (opts.spawn ?? spawnSync)(
       process.execPath,
       [
