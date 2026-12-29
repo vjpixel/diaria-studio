@@ -40,8 +40,6 @@
       "Bash(npm ci)",
       "Bash(npm ci *)",
       "Bash(npx tsc *)",
-      "Bash(npx tsx --test *)",
-      "Bash(NODE_TEST_SNAPSHOTS=1 npx tsx --test *)",
       "Bash(git add *)",
       "Bash(git commit *)",
       "Bash(git fetch *)",
