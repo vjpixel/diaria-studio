@@ -1,0 +1,1 @@
+@media only screen and (max-width: 1023px) { img { max-width: 100% !important; } } @media only screen and (max-width: 640px) { table.container { width: 100% !important; } p, li, code, pre, h1, h2, h3 { overflow-wrap: anywhere; } }
