@@ -48,9 +48,10 @@
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { classifyClariceNoise, classifyClariceMarkupRemoval, restoreClariceMarkup, type ClariceNoiseReason, type ClariceMarkupReason } from "./lib/diaria/clarice-suggestion-guard.ts";
 import { countOccurrences } from "./lib/diaria/clarice-chunk.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-apply.ts"); // #17821
 
 export interface ClariceSuggestion {
   from: string;

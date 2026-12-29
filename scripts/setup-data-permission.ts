@@ -14,9 +14,10 @@
  */
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
+refuseDryRunEntrypoint(import.meta.url, "setup-data-permission.ts"); // #17821
 
 /** Só esta pasta: um link apontando para o Drive inteiro liberaria tudo. */
 const DATA_DIR_NAME = "diaria-studio-data";

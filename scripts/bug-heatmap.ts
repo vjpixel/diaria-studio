@@ -19,8 +19,9 @@
 
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { GH_SPAWN_MAX_BUFFER } from "./lib/shared/gh-run.ts";
+refuseDryRunEntrypoint(import.meta.url, "bug-heatmap.ts"); // #17821
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 

@@ -45,7 +45,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { CONTINUO_JOB_ID } from "./check-continuo-auth-stall.ts";
 import {
   buildTickSidecar,
@@ -59,6 +59,7 @@ import {
   filterToolCallsBySessionPrefix,
   type ToolCallEvent,
 } from "./lib/continuo-tick-sidecar.ts";
+refuseDryRunEntrypoint(import.meta.url, "continuo-capture-tick-sidecars.ts"); // #17821
 
 const LOG_PREFIX = "[continuo-capture-tick-sidecars]";
 

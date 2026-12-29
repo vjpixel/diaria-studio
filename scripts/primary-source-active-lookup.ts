@@ -55,7 +55,7 @@
 
 import "dotenv/config";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { braveSearch } from "./lib/brave-search.ts";
 import { recordBraveCredit } from "./lib/brave-credits.ts";
 import { canonicalize } from "./lib/url-utils.ts";
@@ -74,6 +74,7 @@ import {
 } from "./lib/primary-source-lookup.ts";
 import { registrableDomain } from "./lib/registrable-domain.ts";
 import { isOfficialLancamentoUrl } from "./lib/launch-heuristics.ts";
+refuseDryRunEntrypoint(import.meta.url, "primary-source-active-lookup.ts"); // #17821
 
 /**
  * #10162: teto de buscas Brave para itens do POOL (RADAR `launch_candidate` +

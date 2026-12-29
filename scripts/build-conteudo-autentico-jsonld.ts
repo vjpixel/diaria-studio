@@ -13,8 +13,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { applyConteudoAutenticoJsonLd } from "./lib/conteudo-autentico-page.ts";
+refuseDryRunEntrypoint(import.meta.url, "build-conteudo-autentico-jsonld.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const PAGE_PATH = resolve(ROOT, "workers/site/public/produto/conteudo-autentico/b/index.html");

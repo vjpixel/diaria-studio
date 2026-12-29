@@ -33,7 +33,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { kitFetch } from "./lib/kit-client.ts";
 import { createRequestPacer } from "./kit-provider-split.ts";
-import { isInternalOrTestEmail } from "./lib/cac.ts";
+import { loadInternalSubscriberEmails } from "./lib/internal-subscribers.ts";
 import {
   DEFAULT_DB_PATH,
   getAllAliasesBySubscriber,
@@ -114,12 +114,14 @@ export function coletar(db: DatabaseSync): Coleta {
     const k = String(r.id);
     porLink.set(k, (porLink.get(k) ?? new Map()).set(r.edicao, r.n));
   }
+  // Pessoa com QUALQUER e-mail interno/teste sai (#17849).
+  const internal = loadInternalSubscriberEmails(db);
   const pessoas: PessoaCliques[] = [];
   const kitIds = new Map<string, string>();
   let internos = 0;
   for (const [id, al] of aliases) {
     const email = al.find((a) => a.platform === "kit" && a.email)?.email ?? al.find((a) => a.email)?.email ?? "";
-    if (email && isInternalOrTestEmail(email)) {
+    if (internal.has(id)) {
       internos++;
       continue;
     }

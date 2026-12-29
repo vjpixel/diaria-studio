@@ -34,8 +34,9 @@
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { DEFAULT_WINDOW_DAYS } from "./lib/research-window.ts"; // #16603
+refuseDryRunEntrypoint(import.meta.url, "filter-date-window.ts"); // #17821
 
 interface Article {
   url: string;

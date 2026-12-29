@@ -7,8 +7,9 @@
  * em render, #2948).
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { isMainModule } from "../cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "../cli-args.ts";
 import { stripPrevResultLine } from "./monthly-render.ts";
+refuseDryRunEntrypoint(import.meta.url, "lib/mensal/monthly-eia-copy.ts"); // #17821
 
 // A função pura mora em monthly-render.ts (sem node:*), que também a aplica em
 // `parseEiaLegend` como defesa para cópia manual. Re-exportada aqui por compat.

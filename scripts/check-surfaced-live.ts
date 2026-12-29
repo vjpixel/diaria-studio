@@ -30,7 +30,7 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { normalizeIssues, type IssuesBearing } from "./lib/plan-issues-normalize.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import {
@@ -39,6 +39,7 @@ import {
   checkSurfacedLive,
   type SurfacedLiveIssueEntry,
 } from "./lib/surfaced-live-gate.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-surfaced-live.ts"); // #17821
 
 const DEVELOP_ROOT = "data/develop";
 

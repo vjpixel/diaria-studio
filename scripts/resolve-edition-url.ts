@@ -85,8 +85,9 @@ import {
 } from "./lib/edition-url.ts";
 import { seoSlug } from "./lib/slug.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { expandFileArgs, parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs as parseArgsLib, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
+refuseDryRunEntrypoint(import.meta.url, "resolve-edition-url.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

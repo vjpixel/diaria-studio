@@ -50,9 +50,10 @@ import {
   type DmarcPolicy,
   type DmarcSignals,
 } from "./lib/dmarc-enforcement-policy.ts";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { resolveTxt } from "node:dns/promises";
+refuseDryRunEntrypoint(import.meta.url, "dmarc-enforcement-engine.ts"); // #17821
 
 loadProjectEnv();
 

@@ -37,7 +37,7 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isMainModule } from "../lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "../lib/cli-args.ts";
 import { loadProjectEnv } from "../lib/env-loader.ts";
 import { parseInscritosArgs, type InscritosArgs } from "../lib/aula-delegue.ts";
 import { loadAnunciosConfig } from "../lib/anuncios-produtos-config.ts";
@@ -55,6 +55,7 @@ import {
   type DecisaoAgendado,
   type ResultadoAtualizacao,
 } from "../lib/aula-inscritos-atualizacao.ts";
+refuseDryRunEntrypoint(import.meta.url, "aula-delegue/inscritos.ts"); // #17821
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 

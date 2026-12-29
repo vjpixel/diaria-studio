@@ -39,7 +39,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { addSitemapEntry } from "./lib/site-archive-pages.ts";
 import {
   ARCHIVE_INDEX_PAGE_SIZE,
@@ -51,6 +51,7 @@ import {
   buildArchiveIndexHtml,
   resolveArchiveIndexCover,
 } from "./lib/site-archive-index.ts";
+refuseDryRunEntrypoint(import.meta.url, "gen-archive-index.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_SITEMAP_PATH = resolve(ROOT, "workers", "site", "public", "sitemap.xml");

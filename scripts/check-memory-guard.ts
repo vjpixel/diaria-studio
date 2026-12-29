@@ -49,7 +49,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, statfsSync } from "node:fs";
 import { basename, dirname } from "node:path";
-import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsWithTrueDefault as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
 import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
 import { currentSessionId } from "./lib/session-transcript.ts";
@@ -76,6 +76,7 @@ import {
   type TmpOccupant,
 } from "./lib/tmp-disk-alarm.ts";
 import { collectTmpOccupants } from "./tmp-disk-alarm.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-memory-guard.ts"); // #17821
 
 export interface MemoryGuardDeps {
   readMeminfo: () => string;

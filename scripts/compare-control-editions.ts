@@ -20,9 +20,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseArgsLib, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { compareControlEditions, formatComparisonReport } from "./lib/control-edition-compare.ts";
 import type { ControlEditionMeasurementWithContamination } from "./lib/control-edition-metrics.ts";
+refuseDryRunEntrypoint(import.meta.url, "compare-control-editions.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

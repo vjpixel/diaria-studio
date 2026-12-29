@@ -277,7 +277,7 @@ import { loadProjectEnv } from "../lib/env-loader.ts";
 // com o import transitivo ainda existindo. Guard de regressão:
 // test/studio-server-env-loading.test.ts.
 loadProjectEnv();
-import { parseArgs as parseCliArgs, isMainModule } from "../lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "../lib/cli-args.ts";
 import { resolveRunLogPath } from "../lib/run-log.ts";
 import { buildStudioState } from "./studio-state.ts";
 import { buildEditionDetail } from "./studio-edition-detail.ts";
@@ -414,6 +414,7 @@ import {
   handleApiParaEncerrarGet,
   handleApiParaEncerrarSave,
 } from "./routes/boxes.ts";
+refuseDryRunEntrypoint(import.meta.url, "studio-ui/server.ts"); // #17821
 
 // #3555: SEMPRE loopback — nunca 0.0.0.0. Acesso remoto (Tunnel + Access) é
 // escopo de outra fatia (#3560) do epic #3554, com auth explícita.

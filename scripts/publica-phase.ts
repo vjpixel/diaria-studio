@@ -63,6 +63,7 @@
  *   de retry do #11741; recusa sem registro `done` (ausente, ilegível, de
  *   outra edição ou marcador de estado incerto) e, no `run`, com `--force`
  *   no comando.
+ * - `join` (publica) sai 1 com destino do vertical em `send_unknown` (#17820).
  * - `join` sai 1 com tarefa pendente (inclusive em background), órfã sem
  *   tentativa posterior concluída, linha ilegível no JSONL ou sentinel
  *   antecipado: nenhuma fase é dada por concluída assim. Também sai 1 com a
@@ -76,14 +77,16 @@
  */
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import { withFileLock } from "./lib/file-lock.ts";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
 import { logEvent } from "./lib/run-log.ts";
+import { readShortsRegistry, unconfirmedShortDestinations } from "./lib/diaria/shorts-published-store.ts";
+import { CORTE_SPEC_FILE, CORTES_REL_DIR, parseCorteSpec } from "./lib/diaria/short-corte.ts";
 import { buildSpawnInvocation } from "./lib/spawn-argv.ts";
 import { currentSessionId } from "./lib/session-transcript.ts";
 import {
@@ -121,6 +124,7 @@ import { assessVideoBeforePublish, STAGE5_DONE_FILE } from "./lib/diaria/video-b
 import { YOUTUBE_PUBLISHED_FILE } from "./lib/diaria/youtube-upload.ts";
 import { readPublishedRecord } from "./publish-youtube.ts";
 import { describeShortVerticalCoverStep, readShortVerticalCoverStep, type ShortVerticalCoverStep } from "./lib/diaria/short-vertical-cover-step.ts";
+refuseDryRunEntrypoint(import.meta.url, "publica-phase.ts", { beforeSeparator: true }); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STAGE6_DONE_FILE = "_internal/.step-6-done.json";
@@ -146,6 +150,8 @@ export interface PhaseCliDeps {
   videoGate: (editionDir: string, aammdd: string) => VideoGateLike;
   /** Roda o comando do `run` e devolve o exit code. */
   spawnCommand: (argv: string[], onStart: (pid: number | undefined) => void) => Promise<{ code: number; signal: NodeJS.Signals | null }>;
+  /** `data/cortes`; ausente = o join não olha cortes. */
+  cortesDir?: string;
 }
 
 function defaultSpawn(argv: string[], onStart: (pid: number | undefined) => void): Promise<{ code: number; signal: NodeJS.Signals | null }> {
@@ -198,6 +204,7 @@ export const defaultPhaseCliDeps: PhaseCliDeps = {
   },
   videoGate: (dir, aammdd) => assessVideoBeforePublish(dir, aammdd),
   spawnCommand: defaultSpawn,
+  cortesDir: join(ROOT, CORTES_REL_DIR),
 };
 
 function readEvents(dir: string, err: (l: string) => void): { events: PhaseEvent[]; problems: string[] } {
@@ -441,6 +448,37 @@ function doFinish(
   return 0;
 }
 
+/**
+ * `send_unknown` dos cortes da edição: os de `date` igual e os verticais extras
+ * (`{corte}-{edição}`, publicados em outro dia). Cada um tem registro próprio.
+ */
+function unconfirmedCorteSends(cortesDir: string | undefined, aammdd: string): { problems: string[]; sendUnknown: string[] } {
+  const out = { problems: [] as string[], sendUnknown: [] as string[] };
+  if (!cortesDir || !existsSync(cortesDir)) return out;
+  for (const slug of readdirSync(cortesDir).sort()) {
+    const dir = join(cortesDir, slug);
+    const specPath = join(dir, CORTE_SPEC_FILE);
+    if (!existsSync(specPath)) continue;
+    const extra = slug.endsWith(`-${aammdd}`);
+    let ofEdition = extra;
+    try {
+      const raw = readFileSync(specPath, "utf8");
+      // Lido do texto cru: o corte.json inválido da edição ainda precisa aparecer.
+      ofEdition ||= new RegExp(`"date"\\s*:\\s*"${aammdd}"`).test(raw);
+      const spec = parseCorteSpec(raw, specPath);
+      if (spec.date !== aammdd && !extra) continue;
+      for (const d of unconfirmedShortDestinations(readShortsRegistry(dir, spec.date))) {
+        out.sendUnknown.push(`${slug} ${d}`);
+        out.problems.push(`corte ${slug} ${d}: envio sem confirmação (send_unknown) — conferir na rede; se saiu, publish-shorts --corte ${slug} --mark ${d}=URL; NÃO reenviar`);
+      }
+    } catch (e) {
+      // Sem a edição no nome nem em `date` não dá para atribuir; o timer dos cortes alarma.
+      if (ofEdition) out.problems.push(`corte ${slug}: envio não verificável: ${(e as Error).message}`);
+    }
+  }
+  return out;
+}
+
 export async function main(argv: string[] = process.argv.slice(2), deps: PhaseCliDeps = defaultPhaseCliDeps): Promise<number> {
   const [cmd, ...rest] = argv;
   if (cmd === "start") {
@@ -555,9 +593,20 @@ export async function main(argv: string[] = process.argv.slice(2), deps: PhaseCl
     const cover = verticalCoverJoin(a.dir, a.aammdd, deps.now());
     if (cover.problem) problems.push(cover.problem);
     if (cover.note) deps.err(`publica-phase join: ${cover.note}`);
+    // #17820: o `publish-shorts` sai 0 com `send_unknown`; quem mostra é a leitura do registro.
+    let sendUnknown: string[] = [];
+    try {
+      sendUnknown = unconfirmedShortDestinations(readShortsRegistry(a.dir, a.aammdd));
+    } catch (e) {
+      problems.push(`registro do vertical ilegível, envio não verificável: ${(e as Error).message}`);
+    }
+    for (const d of sendUnknown) problems.push(`vertical ${d}: envio sem confirmação (send_unknown), pode ter saído ou não — conferir na rede e dizer ao editor; se saiu, npx tsx scripts/publish-shorts.ts ${a.aammdd} --mark ${d}='URL do post'; NÃO reenviar`);
+    const cortes = unconfirmedCorteSends(deps.cortesDir, a.aammdd);
+    problems.push(...cortes.problems);
+    sendUnknown.push(...cortes.sendUnknown);
     for (const p of problems) deps.err(`publica-phase join: ${p}`);
     const ok = problems.length === 0;
-    deps.log(JSON.stringify({ ok, parts_pending: r.partsPending, problems, vertical_cover: cover.step }, null, 2));
+    deps.log(JSON.stringify({ ok, parts_pending: r.partsPending, problems, vertical_cover: cover.step, send_unknown: sendUnknown }, null, 2));
     return ok ? 0 : 1;
   }
   if (cmd === "report") {

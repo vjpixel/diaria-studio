@@ -62,11 +62,13 @@
 
 import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveRunLogPath } from "./lib/run-log.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
 import { editionMatches, runEditionFromPlanPath } from "./lib/overnight-round-edition.ts";
 import { readRunLogLines } from "./lib/run-log-segments.ts";
+import { resolveAgainstMainCheckout, resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-overnight-token-instrumentation.ts"); // #17821
 
 /** Os 3 tipos de evento mandatados pelo SKILL.md (#3453 Rec 1, #4815). */
 export const TRACKED_TOKEN_INSTRUMENTATION_MESSAGES = [
@@ -361,7 +363,7 @@ export function editionSpellingsSeen(lines: string[], edition: string, sessionId
  */
 export function checkOvernightTokenInstrumentation(
   edition: string,
-  rootDir: string = process.cwd(),
+  rootDir: string = resolveMainCheckoutRoot(), // #17819: run-log do checkout principal
   scope: TokenInstrumentationScope = {},
 ): TokenInstrumentationResult {
   const logPath = resolveRunLogPath(rootDir);
@@ -424,8 +426,8 @@ if (isMainModule(import.meta.url)) {
   }
   const result = checkOvernightTokenInstrumentation(
     edition,
-    resolve(process.cwd()),
-    resolveSessionScopeFromArgs(values),
+    resolveMainCheckoutRoot(),
+    resolveSessionScopeFromArgs(values.plan ? { ...values, plan: resolveAgainstMainCheckout(values.plan) } : values),
   );
   console.log(result.section);
   // Advisory — nunca falha a rodada; o veredito vai pro relatório, não pro exit code.

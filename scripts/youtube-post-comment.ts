@@ -28,7 +28,9 @@
  *   npx tsx scripts/youtube-post-comment.ts --cancel --job DIR
  *     Desarma e apaga o job. Recusa se o comentário está em execução.
  *   npx tsx scripts/youtube-post-comment.ts --video ID --text-file ARQ --run-now
- *     Comenta agora (mesma conferência e o mesmo aviso), sem timer.
+ *     Comenta agora (mesma conferência e o mesmo aviso), sem timer. Envio já
+ *     confirmado há mais de 30 min é conferido na listagem (#17832): sumido do
+ *     vídeo = alarme `urgente`, sem reenvio.
  *
  * Credenciais (as do `publish-youtube.ts`): GOOGLE_CLIENT_ID,
  * GOOGLE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN (com youtube.force-ssl) e
@@ -38,7 +40,6 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule, refuseDryRunValue, refuseDryRun } from "./lib/cli-args.ts";
@@ -73,13 +74,15 @@ import {
   youtubeCommentInputError,
   youtubeCommentJobName,
   youtubeCommentNotice,
+  youtubeCommentPublishLock,
+  YT_COMMENT_DEFAULT_JOBS_ROOT,
   type YouTubeCommentJob,
   type YouTubeCommentNotice,
   type YouTubeCommentNoticeDeps,
 } from "./lib/diaria/youtube-comment.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const DEFAULT_JOBS_ROOT = join(homedir(), ".local", "state", "diaria", "yt-comment-jobs");
+export const DEFAULT_JOBS_ROOT = YT_COMMENT_DEFAULT_JOBS_ROOT;
 
 /** Gravado assim que o comentário está no vídeo: execução repetida só reentrega o aviso. */
 const POSTED_FILE = "posted.json";
@@ -191,7 +194,7 @@ async function runJob(job: YouTubeCommentJob, jobDir: string | null, deps: YouTu
     notice = youtubeCommentNotice(job, { outcome: "failed", reason, attempts: 0 });
     code = 1;
   } else {
-    const r = await runYouTubeCommentJob({ fetch: deps.fetch, now: deps.now, sleep: deps.sleep }, credsFromEnv(deps.env), job, deps.log);
+    const r = await runYouTubeCommentJob({ fetch: deps.fetch, now: deps.now, sleep: deps.sleep, lockPublish: youtubeCommentPublishLock(deps.jobsRoot) }, credsFromEnv(deps.env), job, deps.log);
     notice = r.notice;
     code = r.outcome === "failed" ? 1 : 0;
     if (ownDir && r.outcome !== "failed") {

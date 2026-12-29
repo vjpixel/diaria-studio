@@ -80,6 +80,7 @@
       "scripts/lib/diaria/youtube-link-refresh.ts",
       "scripts/lib/diaria/youtube-pin-comment.ts",
       "scripts/lib/diaria/youtube-podcast-playlist.ts",
+      "scripts/lib/diaria/node-https-fetch.ts",
       "scripts/lib/diaria/youtube-reach.ts",
       "scripts/lib/diaria/youtube-title-research.ts",
       "scripts/lib/diaria/youtube-upload.ts",

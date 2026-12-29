@@ -10,6 +10,8 @@ import { buildResizeOptions } from './gemini-image.js';
 import { ALLOWED_ENV_VARS, DENY_RULES, createIsolatedHome, sanitizedEnv, trackTempDir } from './lib/antigravity-env.js';
 import { checkAspect, parseCliArgs, runWithTreeKill } from './codex-image.js';
 import { exitCodeFor } from './lib/exit-code.js';
+import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "antigravity-image.js"); // #17821
 
 export const DEFAULTS = { model: 'gemini-4-neon-low', timeout_seconds: 240 };
 export { ALLOWED_ENV_VARS, DENY_RULES, sanitizedEnv };

@@ -66,6 +66,7 @@ import {
   type SubscriptionRecord,
 } from "../diaria-subscribers-db.ts";
 import { buildCanonicalEdicaoMapFromEvents } from "../diaria-subscribers-edicao-canonica.ts";
+import { loadInternalSubscriberEmails } from "../internal-subscribers.ts";
 import { computeStoreLeitorInputCanonicalDedupBatched, detectPlatformCapabilities } from "../leitor-store.ts";
 import {
   brtDayOfIso,
@@ -259,6 +260,7 @@ export function loadFunnelInputFromStore(db: DatabaseSync, opts: FunnelStoreOpti
   const platformsBySub = getAllSubscriberPlatforms(db);
   const subsBySub = getAllSubscriptionsBySubscriber(db);
   const aliasesBySub = getAllAliasesBySubscriber(db);
+  const internal = loadInternalSubscriberEmails(db);
   const eventsBySub = getAllEventsBySubscriber(db);
   const clicks = clicksBySubscriber(db);
   const firstConfirm = firstTsByType(db, "confirm");
@@ -306,7 +308,8 @@ export function loadFunnelInputFromStore(db: DatabaseSync, opts: FunnelStoreOpti
       // Sem e-mail: passa vazio e o módulo puro exclui (resumo.semEmail) —
       // mesmo destino de `buildCacCompatibleSubscribersFromStore`, que pula,
       // mas com a exclusão contada em vez de silenciosa.
-      email: aliases.find((a) => a.email)?.email ?? "",
+      // Pessoa com QUALQUER e-mail interno/teste sai com esse (#17849).
+      email: internal.get(subscriberId) ?? aliases.find((a) => a.email)?.email ?? "",
       enteredAt,
       utmSource: attribution.utmSource,
       utmMedium: attribution.utmMedium,

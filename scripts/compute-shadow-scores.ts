@@ -31,11 +31,12 @@
 
 import { existsSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import { computeShadowScore, weightsHash, type CandidateWeightsFile } from "./lib/shadow-score.ts";
 import { CANDIDATE_FEATURES } from "./calibration-power-report.ts";
 import type { ScoringFeatureRow } from "./lib/scoring-features.ts";
+refuseDryRunEntrypoint(import.meta.url, "compute-shadow-scores.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 const CANDIDATE_WEIGHTS_DIR = resolve(ROOT, "context", "scoring", "candidate-weights");

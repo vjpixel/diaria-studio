@@ -30,8 +30,9 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, hasFlag, getStringArg } from "./lib/cli-args.ts";
+import { isMainModule, hasFlag, getStringArg, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { SPEND_SEED_ROWS, formatSpendCsv } from "./lib/aquisicao-spend.ts";
+refuseDryRunEntrypoint(import.meta.url, "seed-spend-csv.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_SPEND_CSV_PATH = resolve(ROOT, "data", "aquisicao", "spend.csv");

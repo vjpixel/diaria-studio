@@ -341,7 +341,7 @@ export function estimateCoordinatorUsage(opts: {
   now?: Date;
 }): CoordinatorEstimate {
   const { edition, agent, sinceIso } = opts;
-  const rootDir = opts.rootDir ?? process.cwd();
+  const rootDir = opts.rootDir ?? resolveMainCheckoutRoot(); // #17819
   const env = opts.env ?? process.env;
   const sessionId = opts.sessionId !== undefined ? opts.sessionId : currentSessionId(env);
 

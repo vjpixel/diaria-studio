@@ -56,7 +56,7 @@
 
 import { resolve } from "node:path";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { isMainModule, hasFlag } from "./lib/cli-args.ts";
+import { isMainModule, hasFlag, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { requireMonthlyCycleArg, monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { mensalPathFromCycle } from "./lib/shared/retrospectiva-path.ts";
@@ -71,6 +71,7 @@ import {
   writeRetrospectivaDivulgacaoState,
 } from "./lib/mensal/retrospectiva-divulgacao.ts";
 import { logEvent } from "./lib/run-log.ts";
+refuseDryRunEntrypoint(import.meta.url, "verify-retrospectiva-page.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

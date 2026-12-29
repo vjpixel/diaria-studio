@@ -55,7 +55,7 @@ import { fileURLToPath } from "node:url";
 import { mkdirSync, existsSync, statSync, readFileSync } from "node:fs";
 
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runTsx } from "./lib/run-tsx.ts";
 import {
   recomputeHubFactGate,
@@ -84,6 +84,7 @@ import titlesCacheRaw from "./lib/shared/titles-cache.json";
 import type { TitlesCache } from "./generate-arquivo-titles.ts";
 import { COVER_IMAGE_WIDTH, COVER_IMAGE_HEIGHT } from "./lib/shared/cover-image.ts";
 import { LEGACY_SLUG_CORRECTIONS } from "./lib/site-archive-pages.ts";
+refuseDryRunEntrypoint(import.meta.url, "build-hub-page.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

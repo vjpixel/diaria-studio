@@ -51,11 +51,12 @@ import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 
 import { writeFileAtomicIfChanged } from "./lib/atomic-write.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { HUB_LOADERS, loadHubContent } from "./build-hub-page.ts";
 import { hubProseSha256 } from "./lib/hub-prose-gate.ts";
 import { findParagraphLinks } from "./lib/shared/markdown-links.ts";
 import type { HubSourceEntry } from "./generate-hub-sources.ts";
+refuseDryRunEntrypoint(import.meta.url, "extract-hub-facts.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

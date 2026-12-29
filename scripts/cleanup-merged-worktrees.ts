@@ -220,7 +220,14 @@ import {
   type GitRemovalResult,
 } from "./lib/worktree-remove.ts"; // #8209, #8661, #14335
 import { checkTrainClosedUnit } from "./lib/merge-train-branch-delete.ts"; // #15809
-import { describeRescue, makeOrphanRescuer, type OrphanRescueFn } from "./lib/orphan-rescue.ts"; // #14335
+import { citeOwnDataFiles, describeRescue, listOwnDataFiles, makeOrphanRescuer, rescueOwnData, type OrphanRescueFn } from "./lib/orphan-rescue.ts"; // #14335, #17815
+import {
+  annotateLiveSessions,
+  describeCwdHolder,
+  findCwdHolder,
+  listCwdHolders,
+  type CwdHolder,
+} from "./lib/worktree-cwd-guard.ts"; // #17815
 import { listProcessesForWorktreeGuard, listProcessesStrict, type ProcessInfo } from "./lib/list-processes.ts"; // #8661, #14335
 // #7044 + #7048: a extração pro módulo compartilhado vale pro guard PURO
 // (`shouldSkipForSharedSession`, re-exportado abaixo e reusado por
@@ -1022,6 +1029,7 @@ export function removeWorktreeSafe(
     timeoutMs?: number;
     rescue?: OrphanRescueFn;
     getLiveProcesses?: () => readonly ProcessInfo[];
+    getCwdHolders?: () => readonly CwdHolder[];
   } = {},
 ): GitRemovalResult {
   const livePids = findLiveProcessesInPath(path, liveProcesses);
@@ -1031,6 +1039,25 @@ export function removeWorktreeSafe(
       ok: false,
       error: `${livePids.length} processo(s) vivo(s) ainda referenciam este worktree — pulando remoção neste ciclo (retry no próximo, #8661): ${detail}`,
     };
+  }
+
+  // #17815: relido na hora da remoção, para cobrir também o `--discard` da triagem.
+  const holder = findCwdHolder(path, (opts.getCwdHolders ?? listCwdHolders)());
+  if (holder) return { ok: false, error: `preservado (#17815): ${describeCwdHolder(holder)}` };
+
+  // #17815: `data/` própria é ignorada pelo git e sumiria junto; sem cópia íntegra, não remove.
+  const ownData = rescueOwnData(path, cwd);
+  if (!ownData.ok) {
+    return {
+      ok: false,
+      error: `preservado (#17815): não deu para copiar ${citeOwnDataFiles(ownData.files)} (${ownData.error})`,
+    };
+  }
+  if (ownData.files.length > 0) {
+    console.log(
+      `[cleanup-merged-worktrees] ${path} tem ${citeOwnDataFiles(ownData.files)}; ` +
+        `${describeRescue(ownData.rescueDir, ownData.files.length)} (#17815).`,
+    );
   }
 
   // #12457: teto POR worktree, próprio (30 s), em vez do `GH_TIMEOUT_MS`
@@ -1252,7 +1279,9 @@ export function selectInUseWorktreeNames(
   const names = new Set<string>();
   const branches = new Set<string>();
   for (const s of activeSessions) {
-    if (s.stale) continue;
+    // #17815: heartbeat velho com o processo da sessão vivo (parada à espera
+    // de review, CI ou editor) continua em uso.
+    if (s.stale && !(s as { processAlive?: boolean }).processAlive) continue;
     if (excludeSessionId !== undefined && s.sessionId === excludeSessionId) continue;
     const paths = [...(s.touched_paths ?? []), ...(s.dirty_paths ?? [])];
     const touchedNames = extractWorktreeNamesFromPaths(paths);
@@ -1560,7 +1589,9 @@ interface ActiveSessionsProbe {
 
 function listActiveSessionsSafe(repoRoot: string): ActiveSessionsProbe {
   try {
-    return { sessions: listActiveSessions(repoRoot), readable: true };
+    // Sem teto de idade (#17815): sessão parada há mais de 24h com o processo
+    // vivo tem de entrar; a sem processo segue fora por `stale`.
+    return { sessions: annotateLiveSessions(listActiveSessions(repoRoot, Date.now(), Infinity)), readable: true };
   } catch (e) {
     console.warn(
       `[cleanup-merged-worktrees] listActiveSessions lançou (registro ILEGÍVEL, tratando como indeterminado — fallback conservador): ${(e as Error).message}`,
@@ -1592,6 +1623,9 @@ export function runMainWithCheckers(
     listWorktrees: () => WorktreeEntry[];
     listActiveSessions: () => ActiveSessionsProbe;
     listProcesses: () => ProcessInfo[];
+    /** #17815 — opcional: cwd de processos e de sessões vivas. Sem ele o guard
+     *  de diretório atual fica desligado. `main()` passa o real. */
+    listCwdHolders?: () => CwdHolder[];
     /** #16587: `ignorePrBody` só vem ligado para worktree com a entrega provada. */
     isWorktreeDirty: (path: string, options?: { ignorePrBody?: boolean }) => boolean | null;
     removeWorktree: (path: string, processes: ProcessInfo[]) => GitRemovalResult;
@@ -1672,7 +1706,18 @@ export function runMainWithCheckers(
     // `.claude/worktrees/`), excluindo só o principal — ver docblock do
     // topo do arquivo.
     const all = checkers.listWorktrees();
-    const candidatesAll = excludeMainWorktree(all);
+    // #17815: worktree que é o diretório atual de alguém sai antes de tudo,
+    // travado ou não, seja qual for o heartbeat.
+    const cwdHolders = checkers.listCwdHolders?.() ?? [];
+    const candidatesAll = excludeMainWorktree(all).filter((e) => {
+      const holder = findCwdHolder(e.path, cwdHolders);
+      if (holder) {
+        console.log(
+          `[cleanup-merged-worktrees] worktree PRESERVADO (#17815): ${worktreeNameFromPath(e.path)} — ${describeCwdHolder(holder)}.`,
+        );
+      }
+      return !holder;
+    });
     const isInUse = (e: WorktreeEntry) =>
       inUseNames.names.has(worktreeNameFromPath(e.path)) || (e.branch !== null && inUseNames.branches.has(e.branch));
     const inUse = candidatesAll.filter(isInUse);
@@ -1733,7 +1778,7 @@ export function runMainWithCheckers(
       // husk, ex: cópia manual do repo) só é reportado, nunca apagado.
       const worktreesDir = join(repoRoot, ".claude", "worktrees");
       const stillTrackedPaths = new Set(all.map((e) => e.path));
-      const husks = checkers.findHusks(worktreesDir, stillTrackedPaths);
+      const husks = checkers.findHusks(worktreesDir, stillTrackedPaths).filter((p) => !findCwdHolder(p, cwdHolders));
       if (husks.length > 0) {
         if (dryRun) {
           console.log(
@@ -1760,7 +1805,9 @@ export function runMainWithCheckers(
       // worktree. Ficam com arquivo real, então não são cascas, e nenhum
       // seletor acima as vê. Pasta que um processo vivo ainda referencia fica
       // para a próxima rodada, com o PID no aviso (matar é decisão de quem lê).
-      const orphans = checkers.findOrphans ? checkers.findOrphans(worktreesDir, stillTrackedPaths) : [];
+      const orphans = (checkers.findOrphans ? checkers.findOrphans(worktreesDir, stillTrackedPaths) : []).filter(
+        (p) => !findCwdHolder(p, cwdHolders),
+      );
       if (orphans.length > 0) {
         if (dryRun) {
           console.log(
@@ -1955,6 +2002,10 @@ export function runMainWithCheckers(
                 ? "unidade fechada pelo trem de merge (#15809)"
                 : "já enviado + parado há 3h (#11446)";
       if (dryRun) {
+        const own = listOwnDataFiles(entry.path);
+        if (own.length > 0) {
+          console.log(`[cleanup-merged-worktrees] (dry-run) ${entry.path} tem ${citeOwnDataFiles(own)} (#17815).`);
+        }
         console.log(
           `[cleanup-merged-worktrees] (dry-run) ${lockedReleased.includes(entry) ? "destravaria e " : ""}removeria: ${entry.path} (branch ${entry.branch}, motivo: ${reason})`,
         );
@@ -2122,6 +2173,7 @@ export function buildRealCheckers(repoRoot: string): Parameters<typeof runMainWi
     issueClosedAtMs: (issueNumber) => getIssueClosedAtMsViaGh(issueNumber, repoRoot),
     listWorktrees: () => listWorktreesSafe(repoRoot),
     listActiveSessions: () => listActiveSessionsSafe(repoRoot),
+    listCwdHolders: () => listCwdHolders(), // #17815
     listProcesses: listProcessesForWorktreeGuard, // fail-soft: guard antes do git (#8661)
     listProcessesStrict, // #14335: varredura de órfãos
     isWorktreeDirty: (path, options) => isWorktreeDirtySafe(path, options),

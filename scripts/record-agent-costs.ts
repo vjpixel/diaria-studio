@@ -37,7 +37,8 @@ import {
   writeCostArtifact,
   type AgentCostEntry,
 } from "./lib/edition-cost.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "record-agent-costs.ts"); // #17821
 
 interface CostBatchInputEntry {
   stage?: number;

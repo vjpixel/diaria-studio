@@ -154,7 +154,7 @@
 import { readFileSync, writeFileSync, existsSync, renameSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandFileArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   buildInitialManifest,
   upsertEntry,
@@ -162,6 +162,7 @@ import {
   type EngagementManifestEntry,
 } from "./lib/beehiiv-engagement-manifest.ts";
 import { classifyEngagementRecords, nonCanonicalFraction } from "./lib/beehiiv-engagement-read.ts";
+refuseDryRunEntrypoint(import.meta.url, "apply-mcp-subscriber-engagement.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_OUT_DIR = resolve(ROOT, "data/beehiiv-backup/subscriber-engagement");

@@ -36,6 +36,7 @@
 import { resolveRunLogPath } from "./lib/run-log.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { readRunLogLines } from "./lib/run-log-segments.ts";
+import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 
 interface MergeTrainCiRunsEvent {
   timestamp?: string;
@@ -123,7 +124,7 @@ export function summarizeMergeTrainCiRunsEvents(
 }
 
 export function measureMergeTrainCiRuns(
-  rootDir: string = process.cwd(),
+  rootDir: string = resolveMainCheckoutRoot(), // #17819
   opts: { since?: string | null; kind?: string | null } = {},
 ): MergeTrainCiRunsSummary {
   const logPath = resolveRunLogPath(rootDir);
@@ -165,7 +166,7 @@ if (isMainModule(import.meta.url)) {
   const { values, flags } = parseArgs(process.argv.slice(2));
   const since = values.since ?? null;
   const kind = values.kind ?? null;
-  const summary = measureMergeTrainCiRuns(process.cwd(), { since, kind });
+  const summary = measureMergeTrainCiRuns(resolveMainCheckoutRoot(), { since, kind });
   if (flags.has("json")) {
     process.stdout.write(JSON.stringify(summary, null, 2) + "\n");
   } else {

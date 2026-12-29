@@ -53,9 +53,10 @@ import {
 import { LINKEDIN_GUIDED_ROUTE } from "./linkedin-video-guiado.ts";
 import { fetchVideoState, type GraphPostResponse } from "./verify-facebook-posts.ts"; // #17093
 import { META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts"; // #14124
-import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseArgsLib, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { resolveSocialWorkerToken, resolveSocialWorkerUrlFromRoot } from "./lib/worker-queue-client.ts"; // #14062
+refuseDryRunEntrypoint(import.meta.url, "verify-stage-4-dispatch.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

@@ -127,7 +127,7 @@ import {
   type ClariceChunkSuggestion,
 } from "./lib/diaria/clarice-chunk.ts";
 import { logEvent } from "./lib/run-log.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { mtimeMs } from "./lib/mtime.ts";
 
 // #2835 — núcleo REST + retry/backoff extraído pra scripts/lib/diaria/clarice-correct-engine.ts
@@ -162,6 +162,7 @@ import {
   type RetryPolicy,
   type RetryResult,
 } from "./lib/diaria/clarice-correct-engine.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-correct.ts"); // #17821
 
 /**
  * #12693 — linha JSON de falha no stdout (`{"failure": {...}}`). Mesmo canal

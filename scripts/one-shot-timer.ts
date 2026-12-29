@@ -73,7 +73,7 @@ export function runChild(root: string, command: string[], spawn: typeof spawnSyn
   });
   const stdout = String(r.stdout ?? "");
   if (stdout) process.stdout.write(stdout);
-  return { started: Boolean(r.pid), code: r.status, unconfirmed: hasIncompleteSend(stdout), timedOut: (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT", ...(r.error ? { error: r.error.message } : {}) };
+  return { started: Boolean(r.pid), code: r.status, unconfirmed: hasIncompleteSend(stdout, command), timedOut: (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT", ...(r.error ? { error: r.error.message } : {}) };
 }
 
 function defaultDeps(): OneShotCliDeps {

@@ -14,7 +14,8 @@
  *      (`YOUTUBE_CHANNEL_ID`) ANTES de subir qualquer byte;
  *   3. `videos.insert` resumable: POST de início (metadados + status com
  *      `privacyStatus`/`publishAt` do plano) → `Location` → PUT dos bytes,
- *      retomado na mesma sessão em falha transitória (#10875);
+ *      retomado na mesma sessão em falha transitória (#10875); falha de rede
+ *      do `fetch` passa o resto da sessão para `node:https` (#17667);
  *   4. `thumbnails.set` com a capa — falha aqui NÃO desfaz o vídeo, só vira
  *      `thumbnail.ok = false` no resultado;
  *   5. releitura de `videos.list?part=status` e normalização por
@@ -35,6 +36,7 @@ import type { YouTubeInsertRequest } from "./youtube-video.ts";
 import { YOUTUBE_THUMBNAIL_ENDPOINT } from "./youtube-video.ts";
 import type { YouTubeAudioCheck } from "./youtube-audio-check.ts";
 import { YOUTUBE_DESTAQUE_SHORT_UTM } from "../shared/utm-registry.ts";
+import { nodeHttpsFetch } from "./node-https-fetch.ts";
 
 export const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 export const YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3";
@@ -49,12 +51,21 @@ export interface YouTubeUploadDeps {
   now: () => Date;
   /** Espera entre retomadas do PUT (#10875). Ausente = sem espera (testes). */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * #17667: transporte do PUT dos bytes depois que `fetch` falha por rede na
+   * sessão. Ausente = a sessão inteira usa `fetch`.
+   */
+  fallbackFetch?: FetchLike;
+  /** Aviso ao operador (a causa da queda some quando o alternativo completa). */
+  warn?: (message: string) => void;
 }
 
 export const defaultYouTubeUploadDeps: YouTubeUploadDeps = {
   fetch: (url, init) => globalThis.fetch(url, init),
   now: () => new Date(),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  fallbackFetch: (url, init) => nodeHttpsFetch(url, init),
+  warn: (message) => console.error(message),
 };
 
 /**
@@ -371,7 +382,10 @@ export function describeFetchError(e: unknown): string {
     // AggregateError (falha em todos os endereços): o motivo está em `errors`.
     cur = err.cause ?? (Array.isArray(err.errors) ? err.errors[0] : undefined);
   }
-  return (parts.join(" <- causa: ") || String(e)).replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1?…");
+  return (parts.join(" <- causa: ") || String(e))
+    .replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1?…")
+    // Fora de URL completa (só o path, por exemplo) o `upload_id` também não sai.
+    .replace(/upload_id=[^&\s"']+/g, "upload_id=…");
 }
 
 /**
@@ -382,6 +396,9 @@ export function describeFetchError(e: unknown): string {
  * Content-Range de consulta, `bytes ` + `*` + `/N`) e reenvia só a partir do último byte
  * confirmado, até `maxResumes` retomadas. Esgotadas, lança na etapa `upload`
  * (o vídeo PODE existir — `isIndeterminateUploadFailure`).
+ *
+ * #17667: na 1ª falha de REDE de `deps.fetch`, consultas e reenvios seguintes
+ * desta sessão saem por `deps.fallbackFetch` (mesmo teto de retomadas).
  */
 export async function putVideoBytes(
   deps: YouTubeUploadDeps,
@@ -395,6 +412,16 @@ export async function putVideoBytes(
   const maxResumes = opts.maxResumes ?? YOUTUBE_UPLOAD_MAX_RESUMES;
   const sleep = deps.sleep ?? (async () => {});
 
+  let transport = deps.fetch;
+  /** Falha de rede: troca o transporte do resto da sessão, uma vez (#17667). */
+  const networkFailure = (why: string): UploadAttempt => {
+    if (deps.fallbackFetch && transport !== deps.fallbackFetch) {
+      transport = deps.fallbackFetch;
+      deps.warn?.(`YouTube: ${why} — o resto desta sessão de upload vai por node:https (HTTP/1.1)`);
+    }
+    return { kind: "transient", why };
+  };
+
   /** Envia `file[offset..]`. offset 0 = PUT inteiro, como na 1ª tentativa. */
   const sendFrom = async (offset: number): Promise<UploadAttempt> => {
     const headers: Record<string, string> = {
@@ -405,14 +432,14 @@ export async function putVideoBytes(
     if (offset > 0) headers["Content-Range"] = `bytes ${offset}-${total - 1}/${total}`;
     let res: Response;
     try {
-      res = await deps.fetch(sessionUrl, {
+      res = await transport(sessionUrl, {
         method: "PUT",
         headers,
         body: asBody(offset > 0 ? file.subarray(offset) : file),
         redirect: "manual",
       });
     } catch (e) {
-      return { kind: "transient", why: `envio dos bytes do vídeo falhou (rede): ${describeFetchError(e)}` };
+      return networkFailure(`envio dos bytes do vídeo falhou (rede): ${describeFetchError(e)}`);
     }
     return classifyUploadResponse(res, total);
   };
@@ -421,13 +448,13 @@ export async function putVideoBytes(
   const queryStatus = async (): Promise<UploadAttempt> => {
     let res: Response;
     try {
-      res = await deps.fetch(sessionUrl, {
+      res = await transport(sessionUrl, {
         method: "PUT",
         headers: { Authorization: `Bearer ${token}`, "Content-Length": "0", "Content-Range": `bytes */${total}` },
         redirect: "manual",
       });
     } catch (e) {
-      return { kind: "transient", why: `consulta da sessão de upload falhou (rede): ${describeFetchError(e)}` };
+      return networkFailure(`consulta da sessão de upload falhou (rede): ${describeFetchError(e)}`);
     }
     return classifyUploadResponse(res, total);
   };

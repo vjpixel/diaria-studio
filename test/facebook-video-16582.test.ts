@@ -285,8 +285,11 @@ describe("#16582 vídeo único no Facebook", () => {
   it("medir: acha o post do vídeo e soma reações, comentários e compartilhamentos", async () => {
     const get = async (path: string) => {
       if (path.includes("published_posts")) return { data: [{ id: "p_9", attachments: { data: [{ target: { id: "v1" } }] } }] };
-      if (path.includes("/insights")) return { data: [{ name: "post_total_media_view_unique", values: [{ value: 200 }] }] };
-      return { reactions: { summary: { total_count: 7 } }, comments: { summary: { total_count: 2 } }, shares: { count: 1 } };
+      if (path.includes("/insights")) return { data: [
+        { name: "post_total_media_view_unique", period: "lifetime", values: [{ value: 200 }] },
+        { name: "post_reactions_by_type_total", period: "lifetime", values: [{ value: { like: 5, love: 2 } }] },
+      ] };
+      return { comments: { summary: { total_count: 2 } }, shares: { count: 1 } };
     };
     const postId = await findFacebookVideoPostId(get, "p", "v1");
     const row = await measureFacebookPost(get, postId, { edicao: "261225", destaque: "d1", pedido: "video_parado", planejado: null, medido_em: "x" });

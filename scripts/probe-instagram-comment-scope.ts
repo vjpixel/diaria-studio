@@ -26,7 +26,7 @@ loadProjectEnv();
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { resolveEditionDirArgOrExit } from "./lib/resolve-edition-dir-arg.ts";
 import {
@@ -39,6 +39,7 @@ import {
 } from "./lib/instagram-comment-scope.ts";
 import { resolveSocialWorkerToken } from "./lib/worker-queue-client.ts"; // #14062
 import { META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts"; // #14124
+refuseDryRunEntrypoint(import.meta.url, "probe-instagram-comment-scope.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 const INSTAGRAM_API_VERSION_DEFAULT = META_GRAPH_VERSION;

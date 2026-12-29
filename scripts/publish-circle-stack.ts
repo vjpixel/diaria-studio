@@ -436,8 +436,8 @@ interface EditionRead {
 /**
  * Lê o `02-reviewed.md` de uma edição. `"sem-edicao"` = o diretório da edição
  * não existe (feriado, dia sem publicação — #12553: não é aviso); `null` = o
- * diretório existe e o arquivo não. Erro de leitura (arquivo offline no
- * OneDrive) sai com o caminho e a dica (#12554), nunca só `UNKNOWN`.
+ * diretório existe e o arquivo não. Erro de leitura (arquivo só na nuvem,
+ * offline) sai com o caminho e a dica (#12554), nunca só `UNKNOWN`.
  */
 export function readEdition(editionsRootDir: string, date: string, read?: (p: string, enc: "utf8") => string): EditionRead | null | "sem-edicao" {
   const dir = resolveEditionDir(editionsRootDir, date);

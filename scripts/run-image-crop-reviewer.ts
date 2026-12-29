@@ -68,7 +68,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { md5OfFile } from "./lib/shared/file-md5.ts"; // #9598
 import {
   isCropReviewEntryStale, // #10312
@@ -87,6 +87,7 @@ import {
   clearEstiloRegenDestaques,
   updateEstiloRegenStateFile,
 } from "./lib/estilo-regen-state.ts";
+refuseDryRunEntrypoint(import.meta.url, "run-image-crop-reviewer.ts"); // #17821
 
 // ---------------------------------------------------------------------------
 // Types — exportados para teste

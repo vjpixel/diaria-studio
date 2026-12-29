@@ -65,11 +65,12 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { isValidWeeklyCycle, weeklyLinkedinRelDir } from "./lib/weekly-linkedin-cycle.ts";
 import { normalizeUrl } from "./lib/weekly-linkedin-clicks.ts";
 import { verify } from "./verify-accessibility.ts";
 import type { HeadlineSwapRecord5538 } from "./lib/weekly-linkedin-swap-checkpoint.ts";
+refuseDryRunEntrypoint(import.meta.url, "verify-linkedin-weekly-sources.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

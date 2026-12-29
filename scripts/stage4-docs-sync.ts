@@ -70,7 +70,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   DocsSyncFormatError,
   DocsSyncNeedsExportError,
@@ -86,6 +86,7 @@ import {
   runSetUrl,
   runStatus,
 } from "./lib/stage4-docs-sync.ts";
+refuseDryRunEntrypoint(import.meta.url, "stage4-docs-sync.ts"); // #17821
 
 class UsageError extends Error {}
 

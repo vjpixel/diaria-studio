@@ -36,7 +36,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgsSimple } from "./lib/cli-args.ts";
+import { isMainModule, parseArgsSimple, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
 import { writeFilesVerified } from "./lib/write-files-verified.ts";
 import {
@@ -52,6 +52,7 @@ import { lintReportBlocksOk, lintReportFindings } from "./lib/test-email-lint-re
 import { decideKitReview } from "./lib/close-kit-review.ts";
 import { readSentinel, resolveSentinelEndMs } from "./lib/pipeline-state.ts";
 import { autoUpdateStageStatusOnSentinel } from "./pipeline-sentinel.ts";
+refuseDryRunEntrypoint(import.meta.url, "record-kit-review.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

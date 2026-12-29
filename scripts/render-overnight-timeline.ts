@@ -28,12 +28,13 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { fmtTimeBrt } from "./lib/format.ts";
 import { EPIC_DEFERRED_STATUS } from "./overnight-statusline.ts"; // #3072 (review do #3071)
 import { normalizeIssues } from "./lib/plan-issues-normalize.ts"; // #4860 (extraído daqui pelo #4817)
 import { issueKeyLabel, issueKeyOfPlanEntry } from "./lib/issue-key.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
+refuseDryRunEntrypoint(import.meta.url, "render-overnight-timeline.ts"); // #17821
 
 /** #10618 (fatia 4): `#N` no studio, `owner/repo#N` em outro repo. */
 function issueRowLabel(issue: PlanIssue): string {

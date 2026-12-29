@@ -42,7 +42,8 @@ import { annotateUseMelhorBucket, annotateHandsOnAllBuckets, annotatePrimarySour
 import { dedupeUseMelhorBucket } from "./lib/use-melhor-curation.ts"; // #2276
 import { annotateDiscontinuedUseMelhor, loadDiscontinuationTopics } from "./lib/use-melhor-discontinued.ts"; // #9599
 import { recordScorerPool, type PrimarySourceAnnotation } from "./lib/scorer-inputs.ts"; // #16233
-import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts"; // #2834
+import { parseArgsWithTrueDefault as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts"; // #2834
+refuseDryRunEntrypoint(import.meta.url, "split-articles-for-scoring.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

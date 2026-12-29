@@ -53,12 +53,13 @@
  */
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveBeehiivState } from "./lib/publish-state.ts";
 import { loadBeehiivConfig, type BeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
+refuseDryRunEntrypoint(import.meta.url, "verify-scheduled-post.ts"); // #17821
 
 loadProjectEnv();
 

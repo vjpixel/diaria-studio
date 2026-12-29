@@ -46,11 +46,12 @@ import { extractEmail } from "./lib/canonicalize-gmail.ts";
 import { checkEditorSender } from "./lib/sender-auth.ts";
 import { writeMarker } from "./lib/pipeline-state.ts";
 import { resolveEditorEmail, countSubmissionSources, countableCapturedNewsletters, loadApprovedSenderPredicate } from "./lib/inbox-stats.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { readCaptureFailedSentinel } from "./lib/newsletter-capture-failure.ts";
 import { unionNewsletterMentions } from "./lib/newsletter-mention-bonus.ts"; // #9365
 import { detectDestaqueRequest } from "./lib/destaque-upgrade.ts"; // #12193
 import { mergeReservationsIntoInjected, readReservedDestaques } from "./lib/reserved-destaques.ts"; // #13331
+refuseDryRunEntrypoint(import.meta.url, "inject-inbox-urls.ts"); // #17821
 
 /** #12193: e-mail com mais links que isto não é pedido de destaque de UM link. */
 export const MAX_URLS_FOR_DESTAQUE_REQUEST = 3;

@@ -48,7 +48,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   loadPublishDateOverrides,
   resolvePublishDate,
@@ -59,6 +59,7 @@ import { deriveDek } from "./lib/site-archive-pages.ts";
 // #14001: o shape do post cru vive em lib (também lido por `lib/hub-sources.ts`
 // e pelos checks de staleness) — reexportado aqui para os importadores de sempre.
 import type { RawCachedPost } from "./lib/raw-cached-post.ts";
+refuseDryRunEntrypoint(import.meta.url, "generate-arquivo-titles.ts"); // #17821
 export type { RawCachedPost } from "./lib/raw-cached-post.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

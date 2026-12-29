@@ -16,6 +16,7 @@
  * - Comando que PODE ter rodado nunca é repetido: publicação que falha depois de
  *   postar não dá para distinguir da que falhou antes. Só há retry quando o
  *   processo nem chegou a nascer.
+ * - Publicador sai 0 sem tudo ter saído: o `summary` do stdout decide (`hasIncompleteSend`).
  * - O filho tem teto de tempo. Netos sobrevivem a ele até o wrapper sair, quando
  *   o `KillMode=control-group` do serviço os mata (num `--run` à mão, não).
  */
@@ -326,16 +327,45 @@ export interface ChildResult {
  */
 const SENT_SUMMARY_KEYS = new Set(["published", "scheduled", "rescheduled", "total"]);
 
+/** Publicadores que sempre imprimem `summary` ao publicar. */
+const SUMMARY_SCRIPTS = new Set(["facebook", "instagram", "linkedin", "threads", "shorts"].map((n) => `scripts/publish-${n}.ts`));
+/** Modos do `publish-shorts.ts` que não publicam e não imprimem `summary`. */
+const NO_SUMMARY_FLAGS = /^--(cancel|reschedule|mark|mark-replaced|update-published)(=|$)/;
+
 /**
  * `publish-shorts.ts` sai 0 com `send_unknown`, destino pulado, pendente, guiado
- * ou só entregue à Buffer; o único sinal é o `summary` (plano) no stdout.
+ * ou só entregue à Buffer; o sinal é o `summary` (plano) no stdout e, para o
+ * `send_unknown` de rodada anterior, o array do topo (`hasRequestedSendUnknown`).
+ * Publicador sem `summary` é resultado desconhecido (#17820), nunca sucesso;
+ * os outros scripts não precisam imprimir um.
  */
-export function hasIncompleteSend(stdout: string): boolean {
+export function hasIncompleteSend(stdout: string, command: readonly string[] = []): boolean {
+  if (hasRequestedSendUnknown(stdout)) return true;
   const last = [...stdout.matchAll(/"summary":\s*(\{[^{}]*\})/g)].pop();
-  if (!last) return false;
+  if (!last) return SUMMARY_SCRIPTS.has(command[0] ?? "") && !command.some((a) => NO_SUMMARY_FLAGS.test(a));
   try {
     const summary = JSON.parse(last[1]) as Record<string, unknown>;
     return Object.entries(summary).some(([k, v]) => !SENT_SUMMARY_KEYS.has(k) && typeof v === "number" && v > 0);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * `send_unknown` do topo do JSON em destino pedido nesta execução (`items`, já
+ * filtrado pelo `--only`). O de rodada anterior vira `skip_done` e não entra no
+ * `summary` (#17863). O array lista o registro inteiro, daí o cruzamento.
+ * Saída que não dá para ler conta qualquer ambíguo.
+ */
+function hasRequestedSendUnknown(stdout: string): boolean {
+  if (!/"send_unknown":\s*\[\s*"/.test(stdout)) return false;
+  try {
+    // `{` na coluna 0 só abre o documento; o aninhado vem indentado.
+    const start = [...stdout.matchAll(/^\{\r?$/gm)].pop()?.index;
+    const doc = JSON.parse(stdout.slice(start, stdout.lastIndexOf("}") + 1)) as { send_unknown?: unknown[]; items?: { destination?: unknown }[] };
+    if (!Array.isArray(doc.send_unknown) || !Array.isArray(doc.items)) return true;
+    const requested = new Set(doc.items.map((i) => i.destination));
+    return doc.send_unknown.some((d) => requested.has(d));
   } catch {
     return true;
   }
@@ -468,7 +498,7 @@ export async function runOneShotJob(jobDir: string, deps: RunOneShotDeps): Promi
       return fail(jobDir, job, "tempo-esgotado", `O comando iniciou, passou de ${ONE_SHOT_CHILD_TIMEOUT_MS / 3_600_000} h e foi encerrado: não se sabe o que saiu. NÃO foi repetido. Subprocessos dele morrem quando o serviço termina (num --run à mão, podem seguir rodando).\n\nComando: ${cmd}`, deps);
     }
     if (r.started && r.code === 0 && r.unconfirmed) {
-      return fail(jobDir, job, "envio-incompleto", `O comando terminou sem tudo ter saído (envio sem confirmação, destino pulado, pendente ou guiado, ou post só entregue à Buffer): veja o summary no log e confira a conta antes de qualquer novo envio.\n\nComando: ${cmd}`, deps);
+      return fail(jobDir, job, "envio-incompleto", `O comando terminou sem tudo ter saído (envio sem confirmação, destino pulado, pendente ou guiado, post só entregue à Buffer, ou saída sem summary: resultado desconhecido): veja a saída no log e confira a conta antes de qualquer novo envio.\n\nComando: ${cmd}`, deps);
     }
     if (r.started && r.code === 0) {
       writeFileSync(join(jobDir, ONE_SHOT_CLOSED_FILE), "ok\n");

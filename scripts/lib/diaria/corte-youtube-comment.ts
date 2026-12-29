@@ -36,7 +36,7 @@ import { resolveEditionScheduledAt } from "../edition-scheduled-at.ts";
 import { MAX_FIRE_LATENESS_MS } from "../linkedin-personal.ts";
 import { corteBaseCommand, type CorteSpec } from "./short-corte.ts";
 import type { ShortPublishedEntry } from "./short-video.ts";
-import { youtubeCommentNotice, type CommentAttempt, type YouTubeCommentJob, type YouTubeCommentNotice } from "./youtube-comment.ts";
+import { youtubeCommentNotice, type CommentAttempt, type SentCommentCheck, type YouTubeCommentJob, type YouTubeCommentNotice } from "./youtube-comment.ts";
 
 /** Estado do comentário, na pasta do corte. */
 export const CORTE_YT_COMMENT_STATE_FILE = "_internal/06-youtube-comment.json";
@@ -57,6 +57,10 @@ export interface CorteYoutubeCommentState {
   comment_id?: string;
   attempts: number;
   last_reason?: string;
+  /** Um insert pode ter entrado: o aviso manda conferir antes de comentar à mão. */
+  unknown?: true;
+  /** #17832: o envio confirmado sumiu da listagem, ou não deu para conferir. */
+  sent?: SentCommentCheck;
   first_attempt_at: string;
   updated_at: string;
   /** O aviso do desfecho final chegou: o pedido de fixação na fila do Neo (#15549), ou a falha ao editor. */
@@ -262,13 +266,16 @@ export function nextCorteYoutubeCommentState(
     const state: CorteYoutubeCommentState = { ...base, outcome: attempt.kind, comment_id: attempt.commentId };
     return { state, notice: youtubeCommentNotice(job, { outcome: attempt.kind, commentId: attempt.commentId, attempts }, source) };
   }
+  const unknown = previous?.unknown || ("unknown" in attempt && attempt.unknown) ? ({ unknown: true } as const) : {};
   const expired = now.getTime() >= Date.parse(job.deadline);
-  if (attempt.kind === "fatal" || expired) {
-    const reason = attempt.kind === "fatal" ? attempt.reason : `${attempt.reason} (janela de ${CORTE_YT_COMMENT_WINDOW_MS / 3_600_000} h depois do horário esgotada)`;
-    const state: CorteYoutubeCommentState = { ...base, outcome: "failed", last_reason: reason };
-    return { state, notice: youtubeCommentNotice(job, { outcome: "failed", reason, attempts }, source) };
+  if (attempt.kind !== "wait" || expired) {
+    const reason = attempt.kind !== "wait" ? attempt.reason : `${attempt.reason} (janela de ${CORTE_YT_COMMENT_WINDOW_MS / 3_600_000} h depois do horário esgotada)`;
+    const sent: SentCommentCheck | undefined =
+      attempt.kind === "missing" ? { commentId: attempt.commentId, missing: true } : attempt.sentId ? { commentId: attempt.sentId, missing: false } : undefined;
+    const state: CorteYoutubeCommentState = { ...base, ...unknown, ...(sent ? { sent } : {}), outcome: "failed", last_reason: reason };
+    return { state, notice: youtubeCommentNotice(job, { outcome: "failed", reason, attempts, ...unknown, sent }, source) };
   }
-  return { state: { ...base, outcome: "pending", last_reason: attempt.reason }, notice: null };
+  return { state: { ...base, ...unknown, outcome: "pending", last_reason: attempt.reason }, notice: null };
 }
 
 /** I/O do passo, injetável nos testes. */
@@ -320,7 +327,7 @@ export async function runCorteYoutubeCommentStep(
   if (decision.kind === "notify") {
     next = decision.state;
     notice = decision.state.outcome === "failed"
-      ? youtubeCommentNotice(decision.job, { outcome: "failed", reason: decision.state.last_reason ?? "?", attempts: decision.state.attempts })
+      ? youtubeCommentNotice(decision.job, { outcome: "failed", reason: decision.state.last_reason ?? "?", attempts: decision.state.attempts, unknown: decision.state.unknown, sent: decision.state.sent })
       : youtubeCommentNotice(decision.job, { outcome: decision.state.outcome as "posted" | "already", commentId: decision.state.comment_id, attempts: decision.state.attempts }, `corte:${spec.slug}`);
   } else if (decision.kind === "blocked") {
     next = decision.state ?? corteYoutubeCommentBlockedState(decision, spec.youtube_comment ?? "", deps.now());

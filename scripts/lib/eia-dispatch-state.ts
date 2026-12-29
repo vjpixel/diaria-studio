@@ -28,8 +28,9 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { isMainModule, parseArgs } from "./cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./cli-args.ts";
 import { acquireLock, releaseLock } from "./file-lock.ts";
+refuseDryRunEntrypoint(import.meta.url, "lib/eia-dispatch-state.ts"); // #17821
 
 export interface EiaDispatchState {
   /** Bash ID do `run_in_background=true` que disparou `eia-compose.ts`.

@@ -367,7 +367,7 @@ describe("#14037 publish-social-concurrent: concorrência, pid e isolamento de f
   it("runner que lança vira canal falho com spawn_error, sem perder os demais", async () => {
     const result = await runConcurrent(planChannels(ALL_AUTO, ["facebook", "threads"]), "ed/", async (ch) => {
       if (ch === "facebook") throw new Error("spawn EACCES");
-      return { code: 0, stdout: "{}" };
+      return { code: 0, stdout: okJson() /* #17820: sem summary seria falha */ };
     });
     assert.deepEqual(result.failed_channels, ["facebook"]);
     assert.match((result.results[0] as { spawn_error?: string }).spawn_error ?? "", /EACCES/);

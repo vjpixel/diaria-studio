@@ -23,7 +23,8 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { detectLaunchCandidate } from "./lib/launch-detect.ts";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "enrich-primary-source.ts"); // #17821
 
 interface Article {
   url?: string;

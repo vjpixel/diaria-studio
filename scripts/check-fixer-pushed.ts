@@ -29,7 +29,8 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-fixer-pushed.ts"); // #17821
 
 export interface FixerWorktreeState {
   /** Linhas de `git status --porcelain` de arquivo RASTREADO modificado/staged (vazio = limpo). */

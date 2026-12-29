@@ -30,7 +30,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   aggregateByMonth,
   parsePageSignal,
@@ -43,6 +43,7 @@ import {
   readExplorationState,
   EXPLORATION_STATE_RELATIVE_PATH,
 } from "./lib/exploration-quota.ts"; // #8370 Peça 2
+refuseDryRunEntrypoint(import.meta.url, "measure-editorial-concentration.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PAGES_DIR = resolve(ROOT, "workers/site/public/p");

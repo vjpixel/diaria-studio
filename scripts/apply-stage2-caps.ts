@@ -34,7 +34,8 @@ import { readRecentPublishedDestaques } from "./demote-same-fact-highlights.ts";
 import { deriveCurrentEdition } from "./lib/past-editions-extract.ts";
 import { POOL_PAST_WINDOW } from "./lib/pool-quality.ts";
 import { logEvent } from "./lib/run-log.ts";
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "apply-stage2-caps.ts"); // #17821
 
 interface CoverageLike {
   editor_submitted?: number;

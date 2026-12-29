@@ -11,9 +11,34 @@ Só quando o editor **designa**, na conversa da própria sessão, UMA sessão in
 1. As demais sessões interativas **não rodam `gh pr merge`**. Quando a PR está verde e revisada, sinalizam à coordenadora: **"PR #N pronta"** — número, estado dos checks, resumo do review (findings de alta confiança pendentes ou não).
 2. **A coordenadora varre `gh pr list --state open` — o sinal do passo 1 nunca é o único caminho.** Dois gatilhos, ambos momentos em que ela já está parada, e nenhum intervalo de relógio (a coordenadora não roda em loop: ela acorda por evento, então "a cada N minutos" vira letra morta ou ruído): **(a)** imediatamente antes de cada merge, ao lado do `git fetch origin master` do passo 4 — mesmo round-trip, e é onde a duplicata sai mais barata de resolver, antes de uma das duas entrar; **(b)** sempre que ela fosse ficar ociosa aguardando sinal. Sinalizar depende de a outra sessão estar viva e desocupada na hora certa, e é justamente isso que falha: em 09/09/2026, com o protocolo já em vigor, as PRs #7749 e #7754 (mesmo fix do #7743, escritas por sessões diferentes com 24 min de diferença) chegaram à coordenadora só porque ela varreu a lista por conta própria depois de o editor perguntar quem respondia pelo merge de uma delas — nenhuma das duas foi sinalizada, e a duplicação que a seção **Motivação** descreve se repetiu. A varredura é um comando, não depende de disciplina alheia, e pega PR órfã, PR de sessão que terminou antes de sinalizar e PR duplicada em voo. O sinal continua valendo pelo que a varredura não vê: contexto de review, findings tratados, prioridade. Achar a PR pela varredura não dispensa nada do passo 3 — ela entra na verificação pelo mesmo caminho de uma sinalizada.
 3. A coordenadora **verifica por conta própria** — nunca só pelo relato: (a) **review** — se a PR tem marcador do `hermes/scripts/continuo-pr-review.sh`, `scripts/check-pr-review-authenticity.ts --pr N` decide; se a review veio de sessão interativa via ferramenta `Agent` (o caso comum entre sessões), esse gate devolve `no_review` **por construção** (#6956 — ele só reconhece o marcador do cron) e não é veredito: conferir os findings postados na PR, se os de alta confiança foram tratados, e que a review cobre o head atual; (b) **CI** — `scripts/check-pr-checks-gate.ts` ou `gh pr checks`, todos verdes; (c) **threads de review não resolvidas** (bloqueiam pelo ruleset); (d) **mergeabilidade** (`gh api pulls/N` → `mergeable_state`); (e) o head reportado é o head atual.
-4. **`git fetch origin <branch default>` imediatamente antes** de cada merge (`master` no diaria-studio, `main` no vjpixel/diaria-design — #10618; o lock e o `--repo` também são por repo, ver `merge-lock-acquire --repo`): o merge lock serializa só dentro da máquina — entre máquinas ele é **advisory** (#7043/#6182: inodes diferentes no OneDrive, as duas podem receber "ok" pro mesmo lock), e o único sinal que atravessa máquina de verdade vem do GitHub. Então mergeia **uma por vez**, com o lock (`session-registry.ts merge-lock-acquire --pr N` → `gh pr merge` → `merge-lock-release --pr N`), e devolve o **SHA em master** a quem sinalizou.
+4. **`git fetch origin <branch default>` imediatamente antes** de cada merge (`master` no diaria-studio, `main` no vjpixel/diaria-design — #10618; o lock e o `--repo` também são por repo, ver `merge-lock-acquire --repo`): o merge lock serializa entre máquinas pelo D1 (#12842); se o D1 não responde, cai no arquivo local, que entre máquinas é **advisory** (#7043/#6182: cada máquina tem a sua cópia sincronizada). Então mergeia **uma por vez**, com o lock (`session-registry.ts merge-lock-acquire --pr N` → `gh pr merge` → `merge-lock-release --pr N`), e devolve o **SHA em master** a quem sinalizou.
 5. Prioridade de fila é do editor; sem indicação, ordem de chegada.
 6. PR sem dono vivo (ex.: do cron do contínuo com o merger parado) pode ser **adotada** pela coordenadora ou por quem ela indicar: aplica o review pendente, resolve os threads, e mergeia pelo mesmo caminho.
+
+## Pedido de merge pelo registro (#17816)
+
+O sinal "PR #N pronta" por `SendMessage` fica retido quando as duas sessões usam modos de permissão diferentes: o harness espera o editor aprovar na tela da outra, e a mensagem expira (28 e 29/12/2026, no `300`). O pedido também pode ser gravado no `session-registry`, que não depende de mensagem entre sessões. Muda só o canal: o guard do #5716 continua igual, o pedido **não autoriza nada** e a concessão continua sendo o `grant-merge`, escopada à PR.
+
+Quem pede (a sessão bloqueada), com o SHA completo do HEAD revisado:
+
+```bash
+npx tsx scripts/lib/session-registry.ts request-merge --pr N --sha SHA40 [--repo owner/name]
+```
+
+A coordenadora consulta no laço de merge dela (junto da varredura do passo 2):
+
+```bash
+npx tsx scripts/lib/session-registry.ts merge-requests
+```
+
+A saída é um JSON com os pedidos das últimas 24h. Cada pendente é conferido contra o HEAD atual da PR: SHA diferente ou PR fora de `OPEN` vira `invalid`, com o motivo, e a sessão pede de novo. `headChecked: false` num pendente quer dizer que o `gh` não respondeu: não conceder sem conferir. Para cada pendente conferido, depois das verificações do passo 3:
+
+- **conceder:** `grant-merge --kind {overnight|develop} --granted-to {requestedBy} --pr N --repo {repo}` (marca o pedido como `granted` se o SHA pedido ainda é o HEAD; senão vira `invalid`, com aviso);
+- **recusar:** `refuse-merge-request --pr N --repo {repo} --reason "motivo" [--requested-by {requestedBy}]`.
+
+Cada pendente conferido sai com os dois comandos prontos em `comandos`, já com o `--repo` do pedido.
+
+Quem pediu lê a resposta com o mesmo `merge-requests` e, concedido, segue a ordem de sempre (`check-merge-grant`, `merge-lock-acquire --pr N`, merge, `merge-lock-release --pr N`). Entre máquinas o pedido viaja pelo sync do Drive, como o resto de `data/sessions/`.
 
 ## Razão adição:remoção (#7113, defeito 1 da #7292)
 

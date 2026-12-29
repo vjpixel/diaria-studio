@@ -33,7 +33,7 @@
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   loadUseMelhorPostConfigState,
   readUseMelhorPostState,
@@ -50,6 +50,7 @@ import {
   type SkipUseMelhorSnapshot,
 } from "./lib/skip-use-melhor-post.ts";
 import { turnUseMelhorPostOff, type UseMelhorOffDeps, type UseMelhorOffResult } from "./refresh-use-melhor-post.ts";
+refuseDryRunEntrypoint(import.meta.url, "skip-use-melhor-post.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PENDING_REL = "_internal/use-melhor-refresh-pending.json";

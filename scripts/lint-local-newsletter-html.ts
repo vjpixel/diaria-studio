@@ -23,13 +23,14 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   extractMdStructure,
   extractEmailStructure,
   compareStructure,
 } from "./lint-test-email-structure.ts";
 import { stripHtmlToText, checkEncoding } from "./lint-test-email-encoding.ts";
+refuseDryRunEntrypoint(import.meta.url, "lint-local-newsletter-html.ts"); // #17821
 
 export type LocalLintPlatform = "kit" | "beehiiv";
 

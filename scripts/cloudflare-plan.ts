@@ -30,7 +30,7 @@
  */
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   EXIT_ERROR,
   KV_USAGE_QUERY,
@@ -44,6 +44,7 @@ import {
   type MonthWindow,
   type SubscriptionsVerdict,
 } from "./lib/cloudflare-plan.ts";
+refuseDryRunEntrypoint(import.meta.url, "cloudflare-plan.ts"); // #17821
 
 const CF_API = "https://api.cloudflare.com/client/v4";
 const TIMEOUT_MS = 15_000;

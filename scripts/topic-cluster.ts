@@ -31,7 +31,7 @@ import { TOPIC_METHOD_FILENAME, topicDedupWarning, type TopicMethod } from "./li
 
 export { TOPIC_METHOD_FILENAME, topicDedupWarning, type TopicMethod };
 import { normalizeCategorizedBuckets } from "./lib/categorized-buckets.ts"; // #1671
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { isOfficialLancamentoUrl } from "./lib/launch-heuristics.ts"; // #8722
 import { toClusterSource, type ClusterArticle, type ClusterSource } from "./lib/cluster-sources.ts"; // #17676
@@ -42,6 +42,7 @@ import { isNonDescriptiveTitle } from "./lib/placeholder-title-guard.ts"; // #10
 import { isGenericListingPage } from "./lib/index-page-dedup.ts"; // #17690
 import { splitByModelPage } from "./lib/model-page.ts"; // #17690
 import { isEditorPinned } from "./lib/pool-quality.ts"; // #17690
+refuseDryRunEntrypoint(import.meta.url, "topic-cluster.ts"); // #17821
 
 export interface Article {
   url: string;

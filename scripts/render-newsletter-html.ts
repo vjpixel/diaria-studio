@@ -35,7 +35,7 @@
 import { writeFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts"; // #535
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts"; // #535
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -126,6 +126,7 @@ import {
   buildPublishedLinks,
   readScoredUrls,
 } from "./lib/link-layout.ts"; // #4841
+refuseDryRunEntrypoint(import.meta.url, "render-newsletter-html.ts"); // #17821
 
 // #4266 — fonte única do conjunto válido; deriva mensagem de uso/erro do CLI
 // em vez de repetir o union literal (ver doc comment de `Esp`). `Record<Esp,

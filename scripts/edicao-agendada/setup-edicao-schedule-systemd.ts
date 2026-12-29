@@ -39,9 +39,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, isMainModule } from "../lib/cli-args.ts";
+import { getStringArg, isMainModule, refuseDryRunEntrypoint } from "../lib/cli-args.ts";
 import { resolveCheckedSystemdNodeBinary, type CheckedNodeBinaryDeps } from "../lib/systemd-node-binary-checked.ts";
 import { buildEdicaoSystemdUnitFiles, EDICAO_UNIT_NAME } from "../lib/edicao-systemd-units.ts";
+refuseDryRunEntrypoint(import.meta.url, "edicao-agendada/setup-edicao-schedule-systemd.ts"); // #17821
 
 const DEFAULT_OUT_DIR = ".systemd-units";
 

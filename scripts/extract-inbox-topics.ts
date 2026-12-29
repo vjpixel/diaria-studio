@@ -32,8 +32,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveEditorEmail } from "./lib/inbox-stats.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { checkEditorSender } from "./lib/sender-auth.ts";
+refuseDryRunEntrypoint(import.meta.url, "extract-inbox-topics.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

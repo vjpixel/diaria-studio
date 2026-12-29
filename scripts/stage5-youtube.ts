@@ -32,7 +32,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import { youtubeUploadEnabled, type PublishConsent } from "./lib/publish-consent.ts";
@@ -41,6 +41,7 @@ import { D1_VIDEO_URL_FILE } from "./lib/diaria/d1-video-link.ts";
 import { readD1VideoUrl } from "./lib/diaria/d1-video-link-file.ts";
 import { assessVideoBeforePublish, PUBLISH_CONSENT_FILE, type VideoBeforePublishStatus } from "./lib/diaria/video-before-publish.ts";
 import { describePendingApproval, readPendingApproval } from "./lib/diaria/youtube-pending-approval.ts";
+refuseDryRunEntrypoint(import.meta.url, "stage5-youtube.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const YOUTUBE_STEP_FILE = "_internal/05-youtube-step.json";

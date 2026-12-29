@@ -45,8 +45,9 @@
  */
 
 import { loadProjectEnv } from "../lib/env-loader.ts";
-import { parseArgs, isMainModule } from "../lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "../lib/cli-args.ts";
 import { runCli } from "../lib/cli-exit.ts";
+refuseDryRunEntrypoint(import.meta.url, "studio/verify-remote-tunnel.ts"); // #17821
 
 loadProjectEnv();
 

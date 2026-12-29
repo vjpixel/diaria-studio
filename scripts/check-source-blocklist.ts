@@ -26,7 +26,8 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { filterSources, type Source } from "./lib/aggregator-blocklist.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-source-blocklist.ts"); // #17821
 
 function main(): void {
   const { values } = parseArgs(process.argv.slice(2));

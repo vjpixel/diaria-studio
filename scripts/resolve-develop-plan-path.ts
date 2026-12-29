@@ -38,9 +38,10 @@
  * @see .claude/skills/diaria-develop/SKILL.md
  */
 
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveDevelopPlanPath } from "./lib/develop-plan-collision.ts";
 import { createFsPlanProbe } from "./lib/plan-path-resolution.ts";
+refuseDryRunEntrypoint(import.meta.url, "resolve-develop-plan-path.ts"); // #17821
 
 const DEVELOP_BASE_DIR = "data/develop";
 const realProbe = createFsPlanProbe();

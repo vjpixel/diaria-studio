@@ -27,7 +27,8 @@
 
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import sharp from "sharp";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "compress-jpeg.ts"); // #17821
 
 export interface CompressJpegOptions {
   quality?: number;

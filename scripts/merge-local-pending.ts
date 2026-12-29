@@ -31,10 +31,11 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractUrlsFromBuckets, restrictToRenderedUrls } from "./lib/approved-urls.ts"; // #1678, #9867
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import { aammddFromIso, type Post } from "./refresh-past-editions.ts"; // #3207
 import { writeVoiceExcerpt } from "./lib/past-editions-voice.ts"; // #9978
+refuseDryRunEntrypoint(import.meta.url, "merge-local-pending.ts"); // #17821
 
 // #3024: fileURLToPath (não `.pathname` cru) — `.pathname` produz path
 // malformado no Windows (ex: `C:\C:\Users\...`), quebrando qualquer resolve()

@@ -2,8 +2,8 @@
  * scripts/lib/sync-conflict-copy.ts (#12357, épica #12353)
  *
  * Reconhece as cópias de conflito que os DOIS clientes de sync de `data/`
- * deixam no disco, enquanto a transição OneDrive → Google Drive durar
- * (cutover na #12359):
+ * deixam (ou deixaram) no disco; o cutover OneDrive → Google Drive foi na
+ * #12359, e as cópias antigas seguem valendo:
  *
  *   - OneDrive (`abraunegg/onedrive`): `{stem}-{máquina}-safeBackup-NNNN.{ext}`
  *     (`overnight-300-abc-300-safeBackup-0001.json`). O sufixo entra ANTES da

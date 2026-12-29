@@ -280,9 +280,10 @@ export function parseMarkArg(raw: string): { destination: string; url: string | 
   // #11515: o TikTok também sai pela Buffer (`tiktok=buffer:{id}`).
   const buf = raw.match(/^([a-z_]+)=buffer:([A-Za-z0-9_-]+)$/);
   if (buf && BUFFER_DESTINATIONS.has(buf[1])) return { destination: buf[1], url: null, bufferId: buf[2] };
-  const m = raw.match(/^([a-z_]+)=(https?:\/\/\S+)$/);
+  // `facebook:{página}` só para resolver `send_unknown` (conferido no `runMark`).
+  const m = raw.match(/^([a-z_]+|facebook:[^\s:=]+)=(https?:\/\/\S+)$/);
   if (!m) throw new Error(`--mark espera DESTINO=URL (http/https), recebido ${JSON.stringify(raw)}`);
-  if (!MARKABLE_DESTINATIONS.has(m[1])) {
+  if (!MARKABLE_DESTINATIONS.has(m[1]) && !m[1].startsWith("facebook:")) {
     throw new Error(`--mark só registra destinos guiados (${[...MARKABLE_DESTINATIONS].join(", ")}); "${m[1]}" é publicado pelo script`);
   }
   return { destination: m[1], url: m[2] };

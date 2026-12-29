@@ -114,6 +114,7 @@ import { currentSessionId } from "./lib/session-transcript.ts";
 import { COORDINATOR_KINDS, locateSessionTranscriptsDir, type CoordinatorKind } from "./coordinator-usage-estimate.ts";
 import { editionMatches, resolveEmitterEdition } from "./lib/overnight-round-edition.ts";
 import { readRunLogLines } from "./lib/run-log-segments.ts";
+import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 
 export const SUBAGENT_METRICS_MESSAGE = "subagent_metrics";
 export const REVIEW_METRICS_MESSAGE = "review_metrics";
@@ -721,7 +722,7 @@ export function collectSubagentMetrics(opts: {
   env?: NodeJS.ProcessEnv;
   nowMs?: number;
 }): CollectOutcome {
-  const rootDir = opts.rootDir ?? process.cwd();
+  const rootDir = opts.rootDir ?? resolveMainCheckoutRoot(); // #17819
   const sessionId = opts.sessionId !== undefined ? opts.sessionId : currentSessionId(opts.env ?? process.env);
   if (!sessionId) return { status: "unavailable", reason: "no_session_id" };
   const transcriptsDir = locateSessionTranscriptsDir(sessionId, opts.cwd ?? rootDir, opts.homeDir);
@@ -761,8 +762,10 @@ function main(): void {
   }
   if (resolved.note) console.error(`[subagent-usage-metrics] ${resolved.note}`);
   const edition = resolved.edition;
+  const rootDir = resolveMainCheckoutRoot(); // #17819: lê e grava no mesmo run-log
   const outcome = collectSubagentMetrics({
     edition,
+    rootDir,
     sinceIso: values.since,
     sessionId: values["session-id"] ?? undefined,
   });
@@ -777,7 +780,7 @@ function main(): void {
   const toWrite = [...outcome.events, ...outcome.markers];
   let written = 0;
   for (const ev of toWrite) {
-    if (logEvent({ edition, stage: null, agent, level: "info", message: ev.message, details: ev.details })) written++;
+    if (logEvent({ edition, stage: null, agent, level: "info", message: ev.message, details: ev.details }, rootDir)) written++;
   }
   const byType = toWrite.reduce<Record<string, number>>((acc, ev) => {
     acc[ev.message] = (acc[ev.message] ?? 0) + 1;

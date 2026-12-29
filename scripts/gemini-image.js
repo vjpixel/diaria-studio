@@ -174,6 +174,8 @@ const isMainModule = Boolean(process.argv[1]) && (
 );
 
 if (isMainModule) {
+  // #17821: import dinâmico, para quem só importa este módulo não carregar TypeScript.
+  (await import("./lib/cli-args.ts")).refuseDryRunEntrypoint(import.meta.url, "gemini-image.js");
   main().catch(e => { console.error(e.message); process.exit(1); });
 }
 

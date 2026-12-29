@@ -48,7 +48,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { slugify } from "./lib/slug.ts"; // #1989: single source
 import {
   LANG_LABEL,
@@ -102,6 +102,7 @@ import {
   renderGeoJsonLd,
   type GeoFaqItem,
 } from "./lib/shared/geo-faq.ts"; // #4558 Parte B: estrutura GEO (FAQ + JSON-LD FAQPage/Article + autoria)
+refuseDryRunEntrypoint(import.meta.url, "build-cursos-page.ts"); // #17821
 export { esc, isSafeUrl, availableThemes, distinctThemes, type ValidationResult };
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

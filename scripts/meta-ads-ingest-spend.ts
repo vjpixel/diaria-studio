@@ -69,7 +69,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, getStringArg } from "./lib/cli-args.ts";
+import { isMainModule, getStringArg, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { readSpendCsv, formatSpendCsv, type SpendRow } from "./lib/aquisicao-spend.ts";
 import { META_ADS_UTM_CANAL } from "./lib/shared/channel-key-specs.ts";
@@ -90,6 +90,7 @@ import {
 } from "./lib/ads-campaign-economics-fetch.ts";
 import { withFetchRetry } from "./lib/fetch-retry.ts";
 import type { ChannelDailyMetric } from "./lib/ads-campaign-economics.ts";
+refuseDryRunEntrypoint(import.meta.url, "meta-ads-ingest-spend.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_SPEND_CSV_PATH = resolve(ROOT, "data", "aquisicao", "spend.csv");
