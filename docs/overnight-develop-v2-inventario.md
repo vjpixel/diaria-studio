@@ -74,7 +74,7 @@ Os hooks citados estão em `.claude/hooks/`, os scripts em `scripts/`.
 | 37 | Ler thread por `read-issue-thread.ts` | S+N | |
 | 39 | Temporário só no scratchpad | S | |
 | 40 | Modelo local só por `run-heavy.ts`, com `run_in_background`; saídas 137 (teto), 75 (tentar depois, nunca sem teto), 69 (reportar a causa) | G+S | `block-heavy-model-outside-run-heavy.mjs` barra só no Linux e não lê script avulso; a regra vale mesmo quando o hook não barra |
-| 41 | Clone e cache na pasta temporária da rodada | S+N | `cleanup-round-tmp.ts` |
+| 41 | Clone e cache na pasta temporária da rodada | G+S+N | `cleanup-round-tmp.ts`; o hook de dispatch confere o prompt (#17598) |
 | 42 | Dado pessoal: nunca imprimir linhas | S | |
 | 43 | Espera com tempo máximo; `pgrep -f` | G+S | `block-handwritten-pr-checks-loop.mjs` |
 

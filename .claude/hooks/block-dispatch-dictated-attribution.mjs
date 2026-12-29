@@ -11,12 +11,20 @@
 // nascer. Lógica pura em `scripts/lib/dispatch-attribution.mjs`.
 //
 // Fail-open: payload ilegível, ferramenta que não é Agent/Task, agent que não
-// é `dev-*`, ou exceção → não bloqueia.
+// é `dev-*` (atribuição), ou exceção → não bloqueia.
+//
+// Segunda conferência no mesmo dispatch (#17598), para qualquer agent: com
+// rodada ativa da própria sessão, ordem de copiar o repo para `/tmp` é negada
+// e prompt sem a pasta temporária da rodada ganha aviso. Lógica em
+// `scripts/lib/dispatch-round-tmp.mjs`.
 
+import { execFileSync } from "node:child_process";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { logHookBlock } from "./lib/hook-block-log.mjs";
 
 import { evaluateDispatchAttribution, readPinnedModel } from "../../scripts/lib/dispatch-attribution.mjs";
+import { evaluateDispatchRoundTmp, hasOwnActiveRound } from "../../scripts/lib/dispatch-round-tmp.mjs";
 
 const DEFAULT_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -39,6 +47,43 @@ export function decideDispatchAttribution(payload, { root = DEFAULT_ROOT, readFi
   });
 }
 
+/** `data/` só existe no checkout principal, mesmo com o hook num worktree. */
+function mainRepoRoot() {
+  try {
+    const gitDir = execFileSync("git", ["rev-parse", "--git-common-dir"], {
+      cwd: DEFAULT_ROOT,
+      encoding: "utf8",
+      timeout: 5_000,
+      windowsHide: true,
+    }).trim();
+    return dirname(resolve(DEFAULT_ROOT, gitDir));
+  } catch {
+    return DEFAULT_ROOT;
+  }
+}
+
+/** Veredito da pasta temporária da rodada (#17598). */
+export function decideDispatchRoundTmp(payload, { isActiveRound } = {}) {
+  if (payload?.tool_name && !AGENT_TOOLS.has(payload.tool_name)) return { block: false };
+  return evaluateDispatchRoundTmp({
+    prompt: payload?.tool_input?.prompt,
+    isActiveRound: () => (isActiveRound ?? ((id) => hasOwnActiveRound(mainRepoRoot(), id)))(payload?.session_id),
+  });
+}
+
+function deny(reason) {
+  process.stdout.write(
+    JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: reason,
+      },
+    }),
+  );
+  logHookBlock("block-dispatch-dictated-attribution", reason);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let data = "";
   process.stdin.setEncoding("utf8");
@@ -47,17 +92,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       const payload = JSON.parse(data || "{}");
       const verdict = decideDispatchAttribution(payload);
-      if (!verdict.block) return;
-      process.stdout.write(
-        JSON.stringify({
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse",
-            permissionDecision: "deny",
-            permissionDecisionReason: verdict.reason,
-          },
-        }),
-      );
-      logHookBlock("block-dispatch-dictated-attribution", verdict.reason);
+      if (verdict.block) return deny(verdict.reason);
+      const round = decideDispatchRoundTmp(payload);
+      if (round.block) return deny(round.reason);
+      if (round.warn) {
+        process.stdout.write(
+          JSON.stringify({
+            systemMessage: round.warn,
+            hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: round.warn },
+          }),
+        );
+      }
     } catch {
       // Fail-open.
     }
