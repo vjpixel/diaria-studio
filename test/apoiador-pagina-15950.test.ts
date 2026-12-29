@@ -287,7 +287,7 @@ const post = async (t: string, form: Array<[string, string]>, env: ApoiadorEnv) 
 const tokenOf = (email: string) => computeApoiadorToken(SECRET, email);
 
 describe("#15950 — Worker apoiador: GET", () => {
-  it("Núcleo vê os bônus todos, o arquivo com o token e as 6 caixas; nada de próximo nível", async () => {
+  it("Núcleo vê os bônus todos, o arquivo com o token e as 7 caixas; nada de próximo nível", async () => {
     const f = await fixture();
     const t = await tokenOf(NUCLEO);
     const r = await getPage(t, f.env);
@@ -302,7 +302,7 @@ describe("#15950 — Worker apoiador: GET", () => {
     const c = await computeApoiadorConteudoToken(SECRET, NUCLEO);
     assert.match(r.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br/manual-de-bolso/2612\\?t=${c}`));
     assert.doesNotMatch(r.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br[^"]*${t}`));
-    assert.equal((r.body.match(/name="receber"/g) ?? []).length, 6);
+    assert.equal((r.body.match(/name="receber"/g) ?? []).length, 7);
     assert.doesNotMatch(r.body, /você também recebe/);
     assert.doesNotMatch(r.body, /nucleo@x\.com/, "o e-mail só aparece mascarado");
     assert.match(r.body, /nu\*\*\*@x\.com/);
@@ -317,15 +317,15 @@ describe("#15950 — Worker apoiador: GET", () => {
     assert.match(r.body, /No Conselho você também recebe/);
     assert.doesNotMatch(r.body, /value="guia"/);
     assert.doesNotMatch(r.body, /Caneca do Núcleo<\/strong><span>/, "a caneca não é do Clube");
-    assert.equal((r.body.match(/name="receber"/g) ?? []).length, 3); // retrospectiva, stack, diária
+    assert.equal((r.body.match(/name="receber"/g) ?? []).length, 4); // retrospectiva, stack, semanal, diária
   });
 
-  it("Comunidade (amigo): sem bônus, o Clube como próximo degrau e só a diária nas preferências", async () => {
+  it("Comunidade (amigo): sem bônus, o Clube como próximo degrau e só o resumo semanal e a diária nas preferências", async () => {
     const f = await fixture();
     const r = await getPage(await tokenOf(AMIGO), f.env);
     assert.match(r.body, /class="nivel">Comunidade</);
     assert.match(r.body, /No Clube você também recebe/);
-    assert.deepEqual([...r.body.matchAll(/name="receber" value="([^"]+)"/g)].map((m) => m[1]), ["diaria"]);
+    assert.deepEqual([...r.body.matchAll(/name="receber" value="([^"]+)"/g)].map((m) => m[1]), ["semanal", "diaria"]);
   });
 
   it("sem PREF_DIARIA_ATIVA a diária some, e a Comunidade fica sem formulário", async () => {

@@ -115,10 +115,12 @@ describe("#17315 — escolha e chave", () => {
     assert.equal(resolveApoioPreferenciasConfig({ ...PILOTO, diaria: { enabled: false }, semanal: { enabled: true } }).ok, false);
   });
 
-  it("o repo sai com a chave desligada e a task desligada", () => {
+  it("o repo sai com a chave e a task ligadas juntas (editor, 29/12/2026)", () => {
     const cfg = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"));
-    assert.equal(cfg.apoio_preferencias.semanal.enabled, false);
-    assert.equal(SCHEDULED_TASKS.find((t) => t.name === "Diaria-Apoio-Semanal")?.enabled, false);
+    assert.equal(cfg.apoio_preferencias.semanal.enabled, true);
+    const task = SCHEDULED_TASKS.find((t) => t.name === "Diaria-Apoio-Semanal");
+    assert.ok(task, "Diaria-Apoio-Semanal sumiu da tabela");
+    assert.notEqual(task.enabled, false);
     assert.ok(!visibleApoioEmailKinds({ diariaAtiva: true }).includes("semanal"));
   });
 });
@@ -148,7 +150,11 @@ describe("#17315 — página do apoiador", () => {
   const get = (e: Env) => handleGet(new Request(`https://apoiador.example/?t=${TOKEN}`), e).then((r) => r.text());
 
   it("desligada, não mostra a opção", async () => {
-    assert.ok(!(await get((await env(undefined)).env)).includes('value="semanal"'));
+    assert.ok(!(await get((await env(false)).env)).includes('value="semanal"'));
+  });
+
+  it("sem override, segue a chave do platform.config.json (ligada)", async () => {
+    assert.ok((await get((await env(undefined)).env)).includes('value="semanal"'));
   });
 
   it("ligada, mostra desmarcada para quem nunca escolheu", async () => {
@@ -315,8 +321,12 @@ describe("#17315 — POST preserva a escolha escondida", () => {
       POLL: ns(kv),
       ARTIGOS_APOIO_NIVEL: ns(new Map([[await apoioLevelKvKey(SO_SEMANAL), "apoiador"]])),
       PREF_DIARIA_ATIVA: "1",
+      SEMANAL_ATIVA_TESTE: false,
     };
-    const res = await handlePost(new Request(`https://apoiador.example/?t=${TOKEN}`, { method: "POST", body: body() }), env);
+    // Formulário aberto com a chave ligada e enviado depois de desligar.
+    const form = body();
+    form.append("mostrado", "semanal");
+    const res = await handlePost(new Request(`https://apoiador.example/?t=${TOKEN}`, { method: "POST", body: form }), env);
     assert.equal(res.status, 200);
     assert.deepEqual(parsePrefRecord(kv.get(key) ?? null)?.optins, ["semanal"]);
   });
