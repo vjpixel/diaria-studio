@@ -257,6 +257,8 @@ Ao encerrar, **devolver o estado**: `end` do registro, e uma mensagem final às 
 
 ### Mecânica do merge
 
+**Pedidos de merge de outras sessões (#17816).** Antes de cada merge, e sempre que for ficar ociosa aguardando, rodar `npx tsx scripts/lib/session-registry.ts merge-requests` (standalone) e responder os pendentes com o comando que a saída traz em `comandos`, depois das verificações de `docs/coordenacao-merges.md` § "Pedido de merge pelo registro". O pedido não autoriza nada sozinho.
+
 Antes do lock, `npx tsx scripts/check-pr-retido-gate.ts --pr N [--repo owner/name]` precisa sair `exit 0` (PR retida, de fork ou de autor sem vínculo não mergeia, #16734).
 
 ```

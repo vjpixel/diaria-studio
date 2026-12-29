@@ -31,7 +31,7 @@
  * unlock, o lock volta com a razão original.
  * Nunca remove worktree em uso por sessão viva, com lock ativo/recente ou com
  * PR aberta (a regra completa está na lib). `rescue-dir` default é
- * `{root}/data/worktree-rescue`; sem `data/` no checkout, o descarte recusa.
+ * `{checkout principal}/data/worktree-rescue`; sem esse `data/`, o descarte recusa.
  *
  * Uso:
  *   npx tsx scripts/triage-preserved-worktrees.ts [--root <repo>] [--json]
@@ -45,6 +45,8 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkS
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "./lib/git-env.ts";
+import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts"; // #17864
+import { requireSessionRegistryRoot } from "./lib/shared-session-guard.ts"; // #17864
 import { parseArgsWithTrueDefault as parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { listActiveSessions, type SessionRecord } from "./lib/session-registry.ts";
 import { annotateLiveSessions } from "./lib/worktree-cwd-guard.ts";
@@ -412,9 +414,11 @@ export function runTriage(args: Record<string, string>, repoRoot: string, deps: 
   if (!discard) return 0;
 
   const explicitRescue = args["rescue-dir"] !== undefined && args["rescue-dir"] !== "true";
-  const rescueRoot = explicitRescue ? resolve(String(args["rescue-dir"])) : join(repoRoot, "data", "worktree-rescue");
-  if (!explicitRescue && !existsSync(join(repoRoot, "data"))) {
-    deps.log(`[triage-preserved-worktrees] --discard recusado: ${join(repoRoot, "data")} não existe para guardar o resgate.`);
+  // #17864: o resgate vai para o `data/` do checkout principal, mesmo com `repoRoot` num worktree.
+  const dataDir = join(resolveMainCheckoutRoot(repoRoot), "data");
+  const rescueRoot = explicitRescue ? resolve(String(args["rescue-dir"])) : join(dataDir, "worktree-rescue");
+  if (!explicitRescue && !existsSync(dataDir)) {
+    deps.log(`[triage-preserved-worktrees] --discard recusado: ${dataDir} não existe para guardar o resgate.`);
     return 1;
   }
 
@@ -571,7 +575,8 @@ export function realTriageDeps(repoRoot: string): TriageDeps {
     listActiveSessions: () => {
       try {
         // #17815: mesmo critério do cleanup (sessão com processo vivo conta como em uso).
-        return { sessions: annotateLiveSessions(listActiveSessions(repoRoot, Date.now(), Infinity)), readable: true };
+        const root = requireSessionRegistryRoot(repoRoot); // #17864
+        return { sessions: annotateLiveSessions(listActiveSessions(root, Date.now(), Infinity)), readable: true };
       } catch {
         return { sessions: [], readable: false };
       }

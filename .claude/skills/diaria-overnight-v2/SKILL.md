@@ -82,7 +82,7 @@ Repetir até a fila secar:
 3. **Despacho, review e merge.** Núcleo, seções 4 e 5. Merge serial; o resto em paralelo. No `--fleet-review` do registro, `skipped: review leve do coordenador`.
 4. **Eventos**, com `npx tsx scripts/log-event.ts --edition {rodada} --agent overnight --level info --message {evento} --details {json}`: `dispatch`, `pr_opened`, `ci_green` (exige `pr`; o script confere o gate e recusa se não estiver verde), `merged`, `pulada`, `draft`, `preempted`. O mesmo horário vai em `timeline` da issue. É o que o watchdog lê.
 5. **A cada 3 ondas:** `npx tsx scripts/lib/effective-model-probe.ts --midround`. Divergiu: citar no relatório, sem parar.
-6. **Fila parece vazia:** `npx tsx scripts/check-overnight-fila-convergence-gate.ts --plan {plano}` e `npx tsx scripts/check-block-staleness.ts --plan {plano}`. 1: classificar as issues novas (`source: "mid-round"`) ou reavaliar o bloqueio caducado, e voltar ao passo 1. "Não verificado" não é fila vazia: tentar de novo. Contar em `rescans_done`; nenhum número encerra a rodada, nem hora do dia.
+6. **Fila parece vazia:** `npx tsx scripts/check-overnight-fila-convergence-gate.ts --plan {plano}` e `npx tsx scripts/check-block-staleness.ts --plan {plano}`. 1: classificar as issues novas (`source: "mid-round"`) ou reavaliar o bloqueio caducado, e voltar ao passo 1. "Não verificado" não é fila vazia: tentar de novo. O gate de convergência já soma `rescans_done`: não somar à mão. Nenhum número encerra a rodada, nem hora do dia.
 7. **Issue pulada por exigir sessão com editor:** `npx tsx scripts/check-skipped-develop-track.ts --plan {plano}`. 1: rotear as listadas para `develop`.
 
 Achado desta rodada (`session-finding` criada depois de `started_at`) não entra na

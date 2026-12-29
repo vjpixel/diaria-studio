@@ -221,6 +221,8 @@ import {
 } from "./lib/worktree-remove.ts"; // #8209, #8661, #14335
 import { checkTrainClosedUnit } from "./lib/merge-train-branch-delete.ts"; // #15809
 import { citeOwnDataFiles, describeRescue, listOwnDataFiles, makeOrphanRescuer, rescueOwnData, type OrphanRescueFn } from "./lib/orphan-rescue.ts"; // #14335, #17815
+import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts"; // #17864
+import { requireSessionRegistryRoot } from "./lib/shared-session-guard.ts"; // #17864
 import {
   annotateLiveSessions,
   describeCwdHolder,
@@ -1046,7 +1048,9 @@ export function removeWorktreeSafe(
   if (holder) return { ok: false, error: `preservado (#17815): ${describeCwdHolder(holder)}` };
 
   // #17815: `data/` própria é ignorada pelo git e sumiria junto; sem cópia íntegra, não remove.
-  const ownData = rescueOwnData(path, cwd);
+  // #17864: resgate sempre no checkout principal; um `cwd` que é worktree pode ser removido depois.
+  const rescueRoot = resolveMainCheckoutRoot(cwd);
+  const ownData = rescueOwnData(path, rescueRoot);
   if (!ownData.ok) {
     return {
       ok: false,
@@ -1079,7 +1083,7 @@ export function removeWorktreeSafe(
   // NOVO (o `liveProcesses` acima é de antes do git e fail-soft).
   return resolveWorktreeRemoval(gitError ? { ok: false, error: gitError } : { ok: true }, path, {
     getLiveProcesses: opts.getLiveProcesses ?? (() => listProcessesStrict()),
-    rescue: opts.rescue ?? makeOrphanRescuer(cwd),
+    rescue: opts.rescue ?? makeOrphanRescuer(rescueRoot),
   });
 }
 
@@ -1591,7 +1595,8 @@ function listActiveSessionsSafe(repoRoot: string): ActiveSessionsProbe {
   try {
     // Sem teto de idade (#17815): sessão parada há mais de 24h com o processo
     // vivo tem de entrar; a sem processo segue fora por `stale`.
-    return { sessions: annotateLiveSessions(listActiveSessions(repoRoot, Date.now(), Infinity)), readable: true };
+    const root = requireSessionRegistryRoot(repoRoot); // #17864
+    return { sessions: annotateLiveSessions(listActiveSessions(root, Date.now(), Infinity)), readable: true };
   } catch (e) {
     console.warn(
       `[cleanup-merged-worktrees] listActiveSessions lançou (registro ILEGÍVEL, tratando como indeterminado — fallback conservador): ${(e as Error).message}`,
@@ -2157,7 +2162,7 @@ export function describeRemovalOutcome(result: GitRemovalResult): string {
 
 /** Checkers reais de `runCleanupWithRealCheckers`, exportados para o teste fixar a fiação (#14335). */
 export function buildRealCheckers(repoRoot: string): Parameters<typeof runMainWithCheckers>[2] {
-  const rescue = makeOrphanRescuer(repoRoot); // #14335
+  const rescue = makeOrphanRescuer(resolveMainCheckoutRoot(repoRoot)); // #14335, #17864
   return {
     isHeadOnRemote: (path) => isHeadOnRemoteSafe(path),
     lastActivityMs: (path) => getWorktreeLastActivityMsSafe(path),
