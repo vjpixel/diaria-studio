@@ -1,5 +1,11 @@
 # NexTags AI: superfície de integração e decisão de custo (#14918)
 
+> **Teste encerrado em 28/12/2026.** A NexTags foi cancelada: 0 assinantes da
+> diária e 2 inscrições na aula desde 06/12. O código (passo §6e-nextags,
+> scripts, cliente da API e a skill de conferência de DM) foi retirado na #17594.
+> O texto abaixo é registro histórico. Seguem no ar `diar.ia.br/edicao` e os
+> emissores `nextags` do `utm-registry.ts`.
+
 Primeira etapa da #14918: levantar o que a NexTags AI (nextags.com.br) oferece
 de integração oficial, onde isso encaixa no código e qual métrica decide se a
 assinatura fica depois do teste. Os casos de uso já foram escolhidos pelo

@@ -14,7 +14,7 @@ finais diferentes, e cada rede recebe a sua (#15310):
 | Versão | Final do vídeo | Destinos |
 |---|---|---|
 | `_Youtube_V{n}` | "o link tá nos comentários" | `youtube_shorts` |
-| `_Instagram_V{n}` | "Comenta {PALAVRA}" (automação de DM da @vjpixel: AULA, QUIZ…) | `instagram` |
+| `_Instagram_V{n}` | o que foi gravado; "Comenta {PALAVRA}" nos já gravados, sem automação de DM desde a #17594 (aviso no gate) | `instagram` |
 | `_Tiktok_V{n}` | sem CTA | todos os demais (`facebook:diaria`, `facebook:vjpixel`, `linkedin_profile`, `threads_profile`, `x`, `x_profile`, `tiktok`) |
 
 No LinkedIn, a página diar.ia.br entra como **colaboradora** do post do
@@ -115,7 +115,7 @@ o preset define), `cta_expired`, `captionsFile`, `youtubeCommentFile`,
 sem versão nenhuma, `{rótulo}_{Rede}.mp4`, lido como V1 (#15554), export do
 rótulo ignorado por rede não reconhecida,
 faltantes aceitos, CTA herdado da série num episódio que não tem o seu,
-vertical sem `palavra_instagram`, outro vertical autorizado no mesmo horário,
+Instagram sem automação de DM, outro vertical autorizado no mesmo horário,
 e os de `ordem por conta`, abaixo).
 Número sem `V` misturado com `_V{n}` na mesma rede sai como ambíguo.
 
@@ -134,7 +134,7 @@ gate (Passo 3).
   esperado da mensagem) e esperar o export. Na série, export com nome
   diferente do tema (ex.: "Quiz 2" para "Quiz autoavaliacao") pede a entrada
   `episodios.{N}.export` no preset: propor a linha ao editor, com o `cta`
-  do episódio quando o final do vídeo pede outra palavra. `cortes_ilegiveis`
+  do episódio quando o vídeo pede outro CTA. `cortes_ilegiveis`
   não vazio também dá exit 3: um `corte.json` corrompido pode esconder um
   vertical já publicado. Só com o editor dizendo para seguir sem a versão: rodar de novo com
   `--aceitar-faltantes` (o destino recebe a versão TikTok e aparece em
@@ -165,12 +165,13 @@ transcreve) e marcar no gate que o texto não saiu da fala. Escrever:
      (`cta.texto` + `Inscrição: {cta.url}`) e as `hashtags`.
    - `linkedin_profile`: o mesmo texto, sem hashtags.
    - `threads_profile`: versão curta (até 500 caracteres), com o CTA.
-   - `instagram`: o texto, terminando com a chamada da automação de DM, que
-     casa com o final do vídeo: "Comente {cta.palavra_instagram} que eu te
-     mando o link." (AULA: "…o link da inscrição."). Sem URL (o Instagram não
-     tem link clicável na legenda). Conferir a palavra no `.srt` da versão
-     Instagram: se a fala diz outra, vale a fala, e o gate avisa a divergência
-     com o preset.
+   - `instagram`: o texto, terminando no link da bio (com CTA: o `cta.texto`
+     e "Link na bio."). Sem URL (o Instagram não tem link clicável na
+     legenda). **Nunca pedir comentário com palavra**: não há automação de DM
+     (NexTags cancelada, #17594). Se o `.srt` da versão Instagram mostra o
+     final falando "Comenta …", avisar no gate, sem bloquear e sem copiar o
+     pedido na legenda. Só com `cta.palavra_instagram` preenchido no preset
+     (automação de DM religada) a legenda volta a pedir a palavra.
    - `youtube_shorts`: a descrição do Short, com o CTA e a URL.
    - `x` (#15562): até 280 caracteres (contagem ponderada do X: URL conta
      23), com o CTA e a URL; o vídeo é a versão TikTok. Sai no @diariabr
@@ -189,10 +190,10 @@ transcreve) e marcar no gate que o texto não saiu da fala. Escrever:
 4. **Comentário do YouTube** (`youtubeCommentFile`, texto puro): o CTA com a
    URL, que é o "link nos comentários" do vídeo.
 
-Com `cta: null` (avulso, ou série sem CTA): a palavra do Instagram sai da
-fala da versão Instagram (o `.srt`, ou o editor no gate), e o comentário do
-YouTube leva o link da diar.ia.br (`https://diar.ia.br`) até o editor dar
-outro no gate, marcado como pendência. Nunca inventar palavra nem link.
+Com `cta: null` (avulso, ou série sem CTA): a legenda do Instagram manda para
+o link da bio, e o comentário do YouTube leva o link da diar.ia.br
+(`https://diar.ia.br`) até o editor dar outro no gate, marcado como
+pendência. Nunca inventar link nem pedir palavra.
 
 Com `cta_expired: true` (passou o `valido_ate`), não usar o CTA antigo:
 escrever as legendas sem CTA e perguntar o novo CTA no gate (Passo 3), junto
@@ -399,7 +400,7 @@ Só quando o item `instagram` do plano veio `guided`, ou quando o timer
 alarmou que o Reels falhou pela API (#15224; aí não há versão comprimida
 pronta: gerar uma de até 10 MB), e só na máquina Windows
 do editor (Claude in Chrome). Autora e collabs saem do `instagram_author` e
-do `instagram_collab` do preset (hoje **@vjpixel**, a conta da automação de AULA e do Ads, com a
+do `instagram_collab` do preset (hoje **@vjpixel**, a conta do Ads, com a
 @diar.ia.br em collab: o oposto da edição, que é feita pela @diar.ia.br). O
 `detail` do item guiado já traz a autora e os collabs do corte (#15406).
 O arquivo é a versão comprimida que o `--publish` gerou

@@ -407,7 +407,7 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
     const stale = `${PAGE_REPOST_DESTINATION}: ${rawRepost.detail}`;
     for (let k = warnings.length - 1; k >= 0; k--) if (warnings[k] === stale) warnings.splice(k, 1);
   }
-  // #15224: legenda própria do corte por destino (link da aula, "Comenta AULA") no lugar da montada com título + gancho.
+  // #15224: legenda própria do corte por destino (ex.: link da aula) no lugar da montada com título + gancho.
   const items: ShortsPlanItem[] = corte?.captions ? applyCorteCaptions(plannedItems, corte.captions, known) : plannedItems;
   if (corte?.captions) {
     const own = Object.keys(corte.captions).filter((k) => destinations.some((d) => d.id === k));

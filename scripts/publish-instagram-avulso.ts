@@ -97,7 +97,7 @@ export async function publishAvulso(input: AvulsoInput, deps: {
   const record: Record<string, unknown> = {
     schema_version: 1, account: 'vjpixel', ig_user_id: IG_ID,
     at: new Date().toISOString(), caption: input.legenda, images: input.imagens,
-    utm_content: input.utmContent, nextags: 'pending_manual_setup', status: 'preparing',
+    utm_content: input.utmContent, status: 'preparing',
   };
   deps.save(record);
   try {

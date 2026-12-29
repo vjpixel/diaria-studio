@@ -312,8 +312,6 @@ Exit code do guard:
 - `0` → **sempre** (#3277 — o guard nao bloqueia mais o dispatch). `{edition_url}` resolvido e ja substituido em 03-social.md (o script reescreve o arquivo); prosseguir pro dispatch do social em qualquer caso.
 - Se o guard imprimir `AVISO (#3277 guard anti-placeholder — não-fatal)` no stdout/stderr, um placeholder `{snake_case}` diferente de `{edition_url}`/`{outros_count}` sobreviveu a substituicao — **isso NAO bloqueia o dispatch** (prosseguir normalmente pro passo 5c-3). O caso e ambiguo (pode ser bug real do writer/stitch, pode ser prosa legitima citando um exemplo entre chaves) — mencionar o aviso no resumo pro editor (ex: no relatorio da edicao) para revisao humana posterior; o evento tambem fica persistido em `data/run-log.jsonl` (nivel warn, agent `resolve-edition-url`) e pode ser inspecionado depois via `/diaria-log {edicao} warn`.
 
-O link da edicao no chatbot da NexTags AI (#14918) NAO e gravado aqui: a pagina `/p/{slug}` ainda nao existe e o editor ainda pode abortar no gate da Etapa 6. O passo roda no §6e-nextags da Etapa 6, depois do Schedule (#14980).
-
 **Passo 5c-3: Dispatch social — APOS a URL estar resolvida.**
 
 **Precondicao defensiva (#3388) — header de plataforma unico.** Antes de dispatchar, rodar (barato, backstop mesmo se a variante do fluxo mudar e pular o lint do fim do Stage 2):

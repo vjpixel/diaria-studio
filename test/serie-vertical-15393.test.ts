@@ -125,17 +125,17 @@ describe("serie-vertical (#15393): série Quiz e dica", () => {
     assert.equal(p.label, "Quiz 1");
     assert.equal(p.exports.instagram, `${QUIZ_DIR}/Quiz 1_Instagram_1.mp4`);
     assert.deepEqual(p.missing, []);
-    assert.equal(p.cta?.palavra_instagram, "QUIZ");
+    assert.equal(p.cta?.palavra_instagram, null);
     assert.equal(p.cta?.url, "https://diar.ia.br/quiz/nivel-ia");
     assert.equal(ctaExpired(p, "270101"), false, "CTA do quiz não vence");
     assert.match(val(p.command, "--video-for")!, /instagram=C:\/repo\/data\/cortes\/quiz-e-dica-1\/quiz-e-dica-1--instagram\.mp4/);
     assert.equal(p.srts[0], `${QUIZ_DIR}/quiz-e-dica_1 Quiz de nivel - legendas.srt`);
   });
 
-  it("episódio 3: rótulo 'Dica', CTA herdado da série (AULA)", () => {
+  it("episódio 3: rótulo 'Dica', CTA herdado da série", () => {
     const p = plan(3);
     assert.equal(p.label, "Dica");
-    assert.equal(p.cta?.palavra_instagram, "AULA");
+    assert.equal(p.cta?.url, "https://diar.ia.br/evento/delegueclaude");
     assert.equal(val(p.command, "--video"), `${corte("quiz-e-dica-3")}/quiz-e-dica-3--tiktok.mp4`);
   });
 
@@ -218,15 +218,15 @@ describe("serie-vertical (#15393): achados do review da PR #15398", () => {
 
   it("episódio sem CTA próprio numa série com CTA por episódio: aviso de CTA herdado", () => {
     const p = planSerieEpisode({ preset, episodio: 3, serieDir: QUIZ_DIR, names: QUIZ_NAMES, editadosNames: QUIZ_NAMES, date: "261214", at: "12:00", corteDir: corte("quiz-e-dica-3") });
-    assert.ok(p.avisos.some((a) => /episódio 3 sem cta próprio.*Comente AULA/.test(a)), p.avisos.join(" | "));
+    assert.ok(p.avisos.some((a) => /episódio 3 sem cta próprio.*herdou o da série/.test(a)), p.avisos.join(" | "));
     const p1 = planSerieEpisode({ preset, episodio: 1, serieDir: QUIZ_DIR, names: QUIZ_NAMES, editadosNames: QUIZ_NAMES, date: "261214", at: "12:00", corteDir: corte("quiz-e-dica-1") });
     assert.ok(!p1.avisos.some((a) => /sem cta próprio/.test(a)));
     assert.ok(p1.avisos.some((a) => /sem "V".*Quiz 1_Instagram_1/.test(a)), "versão sem V vai aos avisos do gate");
   });
 
-  it("avulso sem palavra do Instagram: aviso para o gate", () => {
+  it("avulso sem palavra do Instagram: aviso de que a legenda vai para o link da bio", () => {
     const p = planVerticalAvulso({ cfg: parseVerticalDefaults(CONFIG), nome: "Dica", slug: "dica-261215", dir: QUIZ_DIR, names: QUIZ_NAMES, date: "261215", at: "12:00", corteDir: corte("dica-261215") });
-    assert.ok(p.avisos.some((a) => /palavra_instagram/.test(a)));
+    assert.ok(p.avisos.some((a) => /link da bio/.test(a)));
   });
 
   it("número sem V misturado com _V{n} na mesma rede é ambíguo, e ambíguo não aparece como ausente", () => {
@@ -253,4 +253,18 @@ describe("serie-vertical (#15393): achados do review da PR #15398", () => {
     assert.deepEqual(avulsoSrts(["Dicas extras - legendas.srt", "Dica - legendas.srt", "Dica.srt"], "Dica"), ["Dica.srt", "Dica - legendas.srt"]);
     assert.deepEqual(avulsoSrts(["quiz-e-dica_1 Quiz de nivel - legendas.srt"], "Quiz"), []);
   });
+});
+
+describe("serie-vertical (#17594): nenhuma série configurada pede comentário com palavra no Instagram", () => {
+  for (const slug of Object.keys(CONFIG.publishing.series).filter((k) => !k.endsWith("_note"))) {
+    it(`${slug}: série e episódios sem palavra_instagram, e o gate não pede uma`, () => {
+      const preset = parseSeriePreset(CONFIG, slug);
+      const ctas = [preset.cta, ...Object.values(preset.episodios).map((e) => e.cta)];
+      assert.deepEqual(ctas.filter((c) => c?.palavra_instagram), []);
+      const p = planSerieEpisode({ preset, episodio: 1, serieDir: QUIZ_DIR, names: [`${preset.projeto_prefix}_1 Tema.xml`], editadosNames: [], date: "261230", at: "12:00", corteDir: corte(`${slug}-1`) });
+      assert.equal(p.cta?.palavra_instagram ?? null, null);
+      assert.ok(p.avisos.some((a) => /link da bio/.test(a)), p.avisos.join(" | "));
+      assert.ok(!p.avisos.some((a) => /pegar a palavra|Comente [A-Z]/.test(a)), p.avisos.join(" | "));
+    });
+  }
 });

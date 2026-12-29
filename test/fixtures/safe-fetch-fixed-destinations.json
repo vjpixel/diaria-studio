@@ -108,7 +108,6 @@
       "scripts/lib/meta-capi-confirmation-batch.ts",
       "scripts/lib/meta-capi-staleness.ts",
       "scripts/lib/meta-publicos.ts",
-      "scripts/lib/nextags.ts",
       "scripts/lib/onboarding-form-contract.ts",
       "scripts/lib/postmaster-v2-client.ts",
       "scripts/lib/preflight-external-locks.ts",

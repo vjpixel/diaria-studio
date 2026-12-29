@@ -7,7 +7,7 @@
  * Nenhum teste toca rede.
  */
 
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -130,5 +130,21 @@ describe("#14918 registry de UTMs", () => {
   it("o formulário da home grava a UTM do link (campos hidden preenchidos pela query)", () => {
     const html = readFileSync(resolve(ROOT, "workers/site/public/index.html"), "utf8");
     for (const f of ["utm_source", "utm_medium", "utm_campaign"]) assert.match(html, new RegExp(`name="${f}"`));
+  });
+});
+
+describe("#14980 contador de /edicao por dia BRT", () => {
+  it("clique às 23:30 BRT conta no dia BRT, não no dia UTC seguinte", async () => {
+    // 2026-12-08T02:30Z = 2026-12-07 23:30 BRT.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-08T02:30:00Z") });
+    try {
+      const counters: Record<string, string> = {};
+      const res = await worker.fetch(new Request(nextagsEditionLink()), workerEnv(new Response(FEED), counters));
+      assert.equal(res.status, 302);
+      assert.equal(counters[latestEditionClickCounterKey("instagram", "2026-12-07")], "1");
+      assert.equal(counters[latestEditionClickCounterKey("instagram", "2026-12-08")], undefined);
+    } finally {
+      mock.timers.reset();
+    }
   });
 });
