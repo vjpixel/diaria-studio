@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 // @ts-expect-error módulo .mjs sem tipos
 import { matchBashRule, secretReason } from "../.agents/hooks/guard.mjs";
 import { askProjectAgent } from "../scripts/lib/claude-agent-call.ts";
+import { killGroupIfOrphaned } from "../scripts/lib/orphan-reaper.mjs";
 import { UNATTENDED_STAGE_DENY } from "../scripts/lib/edition-stage-runner.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -64,6 +65,16 @@ test("lista da etapa: aspas, barra e embrulhos antes do nome do comando", () => 
     "timeout -s KILL 2.5e1s curl x",
     "timeout inf curl x",
     'MSG="a b" c""url x',
+    "sudo -uroot curl x",
+    "sudo -Euroot curl x",
+    "sudo -u root curl x",
+    "sudo -gstaff curl x",
+    "env -uTZ curl x",
+    "env -uu curl x",
+    "time -ofoo curl x",
+    "timeout -ssys 5 curl x",
+    // Negado na master pela leitura antiga, que continua valendo.
+    "env -uu x curl x",
   ]) assert.ok(rule(c), c);
 });
 
@@ -99,6 +110,9 @@ test("remoção forçada: redirecionamento com & e substituição com separador 
     "rm $(echo ')'; x) -rf",
     "bash -c 'rm 2>&1 -rf x'",
     "echo $(ls; rm 2>&1 -rf x)",
+    "bash -c 'rm x $(echo a; echo b) -rf'",
+    "sh -c 'rm `a;b` 2>&1 -rf'",
+    "bash -c \"rm x \\$(a; b) -rf\"",
   ]) assert.match(String(reason(c)), /Remoção/, c);
   for (const c of [
     "rm -f x 2>&1; grep -r y .",
@@ -107,6 +121,7 @@ test("remoção forçada: redirecionamento com & e substituição com separador 
     "rm -f a$(echo;)b; grep -r y",
     'echo "$(date; ls -rf)"',
     "npm run build 2>&1 | tail -5",
+    "bash -c 'rm -f $(ls; grep -r x)'",
   ]) assert.equal(reason(c), undefined, c);
 });
 
@@ -128,6 +143,9 @@ test("custo linear em comando de dezenas de KB", () => {
     "( ".repeat(30_000),
     "rm >& ".repeat(10_000),
     '.e""'.repeat(15_000),
+    "bash -c 'rm $(a;b)' ".repeat(3_000),
+    "bash -c '" + "$(".repeat(20_000) + "'",
+    "env " + "-uu ".repeat(12_000),
   ];
   for (const c of big) {
     const started = performance.now();
@@ -199,3 +217,13 @@ await runForwardingSignals(process.execPath, ["-e", ${JSON.stringify(script)}], 
     }
   });
 }
+
+test("vigia que não abre por lançamento só avisa", { skip: process.platform === "win32" }, () => {
+  const write = mock.method(process.stderr, "write", () => true);
+  const release = killGroupIfOrphaned({ pid: 999_999 } as never, (() => {
+    throw new Error("spawn ENOMEM");
+  }) as never);
+  write.mock.restore();
+  release();
+  assert.match(String(write.mock.calls[0]?.arguments[0]), /sem vigia do grupo 999999: spawn ENOMEM/);
+});

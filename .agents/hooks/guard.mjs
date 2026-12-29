@@ -134,16 +134,23 @@ function forcedRmInWords(command, depth = 0) {
       word += ch;
     }
   }
-  return endCommand() || (depth < MAX_NESTING && quotedWords.some((w) => forcedRmInWords(w, depth + 1)));
+  // O trecho citado é relido como comando, também sem as substituições dele
+  // (`bash -c 'rm x $(a; b) -rf'`); cada nível no máximo dobra o texto lido.
+  const reread = (w) => forcedRmInWords(w, depth + 1) ||
+    (SUBSTITUTION.test(w) && outerAndInner(w.replace(REDIRECT, " > ")).some((p) => forcedRmInWords(p, depth + 1)));
+  return endCommand() || (depth < MAX_NESTING && quotedWords.some(reread));
 }
 
 /** `&` e `|` de redirecionamento (`2>&1`, `&>log`, `>|f`) não encerram o comando. */
 const REDIRECT = /&>>?|[<>]&|>\|/g;
 
+const SUBSTITUTION = /\$[({]|`|[<>]\(/;
+
 /**
  * O comando como o `rm` o enxerga: cada `$(…)`, crase, `<(…)` e `${…}` vira uma
  * palavra (`_`), para o separador de dentro não encerrar o comando de fora.
  * Devolve também o miolo de cada um. Uma passada; o que não fecha volta como era.
+ * Não reconhece `case … ;;`, `[;]` nem `@(a|b)` antes das flags.
  */
 function outerAndInner(command) {
   const frames = [{ parts: [], opener: "", close: "", dq: false }], inner = [];
@@ -232,21 +239,30 @@ const options = (valued) => String.raw`(?:(?:${valued})\s+\S+\s+|(?!(?:${valued}
  * `env -i`, `time -p`, `timeout 0.5`). É uma leitura a mais, ao lado da de
  * `PREFIX`, para nunca deixar de casar o que ela já casava.
  */
-const WRAPPER = new RegExp(
+const wrapper = (timeoutFlag, envFlag, timeFlag) => new RegExp(
   "(?:" +
   [
-    String.raw`timeout\s+${options("-[a-z]*[sk]|--signal|--kill-after")}(?:(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?[smhd]?|inf(?:inity)?)(?:\s+--)?\s`,
+    String.raw`timeout\s+${options(`${timeoutFlag}|--signal|--kill-after`)}(?:(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?[smhd]?|inf(?:inity)?)(?:\s+--)?\s`,
     String.raw`nice\s+${options("-n|--adjustment")}`,
-    String.raw`env\s+${options("-[a-z0-9]*[uC]|--unset|--chdir")}`,
-    String.raw`time\s+${options("-[a-z]*[of]|--output|--format")}`,
+    String.raw`env\s+${options(`${envFlag}|--unset|--chdir`)}`,
+    String.raw`time\s+${options(`${timeFlag}|--output|--format`)}`,
     String.raw`exec\s+${options("-[cl]*a")}`,
     String.raw`command\s+(?:(?:-p|--)\s+)*`,
-    String.raw`sudo\s+${options("-[A-Za-z]*[CDRTUghprtu]|--user|--group|--prompt|--chdir|--host|--role|--type|--other-user|--close-from|--command-timeout|--chroot")}`,
+    String.raw`sudo\s+${options("-[^-CDRTUghprtu\s]*[CDRTUghprtu]|--user|--group|--prompt|--chdir|--host|--role|--type|--other-user|--close-from|--command-timeout|--chroot")}`,
     String.raw`stdbuf\s+${options("-[ioe]|--input|--output|--error")}`,
   ].join("|") +
   String.raw`)\s*`,
   "y",
 );
+/**
+ * A primeira letra do grupo que leva valor o leva colado (`sudo -uroot`, `env -uTZ`)
+ * e a palavra seguinte já é o comando. A leitura antiga (qualquer grupo terminado na
+ * letra consome a palavra seguinte) fica ao lado: nada que ela negava passa a passar.
+ */
+const WRAPPERS = [
+  wrapper("-[a-z]*[sk]", "-[a-z0-9]*[uC]", "-[a-z]*[of]"),
+  wrapper(String.raw`-[^-sk\s]*[sk]`, String.raw`-[^-uC\s]*[uC]`, String.raw`-[^-of\s]*[of]`),
+];
 
 /** Os padrões são `y` (só casam no início) e o corte é `slice`: `sudo sudo …` longo segue linear. */
 function bare(part, patterns) {
@@ -342,7 +358,7 @@ function unquoteWords(command, depth = 0) {
  * esse texto. Texto assim vai por arquivo.
  *
  * Não reconhece: nome montado por variável ou `$(…)`, caminho (`/usr/bin/curl`),
- * redirecionamento antes do nome e embrulho fora de `PREFIX`/`WRAPPER`.
+ * redirecionamento antes do nome e embrulho fora de `PREFIX`/`wrapper`.
  */
 export function commandParts(command) {
   const joined = [command.replace(CONTINUATION, " "), command.replace(CONTINUATION, "")];
@@ -351,7 +367,7 @@ export function commandParts(command) {
     // Separador dentro de aspas, crase ou `$(...)` não encerra o comando.
     const masked = maskQuoted(c);
     return [masked, c].flatMap((s) => s.split(SEPARATOR)).concat(c.split(OPENING_SEPARATOR));
-  }).flatMap((part) => [bare(part, [PREFIX]), bare(part, [WRAPPER, PREFIX])]);
+  }).flatMap((part) => [bare(part, [PREFIX]), ...WRAPPERS.map((w) => bare(part, [w, PREFIX]))]);
 }
 
 /** Primeira regra `Bash(...)` do Claude Code que casa algum pedaço do comando. */
