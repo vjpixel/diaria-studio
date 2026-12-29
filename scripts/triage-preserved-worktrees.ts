@@ -47,6 +47,7 @@ import { fileURLToPath } from "node:url";
 import { gitEnv } from "./lib/git-env.ts";
 import { parseArgsWithTrueDefault as parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { listActiveSessions, type SessionRecord } from "./lib/session-registry.ts";
+import { annotateLiveSessions } from "./lib/worktree-cwd-guard.ts";
 import {
   excludeMainWorktree,
   filterOutInUseWorktrees,
@@ -569,7 +570,8 @@ export function realTriageDeps(repoRoot: string): TriageDeps {
     prsForBranch: (branch) => prsForBranchViaGh(branch, repoRoot),
     listActiveSessions: () => {
       try {
-        return { sessions: listActiveSessions(repoRoot), readable: true };
+        // #17815: mesmo critério do cleanup (sessão com processo vivo conta como em uso).
+        return { sessions: annotateLiveSessions(listActiveSessions(repoRoot, Date.now(), Infinity)), readable: true };
       } catch {
         return { sessions: [], readable: false };
       }

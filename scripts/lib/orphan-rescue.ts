@@ -148,8 +148,9 @@ export interface OrphanRescueResult {
  */
 export function rescueOrphanDir(
   dir: string,
-  opts: { rescueRoot: string; blobsPresent: BlobsPresentFn; nowMs?: number; limits?: RescueLimits },
+  opts: { rescueRoot: string; blobsPresent: BlobsPresentFn; nowMs?: number; limits?: RescueLimits; name?: string },
 ): OrphanRescueResult {
+  const name = opts.name ?? basename(dir);
   const nowMs = opts.nowMs ?? Date.now();
   const limits = opts.limits ?? DEFAULT_RESCUE_LIMITS;
   const entries = listOrphanEntries(dir);
@@ -190,12 +191,12 @@ export function rescueOrphanDir(
   for (const f of toCopy) fileHashes[f.rel] = sha256File(join(dir, f.rel));
   const symlinks: Record<string, string> = {};
   for (const l of links) symlinks[l.rel] = readlinkSync(join(dir, l.rel));
-  const previous = findEquivalentRescue(opts.rescueRoot, dir, fileHashes, symlinks, inRepo);
+  const previous = findEquivalentRescue(opts.rescueRoot, dir, fileHashes, symlinks, inRepo, name);
   if (previous !== null) {
     return { rescueDir: previous, rescued: toCopy.length + links.length, copied: 0, alreadyInRepo: files.length - toCopy.length, symlinks: links.length, reused: true };
   }
 
-  const rescueDir = nextFreeRescueDir(join(opts.rescueRoot, rescueSubdirFor(basename(dir), nowMs)), existsSync);
+  const rescueDir = nextFreeRescueDir(join(opts.rescueRoot, rescueSubdirFor(name, nowMs)), existsSync);
   const filesRoot = resolve(rescueDir, "files");
   mkdirSync(toCopy.length > 0 ? filesRoot : rescueDir, { recursive: true });
   for (const f of toCopy) {
@@ -259,8 +260,9 @@ export function findEquivalentRescue(
   files: Record<string, string>,
   symlinks: Record<string, string>,
   inRepo: Record<string, string> = {},
+  dirName: string = basename(source),
 ): string | null {
-  const safe = rescueSubdirFor(basename(source), 0).split("/")[1];
+  const safe = rescueSubdirFor(dirName, 0).split("/")[1];
   let days: string[];
   try {
     days = readdirSync(rescueRoot);
@@ -310,6 +312,54 @@ export function describeRescue(rescueDir: string | null | undefined, rescued: nu
   if (rescueDir && (rescued ?? 0) > 0) return `resgate em ${rescueDir}`;
   if (rescueDir) return `nada fora do repositório a resgatar (mapa in_repo em ${rescueDir})`;
   return "nada fora do repositório a resgatar";
+}
+
+export type OwnDataRescueResult =
+  | { ok: true; files: string[]; rescueDir: string | null }
+  | { ok: false; files: string[]; error: string };
+
+/**
+ * #17815 — arquivos de uma `data/` PRÓPRIA do worktree (diretório real; o link
+ * para o Drive nunca é seguido), que o `git status` não vê por serem ignorados.
+ * `[]` quando não há o que perder.
+ */
+export function listOwnDataFiles(worktree: string): string[] {
+  const data = join(worktree, "data");
+  try {
+    if (!lstatSync(data).isDirectory()) return []; // link ou junction dá false
+  } catch {
+    return [];
+  }
+  return listOrphanEntries(data).map((e) => `data/${e.rel}`);
+}
+
+/** #17815 — copia a `data/` própria para `data/worktree-rescue/` do `repoRoot`. Nunca lança. */
+export function rescueOwnData(
+  worktree: string,
+  repoRoot: string,
+  opts: { blobsPresent?: BlobsPresentFn; nowMs?: number; limits?: RescueLimits } = {},
+): OwnDataRescueResult {
+  let files: string[] = [];
+  try {
+    files = listOwnDataFiles(worktree);
+    if (files.length === 0) return { ok: true, files, rescueDir: null };
+    const r = rescueOrphanDir(join(worktree, "data"), {
+      rescueRoot: join(repoRoot, "data", "worktree-rescue"),
+      blobsPresent: opts.blobsPresent ?? gitReachableBlobs(repoRoot),
+      name: `${basename(worktree)}-data`,
+      nowMs: opts.nowMs,
+      limits: opts.limits,
+    });
+    return { ok: true, files, rescueDir: r.rescueDir };
+  } catch (e) {
+    return { ok: false, files, error: (e as Error).message };
+  }
+}
+
+/** Até 10 nomes, para o log: quantos e quais, nunca o conteúdo. */
+export function citeOwnDataFiles(files: string[]): string {
+  const extra = files.length > 10 ? ` e mais ${files.length - 10}` : "";
+  return `${files.length} arquivo(s) em data/ própria: ${files.slice(0, 10).join(", ")}${extra}`;
 }
 
 /** Resgate pronto para os chamadores: `data/worktree-rescue/` e os blobs alcançáveis do `repoRoot`. Nunca lança. */

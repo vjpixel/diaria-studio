@@ -90,6 +90,8 @@
 import { execFileSync } from "node:child_process";
 import { applyCliAction, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveWorktreeRemoval } from "./lib/worktree-remove.ts"; // #8209
+import { findCwdHolder, listCwdHolders } from "./lib/worktree-cwd-guard.ts"; // #17815
+import { citeOwnDataFiles, rescueOwnData } from "./lib/orphan-rescue.ts"; // #17815
 import { listProcessesStrict } from "./lib/list-processes.ts"; // #14335
 import { describeRescue, makeOrphanRescuer } from "./lib/orphan-rescue.ts"; // #14335
 import {
@@ -365,7 +367,9 @@ async function main(): Promise<void> {
       if (wt.prunable) continue; // já coberto pelo passo 1, não deveria sobrar, mas defesa em profundidade
       const porcelainStatus = checkPorcelainStatus(wt.path, cwd);
       const branchDecision = wt.branch ? (branchDecisions.get(wt.branch) ?? null) : null;
-      const registeredBySession = registeredWorktreePaths.has(normalizeWorktreePath(wt.path));
+      // #17815: diretório atual de processo ou sessão viva conta como registrado.
+      const registeredBySession =
+        registeredWorktreePaths.has(normalizeWorktreePath(wt.path)) || !!findCwdHolder(wt.path, listCwdHolders());
       const decision = classifyWorktreeForCleanup({
         path: wt.path,
         branch: wt.branch,
@@ -418,6 +422,17 @@ async function main(): Promise<void> {
           `${LOG_PREFIX} pulando remoção de ${w.path}: estava limpo na classificação mas não está mais agora (${recheckedStatus}) — provável escrita concorrente, needs-review nesta rodada.`,
         );
         continue;
+      }
+      // #17815: `data/` própria é ignorada pelo git; sem cópia íntegra, não remove.
+      const ownData = rescueOwnData(w.path, cwd);
+      if (!ownData.ok) {
+        console.error(
+          `${LOG_PREFIX} pulando remoção de ${w.path}: não deu para copiar ${citeOwnDataFiles(ownData.files)} (${ownData.error}).`,
+        );
+        continue;
+      }
+      if (ownData.files.length > 0) {
+        console.log(`${LOG_PREFIX} ${w.path}: ${citeOwnDataFiles(ownData.files)}; cópia em ${ownData.rescueDir ?? "(nada fora do repo)"}.`);
       }
       const removeResult = execFileSyncCaptured(["worktree", "remove", "--force", w.path], cwd);
       // Limpeza pós-git em resolveWorktreeRemoval, helper único com
