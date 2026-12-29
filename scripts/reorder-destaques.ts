@@ -504,6 +504,10 @@ export function reorderHighlightsInJson(
   // Preserva slots após os N reordenados (ex: runners-up em posição 3+)
   const tail = h.slice(newOrder.length);
   json.highlights = [...reordered, ...tail];
+  // #17637: `rank` é a posição; sem renumerar, o item levava o rank antigo.
+  (json.highlights as unknown[]).forEach((x, i) => {
+    if (x && typeof x === "object") (x as { rank?: number }).rank = i + 1;
+  });
   return true;
 }
 

@@ -50,6 +50,7 @@ const EXPECTED_RULES: Array<[id: string, sourceIssue: string]> = [
   ["capture-failed-submission-count", "#2878"],
   ["top3-merit-warning", "#10792"],
   ["has-negative-impact-highlight", "#3916"],
+  ["destaque-rank-matches-position", "#17637"],
   ["fact-recurrence", "#11083"],
   ["intra-edition-fact-recurrence", "#11173"],
   ["lancamento-sem-fabricante", "#12595"],

@@ -54,7 +54,7 @@
  *
  * Uso:
  *   npx tsx scripts/promote-to-destaque.ts --edition-dir data/editions/2609/260924 \
- *     --url https://exemplo.com/artigo --position 1 [--dry-run]
+ *     --url https://exemplo.com/artigo --position 1 [--negative-impact sim|nao] [--dry-run]
  */
 import { existsSync, readFileSync } from "node:fs";
 import {
@@ -105,6 +105,12 @@ import { useMelhorPostReselectStep } from "./lib/use-melhor-post.ts"; // #9755
 import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
 import { destaqueCropReviewStep, destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955, #14966
 import { promotedSourceUnreadWarning } from "./lib/diaria/source-readability.ts"; // #12258
+import {
+  classifyPromotedHighlight,
+  parseNegativeImpactFlag,
+  unclassifiedWarning,
+  type NegativeImpactStatus,
+} from "./lib/negative-impact-classification.ts"; // #17636
 
 /** Pure: newOrder que insere o slot vazio (3) na `position` (1..3). */
 export function insertionOrder(position: number): number[] {
@@ -300,6 +306,8 @@ export interface PromoteResult {
   next_steps: string[];
   /** #9755: o que mudou no texto de 02-reviewed.md (`null` = md ausente). */
   md_updates: PromoteMdUpdates | null;
+  /** #17636: classificação com que o destaque promovido ficou gravado. */
+  negative_impact: NegativeImpactStatus;
 }
 
 export function promoteToDestaque(
@@ -307,6 +315,7 @@ export function promoteToDestaque(
   url: string,
   position: number,
   dryRun = false,
+  negativeImpact?: boolean,
 ): PromoteResult {
   const internalDir = resolve(editionDir, "_internal");
   const newOrder = insertionOrder(position);
@@ -323,6 +332,7 @@ export function promoteToDestaque(
   const updated: Array<{ path: string; data: ApprovedJson }> = [];
   let sourceBucket: string | null = null;
   let promotedTitle: string | null = null;
+  let negativeStatus: NegativeImpactStatus = "sem_classificacao";
   for (const p of approvedPaths) {
     const data = readJson(p) as ApprovedJson;
     const r = promoteInApprovedJson(data, url, position);
@@ -330,6 +340,8 @@ export function promoteToDestaque(
       throw new Error(`URL não encontrada em nenhum bucket de ${p}: ${url}`);
     }
     sourceBucket = sourceBucket ?? r.sourceBucket;
+    const status = classifyPromotedHighlight(data.highlights![position - 1], negativeImpact); // #17636
+    if (promotedTitle === null) negativeStatus = status;
     if (promotedTitle === null) {
       const art = (data.highlights![position - 1] as { article?: { title?: unknown } }).article;
       promotedTitle = typeof art?.title === "string" && art.title.trim() ? art.title.trim() : url;
@@ -340,6 +352,7 @@ export function promoteToDestaque(
     updated.push({ path: p, data });
   }
   const pos = position as 1 | 2 | 3; // validado por insertionOrder()
+  if (negativeStatus === "sem_classificacao") warnings.push(unclassifiedWarning(position, promotedTitle!));
 
   // 1. Arquivos binários/prompt primeiro (única etapa capaz de abortar no
   //    meio — mesmo sequenciamento de reorder-destaques.ts, #5087).
@@ -572,6 +585,7 @@ export function promoteToDestaque(
     warnings,
     next_steps: nextSteps,
     md_updates: mdUpdates,
+    negative_impact: negativeStatus,
   };
 }
 
@@ -581,11 +595,12 @@ function main(): void {
   const url = args.url;
   const position = parseInt(args.position ?? "", 10);
   if (!editionDir || !url || !Number.isFinite(position)) {
-    console.error("Uso: promote-to-destaque.ts --edition-dir <dir> --url <url do item> --position <1|2|3> [--dry-run]");
+    console.error("Uso: promote-to-destaque.ts --edition-dir <dir> --url <url do item> --position <1|2|3> [--negative-impact sim|nao] [--dry-run]");
     process.exit(2);
   }
   try {
-    const result = promoteToDestaque(resolve(editionDir), url, position, args["dry-run"] === "true");
+    const negativeImpact = parseNegativeImpactFlag(args["negative-impact"], "--negative-impact");
+    const result = promoteToDestaque(resolve(editionDir), url, position, args["dry-run"] === "true", negativeImpact);
     for (const w of result.warnings) console.error(`⚠️  ${w}`);
     console.log(JSON.stringify(result, null, 2));
   } catch (e) {
