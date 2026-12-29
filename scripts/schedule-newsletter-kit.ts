@@ -378,7 +378,7 @@ export async function main(
   process.exitCode = result.ok ? 0 : result.code;
 }
 
-if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "schedule-newsletter-kit.ts")) process.exitCode = 2; // #17747
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "schedule-newsletter-kit.ts")) process.exitCode = 1; // #17747
 else if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     // #464 (achado do review, PR #6096): sem este `.catch`, uma exceção não
