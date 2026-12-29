@@ -61,6 +61,7 @@
 
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
+import { dbConflictAbortMessage } from "./lib/single-writer-guard.ts";
 import { getArg, getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { listSnapshotDates } from "./lib/beehiiv-backup-snapshots.ts";
 import { DEFAULT_BACKUP_ROOT, DEFAULT_ORIGEM_MAP_PATH, loadOrigemIndex, loadPreparedSubscribers } from "./cac-report.ts";
@@ -213,6 +214,13 @@ async function runBackfill(argv: string[]): Promise<void> {
   }
   const dbDir = dirname(dbPath);
   if (!existsSync(dbDir)) mkdirSync(dbDir, { recursive: true });
+
+  const dbConflict = dbConflictAbortMessage(dbPath); // #17767: escritor único
+  if (dbConflict) {
+    console.error(dbConflict);
+    process.exitCode = 1;
+    return;
+  }
 
   const db = openDiariaSubscribersDb(dbPath);
   const now = new Date().toISOString();

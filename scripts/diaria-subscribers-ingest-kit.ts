@@ -537,6 +537,24 @@ export async function main(
   const dbConflict = dbConflictAbortMessage(dbPath);
   if (dbConflict) {
     console.error(dbConflict);
+    // Contrato do captura-log: a linha exit:1 prova que a task rodou e falhou.
+    // Com o próprio log em conflito, nada é escrito nele.
+    if (hasFlag(argv, "write") && !hasFlag(argv, "skip-roster")) {
+      const logPath = getArg(argv, "captura-log") || siblingPathsForDb(dbPath).capturaLog;
+      mkdirSync(dirname(logPath), { recursive: true });
+      if (detectSiblingConflictFiles(readdirSync(dirname(logPath)), "captura-log.jsonl").length === 0) {
+        const failEntry = buildCapturaLogEntry({
+          platform: "kit",
+          capturedAt: new Date().toISOString(),
+          totalRetornadoApi: 0,
+          novosGravados: 0,
+          eventosEstado: 0,
+          exit: 1,
+          origemSerie: "kit-vivo",
+        });
+        appendFileSync(logPath, serializeCapturaLogEntry(failEntry));
+      }
+    }
     process.exitCode = 1;
     return;
   }

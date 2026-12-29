@@ -119,6 +119,7 @@ import { registerReport } from "./lib/reports-registry.ts";
 import { readProdutoBoxLiveWarning, refreshStaleProdutoBox, refreshStaleSegundoBox, todayIsoBrt } from "./monthly-produto-box.ts"; // #14962
 import { relinkPreviewInUse } from "./monthly-relink-to-diaria.ts"; // #16289
 import type { InvocationSummary } from "./clarice-schedule-group.ts";
+import { CONFLICT_COPY_WARNING_PREFIX, noteSubprocessWarnings } from "./lib/report-warning-lines.ts";
 import { describeQueroOutcome } from "./lib/clarice-quero-phrase.ts"; // #10179
 import type { ResolveFolderResult } from "./clarice-resolve-folder.ts";
 
@@ -432,6 +433,7 @@ function step<T = unknown>(
   report.note(`▶ ${label}`);
   const result = deps.exec(scriptRelPath, args);
   if (result.stderr.trim()) console.error(result.stderr.trim());
+  noteSubprocessWarnings(report, result.stderr); // #17767
   if (!okCodes.includes(result.code)) {
     const detail = result.stderr.trim().split("\n").slice(-6).join(" | ") || "(sem stderr)";
     throw new NovosAbort(`❌ ${label} falhou (exit ${result.code}): ${detail}`, {
@@ -783,6 +785,7 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
       "--send-now",
     ]);
     if (sendNow.stderr.trim()) console.error(sendNow.stderr.trim());
+    noteSubprocessWarnings(report, sendNow.stderr);
     const sendJson = parseStepJson<InvocationSummary>(sendNow.stdout);
     const reportIdSent = key; // key já inclui o prefixo "novos-" (resolveNovosKey)
 
@@ -887,7 +890,10 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
     report.note(abort.message);
     const code = resolveNovosAbortExitCode(abort, selectionPersisted);
     if (code === NOVOS_STRANDED_SELECTION_EXIT_CODE) {
-      const how = strandedKey
+      // #17767: na recusa do --create a campanha existe na cópia; disparar ou liberar agora erraria.
+      const how = abort.message.includes(CONFLICT_COPY_WARNING_PREFIX)
+        ? `Siga o "O que fazer" do aviso acima (key ${strandedKey}); não dispare nem libere a seleção antes disso.`
+        : strandedKey
         ? `Confira a campanha da key ${strandedKey} na Brevo e dispare com clarice-schedule-group.ts ` +
           `--group novos --key ${strandedKey} --send-now (o guard de envio recusa um 2º POST), ou libere a ` +
           `seleção com clarice-unblock-orphaned-selections.ts.`

@@ -207,7 +207,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import {
   readGroupCampaignsRaw as readGroupCampaignsRawStore,
-  groupCampaignsConflictWarnings,
+  CONFLICT_COPY_WARNING_PREFIX, findKeyOnlyInConflictCopy, groupCampaignsConflictWarnings,
   readGroupCampaignsTracked,
   withGroupCampaignsLock,
   writeGroupCampaignsMerged,
@@ -1488,7 +1488,11 @@ export async function runScheduleLive(
   );
 }
 
-export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+export async function main(
+  argv: string[] = process.argv.slice(2),
+  // Só os testes passam: produção resolve as pastas pelo ciclo.
+  dirs: { segmentsDir?: string; contentMonthlyDir?: string } = {},
+): Promise<void> {
   const cycle = parseCycleArg(argv);
   if (!cycle) {
     console.error("--cycle {conteúdo}-{envio} é obrigatório (ex: --cycle 2605-06).");
@@ -1512,7 +1516,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   // do listId resolvido (fallback `list-{listId}`, comportamento inalterado).
   const keyArg = getArg(argv, "key") || undefined;
 
-  const segmentsDir = clariceSegmentsDir(cycle);
+  const segmentsDir = dirs.segmentsDir ?? clariceSegmentsDir(cycle);
   // #9761: onda liberada (seleção devolvida à fila após import falho) nunca é retomada.
   if (groupArg && isWaveReleased(segmentsDir, groupArg)) {
     console.error(waveReleasedRefusal(segmentsDir, groupArg));
@@ -1564,7 +1568,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   // as imagens pro Cloudflare KV — nada de upload aqui, ver docstring do topo).
   // #9308: key de célula de variante (`-VA`/`-VB`) usa o HTML do braço
   // declarado em `_internal/ab-test.json`; demais keys seguem no default.
-  const contentMonthlyDir = resolveMonthlyDir(contentCycle);
+  const contentMonthlyDir = dirs.contentMonthlyDir ?? resolveMonthlyDir(contentCycle);
   // #9314: só lê ab-test.json pra key de variante — config quebrada não trava
   // os fluxos sem braço (clarice-novos, ondas normais).
   const htmlPath = resolveGroupCampaignHtmlPath(contentMonthlyDir, key);
@@ -1599,7 +1603,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 
   const campaignsPath = resolve(segmentsDir, "group-campaigns.json");
   const campaigns: CampaignEntry[] = readGroupCampaigns(campaignsPath);
-  // #17767: só aviso — um --create sob a key de uma campanha que ficou na cópia a duplicaria.
+  // #17767: as linhas saem com prefixo que os orquestradores levam ao relatório.
   for (const w of groupCampaignsConflictWarnings(campaignsPath)) console.error(w);
   const byKey = new Map(campaigns.map((c) => [c.key, c]));
   const existing = byKey.get(key);
@@ -1662,6 +1666,20 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       }
       console.error(`↷ ${key} já criada (#${existing.campaignId}) — pulando`);
     } else {
+      // #17767: a key só na cópia de conflito já tem campanha; criar faria a 2ª
+      // para a mesma lista. `--update-existing {esse id}` reconcilia e passa.
+      const inCopy = findKeyOnlyInConflictCopy(campaignsPath, key);
+      if (inCopy && getArg(argv, "update-existing") !== String(inCopy.campaignId)) {
+        console.error(
+          `${CONFLICT_COPY_WARNING_PREFIX} --create RECUSADO: a campanha "${key}" (campaignId ${inCopy.campaignId}, ` +
+            `status ${inCopy.status}) existe só na cópia de conflito ${inCopy.copyPath}; criar faria uma SEGUNDA ` +
+            "campanha para a mesma lista. Nada foi criado. O que fazer: conferir a campanha no painel da Brevo, " +
+            "passar a entrada dela para group-campaigns.json, mover a cópia para _conflitos-AAMMDD/ e rodar de novo " +
+            `(campanha ainda em rascunho: --create --update-existing ${inCopy.campaignId}). Se a seleção desta lista ` +
+            "já está no sent-or-queued.json, os contatos ficam presos até isso: não os libere antes de conferir.",
+        );
+        process.exit(1);
+      }
       // #6307: guard preventivo — só se aplica ao braço `--group` (a key
       // digitada à mão do caminho de recuperação manual, causa raiz do
       // incidente); o braço `--list-id` usa `list-{listId}` como default,

@@ -17,6 +17,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { relinkPreviewInUse } from "../scripts/monthly-relink-to-diaria.ts";
 import { checkListCapacity } from "../scripts/clarice-check-list-capacity.ts";
+import { CONFLICT_COPY_WARNING_PREFIX } from "../scripts/lib/clarice-group-campaigns-store.ts";
 import { readNovosCutoff } from "../scripts/lib/clarice-novos-cutoff.ts";
 import { readNovosRunStatus } from "../scripts/lib/clarice-novos-run-status.ts";
 import { decisionDriftReportLines } from "../scripts/lib/decision-state-drift.ts";
@@ -160,6 +161,20 @@ describe("clarice-novos-run (#4941)", () => {
   function freshRoot(): string {
     return mkdtempSync(join(tmpdir(), "clarice-novos-run-"));
   }
+
+  it("#17767: --create recusado leva o motivo ao relatório, com os contatos dados como presos", async () => {
+    const dir = freshRoot();
+    const recusa = `${CONFLICT_COPY_WARNING_PREFIX} --create RECUSADO: motivo. O que fazer: reconciliar.`;
+    const { exec } = makeFakeExec({
+      ...goldenHandlers(),
+      "scripts/clarice-schedule-group.ts": { code: 1, stdout: "", stderr: `${recusa}\n` },
+    });
+    const r = await runNovos([], baseDeps(dir, { exec }));
+    assert.equal(r.code, 4, r.reportMarkdown);
+    assert.ok(r.reportMarkdown.split("\n").includes(`- ${recusa}`), r.reportMarkdown);
+    assert.match(r.reportMarkdown, /contatos PRESOS.*não dispare nem libere/);
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   // ── helpers pequenos ──────────────────────────────────────────────────
 

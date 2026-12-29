@@ -313,6 +313,10 @@ export function findPendingWavesToday(
   return pending;
 }
 
+function campaignsPathFor(rootDir: string, cycle: string): string {
+  return resolve(clariceSegmentsDir(cycle, resolve(rootDir, "data", "clarice-subscribers")), "group-campaigns.json");
+}
+
 /**
  * `onInvalid` — achado HIGH do silent-failure-hunter no review da PR: um
  * `group-campaigns.json` corrompido (escrita interrompida, conflito de sync
@@ -323,10 +327,6 @@ export function findPendingWavesToday(
  * Ausência (arquivo nunca existiu) continua silenciosa — legítimo, é o
  * caso normal do 1º dia de um ciclo.
  */
-function campaignsPathFor(rootDir: string, cycle: string): string {
-  return resolve(clariceSegmentsDir(cycle, resolve(rootDir, "data", "clarice-subscribers")), "group-campaigns.json");
-}
-
 function readCampaignEntries(rootDir: string, cycle: string, onInvalid: (msg: string) => void): CampaignEntry[] {
   const p = campaignsPathFor(rootDir, cycle);
   try {
@@ -662,7 +662,7 @@ export async function runEnvioGuard(deps: EnvioGuardDeps): Promise<EnvioGuardRes
     // #17767: só aviso. Suspender ou liberar segue decidido sem a cópia.
     const copyWarnings = groupCampaignsConflictWarnings(campaignsPathFor(deps.rootDir, cycle));
     for (const w of copyWarnings) report.note(w);
-    if (copyWarnings.length > 0) report.titleSuffix = " — ⚠️ cópia de conflito de group-campaigns.json";
+    if (copyWarnings.length > 0) report.titleSuffix = " — ⚠️ conferir group-campaigns.json";
 
     // #5220 — retry com backoff (orçamento MENOR que o par das 19:00, ver
     // `GUARD_TRANSIENT_RETRY_BUDGET`) em vez de abortar direto na 1ª falha
