@@ -43,6 +43,7 @@ import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./li
 import { PIPELINE_LAST_RESORT_FLAG } from "./lib/paid-image-flag.js";
 import { writeImageGeneratorSidecar } from "./lib/shared/image-generator-sidecar.ts"; // #9095
 import { logEvent } from "./lib/run-log.ts"; // #9095
+import { knownAgyVersion } from "./lib/agy-version.ts"; // #17705
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSdPrompt } from "./lib/schemas/image-generate.ts"; // #649
@@ -508,14 +509,15 @@ async function main() {
       },
       onFallback: (fbBackend, e) => {
         const code = (e as { status?: number }).status ?? 1;
-        console.error(`image-generate: ${generator} falhou — fallback configurado: ${fbBackend} (${IMAGE_FALLBACK_SCRIPTS[fbBackend]}).`);
+        const agyVersion = generator === "antigravity" ? knownAgyVersion() : undefined;
+        console.error(`image-generate: ${generator} falhou${agyVersion ? ` (agy ${agyVersion})` : ""} — fallback configurado: ${fbBackend} (${IMAGE_FALLBACK_SCRIPTS[fbBackend]}).`);
         // #9095: fallback visível no run-log (antes só no stderr).
         logEvent({
           edition,
           stage: 3,
           agent: "image-generate",
           level: "warn",
-          message: `${generator} falhou (exit ${code}) para ${destaque} — fallback para ${fbBackend}`,
+          message: `${generator} falhou (exit ${code}${agyVersion ? `, agy ${agyVersion}` : ""}) para ${destaque} — fallback para ${fbBackend}`,
           details: { destaque, fallback: fbBackend, use: imageUse ?? null },
         }, ROOT);
       },
