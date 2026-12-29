@@ -19,6 +19,7 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync, chmodSync, mkdirS
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fakeGhEnv, writeFakeGh } from "./_helpers/fake-gh.ts";
+import { realNowMs } from "./_helpers/real-clock.ts";
 
 const SCRIPT = join(import.meta.dirname, "..", "scripts", "systemd", "node-modules-health-check.sh");
 
@@ -96,7 +97,7 @@ exit 0
   if (opts.stateContent !== undefined) writeFileSync(state, opts.stateContent);
   if (opts.prefillStateWithNow) {
     // Alerta "agora mesmo" → cooldown cheio (default 4h) na mesma run seguinte
-    const now = Math.floor(Date.now() / 1000);
+    const now = Math.floor(realNowMs() / 1000); // comparado com `date +%s`
     writeFileSync(state, `tsx ${now}\n`);
   }
 
@@ -263,7 +264,7 @@ describe("node-modules-health-check.sh (#6030)", { skip: process.platform === "w
   });
 
   it("#17442: timestamp inválido ou no futuro não aborta nem silencia", () => {
-    const future = Math.floor(Date.now() / 1000) + 3600;
+    const future = Math.floor(realNowMs() / 1000) + 3600;
     for (const ts of ["089", "99999999999999999999", "0999999999", String(future)]) {
       const r = runScript({ nodeModules: MISSING, stateContent: `tsx ${ts}\n` });
       assert.equal(r.status, 0, ts);

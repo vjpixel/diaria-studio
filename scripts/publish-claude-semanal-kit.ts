@@ -6,7 +6,7 @@
  * `platform.config.json` → `kit_claude_semanal.audience_tag` (Conselho e
  * Núcleo, #14544). Lê o rascunho do writer (`data/claude-semanal/{AAMMDD}/_internal/02-draft.json`),
  * renderiza com `lib/claude-semanal.ts` e cria o broadcast AGENDADO para o
- * horário configurado (default domingo 08:00 BRT). Em `/diaria-claude-semanal`,
+ * horário configurado (default domingo 18:00 BRT). Em `/diaria-claude-semanal`,
  * o dry-run e o `--check-audience` rodam no Passo 5 (prévia) e o `--send` só no
  * Passo 7, depois da aprovação do editor no gate do Passo 6.
  *

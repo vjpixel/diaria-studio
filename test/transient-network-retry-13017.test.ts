@@ -260,6 +260,10 @@ describe("registro: quem tem retry de rede (#13017)", () => {
     "Diaria-Aula-Inscritos-Noite",
     // #16367: um GET sem credencial no host publico do Studio, sem efeito.
     "Diaria-Studio-Tunnel-Access-Check",
+    // #17853: `sync-semanais-apoio.ts --push`, não envia nada. Rerrodar depois de
+    // gravação parcial regrava a mesma página e completa o índice, que entra por
+    // último e nunca encolhe (mesmo passo de `Diaria-Artigos-Apoio-Kv-Sync`).
+    "Diaria-Claude-Semanal-Paginas",
   ];
   // Enviam e NÃO são idempotentes sob rerrodada (15/11/2026):
   // - Onboarding-Welcome-Run: o e-mail 1/2 só é marcado depois da resposta do

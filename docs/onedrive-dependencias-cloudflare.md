@@ -568,6 +568,7 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 | Diaria-Pr-Queue-Metrics | daily 07:35 | declarada | `scripts/measure-pr-queue.ts` | `pr-queue-metrics/.measure.log` |  | G10 (só lê o GitHub e acrescenta em `data/pr-queue-metrics/history.jsonl`, #16838) |
 | Diaria-Apoios-Diff-Alarm | daily 09:45 | armada | `scripts/apoios-diff-alarm.ts` | `apoia-se/.diff-alarm.log` |  | G7, G10 |
 | Diaria-Artigos-Apoio-Kv-Sync | daily 10:17 | armada | `scripts/sync-artigos-apoio-kv.ts`, `scripts/sync-semanais-apoio.ts` | `apoia-se/.artigos-kv-sync.log` | `apoia-se/contacts.jsonl` | G7, G10 |
+| Diaria-Claude-Semanal-Paginas | weekly Sunday 18:47 | declarada | `scripts/sync-semanais-apoio.ts` | `claude-semanal/.paginas-sync.log` |  | G10 |
 | Diaria-Kv-Image-Binding-Smoke | daily 06:45 | desarmada | `scripts/check-kv-image-binding.ts` | `kv-image-smoke/.check.log` |  | G10 |
 | Diaria-Regen-Home-Watchdog | daily 06:20 | armada | `scripts/check-regen-home.ts` | `regen-home-watchdog/.check.log` |  | G1, G10 |
 | Diaria-Video-D1-Link-Watch | daily 06:05 | armada | `scripts/video-d1-link-watch.ts` | `video-d1-link-watch/.watch.log` | `editions` | G4, G1, G10 |

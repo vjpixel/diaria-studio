@@ -49,6 +49,7 @@ import {
   SESSION_ID_REQUIRED_SUBCOMMANDS,
   resolveEnvInjectedSessionId,
 } from "../scripts/lib/session-id-required-subcommands.ts";
+import { realNowMs } from "./_helpers/real-clock.ts";
 
 /** #11243: pulado só no Windows (Neo); no CI Linux e no `300` roda normal. */
 const SKIP_WIN32 = process.platform === "win32" && "#11243: elo Codex do Hermes, que só roda no 300 (Linux): executa os scripts bash do elo, hooks de git e gh shim com shebang";
@@ -942,7 +943,7 @@ describe("#10560 — preflight fail-closed", () => {
     assert.match(r1.stderr, /RATE-LIMIT\/QUOTA/);
     const marker = join(runTmp, "codex-lane-quota-exhausted-until");
     assert.ok(existsSync(marker), "marcador de cota do codex não foi gravado");
-    assert.ok(Number(readFileSync(marker, "utf8").trim()) > Date.now() / 1000);
+    assert.ok(Number(readFileSync(marker, "utf8").trim()) > realNowMs() / 1000); // gravado com `date` do bash
     rmSync(join(runTmp, "codex-argv.log"));
     const r2 = runWrapper(env);
     assert.equal(r2.status, 0, r2.stderr);

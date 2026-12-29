@@ -78,7 +78,7 @@ Cópia dos parágrafos que o `CLAUDE.md` encurtou nessa data, sem alteração (e
 
 ### E-mail semanal do Claude
 
-**E-mail semanal do Claude:** `/diaria-claude-semanal [AAMMDD-do-domingo]` (#14329), também no pacote (#15394; com `--no-gates` fica pendente): atualizações oficiais do Claude para assinantes (resumo + "como usar"), gate do editor, broadcast Kit `public: false` agendado para domingo 08:00 BRT; público Conselho e Núcleo (#14544), em `platform.config.json` → `kit_claude_semanal`; nunca pula semana.
+**E-mail semanal do Claude:** `/diaria-claude-semanal [AAMMDD-do-domingo]` (#14329), também no pacote (#15394; com `--no-gates` fica pendente): atualizações oficiais do Claude para assinantes (resumo + "como usar"), gate do editor, broadcast Kit `public: false` agendado para domingo 18:00 BRT; público Conselho e Núcleo (#14544), em `platform.config.json` → `kit_claude_semanal`; nunca pula semana.
 
 ### Série de verticais
 
