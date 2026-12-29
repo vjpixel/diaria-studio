@@ -51,7 +51,7 @@
 // atribuição na frente do `gh pr create`.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -62,6 +62,7 @@ import { isStudioCheckout as defaultIsStudioCheckout, studioLogRoot } from "./li
 import { resolveCommandWords, tokenizeShell } from "../../scripts/lib/protected-path-bash-write.mjs";
 import { readReceipt as defaultReadReceipt } from "../../scripts/lib/pr-preflight-receipt.mjs";
 import { hookFailureReason, warnHookFailure } from "./lib/hook-failure-warning.mjs";
+import { persistHookRunLog } from "./lib/hook-run-log.mjs";
 
 export { normalizeMsysPath };
 
@@ -571,16 +572,9 @@ export function buildTimeoutMessage({ cwd, base, bodyPath = null, sessionId = nu
 }
 
 /** Evento em `data/run-log.jsonl`; fail-soft. */
-export function logPreflightEvent(message, details, { repoRoot, level = "info", appendFn = appendFileSync, mkdirFn = mkdirSync } = {}) {
-  try {
-    if (typeof repoRoot !== "string" || repoRoot === "") return;
-    const event = { timestamp: new Date().toISOString(), edition: null, stage: null, agent: "pr-create-preflight-guard", level, message, details };
-    const logPath = join(repoRoot, "data", "run-log.jsonl");
-    mkdirFn(dirname(logPath), { recursive: true });
-    appendFn(logPath, JSON.stringify(event) + "\n", "utf8");
-  } catch {
-    // nunca propaga
-  }
+export function logPreflightEvent(message, details, { repoRoot, level = "info", appendFn, mkdirFn } = {}) {
+  const event = { timestamp: new Date().toISOString(), edition: null, stage: null, agent: "pr-create-preflight-guard", level, message, details };
+  persistHookRunLog(repoRoot, event, { appendFn, mkdirFn });
 }
 
 /** Primeiro filtro (puro, sem disco), exportado para o despachante (#14045). */

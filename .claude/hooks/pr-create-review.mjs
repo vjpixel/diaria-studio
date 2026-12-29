@@ -123,7 +123,7 @@
 // rationale. Keep the two in sync by hand; each side has its own test file.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -131,6 +131,7 @@ import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
 import { ANY_NON_STUDIO_REPO, isForeignRepo } from "./lib/gh-target-repo.mjs";
 import { runsGhPrCreate } from "./lib/gh-pr-create-command.mjs";
 import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
+import { persistHookRunLog } from "./lib/hook-run-log.mjs";
 
 // 24h bounds "stuck active forever" for another session's (or an anonymous)
 // marker if Fase 2's cleanup is ever skipped. The caller's OWN marker only
@@ -737,7 +738,7 @@ function agentCountForEffort(effort) {
  */
 export function logEffortDecision(
   { prUrl, effort, reason },
-  { repoRoot = resolveMainRepoRoot(), appendFn = appendFileSync, mkdirFn = mkdirSync } = {},
+  { repoRoot = resolveMainRepoRoot(), appendFn, mkdirFn } = {},
 ) {
   try {
     const pr = prUrl?.match(/\/pull\/(\d+)/)?.[1] ?? null;
@@ -750,9 +751,7 @@ export function logEffortDecision(
       message: "effort_resolved",
       details: { pr, effort, motivo: reason, agentes: agentCountForEffort(effort) },
     };
-    const logPath = join(repoRoot, "data", "run-log.jsonl");
-    mkdirFn(dirname(logPath), { recursive: true });
-    appendFn(logPath, JSON.stringify(event) + "\n", "utf8");
+    persistHookRunLog(repoRoot, event, { appendFn, mkdirFn });
   } catch {
     // Swallow everything, same contract as the rest of this file: a logging
     // failure must never block PR creation or the review instruction.
@@ -1487,7 +1486,7 @@ export function shouldEmitReviewInstruction(toolResponseText, command) {
  */
 export function logSuppressedReviewInstruction(
   { reason, command },
-  { repoRoot = resolveMainRepoRoot(), appendFn = appendFileSync, mkdirFn = mkdirSync } = {},
+  { repoRoot = resolveMainRepoRoot(), appendFn, mkdirFn } = {},
 ) {
   try {
     const event = {
@@ -1502,9 +1501,7 @@ export function logSuppressedReviewInstruction(
         command: typeof command === "string" ? command.slice(0, 500) : null,
       },
     };
-    const logPath = join(repoRoot, "data", "run-log.jsonl");
-    mkdirFn(dirname(logPath), { recursive: true });
-    appendFn(logPath, JSON.stringify(event) + "\n", "utf8");
+    persistHookRunLog(repoRoot, event, { appendFn, mkdirFn });
   } catch {
     // Swallow everything, same contract as logEffortDecision above.
   }

@@ -75,15 +75,18 @@
 // CUSTO E FAIL-OPEN
 // ─────────────────────────────────────────────────────────────────────────
 //
-// Roda em toda chamada de ferramenta, então não pode custar caro: nenhum
-// subprocesso (a branch sai de ler `.git/HEAD`; a raiz do checkout principal
-// sai de ler `.git`), e um throttle de `MIN_WRITE_INTERVAL_MS` evita reescrever
+// Roda em toda chamada de ferramenta, então não pode custar caro: nada é
+// esperado de subprocesso (a branch sai de ler `.git/HEAD`; a raiz do checkout
+// principal sai de ler `.git`), e um throttle de `MIN_WRITE_INTERVAL_MS` evita reescrever
 // o arquivo quando nada mudou — `data/sessions/` vive sob o link `data/`
 // (Google Drive), e escrita de alta frequência ali é exatamente o que gera cópia
 // de conflito (`-safeBackup-NNNN` no OneDrive, #5427/#6130).
 //
-// Fail-open TOTAL, sem exceção: este hook NUNCA emite saída (não altera nem
-// bloqueia nada) e engole toda exceção. Um beacon quebrado pode custar
+// Desde o #17681 a leitura e a escrita em `data/sessions/` acontecem num filho
+// destacado, que ninguém espera. O registro continua no mesmo arquivo e formato.
+//
+// Fail-open TOTAL, sem exceção: este hook não altera nem bloqueia nada (a única
+// saída é um `systemMessage` de aviso) e engole toda exceção. Um beacon quebrado pode custar
 // visibilidade; nunca pode custar uma chamada de ferramenta do editor.
 //
 // Self-contained (nenhum import de `scripts/*.ts`): mesma razão documentada em
@@ -103,12 +106,13 @@
 // si só), mas não prova mais paridade cruzada nenhuma — nem o título dos
 // testes lá afirma isso.
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { hostname, tmpdir } from "node:os";
 import { breakStaleLock, tryAcquireOwnedLock } from "./lib/registry-lock.mjs";
-import { appendHookRunLog } from "./lib/hook-run-log.mjs";
+import { appendHookRunLog, hookDataSyncMode, spawnDetachedNode, spawnInSlot } from "./lib/hook-run-log.mjs";
 import { isEndedSessionRecord, isRecordEndedBy, latestEndMs, readEndedEvents } from "./lib/session-ended.mjs";
 import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
@@ -136,6 +140,9 @@ export const TOUCHED_PATHS_CAP = 200;
  * mudou (nenhum caminho novo, mesma branch, mesmo verbo). Ver "CUSTO" acima.
  */
 export const MIN_WRITE_INTERVAL_MS = 5000;
+
+/** Diferença de relógio tolerada num `lastHeartbeat` adiantado (#17681). */
+const MAX_CLOCK_SKEW_MS = 60 * 1000;
 
 /** Sanitiza o hostname pra nome de arquivo seguro. Nunca lança. */
 export function machineTag() {
@@ -449,21 +456,31 @@ export function collapsePaths(paths, cap = TOUCHED_PATHS_CAP) {
 export function buildBeaconRecord(previous, event) {
   const { kind, machineTag: tag, sessionId, branch, newPaths, verb, nowIso, pid, worktreeBranches } = event;
   const nowMs = Date.parse(nowIso);
+  // #17681: caminhos reenviados de antes de um commit contam como tocados, não
+  // como não-commitados.
+  const touchedNow = [...newPaths, ...(event.committedPaths ?? [])];
+  // Relógio de quem grava (a gravação destacada pode rodar bem depois de `nowIso`).
+  const wallMs = event.wallMs ?? nowMs;
+  const prevMs = Date.parse(previous?.lastHeartbeat ?? "");
+  // `lastHeartbeat` além disto está no futuro: não segura nem o freio nem o relógio.
+  const plausible = Number.isFinite(prevMs) && prevMs - wallMs <= MAX_CLOCK_SKEW_MS;
 
   const prevTouched = previous?.touched_paths ?? [];
   const prevDirty = previous?.dirty_paths ?? [];
-  const added = newPaths.filter((p) => !prevTouched.includes(p));
+  const added = touchedNow.filter((p) => !prevTouched.includes(p));
 
   const branchChanged = Boolean(branch) && previous?.branch !== branch;
   const verbChanged = Boolean(verb) && previous?.last_action?.verb !== verb;
   const nothingNew = added.length === 0 && !branchChanged && !verbChanged;
 
-  if (previous && nothingNew) {
-    const lastMs = Date.parse(previous.lastHeartbeat ?? "");
-    if (Number.isFinite(lastMs) && Number.isFinite(nowMs) && nowMs - lastMs < MIN_WRITE_INTERVAL_MS) {
-      return null; // throttle: nada novo e o último write foi agora há pouco
-    }
+  if (previous && nothingNew && plausible && nowMs - prevMs < MIN_WRITE_INTERVAL_MS) {
+    return null; // throttle: nada novo e o último write foi agora há pouco
   }
+
+  // #17681: a gravação é destacada e pode chegar depois de uma mais nova. Nesse
+  // caso só soma caminhos: não volta o relógio, não zera o não-commitado e não
+  // sobrepõe branch nem última ação.
+  const outOfOrder = plausible && prevMs > nowMs;
 
   const record = {
     ...(previous ?? {}),
@@ -471,13 +488,13 @@ export function buildBeaconRecord(previous, event) {
     machineTag: previous?.machineTag ?? tag,
     sessionId,
     startedAt: previous?.startedAt ?? nowIso,
-    lastHeartbeat: nowIso,
+    lastHeartbeat: outOfOrder ? previous.lastHeartbeat : nowIso,
     claimed_issues: previous?.claimed_issues ?? [],
-    touched_paths: collapsePaths([...prevTouched, ...newPaths]),
+    touched_paths: collapsePaths([...prevTouched, ...touchedNow]),
     // `git commit` zera o não-commitado; qualquer outra coisa acumula.
-    dirty_paths: verb === "commit" ? [] : collapsePaths([...prevDirty, ...newPaths]),
+    dirty_paths: verb === "commit" && !outOfOrder ? [] : collapsePaths([...prevDirty, ...newPaths]),
   };
-  if (branch) record.branch = branch;
+  if (branch && !(outOfOrder && previous.branch)) record.branch = branch;
   // #7722 item 2 — campo NOVO `known_worktrees` (nunca `worktrees`, de
   // propósito — self-review da PR achou que reaproveitar `worktrees`
   // quebraria o contrato ESTREITO que `activeSessionWorktreePaths`,
@@ -497,7 +514,7 @@ export function buildBeaconRecord(previous, event) {
   record.known_worktrees = (worktreeBranches ?? [])
     .filter((w) => w.path)
     .map((w) => ({ path: w.path, branch: w.branch }));
-  if (verb) record.last_action = { verb, at: nowIso };
+  if (verb && !(outOfOrder && previous.last_action)) record.last_action = { verb, at: nowIso };
   if (previous?.pid === undefined && pid !== undefined) record.pid = pid;
   return record;
 }
@@ -930,6 +947,397 @@ export function logBeaconLockErrorOnce(repoRoot, sessionId, err, deps = {}) {
   return true;
 }
 
+// #17681: daqui para baixo, o processo do hook só lê o que é local (stdin, o
+// `.git` do checkout e o tmpdir) e não abre nada em `data/`, que é link para o
+// Google Drive. Quem lê e grava o registro é um filho destacado deste mesmo
+// arquivo. No tmpdir, por sessão e checkout: o estado do hook
+// (`diaria-beacon-stamp`) e a confirmação do filho (`diaria-beacon-confirm`).
+
+/** `argv[2]` que põe este arquivo no modo de gravação. */
+export const BEACON_WRITE_FLAG = "--write";
+
+/** Lançamento sem confirmação há mais que isto gera aviso, repetido no máximo nesse intervalo. */
+export const UNCONFIRMED_WARN_MS = 10 * 60 * 1000;
+
+const TMP_SWEEP_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const TMP_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+function safeSessionId(sessionId) {
+  return String(sessionId ?? "").replace(/[^A-Za-z0-9_.-]/g, "_") || "sem-sessao";
+}
+
+/** Teto de bytes de caminhos por lançamento: o Windows limita a linha de comando. */
+export const MAX_SENT_PATH_BYTES = 16_000;
+
+/** Estado e confirmação são por sessão E checkout: caminho de um repo nunca vai pro registro de outro. */
+function beaconStateKey(sessionId, mainRoot) {
+  const root = createHash("sha1").update(String(mainRoot ?? "")).digest("hex").slice(0, 12);
+  return `${safeSessionId(sessionId)}-${root}`;
+}
+
+function readStateFile(file) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * `true` quando `dir` está dentro de `<repoRoot>/data`, pelo caminho do link ou
+ * pelo alvo dele. Só compara texto e lê o próprio link: nada é aberto em `data/`.
+ */
+export function isUnderDataLink(dir, repoRoot, { readlink = readlinkSync, platform = process.platform } = {}) {
+  try {
+    if (typeof dir !== "string" || dir.trim() === "") return false;
+    const norm = (p) => {
+      const s = resolvePath(p).replaceAll("\\", "/").replace(/^\/\/\?\//, "").replace(/\/+$/, "");
+      return platform === "win32" ? s.toLowerCase() : s;
+    };
+    const at = norm(dir);
+    const within = (root) => {
+      const r = norm(root);
+      return at === r || at.startsWith(`${r}/`);
+    };
+    const link = join(repoRoot, "data");
+    if (within(link)) return true;
+    // Dentro do repo e fora de `data/`, o alvo não importa: nem o link é lido.
+    if (within(repoRoot)) return false;
+    try {
+      return within(resolvePath(repoRoot, String(readlink(link)).replace(/^\\\\\?\\/, "")));
+    } catch {
+      return false; // `data` ausente ou diretório comum
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** Chamado pelo filho depois de gravar: `ms` é o instante do lançamento dele. Nunca lança. */
+export function confirmBeacon(sessionId, mainRoot, ms, tmpRoot = tmpdir()) {
+  try {
+    const file = join(tmpRoot, "diaria-beacon-confirm", beaconStateKey(sessionId, mainRoot));
+    if (!(readStateFile(file).ms >= ms)) writeJsonAtomic(file, { ms });
+  } catch {
+    // sem confirmação o hook reenvia os caminhos e, persistindo, avisa
+  }
+}
+
+/** Apaga estado de sessão com mais de 7 dias, no máximo uma vez por dia. Roda no filho. */
+export function sweepBeaconTmp(tmpRoot = tmpdir(), nowMs = Date.now()) {
+  const flag = join(tmpRoot, "diaria-beacon-sweep");
+  try {
+    if (nowMs - statSync(flag).mtimeMs < TMP_SWEEP_INTERVAL_MS) return;
+  } catch {
+    // primeira vez
+  }
+  const dropIfOld = (file) => {
+    try {
+      if (nowMs - statSync(file).mtimeMs > TMP_SWEEP_AGE_MS) unlinkSync(file);
+    } catch {
+      // já recolhido
+    }
+  };
+  try {
+    writeFileSync(flag, "");
+    for (const name of readdirSync(tmpRoot)) {
+      if (/^diaria-beacon-(skipped|lockerr|writeerr)-/.test(name)) dropIfOld(join(tmpRoot, name));
+    }
+    for (const sub of ["diaria-beacon-stamp", "diaria-beacon-confirm"]) {
+      const dir = join(tmpRoot, sub);
+      if (existsSync(dir)) for (const name of readdirSync(dir)) dropIfOld(join(dir, name));
+    }
+  } catch {
+    // limpeza é acessória
+  }
+}
+
+/**
+ * Lança o filho que grava o beacon, se houver o que gravar. Só toca o tmpdir.
+ * Caminho não confirmado vai junto no próximo lançamento; o anterior a um commit
+ * vai como `committedPaths`, para não voltar a `dirty_paths`. O freio é o mesmo
+ * `MIN_WRITE_INTERVAL_MS` do registro, para não custar um processo por chamada
+ * de ferramenta (#14599).
+ */
+export function dispatchBeacon(
+  job,
+  { tmpRoot = tmpdir(), nowMs = Date.now(), launch = spawnDetachedNode, write = (s) => process.stdout.write(s) } = {},
+) {
+  const key = beaconStateKey(job.sessionId, job.mainRoot);
+  const stateFile = join(tmpRoot, "diaria-beacon-stamp", key);
+  const state = readStateFile(stateFile);
+  const confirmed = readStateFile(join(tmpRoot, "diaria-beacon-confirm", key)).ms ?? -Infinity;
+  // `ms: null` = ainda não enviado (não coube): confirmação nenhuma o descarta.
+  const pending = (Array.isArray(state.pending) ? state.pending : []).filter((e) => e && (e.ms === null || e.ms > confirmed));
+  const messages = [];
+
+  let { since = null, warnedAt = null } = state;
+  if (!(state.tried > confirmed)) since = warnedAt = null;
+  else if (since === null || confirmed >= since) {
+    since = state.tried;
+    warnedAt = null;
+  }
+  const warnDue = warnedAt === null || nowMs - warnedAt >= UNCONFIRMED_WARN_MS;
+  if (since !== null && warnDue && nowMs - since > UNCONFIRMED_WARN_MS) {
+    warnedAt = nowMs;
+    messages.push("há heartbeats sem confirmação de gravação há mais de 10 min");
+  }
+
+  const age = nowMs - state.ms;
+  const recent =
+    job.newPaths.length === 0 && !job.verb && state.branch === job.branch && age >= 0 && age < MIN_WRITE_INTERVAL_MS;
+
+  let next = { ...state, since, warnedAt, pending };
+  if (!recent) {
+    for (const p of job.newPaths) {
+      const at = pending.findIndex((e) => e.p === p);
+      if (at !== -1) pending.splice(at, 1);
+      pending.push({ p, ms: null });
+    }
+    if (job.verb === "commit") for (const e of pending) e.committed = true;
+    pending.splice(0, pending.length - TOUCHED_PATHS_CAP);
+    // Do mais antigo ao mais novo até o teto de bytes; sempre ao menos um.
+    let bytes = 0;
+    let fits = 0;
+    for (const e of pending) {
+      bytes += Buffer.byteLength(JSON.stringify(e.p)) + 1;
+      if (fits > 0 && bytes > MAX_SENT_PATH_BYTES) break;
+      fits++;
+    }
+    const batch = pending.slice(0, fits);
+    for (const e of batch) e.ms ??= nowMs;
+    const sent = {
+      ...job,
+      dispatchMs: nowMs,
+      newPaths: batch.filter((e) => !e.committed).map((e) => e.p),
+      committedPaths: batch.filter((e) => e.committed).map((e) => e.p),
+    };
+    const failed = spawnInSlot(
+      (marker) => [fileURLToPath(import.meta.url), BEACON_WRITE_FLAG, JSON.stringify(sent), marker],
+      { dir: join(tmpRoot, "diaria-beacon-inflight"), nowMs, launch },
+    );
+    next = { ...next, tried: nowMs, since: since ?? nowMs };
+    // Só o lançamento que subiu arma o freio: o que falhou é retentado já.
+    if (failed === null) next = { ...next, ms: nowMs, branch: job.branch };
+    // Uma vez por sessão: o teto dura enquanto o Drive estiver travado.
+    else if (claimOncePerSession("diaria-beacon-skipped", job.sessionId, tmpRoot)) {
+      messages.push(
+        failed === "cap"
+          ? "heartbeat não gravado, gravações anteriores ainda presas em data/"
+          : "heartbeat não gravado, o processo de gravação não subiu",
+      );
+    }
+  }
+  if (!recent || warnedAt !== state.warnedAt) {
+    try {
+      writeJsonAtomic(stateFile, next);
+    } catch {
+      // sem estado, a próxima chamada lança de novo
+    }
+  }
+  if (messages.length > 0) {
+    write(JSON.stringify({ systemMessage: `session-beacon: ${messages.join("; ")} (#17681).` }));
+  }
+}
+
+/**
+ * Tudo o que o beacon sabe SEM tocar `data/`, colhido no processo do hook (o
+ * instante, a branch e o pid são os de antes de a ferramenta rodar). `null` =
+ * nada a gravar.
+ */
+export function buildBeaconJob(payload, hookDir) {
+  const sessionId = payload.session_id;
+  if (!sessionId) return null; // sem identidade não há beacon possível
+
+  // #7712 achado colateral: `payload.cwd` (o cwd REAL da chamada que
+  // disparou o hook) é a fonte correta — `hookDir`/`import.meta.url`
+  // resolvem sempre pro checkout PRINCIPAL, mesmo quando quem disparou
+  // é um subagente `isolation: "worktree"` (ver docstring de
+  // `findGitRootNoSpawn`). Fail-soft: sem `payload.cwd` utilizável, ou
+  // se a subida não achar `.git`, cai no comportamento pré-#7712.
+  const hookRoot = join(hookDir, "..", "..");
+  // #17681: subir a partir de um cwd dentro de `data/` abriria o Drive a cada nível.
+  const cwdRoot = (isUnderDataLink(payload.cwd, hookRoot) ? null : findGitRootNoSpawn(payload.cwd)) ?? hookRoot;
+
+  // #6303 review cruzado (P2): NÃO registrar subagente.
+  //
+  // A premissa está asserida no guard irmão
+  // (`block-gh-pr-merge-subagent.mjs`) e ele DEPENDE dela: subagente
+  // despachado via `Agent` roda com `session_id` PRÓPRIO, diferente do
+  // coordenador. Sem este guard, o beacon criaria um registro
+  // `interactive-*` para CADA subagente.
+  //
+  // A conta, medida e não estimada: `seed/sources.csv` tem 53 fontes, e
+  // o Stage 1 de UMA edição despacha um `source-researcher` por fonte,
+  // mais os `discovery-searcher`, mais 3 `writer-destaque`, mais os
+  // sociais. São centenas de arquivos por dia num diretório que é
+  // sincronizado, já documentado como propenso a cópia de conflito
+  // (`-safeBackup-NNNN` no OneDrive, #5427/#6130) — e o GC que os reaparia
+  // (`Diaria-Session-Registry-Gc`, #6130) está "DECLARADA — ainda NÃO
+  // armada" em `docs/scheduled-tasks-registry.md`. O lixo não teria
+  // quem recolhesse.
+  //
+  // Discriminador, sem custo: subagente implementador roda com
+  // `isolation: "worktree"`, então o PRÓPRIO arquivo deste hook está
+  // dentro de um worktree vinculado (`.git` é ARQUIVO com `gitdir:`, não
+  // diretório). Coordenador e sessão interativa rodam no checkout
+  // principal (`.git` é diretório). É a mesma leitura que
+  // `resolveMainRepoRootNoSpawn` já faz — nenhum subprocesso a mais.
+  //
+  // Consequência aceita e declarada: uma sessão INTERATIVA que rode a
+  // partir de um worktree também não emite beacon. É o lado seguro do
+  // trade-off (deixar de registrar alguém é degradação de visibilidade;
+  // registrar centenas de subagentes efêmeros é lixo ativo num diretório
+  // sincronizado sem GC armado), e o `conflicts` dessa sessão continua
+  // funcionando — ela só não aparece como peer para as outras.
+  if (isLinkedWorktree(cwdRoot)) return null;
+
+  return {
+    sessionId,
+    cwdRoot,
+    mainRoot: resolveMainRepoRootNoSpawn(cwdRoot) ?? cwdRoot,
+    branch: readCurrentBranch(cwdRoot),
+    newPaths: extractTouchedPaths(payload.tool_name, payload.tool_input, cwdRoot),
+    verb: sniffVerb(payload.tool_input?.command),
+    nowIso: new Date().toISOString(),
+    // process.ppid — mesmo racional do #6160 (premissa: harness spawna
+    // este hook como filho direto da sessão, então ppid seria o pid
+    // dela). #6294 mediu essa premissa como FALSA pelo menos uma vez ao
+    // vivo (ver docblock de inject-session-id.mjs e de decideSessionGc
+    // em scripts/lib/session-registry.ts) — `pid` continua gravado
+    // (não há fonte melhor disponível daqui), mas `decideSessionGc` não
+    // trata mais "pid morto" como sinal de remoção por causa disso.
+    pid: process.ppid,
+  };
+}
+
+/**
+ * Lê e grava o registro da sessão em `data/sessions/`. Nunca lança; `true`
+ * quando não sobrou nada por gravar.
+ */
+export function writeBeacon(job, { background = false } = {}) {
+  const { sessionId, cwdRoot, mainRoot, branch, newPaths, committedPaths, verb, nowIso, pid } = job;
+  try {
+    const sessionsDir = join(mainRoot, "data", "sessions");
+    // `data/` é link pro Google Drive e NÃO existe num clone fresco nem num
+    // worktree — sem ela não há registro compartilhado pra alimentar.
+    // Sem a entrada `data` não há o que gravar; entrada com alvo ausente (Drive
+    // desmontado) é falha, para os caminhos continuarem pendentes (#17681).
+    const dataDir = join(mainRoot, "data");
+    try {
+      lstatSync(dataDir);
+    } catch (e) {
+      if (e?.code === "ENOENT") return true;
+      throw e;
+    }
+    if (!existsSync(dataDir)) return false;
+
+    const tag = machineTag();
+    const existing = findExistingSessionFile(sessionsDir, sessionId);
+    const path = existing
+      ? join(sessionsDir, existing)
+      : join(sessionsDir, `${BEACON_KIND}-${tag}-${sessionId}.json`);
+
+    let previous = null;
+    try {
+      if (existsSync(path)) previous = JSON.parse(readFileSync(path, "utf8"));
+    } catch {
+      previous = null; // ilegível/parcial — trata como novo, nunca lança
+    }
+    // #16786: registro `interactive` de sessão encerrada que voltou pelo sync
+    // é ignorado pelos leitores; renovar o heartbeat dele deixaria esta sessão
+    // invisível. Recomeça do zero (`startedAt` novo, sem reservas antigas).
+    const endedInteractive = (r) => {
+      if (r?.kind !== BEACON_KIND) return false;
+      try {
+        return isEndedSessionRecord(sessionsDir, r, readdirSync(sessionsDir));
+      } catch {
+        return false;
+      }
+    };
+    const previousEnded = endedInteractive(previous);
+    if (previousEnded) previous = null;
+
+    const event = {
+      kind: BEACON_KIND,
+      machineTag: tag,
+      sessionId,
+      branch,
+      newPaths,
+      committedPaths,
+      verb,
+      nowIso,
+      wallMs: Date.now(),
+      pid,
+      // #7722 item 2: lista completa de worktrees ativos + branch, em vez
+      // do singular `branch` (que só reflete o checkout onde ESTE hook
+      // mora — o checkout principal, pra coordenador/interativa — nunca a
+      // do worktree que uma chamada de Bash específica `cd`ou). Ver
+      // docstring de `resolveWorktreeBranches`.
+      worktreeBranches: resolveWorktreeBranches(cwdRoot),
+    };
+    // Throttle no estado STALE (mesmo do antes): pula o CAS inteiro quando
+    // nada mudou desde o último heartbeat.
+    const record = buildBeaconRecord(previous, event);
+    if (record) {
+      // #6326 fleet review item 3: re-resolve o path de escrita agora,
+      // reduzindo (não eliminando — ver docstring de
+      // `resolveWritePathAtWriteTime`) a janela de corrida com
+      // `registerSession` promovendo este MESMO sessionId entre a
+      // resolução original de `path` (acima) e este write.
+      const writePath = resolveWritePathAtWriteTime(sessionsDir, sessionId, path);
+      // #6952: CAS — `buildRecord` re-deriva de `current` fresco dentro do
+      // lock (pode re-throttlear se o arquivo foi reescrito por outro
+      // escritor entre nossa leitura e o lock; caso "nada a escrever" é
+      // sucesso fail-open, não erro). `verify` confirma que nosso
+      // heartbeat chegou ao disco.
+      let written = null;
+      writeJsonAtomicWithCas(
+        writePath,
+        (current) => {
+          const stale = endedInteractive(current);
+          // #16786: carimbo que apareceu entre a resolução e este write é um
+          // `end` em curso, não escrever.
+          if (current?.endedAt && !(stale && previousEnded)) return null;
+          written = buildBeaconRecord(stale ? null : current, event);
+          return written;
+        },
+        (onDisk) => onDisk?.lastHeartbeat === written.lastHeartbeat,
+      );
+    }
+    return true;
+  } catch (e) {
+    // Fail-open total — ver "CUSTO E FAIL-OPEN" no topo. EPERM/EACCES deixa
+    // rastro uma vez por sessão (#9280). Os demais erros avisam (#17625); no
+    // filho destacado não há quem leia o aviso, então vão ao run-log, também
+    // uma vez por sessão.
+    // O filho grava o run-log ele mesmo (`direct`), sem lançar outro processo.
+    if (e?.code === "EPERM" || e?.code === "EACCES") logBeaconLockErrorOnce(mainRoot, sessionId, e, { direct: background });
+    else if (background) logBeaconWriteErrorOnce(mainRoot, sessionId, e, { direct: true });
+    else warnHookFailure("session-beacon", e, { effect: "o heartbeat da sessão não foi gravado" });
+    return false;
+  }
+}
+
+/** Marcador de "uma vez por sessão", no tmpdir (mesmo do #9280). */
+function claimOncePerSession(prefix, sessionId, markerDir = tmpdir()) {
+  const safeId = String(sessionId ?? "").replace(/[^A-Za-z0-9_.-]/g, "_") || "sem-sessao";
+  try {
+    closeSync(openSync(join(markerDir, `${prefix}-${safeId}`), "wx"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Falha do filho destacado que não é EPERM/EACCES. Só `name`/`code`: a mensagem pode citar conteúdo. */
+export function logBeaconWriteErrorOnce(repoRoot, sessionId, err, deps = {}) {
+  if (!claimOncePerSession("diaria-beacon-writeerr", sessionId, deps.markerDir)) return false;
+  const details = { error: String(err?.name ?? "Error"), code: err?.code ?? null };
+  appendHookRunLog(repoRoot, "session-beacon", "warn", "beacon_write_error", details, deps);
+  return true;
+}
+
 // #2019-style CLI guard — só roda o corpo quando este arquivo é o entrypoint
 // (nunca ao ser importado por test/session-beacon-hook.test.ts).
 const _argv1 = process.argv[1]?.replaceAll("\\", "/") ?? "";
@@ -939,151 +1347,35 @@ if (
   import.meta.url === `file://${_argv1}` ||
   import.meta.url === `file:///${_argv1.replace(/^\//, "")}`
 ) {
-  let data = "";
-  process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (chunk) => (data += chunk));
-  process.stdin.on("end", () => {
-    let logRoot = null;
-    let logSessionId = null;
+  if (process.argv[2] === BEACON_WRITE_FLAG) {
     try {
-      const payload = JSON.parse(data || "{}");
-      const sessionId = payload.session_id;
-      logSessionId = sessionId;
-      if (!sessionId) return; // sem identidade não há beacon possível
-
-      const hookDir = dirname(fileURLToPath(import.meta.url));
-      // #7712 achado colateral: `payload.cwd` (o cwd REAL da chamada que
-      // disparou o hook) é a fonte correta — `hookDir`/`import.meta.url`
-      // resolvem sempre pro checkout PRINCIPAL, mesmo quando quem disparou
-      // é um subagente `isolation: "worktree"` (ver docstring de
-      // `findGitRootNoSpawn`). Fail-soft: sem `payload.cwd` utilizável, ou
-      // se a subida não achar `.git`, cai no comportamento pré-#7712.
-      const cwdRoot = findGitRootNoSpawn(payload.cwd) ?? join(hookDir, "..", "..");
-
-      // #6303 review cruzado (P2): NÃO registrar subagente.
-      //
-      // A premissa está asserida no guard irmão
-      // (`block-gh-pr-merge-subagent.mjs`) e ele DEPENDE dela: subagente
-      // despachado via `Agent` roda com `session_id` PRÓPRIO, diferente do
-      // coordenador. Sem este guard, o beacon criaria um registro
-      // `interactive-*` para CADA subagente.
-      //
-      // A conta, medida e não estimada: `seed/sources.csv` tem 53 fontes, e
-      // o Stage 1 de UMA edição despacha um `source-researcher` por fonte,
-      // mais os `discovery-searcher`, mais 3 `writer-destaque`, mais os
-      // sociais. São centenas de arquivos por dia num diretório que é
-      // sincronizado, já documentado como propenso a cópia de conflito
-      // (`-safeBackup-NNNN` no OneDrive, #5427/#6130) — e o GC que os reaparia
-      // (`Diaria-Session-Registry-Gc`, #6130) está "DECLARADA — ainda NÃO
-      // armada" em `docs/scheduled-tasks-registry.md`. O lixo não teria
-      // quem recolhesse.
-      //
-      // Discriminador, sem custo: subagente implementador roda com
-      // `isolation: "worktree"`, então o PRÓPRIO arquivo deste hook está
-      // dentro de um worktree vinculado (`.git` é ARQUIVO com `gitdir:`, não
-      // diretório). Coordenador e sessão interativa rodam no checkout
-      // principal (`.git` é diretório). É a mesma leitura que
-      // `resolveMainRepoRootNoSpawn` já faz — nenhum subprocesso a mais.
-      //
-      // Consequência aceita e declarada: uma sessão INTERATIVA que rode a
-      // partir de um worktree também não emite beacon. É o lado seguro do
-      // trade-off (deixar de registrar alguém é degradação de visibilidade;
-      // registrar centenas de subagentes efêmeros é lixo ativo num diretório
-      // sincronizado sem GC armado), e o `conflicts` dessa sessão continua
-      // funcionando — ela só não aparece como peer para as outras.
-      if (isLinkedWorktree(cwdRoot)) return;
-
-      const mainRoot = resolveMainRepoRootNoSpawn(cwdRoot) ?? cwdRoot;
-      logRoot = mainRoot;
-      const sessionsDir = join(mainRoot, "data", "sessions");
-      // `data/` é link pro Google Drive e NÃO existe num clone fresco nem num
-      // worktree — sem ela não há registro compartilhado pra alimentar.
-      if (!existsSync(join(mainRoot, "data"))) return;
-
-      const tag = machineTag();
-      const existing = findExistingSessionFile(sessionsDir, sessionId);
-      const path = existing
-        ? join(sessionsDir, existing)
-        : join(sessionsDir, `${BEACON_KIND}-${tag}-${sessionId}.json`);
-
-      let previous = null;
-      try {
-        if (existsSync(path)) previous = JSON.parse(readFileSync(path, "utf8"));
-      } catch {
-        previous = null; // ilegível/parcial — trata como novo, nunca lança
-      }
-      // #16786: registro `interactive` de sessão encerrada que voltou pelo sync
-      // é ignorado pelos leitores; renovar o heartbeat dele deixaria esta sessão
-      // invisível. Recomeça do zero (`startedAt` novo, sem reservas antigas).
-      const endedInteractive = (r) => {
-        if (r?.kind !== BEACON_KIND) return false;
-        try {
-          return isEndedSessionRecord(sessionsDir, r, readdirSync(sessionsDir));
-        } catch {
-          return false;
-        }
-      };
-      const previousEnded = endedInteractive(previous);
-      if (previousEnded) previous = null;
-
-      const nowIso = new Date().toISOString();
-      const event = {
-        kind: BEACON_KIND,
-        machineTag: tag,
-        sessionId,
-        branch: readCurrentBranch(cwdRoot),
-        newPaths: extractTouchedPaths(payload.tool_name, payload.tool_input, cwdRoot),
-        verb: sniffVerb(payload.tool_input?.command),
-        nowIso,
-        // process.ppid — mesmo racional do #6160 (premissa: harness spawna
-        // este hook como filho direto da sessão, então ppid seria o pid
-        // dela). #6294 mediu essa premissa como FALSA pelo menos uma vez ao
-        // vivo (ver docblock de inject-session-id.mjs e de decideSessionGc
-        // em scripts/lib/session-registry.ts) — `pid` continua gravado
-        // (não há fonte melhor disponível daqui), mas `decideSessionGc` não
-        // trata mais "pid morto" como sinal de remoção por causa disso.
-        pid: process.ppid,
-        // #7722 item 2: lista completa de worktrees ativos + branch, em vez
-        // do singular `branch` (que só reflete o checkout onde ESTE hook
-        // mora — o checkout principal, pra coordenador/interativa — nunca a
-        // do worktree que uma chamada de Bash específica `cd`ou). Ver
-        // docstring de `resolveWorktreeBranches`.
-        worktreeBranches: resolveWorktreeBranches(cwdRoot),
-      };
-      // Throttle no estado STALE (mesmo do antes): pula o CAS inteiro quando
-      // nada mudou desde o último heartbeat.
-      const record = buildBeaconRecord(previous, event);
-      if (record) {
-        // #6326 fleet review item 3: re-resolve o path de escrita agora,
-        // reduzindo (não eliminando — ver docstring de
-        // `resolveWritePathAtWriteTime`) a janela de corrida com
-        // `registerSession` promovendo este MESMO sessionId entre a
-        // resolução original de `path` (acima) e este write.
-        const writePath = resolveWritePathAtWriteTime(sessionsDir, sessionId, path);
-        // #6952: CAS — `buildRecord` re-deriva de `current` fresco dentro do
-        // lock (pode re-throttlear se o arquivo foi reescrito por outro
-        // escritor entre nossa leitura e o lock; caso "nada a escrever" é
-        // sucesso fail-open, não erro). `verify` confirma que nosso
-        // heartbeat chegou ao disco.
-        writeJsonAtomicWithCas(
-          writePath,
-          (current) => {
-            const stale = endedInteractive(current);
-            // #16786: carimbo que apareceu entre a resolução e este write é um
-            // `end` em curso, não escrever.
-            if (current?.endedAt && !(stale && previousEnded)) return null;
-            return buildBeaconRecord(stale ? null : current, event);
-          },
-          (onDisk) => onDisk?.lastHeartbeat === nowIso,
-        );
-      }
-      // Nunca emitir saída: este hook não altera nem bloqueia a chamada.
-    } catch (e) {
-      // Fail-open total — ver "CUSTO E FAIL-OPEN" no topo. Só EPERM/EACCES
-      // deixa rastro, uma vez por sessão (#9280).
-      // Os demais erros avisam a cada chamada (#17625).
-      if (e?.code === "EPERM" || e?.code === "EACCES") logBeaconLockErrorOnce(logRoot, logSessionId, e);
-      else warnHookFailure("session-beacon", e, { effect: "o heartbeat da sessão não foi gravado" });
+      const job = JSON.parse(process.argv[3]);
+      if (writeBeacon(job, { background: true })) confirmBeacon(job.sessionId, job.mainRoot, job.dispatchMs);
+      sweepBeaconTmp();
+    } catch {
+      // ninguém lê a saída deste processo
+    } finally {
+      try { if (process.argv[4]) unlinkSync(process.argv[4]); } catch { /* já recolhido */ }
     }
-  });
+  } else {
+    let data = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => (data += chunk));
+    process.stdin.on("end", () => {
+      try {
+        const payload = JSON.parse(data || "{}");
+        const job = buildBeaconJob(payload, dirname(fileURLToPath(import.meta.url)));
+        if (!job) return;
+        // Na suíte, grava aqui mesmo: os testes leem o registro logo depois.
+        if (hookDataSyncMode()) {
+          writeBeacon(job);
+          return;
+        }
+        // Nunca altera nem bloqueia a chamada; só o aviso de gravação pulada sai.
+        dispatchBeacon(job);
+      } catch (e) {
+        warnHookFailure("session-beacon", e, { effect: "o heartbeat da sessão não foi gravado" });
+      }
+    });
+  }
 }
