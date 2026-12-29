@@ -154,7 +154,7 @@ export function execWithTreeKill(run: Exec = execFileSync): Exec {
     const { timeout } = opts;
     if (!(typeof timeout === "number" && timeout > 0)) throw new Error(`execWithTreeKill exige timeout positivo (veio ${timeout})`);
     try {
-      return run(process.execPath, [TREE_KILL_EXEC, String(timeout), command, ...args], { ...opts, timeout: timeout + 60_000 });
+      return run(process.execPath, [TREE_KILL_EXEC, String(timeout), command, ...args], { ...opts, timeout: timeout + 60_000, windowsHide: true });
     } catch (e) {
       const err = e as { status?: number | null; code?: string; stderr?: unknown; message: string };
       // Com `code` (ENOBUFS, prazo de fora) a falha é do próprio `execFileSync`.

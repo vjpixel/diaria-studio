@@ -57,7 +57,7 @@ async function main() {
     env: process.env,
     input: readFileSync(0),
     timeoutMs,
-    spawnFn: (...a) => (child = spawn(...a)),
+    spawnFn: (cmd, argv, options) => (child = spawn(cmd, argv, { ...options, windowsHide: true })),
     killTree: stop,
   });
   await stopping;
@@ -75,4 +75,5 @@ async function main() {
   process.exit(code);
 }
 
-if (process.argv[1]?.endsWith("tree-kill-exec.mjs")) await main();
+// Sem `await` no topo: quem importa as marcas a partir de CommonJS faz `require` deste módulo.
+if (process.argv[1]?.endsWith("tree-kill-exec.mjs")) void main();
