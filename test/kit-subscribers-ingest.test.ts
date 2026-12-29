@@ -26,6 +26,7 @@ import {
   getAttributesForSubscriber,
   getStoreCounts,
 } from "../scripts/lib/diaria-subscribers-db.ts";
+import { detectSamePlatformDuplicateIdentities } from "../scripts/lib/diaria-subscribers-identity-resolve.ts";
 import type { KitSubscriberSummary } from "../scripts/lib/kit-subscribers.ts";
 
 describe("mapAudienceToEventType", () => {
@@ -639,6 +640,50 @@ describe("ingestKitConfirmationsFromSnapshots (#11846 — ligação aos snapshot
     });
     const root = await setup({ "2026-11-01": [{ id: 1, state: "inactive" }] });
     assert.equal(ingestKitConfirmationsFromSnapshots(db, root, emails).datesProcessed.length, 0);
+    db.close();
+  });
+});
+
+// #17829: endereços fictícios em gmail.com porque só o Gmail tem variantes
+// equivalentes na forma canônica.
+describe("ingestKitRoster — variantes de Gmail do mesmo endereço (#17829)", () => {
+  const base = makeSub({ id: 1, email_address: "leitor.ficticio@gmail.com", created_at: "2026-09-01T00:00:00.000Z" });
+  const plus = makeSub({ id: 2, email_address: "leitor.ficticio+x@gmail.com", created_at: "2026-09-02T00:00:00.000Z" });
+
+  it("variante nova entra no subscriber existente, sem duplicata na mesma plataforma", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    ingestKitRoster(db, [base], "2026-09-02T04:25:00.000Z");
+    ingestKitRoster(db, [base, plus], "2026-09-03T04:25:00.000Z");
+    // Broadcast (sem id) de uma 3ª variante, antes de o roster vê-la.
+    ingestBroadcastAudience(db, 7, "sent", ["leitor.ficticio@googlemail.com"], "2026-09-03T09:00:00.000Z");
+    assert.equal(getStoreCounts(db).subscribers, 1);
+    assert.equal(detectSamePlatformDuplicateIdentities(db).total_duplicate_email_groups, 0);
+    db.close();
+  });
+
+  it("a linha de subscription sai do id ativo, em qualquer ordem, sem regravar unsub", () => {
+    const cancelled = { ...plus, state: "cancelled" };
+    for (const roster of [[base, cancelled], [cancelled, base]]) {
+      const db = openDiariaSubscribersDb(":memory:");
+      ingestKitRoster(db, roster, "2026-09-03T04:25:00.000Z");
+      const second = ingestKitRoster(db, roster, "2026-09-04T04:25:00.000Z");
+      const [id] = findSubscriberIdsByEmail(db, base.email_address);
+      const [sub] = getSubscriptionsForSubscriber(db, id);
+      assert.equal(sub.status, "active");
+      assert.equal(sub.exited_at, null);
+      assert.equal(second.unsubEvents.newEvents, 0);
+      assert.equal(getSubscriberTimeline(db, id).filter((e) => e.type === "unsub").length, 0);
+      db.close();
+    }
+  });
+
+  it("fora do Gmail, +tag continua sendo outro endereço", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    ingestKitRoster(db, [
+      makeSub({ id: 1, email_address: "leitor@example.com" }),
+      makeSub({ id: 2, email_address: "leitor+b@example.com" }),
+    ]);
+    assert.equal(getStoreCounts(db).subscribers, 2);
     db.close();
   });
 });

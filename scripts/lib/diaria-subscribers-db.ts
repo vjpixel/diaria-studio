@@ -81,6 +81,7 @@
 // por tipo. A resolução real é lazy via createRequire dentro de
 // openDiariaSubscribersDb, depois de assertSupportedNodeVersion() já ter
 // dado a mensagem clara.
+import { canonicalizeGmail } from "./canonicalize-gmail.ts";
 import { loadForgetGuard, replaceEmails, type ForgetGuard } from "./lgpd-forget-ledger.ts";
 import { allRows } from "./sqlite-rows.ts";
 import type { DatabaseSync } from "node:sqlite";
@@ -936,6 +937,28 @@ export function markForgottenSubscriber(db: DatabaseSync, subscriberId: number):
 }
 
 /**
+ * #17829: o único `subscriber_id` do Kit cujo endereço, diferente de `email`,
+ * tem a mesma forma canônica. `null` se `email` já existe no Kit (o casamento
+ * é o da tripla/#8236), se não há candidato ou se há mais de um.
+ */
+function findKitCanonicalSubscriber(db: DatabaseSync, email: string): number | null {
+  const canonical = canonicalizeGmail(email);
+  // Só o Gmail tem variantes além de caixa/espaço, já normalizados acima.
+  if (!canonical.endsWith("@gmail.com") || canonical.startsWith("@")) return null;
+  if (db.prepare("SELECT 1 FROM identity_alias WHERE platform = 'kit' AND email = ? LIMIT 1").get(email)) return null;
+  // Pré-filtro pela 1ª letra (igual em todas as variantes); quem decide é o
+  // `canonicalizeGmail` abaixo.
+  const rows = db
+    .prepare(
+      `SELECT subscriber_id, email FROM identity_alias
+        WHERE platform = 'kit' AND email LIKE ? AND (email LIKE '%@gmail.com' OR email LIKE '%@googlemail.com')`,
+    )
+    .all(`${canonical[0]}%`) as Array<{ subscriber_id: number; email: string }>;
+  const ids = new Set(rows.filter((r) => canonicalizeGmail(r.email) === canonical).map((r) => r.subscriber_id));
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
+/**
  * Find-or-create do subscriber pra uma identidade `(platform, external_id,
  * email)`. Idempotente: reingestão da MESMA identidade (mesmos 3 campos)
  * sempre retorna o MESMO `subscriber_id` — nunca cria um 2º subscriber pro
@@ -964,6 +987,16 @@ export function markForgottenSubscriber(db: DatabaseSync, subscriberId: number):
  * Se mais de 1 `subscriber_id` já casar por esse critério (caso raro — mais
  * de 1 "lado sem id" pro mesmo e-mail), não escolhe arbitrariamente: cria um
  * `subscriber` novo, como antes, e deixa pro resolver.
+ *
+ * ## Endereço equivalente na forma canônica, só Kit (#17829)
+ *
+ * O Kit trata `a.b@gmail.com` e `ab@gmail.com` (idem `+tag`) como assinantes distintos, com
+ * ids próprios; o resolver e o detector (`canonicalizeGmail`) tratam como a
+ * mesma caixa. Sem casar aqui, cada variante nova no roster reabria o alarme.
+ * Vale só para endereço NUNCA visto na plataforma (mesmo endereço com 2 ids
+ * segue separado, como acima) e só com exatamente 1 `subscriber_id` candidato.
+ * Como 1 subscriber passa a ter vários ids do Kit, quem grava `subscription`
+ * escolhe qual deles fala pela pessoa (`ingestKitRoster`).
  *
  * Merge CROSS-plataforma continua fora deste helper — dois aliases de
  * PLATAFORMAS DIFERENTES pra mesma pessoa real criam, nesta chamada, dois
@@ -1029,6 +1062,10 @@ export function ensureSubscriber(
     // candidates.length > 1: mais de um "lado sem id" pro mesmo e-mail —
     // não escolhe arbitrariamente, cria subscriber novo e deixa pro
     // resolver cross-plataforma decidir.
+
+    if (mergeSubscriberId === null && platform === "kit") {
+      mergeSubscriberId = findKitCanonicalSubscriber(db, normalizedEmail);
+    }
   }
 
   // SAVEPOINT em vez de BEGIN (#13268): o chamador pode já estar dentro de

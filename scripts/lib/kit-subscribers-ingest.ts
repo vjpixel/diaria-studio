@@ -386,6 +386,21 @@ export function resolveKitOrigemOnReativacao(
   return { fields: incoming, reativado: jaReativado ? true : null };
 }
 
+/** #17829: menor = fala pela pessoa. Ativo, depois pendente, depois saído. */
+function kitRosterStateRank(state: string | null | undefined): number {
+  if (state === "active") return 0;
+  return state != null && KIT_EXITED_STATES.has(state) ? 2 : 1;
+}
+
+/** Ordem entre ids do Kit da mesma pessoa: estado, cadastro mais antigo, id. */
+function compareKitRosterEntries(a: KitSubscriberSummary, b: KitSubscriberSummary): number {
+  return (
+    kitRosterStateRank(a.state) - kitRosterStateRank(b.state) ||
+    (a.created_at ?? "\uffff").localeCompare(b.created_at ?? "\uffff") ||
+    a.id - b.id
+  );
+}
+
 /**
  * Ingerir o ROSTER completo do Kit — 1 `subscriber` + 1 `subscription` +
  * (no mínimo) 1 evento `subscribe` por assinante, gravados via
@@ -409,6 +424,11 @@ export function resolveKitOrigemOnReativacao(
  * duplica linha), `recordEvent` faz `INSERT OR IGNORE` sobre a chave
  * natural `email:subscribe:{created_at}` (nunca duplica evento).
  *
+ * Vários ids do Kit no mesmo `subscriber_id` (variantes de Gmail, #17829):
+ * `subscription` e o evento `unsub` saem de um só (`compareKitRosterEntries`),
+ * senão a linha única herdaria o status do último processado e cada execução
+ * regravaria `unsub`. `subscribe` e atributos saem de todos.
+ *
  * Não classifica interno/teste — mesma disciplina do resto do épico: quem
  * agrega filtra (`filterInternalAndTestSubscribers`), a captura grava todo
  * mundo.
@@ -427,11 +447,40 @@ export function ingestKitRoster(
 
   // #13268: numa transação só (1 fsync por chamada, não 1 por linha).
   runInTransaction(db, () => {
+    const entries: Array<{ sub: KitSubscriberSummary; email: string; subscriberId: number }> = [];
+    const representative = new Map<number, KitSubscriberSummary>();
     for (const sub of subscribers) {
       const email = sub.email_address.trim().toLowerCase();
       if (!email) continue;
 
       const subscriberId = ensureSubscriber(db, "kit", String(sub.id), email, now);
+      entries.push({ sub, email, subscriberId });
+      const current = representative.get(subscriberId);
+      if (!current || compareKitRosterEntries(sub, current) < 0) representative.set(subscriberId, sub);
+    }
+    // O representante vai por último: nos atributos repetidos, o dele vence.
+    const speaks = (e: (typeof entries)[number]) => representative.get(e.subscriberId) === e.sub;
+    entries.sort((a, b) => Number(speaks(a)) - Number(speaks(b)));
+
+    for (const entry of entries) {
+      const { sub, email, subscriberId } = entry;
+      if (sub.created_at) {
+        const { inserted } = recordEvent(db, {
+          subscriberId,
+          platform: "kit",
+          type: "subscribe",
+          externalEventId: `${email}:subscribe:${sub.created_at}`,
+          ts: sub.created_at,
+        });
+        if (inserted) subscribeNew++;
+        else subscribeKnown++;
+      }
+      for (const attr of extractKitFieldAttributes(sub)) {
+        upsertAttribute(db, subscriberId, "kit", attr.key, attr.value, now);
+        attributesWritten++;
+      }
+      if (!speaks(entry)) continue;
+
       const fields = sub.fields ?? {};
       const status = sub.state ?? null;
       const exited = status != null && KIT_EXITED_STATES.has(status);
@@ -492,18 +541,6 @@ export function ingestKitRoster(
       );
       subscriptionsWritten++;
 
-      if (sub.created_at) {
-        const { inserted } = recordEvent(db, {
-          subscriberId,
-          platform: "kit",
-          type: "subscribe",
-          externalEventId: `${email}:subscribe:${sub.created_at}`,
-          ts: sub.created_at,
-        });
-        if (inserted) subscribeNew++;
-        else subscribeKnown++;
-      }
-
       if (exited && !wasExitedBefore) {
         // O Kit não expõe timestamp de cancelamento — só o ESTADO ATUAL (ver
         // docstring do módulo/#7174), e o roster reporta o MESMO `state` em
@@ -528,11 +565,6 @@ export function ingestKitRoster(
         else unsubKnown++;
       } else if (exited) {
         unsubKnown++;
-      }
-
-      for (const attr of extractKitFieldAttributes(sub)) {
-        upsertAttribute(db, subscriberId, "kit", attr.key, attr.value, now);
-        attributesWritten++;
       }
     }
   });
