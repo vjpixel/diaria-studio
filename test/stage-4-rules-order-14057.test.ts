@@ -31,6 +31,7 @@ const EXPECTED_RULES: Array<[id: string, sourceIssue: string]> = [
   ["reviewed-no-aprofunde-block", "#14657"],
   ["reviewed-onedrive-conflict-copy", "#12259"],
   ["source-not-read", "#12258"],
+  ["editor-link-fate", "#17580"],
   ["paywall-destaque-conditions", "#12537"],
   ["use-melhor-sentinel", "#2464"],
   ["use-melhor-sem-tempo", "#14718"],
