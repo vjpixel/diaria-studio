@@ -21,6 +21,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { realNowMs } from "./_helpers/real-clock.ts";
 import {
   buildWatchdogEnv,
   classifyWatchdogOutput,
@@ -69,8 +70,8 @@ function makeFakeHome(opts: { hermesExit: number }): FakeHome {
     JSON.stringify({
       job: JOB_ID,
       reason: "key_limit",
-      // virada UTC já passou
-      resume_after: Date.now() / 1000 - 60,
+      // virada UTC já passou (quem compara é o `time.time()` do python)
+      resume_after: realNowMs() / 1000 - 60,
       paused_last_run_at: "2026-10-12T11:00:00Z",
     }),
   );
