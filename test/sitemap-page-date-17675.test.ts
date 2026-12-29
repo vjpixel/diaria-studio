@@ -1,7 +1,8 @@
 /**
  * #17675: a Anthropic não tem RSS e o Stage 1 passou a ler o sitemap oficial.
  * Datas e `lastmod` abaixo são os do sitemap e das páginas reais, lidos em
- * 29/12/2026 (https://www.anthropic.com/sitemap.xml). `fora-do-ar` é inventada.
+ * 29/12/2026 (https://www.anthropic.com/sitemap.xml). `fora-do-ar`, `no-limite` e
+ * `fora-do-limite` são inventadas.
  */
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -70,7 +71,17 @@ describe("sitemap com data de publicação na página (#17675)", () => {
 
   it("muitas páginas que não abriram ficam fora: podem ser antigas reeditadas em massa", async () => {
     const down = Object.fromEntries([1, 2, 3, 4].map((n) => [`/research/p${n}`, PAGES["/research/fora-do-ar"]]));
-    assert.deepEqual((await fetchAll(down)).articles, []);
+    const r = await fetchAll(down);
+    assert.deepEqual(r.articles, []);
+    assert.match(r.error ?? "", /4 páginas do sitemap não abriram/, "bloqueio do site é falha, não fonte sem novidade");
+  });
+
+  it("post do dia-limite entra mesmo sem reedição e com lastmod antes da hora da rodada", async () => {
+    const r = await fetchAll({
+      "/research/no-limite": { lastmod: "2026-12-10T10:00:00.000Z", published: "2026-12-10T00:00:00.000Z", title: "No limite" },
+      "/research/fora-do-limite": { lastmod: "2026-12-09T23:00:00.000Z", published: "2026-12-09T00:00:00.000Z", title: "Fora" },
+    });
+    assert.deepEqual(r.articles.map((a) => a.title), ["No limite"]);
   });
 
   it("data no caminho continua valendo mais que a da página", () => {
