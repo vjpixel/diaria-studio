@@ -30,6 +30,7 @@ export const HOOK_BLOCK_MOTIVOS = Object.freeze({
   "block-continuo-master-commit": "commit em master na sessão continuo",
   "block-handwritten-pr-checks-loop": "laço escrito à mão sobre gh pr checks",
   "block-raw-pr-review-comment": "comentário de review postado sem o helper",
+  "block-tsx-test-direct": "teste avulso por tsx --test",
   "block-bash-protected-path-write": "escrita por Bash em caminho protegido",
   "block-pr-create-preflight": "preflight da PR reprovado ou não concluído",
   "block-heavy-model-outside-run-heavy": "modelo pesado fora do run-heavy",
