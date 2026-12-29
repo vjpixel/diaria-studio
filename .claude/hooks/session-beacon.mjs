@@ -112,7 +112,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath }
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { hostname, tmpdir } from "node:os";
 import { breakStaleLock, tryAcquireOwnedLock } from "./lib/registry-lock.mjs";
-import { appendHookRunLog, hookDataSyncMode, spawnDetachedNode, spawnInSlot } from "./lib/hook-run-log.mjs";
+import { appendHookRunLog, drainHookRunLogSpool, hookDataSyncMode, spawnDetachedNode, spawnInSlot } from "./lib/hook-run-log.mjs";
 import { isEndedSessionRecord, isRecordEndedBy, latestEndMs, readEndedEvents } from "./lib/session-ended.mjs";
 import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
@@ -471,7 +471,13 @@ export function buildBeaconRecord(previous, event) {
 
   const branchChanged = Boolean(branch) && previous?.branch !== branch;
   const verbChanged = Boolean(verb) && previous?.last_action?.verb !== verb;
-  const nothingNew = added.length === 0 && !branchChanged && !verbChanged;
+  // Editar de novo um arquivo já commitado é novidade; diretório colapsado cobre os filhos.
+  const redirtied = newPaths.map(normalizePath).some((p) => !prevDirty.some((d) => p === d || p.startsWith(`${d}/`)));
+  // #17719: `commitAt` é o instante de um commit cujo lançamento não subiu. À
+  // frente de quem montou ou de quem grava, o relógio recuou e ele não vale.
+  const commitMs = Date.parse(event.commitAt ?? "");
+  const hasCommit = commitMs <= nowMs && commitMs <= wallMs;
+  const nothingNew = added.length === 0 && !redirtied && !branchChanged && !verbChanged && !hasCommit;
 
   if (previous && nothingNew && plausible && nowMs - prevMs < MIN_WRITE_INTERVAL_MS) {
     return null; // throttle: nada novo e o último write foi agora há pouco
@@ -481,6 +487,9 @@ export function buildBeaconRecord(previous, event) {
   // caso só soma caminhos: não volta o relógio, não zera o não-commitado e não
   // sobrepõe branch nem última ação.
   const outOfOrder = plausible && prevMs > nowMs;
+
+  // O commit pendente limpa o não-commitado só se ninguém gravou depois dele.
+  const lateCommit = hasCommit && !(prevMs > commitMs);
 
   const record = {
     ...(previous ?? {}),
@@ -492,7 +501,8 @@ export function buildBeaconRecord(previous, event) {
     claimed_issues: previous?.claimed_issues ?? [],
     touched_paths: collapsePaths([...prevTouched, ...touchedNow]),
     // `git commit` zera o não-commitado; qualquer outra coisa acumula.
-    dirty_paths: verb === "commit" && !outOfOrder ? [] : collapsePaths([...prevDirty, ...newPaths]),
+    dirty_paths:
+      verb === "commit" && !outOfOrder ? [] : collapsePaths([...(lateCommit ? [] : prevDirty), ...newPaths]),
   };
   if (branch && !(outOfOrder && previous.branch)) record.branch = branch;
   // #7722 item 2 — campo NOVO `known_worktrees` (nunca `worktrees`, de
@@ -958,6 +968,8 @@ export const BEACON_WRITE_FLAG = "--write";
 
 /** Lançamento sem confirmação há mais que isto gera aviso, repetido no máximo nesse intervalo. */
 export const UNCONFIRMED_WARN_MS = 10 * 60 * 1000;
+/** Prazo para a 2ª tentativa sem confirmação contar: o filho dela pode estar gravando (#17719). */
+export const CONFIRM_GRACE_MS = 30 * 1000;
 
 const TMP_SWEEP_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const TMP_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -1017,7 +1029,9 @@ export function isUnderDataLink(dir, repoRoot, { readlink = readlinkSync, platfo
 export function confirmBeacon(sessionId, mainRoot, ms, tmpRoot = tmpdir()) {
   try {
     const file = join(tmpRoot, "diaria-beacon-confirm", beaconStateKey(sessionId, mainRoot));
-    if (!(readStateFile(file).ms >= ms)) writeJsonAtomic(file, { ms });
+    const stored = readStateFile(file).ms;
+    // Confirmação no futuro (relógio recuou) não segura a nova (#17719).
+    if (!(stored >= ms) || stored - Date.now() > MAX_CLOCK_SKEW_MS) writeJsonAtomic(file, { ms });
   } catch {
     // sem confirmação o hook reenvia os caminhos e, persistindo, avisa
   }
@@ -1066,28 +1080,42 @@ export function dispatchBeacon(
   const key = beaconStateKey(job.sessionId, job.mainRoot);
   const stateFile = join(tmpRoot, "diaria-beacon-stamp", key);
   const state = readStateFile(stateFile);
-  const confirmed = readStateFile(join(tmpRoot, "diaria-beacon-confirm", key)).ms ?? -Infinity;
+  // #17719: instante à frente do relógio (ele recuou) não vale.
+  const future = (ms) => ms - nowMs > MAX_CLOCK_SKEW_MS;
+  let confirmed = readStateFile(join(tmpRoot, "diaria-beacon-confirm", key)).ms ?? -Infinity;
+  if (future(confirmed)) confirmed = -Infinity;
   // `ms: null` = ainda não enviado (não coube): confirmação nenhuma o descarta.
-  const pending = (Array.isArray(state.pending) ? state.pending : []).filter((e) => e && (e.ms === null || e.ms > confirmed));
+  const pending = (Array.isArray(state.pending) ? state.pending : [])
+    .filter(Boolean)
+    .map((e) => (future(e.ms) ? { ...e, ms: null } : e))
+    .filter((e) => e.ms === null || e.ms > confirmed);
+  // Commit cujo lançamento não subiu; sai quando confirmado um que o levou.
+  let commit = state.commit ?? null;
+  // Sem tolerância: com o relógio recuado, o que entrou depois do commit teria
+  // carimbo menor que o dele. Sem a marca, o arquivo segue como não commitado.
+  if (commit && (commit.at > nowMs || commit.ms > nowMs)) commit = null;
+  if (commit && commit.ms !== null && commit.ms <= confirmed) commit = null;
   const messages = [];
 
-  let { since = null, warnedAt = null } = state;
-  if (!(state.tried > confirmed)) since = warnedAt = null;
+  // `since`/`again`: 1ª e 2ª tentativas sem confirmação.
+  let { since = null, again = null, warnedAt = null } = state;
+  if (!(state.tried > confirmed) || future(since)) since = again = warnedAt = null;
   else if (since === null || confirmed >= since) {
     since = state.tried;
-    warnedAt = null;
+    again = warnedAt = null;
   }
-  const warnDue = warnedAt === null || nowMs - warnedAt >= UNCONFIRMED_WARN_MS;
-  if (since !== null && warnDue && nowMs - since > UNCONFIRMED_WARN_MS) {
+  const warnDue = warnedAt === null || future(warnedAt) || nowMs - warnedAt >= UNCONFIRMED_WARN_MS;
+  if (again !== null && nowMs - again > CONFIRM_GRACE_MS && warnDue && nowMs - since > UNCONFIRMED_WARN_MS) {
     warnedAt = nowMs;
     messages.push("há heartbeats sem confirmação de gravação há mais de 10 min");
   }
 
   const age = nowMs - state.ms;
   const recent =
-    job.newPaths.length === 0 && !job.verb && state.branch === job.branch && age >= 0 && age < MIN_WRITE_INTERVAL_MS;
+    job.newPaths.length === 0 && !job.verb && !(commit && commit.ms === null) &&
+    state.branch === job.branch && age >= 0 && age < MIN_WRITE_INTERVAL_MS;
 
-  let next = { ...state, since, warnedAt, pending };
+  let next = { ...state, since, again, warnedAt, pending, commit };
   if (!recent) {
     for (const p of job.newPaths) {
       const at = pending.findIndex((e) => e.p === p);
@@ -1109,6 +1137,7 @@ export function dispatchBeacon(
     const sent = {
       ...job,
       dispatchMs: nowMs,
+      commitAt: commit ? new Date(commit.at).toISOString() : undefined,
       newPaths: batch.filter((e) => !e.committed).map((e) => e.p),
       committedPaths: batch.filter((e) => e.committed).map((e) => e.p),
     };
@@ -1116,7 +1145,10 @@ export function dispatchBeacon(
       (marker) => [fileURLToPath(import.meta.url), BEACON_WRITE_FLAG, JSON.stringify(sent), marker],
       { dir: join(tmpRoot, "diaria-beacon-inflight"), nowMs, launch },
     );
-    next = { ...next, tried: nowMs, since: since ?? nowMs };
+    next = { ...next, tried: nowMs, since: since ?? nowMs, again: since === null ? null : (again ?? nowMs) };
+    if (failed !== null) {
+      if (job.verb === "commit") next.commit = { ms: null, at: nowMs };
+    } else if (commit) next.commit = { ...commit, ms: commit.ms ?? nowMs };
     // Só o lançamento que subiu arma o freio: o que falhou é retentado já.
     if (failed === null) next = { ...next, ms: nowMs, branch: job.branch };
     // Uma vez por sessão: o teto dura enquanto o Drive estiver travado.
@@ -1128,7 +1160,8 @@ export function dispatchBeacon(
       );
     }
   }
-  if (!recent || warnedAt !== state.warnedAt) {
+  // Marca descartada é gravada já: senão voltaria quando o relógio a alcançasse.
+  if (!recent || warnedAt !== state.warnedAt || (state.commit && !commit)) {
     try {
       writeJsonAtomic(stateFile, next);
     } catch {
@@ -1216,7 +1249,7 @@ export function buildBeaconJob(payload, hookDir) {
  * quando não sobrou nada por gravar.
  */
 export function writeBeacon(job, { background = false } = {}) {
-  const { sessionId, cwdRoot, mainRoot, branch, newPaths, committedPaths, verb, nowIso, pid } = job;
+  const { sessionId, cwdRoot, mainRoot, branch, newPaths, committedPaths, commitAt, verb, nowIso, pid } = job;
   try {
     const sessionsDir = join(mainRoot, "data", "sessions");
     // `data/` é link pro Google Drive e NÃO existe num clone fresco nem num
@@ -1265,6 +1298,7 @@ export function writeBeacon(job, { background = false } = {}) {
       branch,
       newPaths,
       committedPaths,
+      commitAt,
       verb,
       nowIso,
       wallMs: Date.now(),
@@ -1350,7 +1384,11 @@ if (
   if (process.argv[2] === BEACON_WRITE_FLAG) {
     try {
       const job = JSON.parse(process.argv[3]);
-      if (writeBeacon(job, { background: true })) confirmBeacon(job.sessionId, job.mainRoot, job.dispatchMs);
+      if (writeBeacon(job, { background: true })) {
+        confirmBeacon(job.sessionId, job.mainRoot, job.dispatchMs);
+        // #17719: este filho gravou, então recolhe o run-log que ficou no tmpdir.
+        if (!hookDataSyncMode()) drainHookRunLogSpool();
+      }
       sweepBeaconTmp();
     } catch {
       // ninguém lê a saída deste processo
