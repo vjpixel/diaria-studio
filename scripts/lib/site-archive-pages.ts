@@ -119,6 +119,20 @@ export const MOBILE_FIX_STYLE =
   "}</style>";
 
 /**
+ * #17823: imagem sem largura (nem atributo, nem no `style`) sai no tamanho
+ * natural e rola a página no desktop, fora do alcance de `MOBILE_FIX_STYLE`.
+ * Sem `height:auto`: anularia o atributo `height` de quem só tem altura.
+ */
+export function constrainUnsizedImages(html: string): string {
+  return html.replace(/<img\b[^>]*>/gi, (tag) => {
+    if (/\swidth\s*=|\sstyle\s*=\s*("[^"]*width|'[^']*width)/i.test(tag)) return tag;
+    return /\sstyle\s*=\s*["']/i.test(tag)
+      ? tag.replace(/(\sstyle\s*=\s*["'])/i, "$1max-width:100%;")
+      : tag.replace(/^<img/i, '<img style="max-width:100%;"');
+  });
+}
+
+/**
  * Só posts publicados de verdade entram no acervo — nunca rascunho (ex: o
  * `new-post` duplicado achado no cache). Type predicate (não só `boolean`)
  * pra `posts.filter(isPublishedPost)` estreitar o tipo de retorno —
@@ -666,6 +680,8 @@ export function buildArchivePageHtml(post: ArchivePost, opts: BuildArchivePageHt
   // populou foi removido na #16520)
   // é um no-op puro: nenhuma URL não-migrada é tocada.
   html = rewriteMigratedBeehiivImages(html, loadArchiveImageMigrationMap().map, ARCHIVE_BASE_URL);
+
+  html = constrainUnsizedImages(html);
 
   // #8351 — 98 páginas citam os boxes de rodapé de livros/cursos apontando
   // pro host legado (`diaria.beehiiv.com/livros-sobre-ia`,
