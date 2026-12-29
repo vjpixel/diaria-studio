@@ -24,6 +24,10 @@
  * `inject-session-id.mjs` não cobre este script). Sessão desconhecida grava no
  * plano informado e avisa que o dono não foi conferido.
  *
+ * Confere também a ocupação do `/tmp` (#17598), com o limiar do alarme
+ * `tmp-disk-alarm.ts`: grava `tmp_occupancy_pct` na linha JSON e, acima dele,
+ * avisa no stderr com os maiores ocupantes. Só avisa, o exit não muda.
+ *
  * Limiar também por ambiente: `DIARIA_MEM_GUARD_MIN_AVAILABLE_GB` (default 8).
  *
  * stdout traz sempre uma linha JSON, o registro de `memory_checks` do
@@ -43,7 +47,7 @@
  *       o coordenador segue.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, statfsSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
@@ -64,6 +68,14 @@ import {
   type MemoryGuardVerdict,
   type MemoryUsage,
 } from "./lib/memory-guard.ts";
+import {
+  evaluateTmpDiskAlarm,
+  formatTmpOccupants,
+  selectTmpOccupants,
+  type TmpDiskUsage,
+  type TmpOccupant,
+} from "./lib/tmp-disk-alarm.ts";
+import { collectTmpOccupants } from "./tmp-disk-alarm.ts";
 
 export interface MemoryGuardDeps {
   readMeminfo: () => string;
@@ -73,6 +85,39 @@ export interface MemoryGuardDeps {
   log: (msg: string) => void;
   warn: (msg: string) => void;
   now?: () => Date;
+  /** Ocupação do `/tmp` (#17598); ausente = não confere. */
+  readTmpUsage?: () => TmpDiskUsage;
+  listTmpOccupants?: () => TmpOccupant[];
+}
+
+/** Aviso de `/tmp` acima do limiar, comum ao guard e à gravação da onda. */
+export function tmpAlarmMessage(pct: number): string {
+  return (
+    `/tmp em ${pct}%, acima do limiar do alarme (a cota estoura perto de 80%): não abrir clone nem cópia em /tmp ` +
+    "ou no scratchpad; mandar para a pasta temporária da rodada e mover para lá as cópias que já existem."
+  );
+}
+
+/** Mede o `/tmp`. `null` = não mediu. Nunca lança: falha só avisa. */
+function checkTmp(deps: MemoryGuardDeps): { pct: number; alarm: boolean } | null {
+  if (!deps.readTmpUsage) return null;
+  try {
+    const evaluation = evaluateTmpDiskAlarm(deps.readTmpUsage());
+    const pct = Math.round(evaluation.occupancyPct * 100);
+    if (evaluation.triggered) {
+      deps.warn(`[mem-guard] ${tmpAlarmMessage(pct)}`);
+      for (const line of formatTmpOccupants(selectTmpOccupants(deps.listTmpOccupants?.() ?? []))) {
+        deps.warn(`[mem-guard] ${line}`);
+      }
+    }
+    return { pct, alarm: evaluation.triggered };
+  } catch (e) {
+    // Sem /tmp (Windows) não há o que conferir.
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+      deps.warn(`[mem-guard] não medi o /tmp: ${(e as Error).message}`);
+    }
+    return null;
+  }
 }
 
 /** Anexa a linha medida a `memory_checks`. Nunca lança: o exit code é o veredito. */
@@ -130,6 +175,7 @@ export function runMemoryGuard(
   const slotsFor = (usage: MemoryUsage) =>
     computeSlots(usage.availableBytes, unitsInFlight ?? 0, heavyPending ?? 0);
   const record = (veredito: MemoryGuardVerdict, usage: MemoryUsage | null, motivo?: string) => {
+    const tmp = checkTmp(deps);
     const line = JSON.stringify({
       at: (deps.now?.() ?? new Date()).toISOString(),
       veredito,
@@ -140,6 +186,8 @@ export function runMemoryGuard(
       heavy_pending_gib: toGib(heavyPending),
       vagas: usage === null ? null : slotsFor(usage),
       motivo,
+      tmp_occupancy_pct: tmp?.pct,
+      tmp_alarm: tmp?.alarm,
     });
     deps.log(line);
     if (args.plan !== undefined) appendToPlan(args.plan, line, sessionId, deps.warn);
@@ -200,6 +248,11 @@ export function systemMemoryGuardDeps(): MemoryGuardDeps {
       }),
     log: (m) => console.log(m),
     warn: (m) => console.warn(m),
+    readTmpUsage: () => {
+      const stat = statfsSync("/tmp");
+      return { totalBlocks: stat.blocks, availableBlocks: stat.bavail };
+    },
+    listTmpOccupants: () => collectTmpOccupants("/tmp"),
   };
 }
 

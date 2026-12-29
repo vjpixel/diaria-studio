@@ -824,7 +824,12 @@ arquivo, então a regra precisa ir no prompt de dispatch.
    {nome do diretório do plan.json} --create` (standalone). Imprime o caminho.
 2. Todo prompt de dispatch (implementador, fixer, revisor) cita esse caminho
    absoluto como a pasta temporária da rodada.
-3. No encerramento, depois do cleanup de worktrees: `npx tsx
+3. Mecanizado (#17598): com a rodada da própria sessão ativa, o hook de
+   dispatch (`block-dispatch-dictated-attribution.mjs`) nega ordem de clonar ou
+   extrair cópia para `/tmp` ou scratchpad e avisa quando o prompt não cita a
+   pasta. `check-memory-guard.ts` e `record-overnight-wave.ts` conferem o `/tmp`
+   a cada onda: no aviso, seguir o que a mensagem manda antes de despachar mais.
+4. No encerramento, depois do cleanup de worktrees: `npx tsx
    scripts/cleanup-round-tmp.ts --round {rodada} --report {report.md}`. Solta os
    links antes de apagar, recusa caminho fora da área e grava no relatório
    quanto foi liberado.
