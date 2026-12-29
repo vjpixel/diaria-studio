@@ -550,7 +550,9 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
       detail: ok ? "agy usage ok" : `agy usage falhou (${why})`,
     };
     // Na suíte o `agy` da máquina não é lido (#16506), só o injetado.
-    const notice = ok ? (opts.agyVersion ?? (() => (isTestSuite() ? null : agyVersionNotice())))() : null;
+    // Vale também com a sonda falhando: versão recusada pelo Google apareceria assim.
+    const absent = r.error?.code === "ENOENT";
+    const notice = absent ? null : (opts.agyVersion ?? (() => (isTestSuite() ? null : agyVersionNotice())))();
     if (notice) agy.agy_notice = notice;
     results.push(agy);
   }
@@ -694,7 +696,7 @@ export function formatRow(r: LockCheckResult): string {
     const icon = r.state === "ok" ? "✅" : "ℹ️ ";
     return `  ${icon} ${r.dependency} — ${r.state}${cause}${agyNotice}`;
   }
-  const action = `${cause}\n     Ação: ${r.reauth_action}`;
+  const action = `${cause}\n     Ação: ${r.reauth_action}${agyNotice}`;
   if (!isBlockingLock(r)) {
     // #9316: não-ok mas sem stage bloqueado → aviso informativo, nunca "❌ bloqueia".
     return `  ⚠️  ${r.dependency} — ${r.state} (informativo, não bloqueia nenhum stage)${action}`;

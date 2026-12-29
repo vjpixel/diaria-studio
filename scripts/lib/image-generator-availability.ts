@@ -24,7 +24,7 @@ import {
 import { redactSecrets } from "./redact-secrets.ts";
 import { isTestSuite } from "./test-context-guard.ts";
 
-/** #17705: `agyNotice` acompanha qualquer status em que o `agy` respondeu ok. */
+/** #17705: `agyNotice` (agy antigo) acompanha qualquer status. */
 export type ImageGeneratorCheck = { agyNotice?: string } & (
   | { status: "ok" }
   | { status: "blocked"; blocking: LockCheckResult[]; available: string[] }

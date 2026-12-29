@@ -99,8 +99,19 @@ describe("aviso de agy antigo no preflight (#17705)", () => {
     assert.ok(formatRow(agy).includes(`AVISO: ${AVISO}`));
   });
 
-  it("agy fora do ar não ganha aviso de versão", (t) => {
+  it("sonda falhando também mostra a idade: versão recusada apareceria assim", (t) => {
     const rows = checkApiKeyLocks({ configPath: config(t), ...deps(false) });
+    const agy = rows.find((r) => r.dependency.startsWith("Antigravity"))!;
+    assert.equal(agy.state, "missing");
+    assert.ok(formatRow(agy).includes(`AVISO: ${AVISO}`));
+  });
+
+  it("CLI não instalado não ganha aviso de versão", (t) => {
+    const rows = checkApiKeyLocks({
+      configPath: config(t),
+      ...deps(true),
+      runAgyUsage: () => ({ status: null, error: { code: "ENOENT", message: "agy" } }),
+    });
     assert.equal(rows.some((r) => r.agy_notice), false);
   });
 

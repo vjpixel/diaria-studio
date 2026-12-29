@@ -201,7 +201,7 @@ fica em `~/.gemini/antigravity-cli/updater/update_status.json`. Depois de
 atualizar, rodar uma geração de teste antes da edição seguinte.
 
 O preflight (Etapa 0 e `run-edition-stages.ts`) avisa, sem bloquear, quando o
-binário tem mais de 14 dias e o atualizador não confirmou nesse prazo que é a
+binário (com o CLI instalado) tem mais de 14 dias e o atualizador não confirmou nesse prazo que é a
 última versão (`scripts/lib/agy-version.ts`).
 
 ## Limites da validação
