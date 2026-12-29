@@ -321,7 +321,9 @@ leitura: use `offset` até as ÚLTIMAS linhas) uma entrada com a mesma
 `info:intentional_error_confirmed` (não-blocker). K16 vale sobre a cópia do
 K1: se a linha é `email:` do laudo, deixe-a fora do seu `issues[]` e devolva-a
 literal em `downgraded: [{ "issue": "email:...", "reason": "erro intencional" }]`
-(sem isso a união com o laudo a traz de volta). Não achou: blocker com a
+(sem isso a união com o laudo a traz de volta). Só `email:version_inconsistency`
+e `email:semantic_drift` podem ser rebaixadas, e o script confere no gabarito;
+as outras ficam. Não achou: blocker com a
 nota "verificar com editor antes de publicar".
 
 **O e-mail tem dois erros de edições diferentes (#14512).** O erro do CORPO é

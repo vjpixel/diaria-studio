@@ -114,3 +114,15 @@ describe("#8205 — auto-reporter.md não exige gate humano", () => {
     assert.match(content, /[Ss]em gate/);
   });
 });
+
+describe("#17795 — os playbooks fecham o review por comando", () => {
+  it("§5f usa --agent-return e não passa achado na linha de comando", () => {
+    const stage5 = readFileSync(resolve(dirname(STAGE_6), "orchestrator-stage-5.md"), "utf8");
+    assert.match(stage5, /record-kit-review\.ts --edition-dir \{EDITION_DIR\}\/ --agent-return/);
+    assert.doesNotMatch(stage5, /--issues-json/);
+  });
+
+  it("Etapa 6 não chama de descartado o achado sem motivo", () => {
+    assert.match(readFileSync(STAGE_6, "utf8"), /sem motivo sai como `⚠ no laudo, sem avaliação registrada`/);
+  });
+});

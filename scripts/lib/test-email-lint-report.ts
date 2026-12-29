@@ -60,3 +60,14 @@ export function lintReportFindings(editionDir: string): string[] {
     return [];
   }
 }
+
+/** O laudo deste corpo de e-mail, ou `null` (ausente, ilegível ou de outro corpo). */
+export function readFreshLintReport(editionDir: string, emailFile: string): TestEmailLintReport | null {
+  try {
+    const report = JSON.parse(readFileSync(testEmailReportPath(editionDir), "utf8")) as TestEmailLintReport;
+    const sha = createHash("sha256").update(readFileSync(emailFile)).digest("hex");
+    return report.email_sha256 === sha && Array.isArray(report.issues) ? report : null;
+  } catch {
+    return null;
+  }
+}

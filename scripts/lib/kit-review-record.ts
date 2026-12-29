@@ -32,7 +32,21 @@ export type KitReviewStatus = (typeof KIT_REVIEW_STATUSES)[number];
 export const KIT_REVIEW_REASONS = ["mcp_unavailable", "not_found_timeout", "truncated_fetch", "ui_test_not_marked", "lint_failed"] as const;
 export type KitReviewReason = (typeof KIT_REVIEW_REASONS)[number];
 
-export interface KitReviewRecord {
+/** Achado que saiu da lista, com o motivo. */
+export interface ReviewedIssue {
+  issue: string;
+  reason: string;
+}
+
+/** Trilha do fechamento automático (#17795): o que não virou achado, e por quê. */
+export interface KitReviewAudit {
+  review_info?: string[];
+  review_dropped?: ReviewedIssue[];
+  review_downgraded?: ReviewedIssue[];
+  review_downgrade_refused?: ReviewedIssue[];
+}
+
+export interface KitReviewRecord extends KitReviewAudit {
   review_status: KitReviewStatus;
   /** 1 ou 2; 0 só com `inconclusive` sem despachar o agente (#9885). */
   review_attempts: number;
@@ -135,6 +149,7 @@ export function buildKitReviewRecord(input: {
   issues?: unknown;
   intentionalErrorCheck?: IntentionalErrorCheck;
   lintFindings?: string[];
+  audit?: KitReviewAudit;
   now?: Date;
 }): KitReviewRecord {
   if (!isKitReviewStatus(input.status)) {
@@ -166,9 +181,9 @@ export function buildKitReviewRecord(input: {
     throw new Error("review_final_issues precisa ser um array de strings");
   }
   const finalIssues = issues as string[];
-  // #17795: `info:` nunca decide o status.
-  if (input.status === "ok" && finalIssues.some((i) => /^(email|publish|lint_failed):/.test(i))) {
-    throw new Error("review_status=ok com issue email:/publish:/lint_failed: (#17795)");
+  // #17795: só `info:` convive com `ok`; prefixo desconhecido conta como problema.
+  if (input.status === "ok" && finalIssues.some((i) => !i.startsWith("info:"))) {
+    throw new Error("review_status=ok com issue que não é info: (#17795)");
   }
   if (
     input.status === "issues_unfixable" &&
@@ -191,6 +206,7 @@ export function buildKitReviewRecord(input: {
     review_attempts: attempts,
     ...(input.reason !== undefined ? { review_reason: input.reason as KitReviewReason } : {}),
     review_final_issues: finalIssues,
+    ...(input.audit ?? {}),
     ...(input.status === "ok" && input.lintFindings?.length ? { lint_findings_on_ok: input.lintFindings } : {}),
     ...(input.intentionalErrorCheck ? { intentional_error_check: input.intentionalErrorCheck } : {}),
     recorded_at: (input.now ?? new Date()).toISOString(),

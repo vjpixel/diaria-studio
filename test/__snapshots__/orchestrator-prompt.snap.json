@@ -25,9 +25,9 @@
 
   "orchestrator-stage-4-fallback.md": { "hash": "1da5e2f8cc2179e6", "lines": 590 },
 
-  "orchestrator-stage-5.md": { "hash": "ae52b3ad1fa436d8", "lines": 564 },
+  "orchestrator-stage-5.md": { "hash": "554add68a89923e1", "lines": 550 },
 
-  "orchestrator-stage-6.md": { "hash": "45a5c9686858ae4a", "lines": 598 },
+  "orchestrator-stage-6.md": { "hash": "be3dd986734cf18c", "lines": 598 },
 
   "_regenerar": "npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts"
 }
