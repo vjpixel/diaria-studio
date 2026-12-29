@@ -104,10 +104,10 @@ function fakeGh(issues: FakeIssue[] = []) {
 const only = (out: ReturnType<typeof reconcile>, g: string) => out.find((o) => o.group === g)!;
 
 describe("groupChanges", () => {
-  it("social ignora os cards de destaque trocado e o post um; conta o mantido", () => {
+  it("social ignora os cards de destaque trocado; conta o mantido e o um que a métrica deixou passar", () => {
     const e = ed("261201", { social: ["social/d1-cards: +3/-3", "social/d2-cards: +1/-1", "social/um: +0/-4", "curto/d3: +1/-1"] });
     e.kept_destaques = { same_positions: [2, 3], body_changes: [] };
-    assert.deepEqual(groupChanges(e, "social"), ["social/d2-cards: +1/-1", "curto/d3: +1/-1"]);
+    assert.deepEqual(groupChanges(e, "social"), ["social/d2-cards: +1/-1", "social/um: +0/-4", "curto/d3: +1/-1"]);
   });
 
   it("pool ignora destaque trocado por URL nova e a amostra cortada", () => {

@@ -742,6 +742,7 @@ describe("CLI end-to-end — harness real via stdin (#6303 Finding H, mesmo padr
     copyFileSync(join(dirname(REAL_HOOK_PATH), "lib", "registry-lock.mjs"), join(root, ".claude", "hooks", "lib", "registry-lock.mjs"));
     copyFileSync(join(dirname(REAL_HOOK_PATH), "lib", "hook-run-log.mjs"), join(root, ".claude", "hooks", "lib", "hook-run-log.mjs")); // #9280
     copyFileSync(join(dirname(REAL_HOOK_PATH), "lib", "session-ended.mjs"), join(root, ".claude", "hooks", "lib", "session-ended.mjs")); // #16786
+    copyFileSync(join(dirname(REAL_HOOK_PATH), "lib", "hook-failure-warning.mjs"), join(root, ".claude", "hooks", "lib", "hook-failure-warning.mjs")); // #17625
     return { root, hookPath, sessionsDir: join(root, "data", "sessions") };
   }
 
@@ -1014,6 +1015,7 @@ describe("#6952 — escrita concorrente durante a janela read→write do beacon"
     copyFileSync(join(dirname(REAL_HOOK), "lib", "registry-lock.mjs"), join(root, ".claude", "hooks", "lib", "registry-lock.mjs"));
     copyFileSync(join(dirname(REAL_HOOK), "lib", "hook-run-log.mjs"), join(root, ".claude", "hooks", "lib", "hook-run-log.mjs")); // #9280
     copyFileSync(join(dirname(REAL_HOOK), "lib", "session-ended.mjs"), join(root, ".claude", "hooks", "lib", "session-ended.mjs")); // #16786
+    copyFileSync(join(dirname(REAL_HOOK), "lib", "hook-failure-warning.mjs"), join(root, ".claude", "hooks", "lib", "hook-failure-warning.mjs")); // #17625
     return { root, hookPath, sessionsDir: join(root, "data", "sessions") };
   }
 
@@ -1272,6 +1274,7 @@ describe("#6952 — beacon e session-registry se excluem mutuamente no mesmo reg
     copyFileSync(join(dirname(REAL_HOOK), "lib", "registry-lock.mjs"), join(root, ".claude", "hooks", "lib", "registry-lock.mjs"));
     copyFileSync(join(dirname(REAL_HOOK), "lib", "hook-run-log.mjs"), join(root, ".claude", "hooks", "lib", "hook-run-log.mjs")); // #9280
     copyFileSync(join(dirname(REAL_HOOK), "lib", "session-ended.mjs"), join(root, ".claude", "hooks", "lib", "session-ended.mjs")); // #16786
+    copyFileSync(join(dirname(REAL_HOOK), "lib", "hook-failure-warning.mjs"), join(root, ".claude", "hooks", "lib", "hook-failure-warning.mjs")); // #17625
     const sessionsDir = join(root, "data", "sessions");
     const sessionId = "coord-6952-cross";
 

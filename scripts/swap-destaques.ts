@@ -65,6 +65,7 @@
  *     --d1-url https://exemplo.com/artigo-x --d1-title "Título de X" \
  *     --d2-url https://exemplo.com/artigo-y --d2-title "Título de Y" \
  *     [--demote-to radar|lancamento|use_melhor|video|runners_up] \
+ *     [--d1-negative-impact sim|nao] [--d2-negative-impact sim|nao] \
  *     [--drop] [--dry-run] [--edition-dir <path>]
  *
  * `--drop` descarta TODOS os destaques substituídos nesta chamada (em vez
@@ -108,6 +109,11 @@ import {
 import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib/gate-url-past-edition-check.ts"; // #14502
 import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
 import { destaqueCropReviewStep, destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955, #14974
+import {
+  classifyPromotedHighlight,
+  parseNegativeImpactFlag,
+  unclassifiedWarning,
+} from "./lib/negative-impact-classification.ts"; // #17636
 
 export { removeUrlFromPoolBuckets }; // #9869 — vive no swap-destaque.ts desde o #9961
 
@@ -121,6 +127,8 @@ export interface SlotSwap {
   position: 1 | 2 | 3;
   url: string;
   title: string;
+  /** #17636: `--d{N}-negative-impact sim|nao`; ausente = não classificado. */
+  negativeImpact?: boolean;
 }
 
 export interface SwapDestaquesArgs {
@@ -260,6 +268,7 @@ export function swapManualInApprovedJson(
       title: extractTitle(demotedItem),
     });
     highlights[idx] = buildManualHighlight(s.url, s.title, s.position);
+    classifyPromotedHighlight(highlights[idx], s.negativeImpact); // #17636
     removeUrlFromPoolBuckets(data, extractUrl(demotedItem)); // #9869; #9990: também no --drop
     if (!drop) {
       const target = (data[demoteTo] as Record<string, unknown>[] | undefined) ?? [];
@@ -339,7 +348,8 @@ export function parseSwapDestaquesArgs(argv: string[]): SwapDestaquesArgs {
     console.error("Erro: --edition AAMMDD é obrigatório");
     console.error(
       "Uso: swap-destaques.ts --edition AAMMDD --d1-url <url> --d1-title <title> " +
-        "[--d2-url <url> --d2-title <title>] [--d3-url <url> --d3-title <title>] [--demote-to <bucket>] [--drop] [--force] [--dry-run]",
+        "[--d2-url <url> --d2-title <title>] [--d3-url <url> --d3-title <title>] [--d{N}-negative-impact sim|nao] " +
+        "[--demote-to <bucket>] [--drop] [--force] [--dry-run]",
     );
     process.exit(2);
   }
@@ -348,6 +358,17 @@ export function parseSwapDestaquesArgs(argv: string[]): SwapDestaquesArgs {
   for (const position of [1, 2, 3] as const) {
     const url = args[`d${position}-url`];
     const title = args[`d${position}-title`];
+    const flag = `--d${position}-negative-impact`;
+    let negativeImpact: boolean | undefined;
+    try {
+      // flag sem valor (último argumento) não entra em `args`: recusar em vez de ignorar.
+      const present = argv.some((a) => a === flag || a.startsWith(`${flag}=`));
+      negativeImpact = parseNegativeImpactFlag(present ? (args[flag.slice(2)] ?? "") : undefined, flag);
+      if (present && !url) throw new Error(`${flag} sem --d${position}-url`);
+    } catch (e) {
+      console.error(`Erro: ${(e as Error).message}`);
+      process.exit(2);
+    }
     if (!url && !title) continue;
     if (!url || !title) {
       console.error(
@@ -355,7 +376,7 @@ export function parseSwapDestaquesArgs(argv: string[]): SwapDestaquesArgs {
       );
       process.exit(2);
     }
-    slots.push({ position, url, title });
+    slots.push({ position, url, title, ...(negativeImpact !== undefined ? { negativeImpact } : {}) });
   }
 
   if (slots.length === 0) {
@@ -474,7 +495,10 @@ function main(): void {
       },
     })),
     modified: { rewritten: [], deleted: [] },
-    warnings: [...pastRepeatWarnings], // #14502
+    warnings: [
+      ...pastRepeatWarnings, // #14502
+      ...slots.filter((s) => s.negativeImpact === undefined).map((s) => unclassifiedWarning(s.position, s.title)), // #17636
+    ],
     next_steps: [],
   };
 

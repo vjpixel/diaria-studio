@@ -90,6 +90,7 @@ import {
   parseAddedLinesByFile,
   parseNameStatus,
 } from "../../scripts/lib/pii-diff-check.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 export * from "../../scripts/lib/pii-diff-check.mjs";
 
@@ -467,7 +468,7 @@ if (
       // Fail-open, sempre: um hook quebrado não pode travar `gh pr create`
       // legítimo de uma sessão coordenadora ou interativa comum. Mas nunca em
       // silêncio (#16431): a PR segue sem auditoria e quem abre precisa saber.
-      reportGuardFailure(err);
+      warnHookFailure("block-pr-create-pii-runtime-artifacts", err, { effect: "a branch NÃO foi auditada" });
     }
   });
 }

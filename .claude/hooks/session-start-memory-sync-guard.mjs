@@ -72,6 +72,7 @@ import { statSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 // Espelham as constantes de scripts/lib/memory-sync-guard.ts.
 const STALE_SYNC_DAYS = 3;
@@ -199,24 +200,25 @@ function buildWarning(result, memoryDir) {
   );
 }
 
-function emitAdditionalContext(text) {
-  process.stdout.write(
-    JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: "SessionStart",
-        additionalContext: text,
-      },
-    }),
-  );
+// Um único JSON no stdout: o aviso de falha (#17625) vai junto do contexto.
+function emitOutput(text, failure) {
+  const output = failure ? { systemMessage: failure } : {};
+  if (text) output.hookSpecificOutput = { hookEventName: "SessionStart", additionalContext: text };
+  if (failure || text) process.stdout.write(JSON.stringify(output));
 }
 
 function run(rawStdin) {
   let cwd = process.cwd();
+  let failure;
   try {
     const payload = JSON.parse(rawStdin || "{}");
     if (typeof payload.cwd === "string" && payload.cwd.trim() !== "") cwd = payload.cwd;
-  } catch {
-    // stdin ilegível/ausente: segue com process.cwd() como fallback, nunca lança
+  } catch (err) {
+    // Segue com process.cwd() como fallback, nunca lança.
+    warnHookFailure("session-start-memory-sync-guard", err, {
+      write: (out) => (failure = JSON.parse(out).systemMessage),
+      effect: "a conferência usou o diretório do processo",
+    });
   }
 
   const memoryDir = resolveMemoryDir(cwd, homedir());
@@ -236,7 +238,7 @@ function run(rawStdin) {
     });
     if (start) startSync(memoryDir);
   }
-  if (warning) emitAdditionalContext(warning);
+  emitOutput(warning, failure);
   // Nada a avisar: sem output nenhum -> harness trata como sucesso
   // silencioso (exit 0 padrão, sem hookSpecificOutput).
 }
@@ -247,8 +249,9 @@ process.stdin.on("data", (chunk) => (data += chunk));
 process.stdin.on("end", () => {
   try {
     run(data);
-  } catch {
-    // nunca propagar — fail-soft total, este hook não pode atrapalhar a sessão
+  } catch (err) {
+    // nunca propagar — este hook não pode atrapalhar a sessão. Avisa (#17625).
+    warnHookFailure("session-start-memory-sync-guard", err, { effect: "a memória não foi conferida" });
   }
 });
 // Sem stdin conectado (raro, mas defensivo): garante que 'end' dispare mesmo
@@ -256,7 +259,7 @@ process.stdin.on("end", () => {
 process.stdin.on("error", () => {
   try {
     run(data);
-  } catch {
-    /* idem acima */
+  } catch (err) {
+    warnHookFailure("session-start-memory-sync-guard", err, { effect: "a memória não foi conferida" });
   }
 });

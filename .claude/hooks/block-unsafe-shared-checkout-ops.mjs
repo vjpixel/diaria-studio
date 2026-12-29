@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, isAbsolute, join, resolve as resolvePath, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 // ---------------------------------------------------------------------------
 // Utilitários compartilhados (parsing de comando) — duplicados de
@@ -1063,17 +1064,8 @@ export function runHook(data, write = (s) => process.stdout.write(s)) {
       // Sem bloqueio: não emitir nada — cai no fluxo normal de permissão.
     } catch (err) {
       // Fail-open, sempre: um hook quebrado não pode travar Bash legítimo.
-      // Diagnóstico best-effort em stderr (achado do `silent-failure-hunter`
-      // #8107 self-review) — antes disto, uma exceção não-antecipada aqui
-      // desarmava os 3 guards em silêncio total, indistinguível de "nada pra
-      // bloquear". Nunca vai pro stdout (contrato JSON do hook), nunca lança.
-      try {
-        process.stderr.write(
-          `block-unsafe-shared-checkout-ops: exceção não-tratada, hook fail-open pra esta chamada (${err?.message ?? "erro desconhecido"}).\n`,
-        );
-      } catch {
-        // stderr indisponível: sem sorte, mas nunca lança por causa disso.
-      }
+      // Avisa (#8107, #17625): exceção aqui desarma os guards desta chamada.
+      warnHookFailure("block-unsafe-shared-checkout-ops", err, { write });
     }
 }
 

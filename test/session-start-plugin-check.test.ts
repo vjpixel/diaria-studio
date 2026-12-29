@@ -40,6 +40,8 @@ function check(mode: string, scope = 'user', enabled = true, options: Options = 
     writeFileSync(join(project, '.claude/settings.json'),
       options.brokenSettings ? '{' : JSON.stringify({enabledPlugins: {[id]: enabled}}));
     copyFileSync(resolve('.claude/hooks/session-start-plugin-check.mjs'), join(project, '.claude/hooks/check.mjs'));
+    mkdirSync(join(project, '.claude/hooks/lib'), { recursive: true });
+    copyFileSync(resolve('.claude/hooks/lib/hook-failure-warning.mjs'), join(project, '.claude/hooks/lib/hook-failure-warning.mjs'));
     const registry = join(config, 'plugins/installed_plugins.json');
     if (mode === 'invalid') writeFileSync(registry, '{');
     else if (mode === 'unreadable') mkdirSync(registry);

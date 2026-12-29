@@ -110,6 +110,7 @@ import { hostname, tmpdir } from "node:os";
 import { breakStaleLock, tryAcquireOwnedLock } from "./lib/registry-lock.mjs";
 import { appendHookRunLog } from "./lib/hook-run-log.mjs";
 import { isEndedSessionRecord, isRecordEndedBy, latestEndMs, readEndedEvents } from "./lib/session-ended.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /** Kind das sessões registradas por este hook. Nunca coordenador — ver blast radius 2. */
 export const BEACON_KIND = "interactive";
@@ -1080,7 +1081,9 @@ if (
     } catch (e) {
       // Fail-open total — ver "CUSTO E FAIL-OPEN" no topo. Só EPERM/EACCES
       // deixa rastro, uma vez por sessão (#9280).
-      logBeaconLockErrorOnce(logRoot, logSessionId, e);
+      // Os demais erros avisam a cada chamada (#17625).
+      if (e?.code === "EPERM" || e?.code === "EACCES") logBeaconLockErrorOnce(logRoot, logSessionId, e);
+      else warnHookFailure("session-beacon", e, { effect: "o heartbeat da sessão não foi gravado" });
     }
   });
 }

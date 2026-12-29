@@ -130,6 +130,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
 import { ANY_NON_STUDIO_REPO, isForeignRepo } from "./lib/gh-target-repo.mjs";
 import { runsGhPrCreate } from "./lib/gh-pr-create-command.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 // 24h bounds "stuck active forever" for another session's (or an anonymous)
 // marker if Fase 2's cleanup is ever skipped. The caller's OWN marker only
@@ -926,6 +927,14 @@ export function buildReviewInstruction(prUrl, effort, warning = null) {
       ? " Keep HIGH depth in that degraded path too: read every changed file, not just the diff hunks, and hunt silent failures (swallowed errors, unsafe fallbacks) explicitly."
       : " Keep MAXIMUM depth in that degraded path too: be thorough, read every changed file, not just the diff hunks.";
   const warningNote = warning ? ` [aviso: ${warning}]` : "";
+  // #17629: os comandos de postagem que os guards aceitam. `--repo` só fora do
+  // studio (o default do helper).
+  const prRef = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/.exec(prUrl);
+  const prNumber = prRef ? prRef[2] : "N";
+  const repoFlag = prRef && isForeignRepoPrUrl(prUrl) ? ` --repo ${prRef[1]}` : "";
+  const inlineCommand =
+    `npx tsx scripts/gh-pr-review-api.ts comment --pr ${prNumber} --path <file> --line <line> --body-file <file.md>${repoFlag}`;
+  const generalCommand = `gh pr comment ${prNumber} --body-file <file.md>${repoFlag}`;
   return (
     `A pull request was just created: ${prUrl} — per project policy, review it now. ` +
     "`/code-review` cannot be self-invoked via the Skill tool (platform gate, #4034) — instead, dispatch an Agent " +
@@ -939,13 +948,15 @@ export function buildReviewInstruction(prUrl, effort, warning = null) {
     "Tag every finding with its confidence (alta/média/baixa) and severity (P0..P3): ranking and filtering are a " +
     "SEPARATE downstream step (the auto-merge gate of #5251 reads those tags), never the reviewing agent's job (#5304). " +
     `${EXTERNAL_API_CONTRACT_RULE} ` +
-    "Then post the findings as inline PR comments (`gh pr comment`/`gh api`). " +
-    "If you need a scratch file for the comment body (`--body-file`), write it OUTSIDE the checkout (`$TMPDIR`/`/tmp`), never in the repo root (e.g. `.rev{N}.md`): the shared checkout is swept by the continuo rescue, which would open a spurious PR (#9833). " +
+    `Then post the findings as inline PR comments, one per finding, with \`${inlineCommand}\` (from the diaria-studio checkout; ` +
+    "`--body-file -` reads stdin), never with a raw `gh api` call (another guard blocks it, #11300/#17629). " +
+    `A general (non-inline) comment goes through \`${generalCommand}\`. ` +
+    "A scratch file for a comment body (`--body-file`) carries the PR number in its name and is written OUTSIDE the checkout (`$TMPDIR`/`/tmp`), never in the repo root (e.g. `.rev{N}.md`): the shared checkout is swept by the continuo rescue, which would open a spurious PR (#9833). " +
     "Do NOT use cloud `ultra` (it is user-triggered/billed and cannot be self-launched). " +
     "IF the Agent tool is NOT available to you in THIS session (e.g. the `hermes-diaria-continuo` delegation, which " +
     "intentionally omits it, #6712): do not dispatch anything, and do NOT label your own reading of the diff as an " +
     "agent review under any phrasing resembling \"Review automatizado\" — that is exactly the fabrication #6732 " +
-    `exists to stop (measured live on PRs #6713/#6715). Instead, read the diff yourself and post a comment starting ` +
+    `exists to stop (measured live on PRs #6713/#6715). Instead, read the diff yourself and post a general comment (\`${generalCommand}\`) starting ` +
     `with the literal line \`${SELF_REVIEW_MARKER}\` on its own line, followed by plain prose stating this is a ` +
     "self-review by the PR's own authoring session, with no independent reviewer. The pre-merge gate " +
     "(`scripts/check-pr-review-authenticity.ts`, #6732) reads that marker and treats it as NOT satisfying #5251 — " +
@@ -1589,8 +1600,9 @@ if (
           logSuppressedReviewInstruction({ reason: emitReason, command });
         }
       }
-    } catch {
-      // Swallow everything: a hook that errors must not block the PR creation.
+    } catch (err) {
+      // A hook that errors must not block the PR creation, but it warns (#17625).
+      warnHookFailure("pr-create-review", err, { effect: "a instrução de review não foi injetada" });
     }
   });
 }

@@ -65,6 +65,8 @@
  *     --demote d3 \
  *     --drop
  *
+ *   # Classificar o impacto negativo do promovido (#17636): --negative-impact sim|nao
+ *
  *   # Dry-run:
  *   npx tsx scripts/swap-destaque.ts \
  *     --edition 260623 \
@@ -152,6 +154,12 @@ import {
   finalizeProvisionalTitulos,
   type PendingTitulo,
 } from "./lib/titulo-provisional.ts"; // #9601 review PR #9666
+import {
+  classifyPromotedHighlight,
+  parseNegativeImpactFlag,
+  unclassifiedWarning,
+  type NegativeImpactStatus,
+} from "./lib/negative-impact-classification.ts"; // #17636
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -184,6 +192,8 @@ export interface SwapArgs {
   force?: boolean;
   /** #14502: override de `data/past-editions.md` (teste). */
   pastEditionsPath?: string;
+  /** #17636: `--negative-impact sim|nao`; ausente = o editor não classificou. */
+  negativeImpact?: boolean;
 }
 
 export interface SwapResult {
@@ -214,6 +224,8 @@ export interface SwapResult {
   };
   rerenders_needed: string[];
   next_steps?: string[]; // #14542: alias compatível com os demais comandos do gate
+  /** #17636: classificação que o destaque promovido ficou gravada. */
+  negative_impact?: NegativeImpactStatus;
   /**
    * #11529: para onde foram os artefatos do rebaixado (`dir: null` = não havia
    * nada a guardar). Restaurar com `--restore dN`.
@@ -1107,6 +1119,16 @@ export function parseSwapArgs(argv: string[]): SwapArgs {
     process.exit(2);
   }
 
+  let negativeImpact: boolean | undefined;
+  try {
+    // flag sem valor (último argumento) não entra em `args`: recusar em vez de ignorar.
+    const raw = argv.includes("--negative-impact") ? (args["negative-impact"] ?? "") : undefined;
+    negativeImpact = parseNegativeImpactFlag(raw, "--negative-impact");
+  } catch (e) {
+    console.error(`Erro: ${(e as Error).message}`);
+    process.exit(2);
+  }
+
   // Parse --promote bucket:idx
   const promoteParts = args.promote.split(":");
   if (promoteParts.length !== 2) {
@@ -1173,6 +1195,7 @@ export function parseSwapArgs(argv: string[]): SwapArgs {
     drop,
     demoteTo,
     dryRun,
+    ...(negativeImpact !== undefined ? { negativeImpact } : {}),
     ...(force ? { force } : {}),
     ...(args["past-editions"] ? { pastEditionsPath: args["past-editions"] } : {}),
   };
@@ -1697,6 +1720,17 @@ function main(): void {
     (result.warnings ??= []).push(w);
   }
 
+  // #17636: no dry-run classifica uma cópia; o run real regrava no approved.
+  result.negative_impact = classifyPromotedHighlight(
+    toHighlightItem(JSON.parse(JSON.stringify(promotedItem)), demotePosition, promote.bucket),
+    args.negativeImpact,
+  );
+  if (result.negative_impact === "sem_classificacao") {
+    const warning = unclassifiedWarning(demotePosition, promotedTitle);
+    console.error(`AVISO: ${warning}`);
+    (result.warnings ??= []).push(warning);
+  }
+
   const keepArtSwapOperation = `swap trocou a história de d${demotePosition} (remover essa chave)`;
 
   // #14727: diversidade de domínio (#5735) medida já na troca — antes só o
@@ -1805,6 +1839,7 @@ function main(): void {
     console.error(`Erro ao aplicar swap em 01-approved.json: ${swapResult.reason}`);
     process.exit(1);
   }
+  classifyPromotedHighlight((approvedData.highlights as unknown[])[demotePos], args.negativeImpact); // #17636
   // #9173: escritas de conteúdo acumuladas e gravadas num LOTE verificado
   // (writeFilesVerified) antes de apagar imagens/prompts.
   const pendingWrites: VerifiedWrite[] = [
@@ -1843,6 +1878,9 @@ function main(): void {
         );
         process.exit(1);
       }
+    }
+    if (cappedSynced) {
+      classifyPromotedHighlight((approvedCappedData.highlights as unknown[])[demotePos], args.negativeImpact); // #17636
     }
     pendingWrites.push({
       path: approvedCappedPath,
