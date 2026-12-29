@@ -107,7 +107,7 @@ Chamar, para os destaques indicados (todos se `$2` estiver vazio, ou o único de
 ```bash
 npx tsx scripts/stage-3-run.ts --edition $1 [--only d{N}] [--force]
 ```
-> **Tempo de geração (#9088, #16277):** com o Codex cada imagem leva ~1-2 min; desde o #14036 o runner gera o 2x1 e o 4x5 de todos os destaques em paralelo (`--serial` volta à ordem antiga) e ainda pode passar do teto de 10 min do Bash. Rodar em **background** (`run_in_background`) e aguardar; é idempotente (reexecutar sem `--force` só completa o que falta).
+> **Tempo de geração (#9088, #16277):** cada imagem leva até ~3 min no `agy` e ~1-2 min no Codex de reserva; desde o #14036 o runner gera o 2x1 e o 4x5 de todos os destaques em paralelo (`--serial` volta à ordem antiga) e ainda pode passar do teto de 10 min do Bash. Rodar em **background** (`run_in_background`) e aguardar; é idempotente (reexecutar sem `--force` só completa o que falta).
 
 Cobre lint pre-flight → `image-generate.ts` (2x1 + 4x5 nativo) por destaque → `gen-social-card-4x5.ts` (card 4:5 com título) → `gen-carousel-cards.ts` (#6005 Parte B — 3 slides de parágrafo + CTA do carrossel do Instagram) → leaderboard top1 (fail-soft) → box de campeões → pre-gate invariants (`check-invariants.ts --stage 3`) → descoberta dos pares do crop-reviewer.
 
@@ -195,7 +195,7 @@ npx tsx scripts/pipeline-sentinel.ts write \
 
 ## Notas
 
-- Requer conexão com internet (Wikimedia API pública para É IA?) e login do Codex CLI e do `agy` para gerar as imagens. É IA? sai pelo `agy` com Codex de reserva. Falha de login: `codex login` ou o login do `agy` (`docs/codex-image-setup.md`, `docs/antigravity-image.md`).
+- Requer conexão com internet (Wikimedia API pública para É IA?) e login do Codex CLI e do `agy` para gerar as imagens. Todas saem pelo `agy` com o Codex de reserva. Falha de login: `codex login` ou o login do `agy` (`docs/codex-image-setup.md`, `docs/antigravity-image.md`).
 - Se `01-eia-A.jpg`/`01-eia-B.jpg` já existirem, perguntar se quer regenerar.
 - Edições antigas (pré-#192) têm `01-eia-real.jpg`/`01-eia-ia.jpg` no lugar.
 - Para rodar como parte do pipeline completo, use `/diaria-edicao`.

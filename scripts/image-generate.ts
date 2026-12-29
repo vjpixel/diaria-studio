@@ -452,8 +452,8 @@ async function main() {
   console.error(`Positive: ${positivePrompt.slice(0, 120)}...`);
 
   // Escolher backend de geração com base em platform.config.json >
-  // image_generator. Só assinatura ou local (#16277): "codex" (padrão),
-  // "antigravity" e "comfyui". API paga é recusada pelo schema.
+  // image_generator. Só assinatura ou local (#16277): "antigravity",
+  // "codex" (usado se a chave faltar) e "comfyui". API paga é recusada pelo schema.
   // #4625 item 4: valida via parsePlatformConfig (schema Zod) em vez de um
   // cast cru — mesmo fix aplicado em scripts/eia-compose.ts.
   const platformCfg = parsePlatformConfig(

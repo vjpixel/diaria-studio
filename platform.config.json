@@ -319,7 +319,7 @@
   "image_generator_note": "#17651 (decisão do editor, 28/12/2026): agy principal e Codex de reserva em todas as imagens (É IA?, 2:1 e 4:5), para gastar menos cota do Codex. O agy entrega 1K (1344x756 no 2:1, 864x1152 no 4:5) e o sharp amplia. Nenhuma imagem por API paga (#16277): gemini, openai e cloudflare são recusados pelo schema; uso manual pago só com --allow-paid-api nos scripts. image_generator_by_use escolhe outro gerador por uso (eia | 2x1 | 4x5). Ver docs/antigravity-image.md.",
   "antigravity": {
     "model": "gemini-4-neon-low",
-    "timeout_seconds": 300,
+    "timeout_seconds": 240,
     "fallback": "codex"
   },
   "codex": {

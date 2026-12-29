@@ -32,7 +32,8 @@ empate técnico, e ele não publicaria 3 imagens do `agy` e 1 do Codex.
   aproveitáveis na melhor. Uma edição pede 7, sem refações. No 429, o Codex faz
   as que faltam. O `agy usage` não mostra esse limite.
 - **Tempo:** uma chamada que gerou três imagens levou 160 s; por isso
-  `timeout_seconds` é 300.
+  `timeout_seconds` é 240. Somado aos 300 s do Codex de reserva, fica abaixo dos
+  10 minutos que a Etapa 3 espera pelo É IA?.
 
 Se o 4:5 voltar para o Codex, o `agy` não entra de reserva nele
 (`resolveImageFallbackForUse`).

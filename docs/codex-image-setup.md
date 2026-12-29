@@ -32,6 +32,6 @@ Vigente desde #17651:
 
 ```json
 "image_generator": "antigravity",
-"antigravity": { "model": "gemini-4-neon-low", "timeout_seconds": 300, "fallback": "codex" },
+"antigravity": { "model": "gemini-4-neon-low", "timeout_seconds": 240, "fallback": "codex" },
 "codex": { "model": "gpt-5.6-luna", "reasoning_effort": "low", "timeout_seconds": 300, "fallback": "antigravity" }
 ```
