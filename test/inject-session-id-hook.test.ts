@@ -1154,15 +1154,17 @@ describe("CLI end-to-end — harness real via stdin (#5161 fleet review item 10)
     assert.equal(result.stdout.trim(), "");
   });
 
-  it("payload JSON malformado no stdin real → fail-open, exit 0, sem stdout/stderr", () => {
+  it("payload JSON malformado no stdin real → fail-open com aviso, exit 0, sem reescrever (#17625)", () => {
     const result = spawnSync(process.execPath, [hookPath], {
       input: "{not valid json",
       encoding: "utf8",
       timeout: 10_000,
     });
     assert.equal(result.status, 0);
-    assert.equal(result.stdout.trim(), "");
-    assert.equal(result.stderr, "");
+    const out = JSON.parse(result.stdout);
+    assert.equal(out.hookSpecificOutput.updatedInput, undefined);
+    assert.match(out.hookSpecificOutput.additionalContext, /sem --session-id injetado/);
+    assert.match(result.stderr, /fail-open/);
   });
 
   it("stdin vazio (payload ausente) via processo real → fail-open, exit 0, sem stdout", () => {

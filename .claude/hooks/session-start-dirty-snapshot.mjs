@@ -18,6 +18,7 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { captureDirtySnapshot, snapshotFilePath, writeSnapshotOnce } from "./lib/session-dirty-snapshot.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /** Lógica testável do hook. Devolve o motivo de não ter gravado, ou o caminho gravado. */
 export function runDirtySnapshotHook(payload, deps = {}) {
@@ -36,7 +37,8 @@ export function runDirtySnapshotHook(payload, deps = {}) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   try {
     runDirtySnapshotHook(JSON.parse(readFileSync(0, "utf8") || "{}"));
-  } catch {
-    // Fail-soft: sem foto, o close-check cai no critério antigo e diz isso.
+  } catch (err) {
+    // Fail-soft: sem foto, o close-check cai no critério antigo. Avisa (#17625).
+    warnHookFailure("session-start-dirty-snapshot", err, { effect: "a foto do checkout não foi gravada" });
   }
 }

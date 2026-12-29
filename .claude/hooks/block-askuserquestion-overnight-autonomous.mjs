@@ -87,6 +87,7 @@ import { hostname } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { logHookBlock } from "./lib/hook-block-log.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 // Mesmos valores de `pr-create-review.mjs` (`isOvernightRoundActive`). 24h
 // vale para marker de outra sessão ou anônimo, para uma rodada abandonada não
@@ -357,10 +358,11 @@ if (
       }
       // Sem bloqueio: não emitir nada — cai no fluxo normal de permissão
       // (equivalente a `permissionDecision: "defer"`).
-    } catch {
+    } catch (err) {
       // Fail-open, sempre: um hook quebrado não pode travar AskUserQuestion
       // fora da Fase autônoma do overnight (que é justamente o único cenário
-      // em que perguntar tem que ser impossível).
+      // em que perguntar tem que ser impossível). Avisa (#17625).
+      warnHookFailure("block-askuserquestion-overnight-autonomous", err);
     }
   });
 }
