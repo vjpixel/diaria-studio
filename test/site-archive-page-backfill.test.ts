@@ -500,8 +500,11 @@ describe("runBackfill — opts.onlySlug (#8645, publish de 1 página só)", () =
       assert.equal(result.navChanged, 1);
       assert.equal(result.jsonLdImageChanged, 1, "legada ganha image no JSON-LD a partir do hero do corpo");
 
-      // "nova" não foi tocada em disco — onlySlug não escreve vizinhos.
-      assert.equal(readFileSync(join(pagesDir, "nova", "index.html"), "utf8"), novaOriginal);
+      // #17756: na vizinha, só a nav muda.
+      assert.deepEqual(result.neighborsChanged, ["nova"]);
+      const nova = readFileSync(join(pagesDir, "nova", "index.html"), "utf8");
+      assert.match(nova, /href="https:\/\/diar\.ia\.br\/p\/legada" rel="prev"/);
+      assert.equal(nova.replace(/<nav class="archive-nav"[\s\S]*?<\/nav>/, ""), novaOriginal);
 
       const legada = readFileSync(join(pagesDir, "legada", "index.html"), "utf8");
       const jsonLdMatch = legada.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
