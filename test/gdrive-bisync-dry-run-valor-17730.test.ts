@@ -18,6 +18,10 @@ function run(script: string, args: string[], extraEnv: Record<string, string> = 
     const local = join(sb, "GoogleDrive");
     mkdirSync(local);
     writeFileSync(join(local, ".diaria-bisync-sentinel"), "");
+    // Pasta própria: sem ela o script de data/ usaria o disco real do `300`.
+    const dataLocal = join(sb, "data-local");
+    mkdirSync(dataLocal);
+    writeFileSync(join(dataLocal, ".diaria-bisync-sentinel"), "");
     const stateDir = join(sb, "state");
     const log = join(sb, "rclone.log");
     const rclone = join(sb, "rclone");
@@ -35,11 +39,15 @@ function run(script: string, args: string[], extraEnv: Record<string, string> = 
         GDRIVE_MOUNTPOINT_CMD: "true",
         GDRIVE_STATE_DIR: stateDir,
         GDRIVE_DATA_STATE_DIR: stateDir,
+        GDRIVE_DATA_MOUNT: sb,
+        GDRIVE_DATA_LOCAL: dataLocal,
+        GDRIVE_DATA_MOUNTPOINT_CMD: "true",
         ...extraEnv,
       },
     });
+    const rcloneArgs = existsSync(log) ? readFileSync(log, "utf8") : "";
     const rcloneEnv = existsSync(envLog) ? readFileSync(envLog, "utf8").trim().split("\n") : [];
-    return { status: r.status, stderr: r.stderr, rclone: existsSync(log), state: existsSync(stateDir), rcloneEnv };
+    return { status: r.status, stderr: r.stderr, rclone: existsSync(log), state: existsSync(stateDir), rcloneEnv, rcloneArgs };
   } finally {
     rmSync(sb, { recursive: true, force: true });
   }
@@ -106,6 +114,7 @@ describe("#17730 gdrive-bisync: dry-run com valor é recusado", { skip: process.
         const r = run(script, args, { RCLONE_DRY_RUN: "" });
         assert.equal(r.status, 0, `${script}: ${r.stderr}`);
         assert.ok(r.rcloneEnv.length > 0, `${script}: rclone não rodou`);
+        assert.doesNotMatch(r.rcloneArgs, /\/mnt\/hd-sata/, `${script}: usou a pasta real`);
         assert.deepEqual([...new Set(r.rcloneEnv)], ["ausente"], script);
       }
     }
