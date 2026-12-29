@@ -51,6 +51,7 @@
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { dbConflictAbortMessage } from "./lib/single-writer-guard.ts";
 import { getArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { DEFAULT_DB_PATH, openDiariaSubscribersDb } from "./lib/diaria-subscribers-db.ts";
 import { backfillCanonicalEdicaoColumn } from "./lib/diaria-subscribers-edicao-canonica.ts";
@@ -150,6 +151,13 @@ export function main(argv: string[] = process.argv.slice(2)): void {
         2,
       ),
     );
+    return;
+  }
+
+  const dbConflict = dbConflictAbortMessage(dbPath); // #17767: escritor único
+  if (dbConflict) {
+    console.error(dbConflict);
+    process.exitCode = 1;
     return;
   }
 

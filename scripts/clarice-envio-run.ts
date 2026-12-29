@@ -136,7 +136,8 @@ import { stepWithTransientRetry as sharedStepWithTransientRetry } from "./lib/tr
 import { writeLastBrakeSnapshot } from "./lib/clarice-envio-last-brake.ts";
 import { proposeNextVolume, brtDayKey, type NextVolumeDecision } from "./lib/clarice-envio-policy.ts";
 import type { RiskSnapshot } from "./clarice-envio-risk.ts";
-import { SCHEDULE_AT_WARNING_PREFIX, type InvocationSummary } from "./clarice-schedule-group.ts"; // #7042
+import type { InvocationSummary } from "./clarice-schedule-group.ts";
+import { noteSubprocessWarnings } from "./lib/report-warning-lines.ts"; // #7042/#17767
 import { describeQueroOutcome } from "./lib/clarice-quero-phrase.ts"; // #10179
 import type { WaveCollision } from "./lib/clarice-wave-audit.ts"; // #7880
 import { readClariceAbTest, type ClariceAbTestConfig } from "./lib/clarice-ab-test.ts"; // #9308
@@ -636,22 +637,10 @@ function step<T = unknown>(
   const result = deps.exec(scriptRelPath, args);
   if (result.stderr.trim()) {
     console.error(result.stderr.trim());
-    // #7042 (achado P1 do silent-failure-hunter): esta task roda desassistida
-    // (systemd, 19:00 BRT) — sem isto, um aviso do subprocesso (ex:
-    // `clarice-schedule-group.ts --create` avisando horário fora do
-    // canônico, achado ao vivo no teste A/B de horário) caía SÓ no journal
-    // via `console.error` acima, nunca no relatório em
-    // `data/clarice-subscribers/envio-reports/{reportId}.md` que é o
-    // artefato que o editor de fato revisa
-    // (`docs/clarice-envio-daily-setup.md`). Promove pro relatório só as
-    // linhas de stderr com o prefixo ESTÁVEL e nomeado
-    // `SCHEDULE_AT_WARNING_PREFIX` (exportado de `clarice-schedule-group.ts`
-    // — não duplicado aqui) — não o stderr inteiro, que é majoritariamente
-    // log operacional (plano, progresso), não aviso.
-    for (const line of result.stderr.split("\n")) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith(SCHEDULE_AT_WARNING_PREFIX)) report.note(trimmed);
-    }
+    // #7042/#17767: a task roda desassistida; sem isto o aviso do subprocesso
+    // fica só no journal, fora do relatório que o editor revisa
+    // (`docs/clarice-envio-daily-setup.md`).
+    noteSubprocessWarnings(report, result.stderr);
   }
   if (!okCodes.includes(result.code)) {
     throw new EnvioAbort(`❌ ${label} falhou (exit ${result.code}): ${summarizeStderr(result.stderr)}`);
@@ -1795,6 +1784,7 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
           "--cycle", cycle, "--group", waveKeyBase, ...keyArgs, "--schedule",
         ]);
         if (scheduleResult.stderr.trim()) console.error(scheduleResult.stderr.trim());
+        noteSubprocessWarnings(report, scheduleResult.stderr);
         const scheduleJson = parseStepJson<InvocationSummary>(scheduleResult.stdout);
         if (scheduleResult.code === 2) {
           anyUncertain = true;

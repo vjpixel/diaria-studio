@@ -89,7 +89,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { getArg, getIntArg, hasFlag, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { conflictChainOriginalName } from "./lib/sync-conflict-copy.ts";
+import { dbConflictAbortMessage, detectSiblingConflictFiles } from "./lib/single-writer-guard.ts";
 import {
   listBroadcasts,
   getBroadcastStats,
@@ -169,6 +169,8 @@ export const BROADCAST_PACING_MS = 350;
  *  antes disto a falta ainda pode fechar, então o envio segue sendo relido. */
 export const ENVIO_RECENTE_MS = 48 * 3_600_000;
 
+export { detectSiblingConflictFiles };
+
 // ---------------------------------------------------------------------------
 // Dependências injetáveis (produção = real; teste = fixture)
 // ---------------------------------------------------------------------------
@@ -209,30 +211,6 @@ export interface KitIngestDeps {
    * com o switch ligado) — ver `scripts/lib/onboarding-broadcast-exclusion.ts`.
    */
   readOnboardingExclusion?: () => OnboardingBroadcastExclusion;
-}
-
-/**
- * Detecta cópias de conflito pro arquivo alvo: `.conflictN` do rclone bisync
- * (#17687) e o padrão do OneDrive,
- * medido em `data/run-log.jsonl` (23 cópias, anterior ao rename da máquina
- * #7682 — os arquivos reais levam o nome antigo: `run-log-Neo{,-2..-10}.jsonl`,
- * `run-log-Zenbook{,-2..-6}.jsonl`, `run-log-predator{,-safeBackup-*}.jsonl`).
- * Com um `.db` SQLite no meio, a bifurcação é pior que ruído — ver docstring
- * de `scripts/lib/kit-subscribers-ingest.ts::ingestKitRoster`. Retorna os
- * nomes de arquivo encontrados (vazio = nenhum conflito). @pure sobre a
- * lista de arquivos já lida (a leitura do diretório é do chamador). */
-export function detectSiblingConflictFiles(filesInDir: readonly string[], expectedBasename: string): string[] {
-  const dot = expectedBasename.lastIndexOf(".");
-  const stem = dot === -1 ? expectedBasename : expectedBasename.slice(0, dot);
-  const ext = dot === -1 ? "" : expectedBasename.slice(dot);
-  // Casa "{stem}-QUALQUERCOISA{ext}" (ex: "diaria-subscribers-Neo.db",
-  // "captura-log-safeBackup-0001.jsonl") mas nunca o arquivo esperado em si.
-  const re = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-.+${ext.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
-  return filesInDir.filter((f) => {
-    const original = conflictChainOriginalName(f);
-    if (original !== null) return original === expectedBasename || re.test(original);
-    return f !== expectedBasename && re.test(f);
-  });
 }
 
 /**
@@ -554,6 +532,32 @@ export async function main(
     return;
   }
   if (!existsSync(dbDir)) mkdirSync(dbDir, { recursive: true });
+  // #17767: antes da cópia de trabalho e de qualquer chamada ao Kit. Vale sem
+  // `--write` também: os broadcasts são gravados no store de qualquer forma.
+  const dbConflict = dbConflictAbortMessage(dbPath);
+  if (dbConflict) {
+    console.error(dbConflict);
+    // Contrato do captura-log: a linha exit:1 prova que a task rodou e falhou.
+    // Com o próprio log em conflito, nada é escrito nele.
+    if (hasFlag(argv, "write") && !hasFlag(argv, "skip-roster")) {
+      const logPath = getArg(argv, "captura-log") || siblingPathsForDb(dbPath).capturaLog;
+      mkdirSync(dirname(logPath), { recursive: true });
+      if (detectSiblingConflictFiles(readdirSync(dirname(logPath)), "captura-log.jsonl").length === 0) {
+        const failEntry = buildCapturaLogEntry({
+          platform: "kit",
+          capturedAt: new Date().toISOString(),
+          totalRetornadoApi: 0,
+          novosGravados: 0,
+          eventosEstado: 0,
+          exit: 1,
+          origemSerie: "kit-vivo",
+        });
+        appendFileSync(logPath, serializeCapturaLogEntry(failEntry));
+      }
+    }
+    process.exitCode = 1;
+    return;
+  }
 
   // #13649: a ingestão grava por ~20 min (roster + broadcasts com pacing), e o
   // bisync de `data/` que passava nessa janela abortava com "source file is

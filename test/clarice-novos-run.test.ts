@@ -17,6 +17,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { relinkPreviewInUse } from "../scripts/monthly-relink-to-diaria.ts";
 import { checkListCapacity } from "../scripts/clarice-check-list-capacity.ts";
+import { CONFLICT_COPY_WARNING_PREFIX, CREATE_REFUSED_MARKER } from "../scripts/lib/report-warning-lines.ts";
 import { readNovosCutoff } from "../scripts/lib/clarice-novos-cutoff.ts";
 import { readNovosRunStatus } from "../scripts/lib/clarice-novos-run-status.ts";
 import { decisionDriftReportLines } from "../scripts/lib/decision-state-drift.ts";
@@ -160,6 +161,32 @@ describe("clarice-novos-run (#4941)", () => {
   function freshRoot(): string {
     return mkdtempSync(join(tmpdir(), "clarice-novos-run-"));
   }
+
+  async function createFalhando(stderr: string) {
+    const dir = freshRoot();
+    const { exec } = makeFakeExec({
+      ...goldenHandlers(),
+      "scripts/clarice-schedule-group.ts": { code: 1, stdout: "", stderr },
+    });
+    const r = await runNovos([], baseDeps(dir, { exec }));
+    rmSync(dir, { recursive: true, force: true });
+    assert.equal(r.code, 4, r.reportMarkdown);
+    return r.reportMarkdown;
+  }
+
+  it("#17767: --create recusado leva o motivo ao relatório, com os contatos dados como presos", async () => {
+    const recusa = `${CREATE_REFUSED_MARKER} motivo. O que fazer: reconciliar.`;
+    const report = await createFalhando(`${recusa}\n`);
+    assert.ok(report.split("\n").includes(`- ${recusa}`), report);
+    assert.match(report, /contatos PRESOS.*não dispare nem libere/);
+  });
+
+  it("#17767: aviso comum de cópia + outra falha do --create mantém a orientação de sempre", async () => {
+    const aviso = `${CONFLICT_COPY_WARNING_PREFIX} cópia de conflito ilegível: x`;
+    const report = await createFalhando(`${aviso}\nError: Brevo API POST /emailCampaigns falhou (400)\n`);
+    assert.match(report, /contatos PRESOS.*--send-now \(o guard de envio recusa um 2º POST\)/);
+    assert.doesNotMatch(report, /O que fazer/);
+  });
 
   // ── helpers pequenos ──────────────────────────────────────────────────
 
