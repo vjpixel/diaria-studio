@@ -87,7 +87,7 @@ lido apontar outra seção da mesma skill, `--list` mostra as âncoras.
 | Âncora | Valor | Quem usa |
 |---|---|---|
 | `{S}` | o sábado | retro (`--saturday`), highlights publica no próprio sábado; resumo dos apoiadores (`--saturday`, envio em `{D}` 09:00 BRT) |
-| `{D}` | `{S}` + 1 | dia do carrossel clicked e semana do Claude em Dia (`--week {D}`, envio 08:00 BRT) |
+| `{D}` | `{S}` + 1 | dia do carrossel clicked e semana do Claude em Dia (`--week {D}`, envio 18:00 BRT) |
 | `{M}` | `{S}` + 2 (segunda) | LinkedIn (`--publish-monday`) e Stack (`--publish-monday`) |
 | `{cycle}` | `{YY}w{WW}` da semana de conteúdo | `data/weekly/{cycle}/` (LinkedIn, Stack, seleção compartilhada) |
 
@@ -163,7 +163,7 @@ O `{cycle}` sai impresso pelo Passo 1 (`weekly-shared-selection.ts`).
    do Passo 7. Com `--no-gates`, aplicar o alternativo sozinho e
    registrar a premissa. Sem `--no-gates`, levar o `slotCurto` ao topo do
    gate (Passo 6, item 1).
-   **Slot do Claude em Dia (#15394):** o envio é `{D}` às 08:00 BRT
+   **Slot do Claude em Dia (#15394):** o envio é `{D}` às 18:00 BRT
    (`kit_claude_semanal.send_weekday`/`send_time_brt`). A folga sai de
    `npx tsx scripts/claude-semanal-passes.ts slot --week {D}` (#15428):
    `status: "curto"` (menos de 120 min) registra `claudeSlotCurto`;
@@ -718,7 +718,7 @@ não gerar instrução para repetir o paste.
   também.
 - **Stack:** nada muda; a seleção dela não é por clique.
 - **Claude em Dia (#15394):** nada muda no conteúdo, na janela, no horário
-  (domingo 08:00) nem no público (Conselho e Núcleo); muda só o gate, que é
+  (domingo 18:00) nem no público (Conselho e Núcleo); muda só o gate, que é
   o consolidado. Rodando na sexta, a coleta lê os feeds antes do fim da
   janela; o que sair depois entra na semana seguinte pela âncora
   `feedsFetchedAt` com a sobreposição de 48 h.

@@ -52,7 +52,8 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     description: "sync diario do KV ARTIGOS_APOIO_NIVEL (gate dos Artigos Especiais) a partir do CRM apoia.se",
     steps: [
       { key: "sync", script: "scripts/sync-artigos-apoio-kv.ts" },
-      // #16298: páginas do Atualiza AI (sai sáb 12:00) e do Claude em Dia (dom 08:00).
+      // #16298: páginas do Atualiza AI (sai sáb 12:00) e, como rede de segurança, do
+      // Claude em Dia (dom 18:00; no mesmo dia, ver Diaria-Claude-Semanal-Paginas).
       { key: "semanais", script: "scripts/sync-semanais-apoio.ts", args: ["--push"] },
     ],
     logPath: "apoia-se/.artigos-kv-sync.log",
@@ -4031,5 +4032,17 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       abortMessage: "data/editions ausente (junction data/ nao montada?) -- tag do resumo semanal nao atualizada.",
     },
     issue: "#17315",
+  },
+  {
+    name: "Diaria-Claude-Semanal-Paginas",
+    failover: "catchup",
+    description: "pagina web do Claude em Dia no mesmo dia do envio (KV ARTICLES), #17853",
+    steps: [{ key: "semanais", script: "scripts/sync-semanais-apoio.ts", args: ["--push"] }],
+    logPath: "claude-semanal/.paginas-sync.log",
+    // O sync só leva edição já ENVIADA, e o e-mail sai domingo 18:00: a rodada
+    // diária das 10:17 só a veria na segunda. Idempotente.
+    schedule: { kind: "weekly", dayOfWeek: "Sunday", hour: 18, minute: 47 },
+    retryOnTransientNetwork: true, // #13017
+    issue: "#17853",
   },
 ];

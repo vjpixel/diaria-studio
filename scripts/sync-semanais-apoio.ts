@@ -19,7 +19,8 @@
  *   npx tsx scripts/sync-semanais-apoio.ts --push
  *   npx tsx scripts/sync-semanais-apoio.ts --push --refazer   # regrava também as que já estão lá
  *
- * Agendado como 2º passo de `Diaria-Artigos-Apoio-Kv-Sync` (diária, 10:17).
+ * Agendado como 2º passo de `Diaria-Artigos-Apoio-Kv-Sync` (diária, 10:17) e como
+ * `Diaria-Claude-Semanal-Paginas` (domingo 18:47, depois do Claude em Dia das 18:00).
  * Exit: 0 ok · 1 alguma edição falhou (as outras foram gravadas) ou erro.
  */
 import { dirname, resolve } from "node:path";

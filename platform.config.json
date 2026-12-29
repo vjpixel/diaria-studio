@@ -150,7 +150,7 @@
     "audience_niveis": ["mantenedor", "patrono"],
     "audience_note": "#14329 (27/11/2026) — e-mail semanal 'Claude na semana' (/diaria-claude-semanal) para assinantes do Claude. Nome público na página do apoia.se: Claude em Dia. Público: Conselho e Núcleo (apoio_nivel `mantenedor`, `patrono`), decisão do editor de 30/11/2026 publicada no apoia.se e nos e-mails de 01/12 (#14544, #12613); Clube (`apoiador`) e Comunidade (`amigo`) ficam fora. Antes era fase de teste só com o Núcleo e, entre o #14534 e o #14544, a config ficou em Clube e acima. Trocar o público = editar audience_niveis (e, se for o caso, audience_tag, preview_text e footer_note) e rodar scripts/sync-apoio-claude-semanal-tag-kit.ts --push; nenhum código muda. Nome da tag não amarra a um nível de apoio de propósito. TAG e não segmento pelo motivo de kit_apoiadores.audience_tag_note. Projeção de apoio_nivel: rodar scripts/sync-apoio-nivel-kit.ts --push antes do sync da tag. A tag ainda NÃO existe na conta: o 1º --push do sync é quem a cria; até lá publish-claude-semanal-kit.ts recusa o envio (tag não resolvida ou vazia = falha segura, nunca a base inteira, #6126).",
     "send_weekday": 0,
-    "send_time_brt": "08:00",
+    "send_time_brt": "18:00",
     "min_items": 8,
     "max_items": 15,
     "preview_text": "Exclusivo para apoiadores",
