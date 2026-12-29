@@ -9,7 +9,7 @@
 // `detached` (`hook-run-log-writer.mjs`) grava e ninguém espera por ele.
 
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -115,6 +115,81 @@ export function runLogInflightDir() {
   return join(tmpdir(), "diaria-runlog-inflight");
 }
 
+/** Linhas que não subiram filho (teto ou spawn), à espera do próximo que gravar (#17719). */
+export function runLogSpoolDir() {
+  return join(tmpdir(), "diaria-runlog-spool");
+}
+
+export const MAX_SPOOLED = 200;
+export const MAX_SPOOLED_BYTES = 8192;
+/** Linha que ninguém conseguiu gravar (repo removido, `data/` ausente) sai depois disto. */
+const SPOOL_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Guarda a linha em disco local, um arquivo por linha. `requireData`: não criar
+ * `data/` onde ela não existe (quem checa é o filho que recolher). Nunca lança.
+ */
+export function spoolHookRunLogLine(repoRoot, event, { dir = runLogSpoolDir(), requireData = false } = {}) {
+  try {
+    const body = JSON.stringify({ root: repoRoot, requireData, event });
+    if (Buffer.byteLength(body) > MAX_SPOOLED_BYTES) return false;
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (readdirSync(dir).length >= MAX_SPOOLED) return false;
+    const file = join(dir, `${Date.now()}-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
+    writeFileSync(`${file}.tmp`, body, { mode: 0o600 });
+    renameSync(`${file}.tmp`, `${file}.json`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Grava no run-log as linhas guardadas. Só em filho destacado: toca `data/`.
+ * Cada linha é tomada por rename antes de lida, então dois filhos não gravam a
+ * mesma; a tomada por um processo que morreu volta a valer. Nunca lança.
+ */
+export function drainHookRunLogSpool(dir = runLogSpoolDir(), { appendFn = appendFileSync, nowMs = Date.now() } = {}) {
+  let names;
+  try {
+    names = readdirSync(dir).sort();
+  } catch {
+    return; // nada guardado
+  }
+  for (const name of names) {
+    try {
+      const source = join(dir, name);
+      if (nowMs - statSync(source).mtimeMs > SPOOL_AGE_MS) {
+        unlinkSync(source);
+        continue;
+      }
+      const m = /^(.+\.json)(?:\.claim-(\d+))?$/.exec(name);
+      if (!m || (m[2] && pidAlive(Number(m[2])))) continue;
+      const claim = join(dir, `${m[1]}.claim-${process.pid}`);
+      renameSync(source, claim); // lança se outro filho tomou antes
+      let entry;
+      try {
+        entry = JSON.parse(readFileSync(claim, "utf8"));
+      } catch {
+        unlinkSync(claim);
+        continue;
+      }
+      try {
+        const dataDir = join(entry.root, "data");
+        if (!existsSync(entry.requireData ? dataDir : entry.root)) throw new Error("destino ausente");
+        if (!entry.requireData) mkdirSync(dataDir, { recursive: true });
+        appendFn(join(dataDir, "run-log.jsonl"), JSON.stringify(entry.event) + "\n", "utf8");
+      } catch {
+        renameSync(claim, join(dir, m[1]));
+        continue;
+      }
+      unlinkSync(claim);
+    } catch {
+      // outro filho ficou com ela
+    }
+  }
+}
+
 /** Grava de fato, neste processo. Só filhos destacados e testes chegam aqui. */
 export function writeHookRunLogLine(
   repoRoot, event,
@@ -140,7 +215,10 @@ export function persistHookRunLog(repoRoot, event, { appendFn, mkdirFn, env = pr
       writeHookRunLogLine(repoRoot, event, { appendFn, mkdirFn });
       return;
     }
-    spawnInSlot((marker) => [WRITER, repoRoot, JSON.stringify(event), marker], { dir: runLogInflightDir() });
+    const failed = spawnInSlot((marker) => [WRITER, repoRoot, JSON.stringify(event), marker], {
+      dir: runLogInflightDir(),
+    });
+    if (failed !== null) spoolHookRunLogLine(repoRoot, event);
   } catch {
     // Swallow — mesmo contrato do resto deste diretório.
   }

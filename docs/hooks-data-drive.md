@@ -24,10 +24,12 @@ Custo do beacon (#14599): o filho só é lançado quando há o que gravar. Sem c
 Tudo em `os.tmpdir()`:
 
 - **Teto.** Até 16 filhos em voo por máquina para o beacon (`diaria-beacon-inflight`) e outros 16 para o run-log (`diaria-runlog-inflight`). O marcador guarda o pid do filho e só é recolhido com o filho morto (a idade, 7 dias, é reserva contra reuso de pid). Filho do beacon e do run-log grava direto, sem lançar outro processo. Spawn só conta quando devolve pid.
-- **Confirmação.** O filho do beacon grava o instante do lançamento que escreveu (`diaria-beacon-confirm/<sessão>-<hash do checkout>`). O hook guarda em `diaria-beacon-stamp/<sessão>-<hash do checkout>` os caminhos ainda não confirmados e os manda junto no lançamento seguinte; o anterior a um `git commit` vai só como tocado, nunca de volta a `dirty_paths`. Cada lançamento leva até ~16 mil bytes de caminhos; o resto fica pendente. `data/` com alvo ausente não confirma. Lançamento sem confirmação há mais de 10 min vira `systemMessage`, repetido no máximo a cada 10 min. É também o que denuncia um Windows que mate o filho junto com o hook.
+- **Run-log que não subiu (#17719).** No teto ou com o spawn falhando, a linha vai para `diaria-runlog-spool` (um arquivo por linha, até 200 de 8 KB, só o dono lê). O próximo filho que gravar a recolhe, tomando cada uma por rename. Linha sem destino por 7 dias é descartada.
+- **Commit que não subiu (#17719).** Um `git commit` cujo lançamento não subiu fica pendente no estado e segue no próximo, sem limpar o que foi editado depois.
+- **Confirmação.** O filho do beacon grava o instante do lançamento que escreveu (`diaria-beacon-confirm/<sessão>-<hash do checkout>`). O hook guarda em `diaria-beacon-stamp/<sessão>-<hash do checkout>` os caminhos ainda não confirmados e os manda junto no lançamento seguinte; o anterior a um `git commit` vai só como tocado, nunca de volta a `dirty_paths`. Cada lançamento leva até ~16 mil bytes de caminhos; o resto fica pendente. `data/` com alvo ausente não confirma. Duas tentativas sem confirmação (a segunda há mais de 30 s), a primeira há mais de 10 min, viram `systemMessage`, repetido no máximo a cada 10 min. É também o que denuncia um Windows que mate o filho junto com o hook.
 - **Limpeza.** O filho apaga estado de sessão com mais de 7 dias, no máximo uma vez por dia.
 - **`cwd` dentro de `data/`.** O beacon reconhece por texto (o link e o alvo dele) e não sobe a árvore a partir dali. Com o `cwd` no repo, nem o link é lido; fora dele, lê só a entrada do link, no disco local.
-- **Relógio.** `lastHeartbeat` mais de 60 s à frente de quem grava não segura o freio nem o relógio.
+- **Relógio.** `lastHeartbeat` ou confirmação mais de 60 s à frente de quem lê não seguram o freio, o relógio, o reenvio nem o aviso.
 
 **Consequência para os guards.** Uma coordenadora viva cujo heartbeat fica parado por 90 min (`SOFT_STALE_MS`), por exemplo com o Drive travado, deixa de contar como ativa em `block-gh-pr-merge-subagent` e `block-branch-checkout-main`. O aviso de falta de confirmação aparece bem antes.
 
@@ -72,11 +74,9 @@ O ponto a resolver antes é o item 2: qual idade de espelho cada guard aceita.
 - Filho que trava já com o `.lock` do registro (`writeJsonAtomicWithCas`) o segura enquanto existir: dono vivo no mesmo host não é quebrado por idade (`isLockOrphan`). A sessão segue, mas `claim-issue`, `grant-merge` e `heartbeat` no mesmo registro esgotam a espera.
 - `Edit a.ts` seguido de `git commit`: se o filho do Edit grava por último, `a.ts` volta a `dirty_paths` até o próximo commit; um commit atrasado também não limpa os caminhos anteriores a ele. Efeito: falso conflito.
 - `Write foo` seguido logo de `rm foo` ou `git checkout -- foo`: `block-unsafe-shared-checkout-ops` pode ler o registro antes de o filho gravar e tratar `foo` como alheio. Bloqueio indevido e intermitente, para o lado restritivo.
-- A checagem do teto (listar, contar, gravar) não é atômica: hooks simultâneos podem passar um pouco de 16, e uma rajada legítima acima disso perde heartbeat com a mensagem de gravações presas em `data/` (ou a linha de run-log, sem mensagem).
+- A checagem do teto (listar, contar, gravar) não é atômica: hooks simultâneos podem passar um pouco de 16, e uma rajada legítima acima disso perde heartbeat com a mensagem de gravações presas em `data/`.
 - O evento vai por argv ao filho e fica visível no `ps` a outro usuário local por instantes; `logSuppressedReviewInstruction` inclui até 500 caracteres do comando.
 - Hooks paralelos da mesma sessão disputam o arquivo de estado: um caminho pendente pode perder o reenvio (o job dele já saiu).
 - O alvo do link `data/` é lido um nível só; um `cwd` que chegue a `data/` por outro link não é reconhecido.
-- No teto, o lançamento de um `git commit` é pulado e o verbo se perde: `dirty_paths` só limpa no commit seguinte.
-- No teto do run-log, eventos de bypass de guard também se perdem, sem mensagem.
-- Uma falha isolada de gravação sem novo lançamento depois dela gera o aviso de falta de confirmação mesmo com o Drive já de volta.
+- O run-log guardado no tmpdir se perde se o tmpdir for limpo antes de outro filho gravar. Com o spool cheio, a linha nova é descartada sem mensagem. Um filho morto entre gravar e apagar a linha tomada faz o próximo gravá-la de novo.
 - Relógio atrasado em quem lê faz um `lastHeartbeat` legítimo parecer futuro além da tolerância.
