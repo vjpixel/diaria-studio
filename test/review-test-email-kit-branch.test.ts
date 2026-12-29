@@ -16,6 +16,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { buildTestEmailQueries } from "../scripts/fetch-test-email.ts";
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,9 +55,8 @@ describe("review-test-email branch kit (#6113)", () => {
     assert.doesNotMatch(reviewAgent, /^## Processo Beehiiv/m, "Processo Beehiiv saiu do prompt (#14041)");
   });
 
-  it("K1: busca Gmail pelo remetente próprio oi@news.diar.ia.br (não beehiiv.com)", () => {
-    assert.match(kitSection(), /oi@news\.diar\.ia\.br/,
-      "Processo Kit deve buscar emails de teste do remetente do Kit confirmado ao vivo");
+  it("a busca do teste usa o remetente próprio news.diar.ia.br (não beehiiv.com), #17795", () => {
+    for (const q of buildTestEmailQueries("kit", "Manchete")) assert.match(q, /from:news\.diar\.ia\.br/);
   });
 
   it("K2: subject do test-send Kit usa prefixo '[teste] ' minúsculo", () => {

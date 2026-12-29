@@ -10,9 +10,13 @@
  * Uso:
  *   npx tsx scripts/record-kit-review.ts --edition-dir data/editions/2610/261005 \
  *     --status ok|inconclusive|issues_unfixable [--attempts 0|1|2] \
- *     [--reason mcp_unavailable|not_found_timeout|truncated_fetch|ui_test_not_marked] \
- *     [--issues-json '["issue 1","issue 2"]'] [--email-file <corpo do e-mail entregue>]
+ *     [--reason mcp_unavailable|not_found_timeout|truncated_fetch|ui_test_not_marked|lint_failed] \
+ *     [--issues-file F] [--email-file <corpo do e-mail entregue>]
+ *   npx tsx scripts/record-kit-review.ts --edition-dir DIR \
+ *     --agent-return <retorno do review-test-email.json> --email-file <corpo>
  *
+ * `--agent-return` é o caminho do §5f quando o agente foi despachado (#17795):
+ * `scripts/lib/close-kit-review.ts` une, filtra e decide o status.
  * `--email-file` (#10243): confere em TS que `wrong_value` de
  * `_internal/intentional-error.json` aparece no e-mail ENTREGUE e grava
  * `intentional_error_check`; `--status ok` com `missing` é recusado (o agente
@@ -22,12 +26,16 @@
  * `inconclusive` no passo 0 sem despachar o `review-test-email` (#9885) —
  * aceito só com `--status inconclusive`.
  *
+ * `--status ok` exige o laudo `_internal/lint-test-email-{AAMMDD}.json`
+ * (`run-test-email-lints.ts`, #17795) completo e do mesmo corpo de `--email-file`.
+ *
  * Exit 1 = argumento inválido / edition-dir ausente (nada gravado).
  * Escrita verificada (`writeFilesVerified`, #9173 — `data/` vive no Google Drive).
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { isMainModule, parseArgsSimple } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
 import { writeFilesVerified } from "./lib/write-files-verified.ts";
@@ -40,8 +48,12 @@ import {
 } from "./lib/kit-review-record.ts";
 import { isIntentionalErrorPlaceholder } from "./lib/intentional-errors.ts";
 import { SENT_AFTER_SKEW_MS } from "./fetch-test-email.ts";
+import { lintReportBlocksOk, lintReportFindings } from "./lib/test-email-lint-report.ts";
+import { decideKitReview } from "./lib/close-kit-review.ts";
 import { readSentinel, resolveSentinelEndMs } from "./lib/pipeline-state.ts";
 import { autoUpdateStageStatusOnSentinel } from "./pipeline-sentinel.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
  * (#15943) `--email-file` com mtime anterior ao `test_sent_at` de
@@ -167,27 +179,47 @@ export function closeStage5AfterReview(editionDir: string): boolean {
   );
 }
 
-if (isMainModule(import.meta.url)) {
-  const args = parseArgsSimple(process.argv.slice(2));
+async function main(argv: string[]): Promise<number> {
+  const args = parseArgsSimple(argv);
   const editionDir = args["edition-dir"];
-  if (!editionDir || !args.status) {
+  const agentReturn = args["agent-return"];
+  // Recusa em vez de ignorar: texto do e-mail não vai na linha de comando.
+  if (args["issues-json"] !== undefined) {
+    console.error("record-kit-review: --issues-json não existe mais; use --issues-file <arquivo.json>");
+    return 1;
+  }
+  if (!editionDir || !args.status === !agentReturn || (agentReturn && !args["email-file"])) {
     console.error(
-      "uso: record-kit-review.ts --edition-dir <dir> --status ok|inconclusive|issues_unfixable " +
-        "[--attempts N] [--reason R] [--issues-json '[...]'] [--email-file <corpo do e-mail entregue>]\n" +
+      "uso: record-kit-review.ts --edition-dir <dir> (--agent-return <retorno.json> --email-file <corpo> | " +
+        "--status ok|inconclusive|issues_unfixable [--reason R] [--issues-file F]) [--attempts N] [--email-file <corpo>]\n" +
+        "  --agent-return une o laudo dos lints ao retorno do review-test-email, filtra e decide o status (#17795).\n" +
         "  --email-file liga a checagem do erro intencional (#10243): wrong_value de _internal/intentional-error.json\n" +
         "  precisa aparecer no e-mail entregue; sem o flag a checagem não roda.",
     );
-    process.exit(1);
+    return 1;
   }
   try {
-    const issues = args["issues-json"] !== undefined ? (JSON.parse(args["issues-json"]) as unknown) : undefined;
+    const decision = agentReturn
+      ? await decideKitReview({
+          editionDir,
+          emailFile: args["email-file"],
+          agentReturnFile: agentReturn,
+          intentionalErrorsPath: args["intentional-errors"] || resolve(ROOT, "data", "intentional-errors.jsonl"),
+        })
+      : undefined;
+    let status: string = decision?.status ?? args.status;
+    let issues: unknown = decision
+      ? decision.issues
+      : args["issues-file"] !== undefined
+        ? (JSON.parse(readFileSync(args["issues-file"], "utf8")) as unknown)
+        : undefined;
     let intentionalErrorCheck: IntentionalErrorCheck | undefined;
     if (args["email-file"]) {
       const stale = staleEmailFileReason(editionDir, args["email-file"]);
       // inconclusive (#15956): o registro precisa ser gravado mesmo com corpo velho, senão o gate da
       // Etapa 6 mostra "review automático NÃO rodou". Vira aviso e a checagem do erro intencional
       // (que leria o corpo velho) é pulada. ok e issues_unfixable seguem recusando.
-      if (stale && args.status !== "inconclusive") throw new Error(stale);
+      if (stale && status !== "inconclusive") throw new Error(stale);
       const res = stale
         ? { check: undefined, warnings: [`${stale} — checagem do erro intencional pulada (status inconclusive, #15956)`] }
         : checkEditionEmail(editionDir, args["email-file"]);
@@ -204,19 +236,63 @@ if (isMainModule(import.meta.url)) {
         });
       }
     }
+    if (decision && intentionalErrorCheck === "missing" && status !== "inconclusive") {
+      status = "issues_unfixable";
+      issues = [
+        ...decision.issues,
+        "email:intentional_error_missing: wrong_value do erro intencional não aparece no e-mail entregue (#10243)",
+      ];
+    }
+    for (const d of decision?.downgradeRefused ?? []) {
+      console.error(`record-kit-review: WARN rebaixamento recusado (gabarito não confirma): ${d.issue}`);
+    }
+    let lintFindings: string[] | undefined;
+    // #17795: sem o laudo dos lints deste e-mail, `ok` seria "sem achados" sem ninguém ter conferido.
+    if (status === "ok") {
+      const blocked = lintReportBlocksOk(editionDir, args["email-file"]);
+      if (blocked) throw new Error(`review_status=ok recusado: ${blocked} (#17795)`);
+      // Só avisa: o passo 4.5 do §5f descarta falso-positivo legítimo.
+      lintFindings = lintReportFindings(editionDir);
+      if (lintFindings.length > 0) {
+        console.error(`record-kit-review: WARN ok com ${lintFindings.length} achado(s) email: no laudo dos lints: ${lintFindings.join(" | ")}`);
+      }
+    }
     const r = recordKitReview(editionDir, {
-      status: args.status,
+      status,
       attempts: args.attempts !== undefined ? Number(args.attempts) : undefined,
-      reason: args.reason,
+      reason: decision ? decision.reason : args.reason,
       issues,
       intentionalErrorCheck,
+      lintFindings,
+      audit: decision && {
+        review_info: decision.info,
+        review_dropped: decision.dropped,
+        review_downgraded: decision.downgraded,
+        review_downgrade_refused: decision.downgradeRefused,
+      },
+    });
+    logEvent({
+      edition: basename(resolve(editionDir)),
+      stage: 5,
+      agent: "record-kit-review",
+      level: r.record.review_status === "ok" ? "info" : "warn",
+      message: `review-test-email (kit): ${r.record.review_status}`,
+      details: {
+        attempts: r.record.review_attempts,
+        reason: r.record.review_reason ?? null,
+        issues: r.record.review_final_issues,
+        dropped: r.record.review_dropped ?? [],
+      },
     });
     if (closeStage5AfterReview(editionDir)) {
       console.error("record-kit-review: Etapa 5 marcada done (sentinel anterior ao registro do review)");
     }
     console.log(JSON.stringify({ path: r.path, ...r.record }));
+    return 0;
   } catch (e) {
     console.error(`record-kit-review: ${(e as Error).message}`);
-    process.exit(1);
+    return 1;
   }
 }
+
+if (isMainModule(import.meta.url)) process.exitCode = await main(process.argv.slice(2));

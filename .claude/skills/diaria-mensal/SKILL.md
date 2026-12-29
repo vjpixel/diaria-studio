@@ -759,22 +759,33 @@ Se o script falhar com erro de API:
 
 ### 5d. Revisar email de teste
 
-Disparar `review-test-email` via `Agent`:
+**Antes de despachar, buscar o e-mail (#17795): o `review-test-email` não tem shell nem Gmail, só lê arquivo.** Grave o subject de `_internal/05-published.json` em `data/monthly/$CYCLE/_internal/arg-email-title.txt` (Write) e rode (já espera 20 s antes de buscar):
+
+```bash
+npx tsx scripts/fetch-test-email.ts --edition-dir data/monthly/$CYCLE/ --platform brevo \
+  --title-file data/monthly/$CYCLE/_internal/arg-email-title.txt \
+  --sent-after {test_sent_at de _internal/05-published.json}
+```
+
+- Exit 0 → `email_file` e `email_subject` saem do JSON.
+- Exit 4 (Gmail REST indisponível) → buscar no top-level pelo conector Gmail (prefixo por `scripts/resolve-mcp-connector.ts --connector gmail`; `subject:"{subject}" newer_than:1d`, `FULL_CONTENT`, parte `text/html`) e gravar o corpo em `data/monthly/$CYCLE/_internal/.email-body.tmp` (Write); `email_subject` é o assunto da thread achada, nunca o esperado.
+- Exit 3, qualquer outro exit, ou sem conector → **não despachar**: avisar no banner `⚠ e-mail de teste NÃO revisado` com o motivo. Nunca tratar como "sem achados".
 
 ```
 Agent({
   subagent_type: "review-test-email",
   prompt: "
-    test_email: {brevo_monthly.test_email de platform.config.json}
     edition_title: {subject de _internal/05-published.json}
     edition_dir: data/monthly/$CYCLE/
     attempt: 1
     platform: brevo
+    email_file: {email_file}
+    email_subject: {email_subject}
   "
 })
 ```
 
-O agente busca o email de teste via Gmail MCP (from:brevo.com) e verifica a estrutura mensal.
+O agente lê o arquivo e verifica a estrutura mensal. Retorno `inconclusive` vai ao banner como `⚠ e-mail de teste NÃO revisado`.
 
 Se `review-test-email` retornar `issues` não-vazias, exibir ao editor junto com o banner abaixo.
 

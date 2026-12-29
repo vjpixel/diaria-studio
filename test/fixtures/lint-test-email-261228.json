@@ -1,0 +1,39 @@
+{
+  "edition": "261228",
+  "generated_at": "2026-12-28T00:00:00.000Z",
+  "email_sha256": "",
+  "email_bytes": 0,
+  "dump_file": "test-email-261228.txt",
+  "completeness": "complete",
+  "status": "ran",
+  "lints": {
+    "content": {
+      "ran": true,
+      "exit": 0
+    },
+    "structure": {
+      "ran": true,
+      "exit": 0
+    },
+    "encoding": {
+      "ran": true,
+      "exit": 0
+    },
+    "link_tracking": {
+      "ran": true,
+      "exit": 0
+    },
+    "image_freshness": {
+      "ran": true,
+      "exit": 0
+    },
+    "size": {
+      "ran": true
+    }
+  },
+  "failed": [],
+  "issues": [
+    "info:reveal_previous_edition_unverifiable: nenhuma edição anterior registrada em intentional-errors.jsonl para conferir o reveal",
+    "info:delivered_size_unmeasured"
+  ]
+}
