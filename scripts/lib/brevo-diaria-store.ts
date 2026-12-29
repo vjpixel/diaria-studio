@@ -299,8 +299,8 @@ export function readStore(path: string = DEFAULT_STORE_PATH): BrevoDiariaStore {
 
 /**
  * Escreve o store (cria o diretório pai se necessário). Atômico (tmp + rename,
- * #12474): o cliente do OneDrive nunca lê o arquivo a meio caminho de uma
- * reescrita, que é o que gerava `Online file integrity failure` no 300.
+ * #12474): o cliente de sync de `data/` nunca lê o arquivo a meio caminho de uma
+ * reescrita (com o OneDrive, isso gerava `Online file integrity failure` no 300).
  */
 export function writeStore(store: BrevoDiariaStore, path: string = DEFAULT_STORE_PATH): void {
   mkdirSync(dirname(path), { recursive: true });
