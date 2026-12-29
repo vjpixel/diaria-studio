@@ -51,21 +51,27 @@ export function toClaude(tool, args) {
   }
 }
 
-/** `permissions.ask` do Claude Code (só as entradas de Bash): o `agy` não lê essa lista. */
-export function askedByList(settings, command) {
-  // Só os pedaços: no comando inteiro o `*` atravessa `&&` e um push inofensivo pediria confirmação.
+/** Primeira regra `Bash(...)` do Claude Code que casa algum pedaço do comando. */
+export function matchBashRule(entries, command) {
   const flat = command
     .replace(/\\\r?\n/g, " ")
     // Separador dentro de aspas ou `$(...)` não encerra o comando.
     .replace(/"(?:\\.|[^"\\])*"|'[^']*'|\$\([^()]*\)/g, (q) => q.replace(/[;|&\n]/g, "_"));
-  const parts = flat.split(/&&|\|\||(?<![>&])&(?![&>])|[;|\n]/).map((c) => c.replace(/^[\s({]+/, "").trim());
-  for (const entry of settings.permissions?.ask ?? []) {
+  const inner = [...command.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)].map((m) => m[1] ?? m[2]);
+  const parts = [...flat.split(/&&|\|\||(?<![>&])&(?![&>])|[;|\n]/), ...inner]
+    .map((c) => c.replace(/^[\s({]+/, "").replace(/^(?:\w+=\S*\s+)+/, "").trim());
+  return (entries ?? []).find((entry) => {
     const glob = /^Bash\((.*)\)$/.exec(entry)?.[1]?.replace(/:\*$/, "*");
-    if (!glob) continue;
+    if (!glob) return false;
     const re = new RegExp(`^${glob.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s");
-    if (parts.some((c) => re.test(c))) return `comando na lista de confirmação do projeto: ${entry}`;
-  }
-  return undefined;
+    return parts.some((c) => re.test(c));
+  });
+}
+
+/** `permissions.ask`: o `agy` não lê essa lista. */
+export function askedByList(settings, command) {
+  const entry = matchBashRule(settings.permissions?.ask, command);
+  return entry && `comando na lista de confirmação do projeto: ${entry}`;
 }
 
 export function hooksFor(settings, claudeTool) {
@@ -133,6 +139,11 @@ export function decide(event, { settings, run = runHook, now = Date.now, bash = 
   if (typeof tool !== "string") return { decision: "deny", reason: "guard do agy: chamada sem nome de ferramenta" };
   const secret = secretReason(tool, args);
   if (secret) return { decision: "deny", reason: secret };
+  if (tool === "run_command" && env.DIARIA_AGY_DENY) {
+    // JSON inválido lança e `main` nega: lista ilegível nunca vira lista vazia.
+    const rule = matchBashRule(JSON.parse(env.DIARIA_AGY_DENY), String(args.CommandLine ?? ""));
+    if (rule) return { decision: "deny", reason: `negado na etapa sem supervisão: ${rule}` };
+  }
   const text = (v) => typeof v === "string" && v !== "";
   if (tool === "run_command" && !text(args.CommandLine)) return { decision: "deny", reason: "guard do agy: run_command sem CommandLine" };
   if ((tool === "write_file" || tool === "edit_file") && !text(args.Path)) return { decision: "deny", reason: `guard do agy: ${tool} sem Path` };

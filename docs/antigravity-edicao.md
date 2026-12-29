@@ -56,3 +56,8 @@ nos demais. Uma edição inteira no Claude do `agy` não cabe na cota. Números 
 Só no Linux: as imagens vão para uma pasta em `/dev/shm` e o `deny` cobre todo o
 resto do disco. Medido em 29/12/2026 com arquivo-isca (leitura e gravação fora
 da pasta negadas). Em outro sistema o despacho com `--image` é recusado.
+
+No backend `agy`, as proibições das etapas sem supervisão (`node -e`, `curl`,
+`wget`, `git push`, `gh`) são aplicadas pelo guard. `edition_backend` do
+`platform.config.json` vale para o runner; fora dele, scripts que chamam agente
+olham só `DIARIA_EDITION_BACKEND`.

@@ -5,6 +5,8 @@
  * retry, trava e registro de uso são os mesmos nos dois backends.
  */
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { findAgyResult, type AgyUsage } from "./agy-agent-call.ts";
 
 /** Coordena a etapa. Gemini: a cota do Claude no `agy` só cobre os destaques (#17570). */
@@ -13,6 +15,8 @@ export const AGY_STAGE_MODEL = "gemini-4-neon-medium";
 const STAGE_TIMEOUT_MIN = 90;
 /** Id que o guard informa aos hooks como sessão, no lugar do `--session-id` do Claude Code. */
 export const AGY_SESSION_ENV = "DIARIA_AGY_SESSION_ID";
+/** Proibições da etapa sem supervisão (#16362): o guard as aplica, o `--settings` do Claude não chega ao `agy`. */
+export const AGY_DENY_ENV = "DIARIA_AGY_DENY";
 
 /** Sessão que roda os playbooks. Sem o sandbox (sem rede, e o Git Bash não inicia nele); quem nega é o guard. */
 export function agySessionSettings(): string {
@@ -31,14 +35,17 @@ export function toAgyPrompt(prompt: string): string {
   return `Execute a skill \`${m[1]}-agy\` (.agents/skills/${m[1]}-agy/SKILL.md) até o fim, com estes argumentos: ${m[2]}`;
 }
 
-export function toAgyArgs(claudeArgs: readonly string[]): { args: string[]; prompt: string; sessionId?: string } {
+export function toAgyArgs(claudeArgs: readonly string[]): { args: string[]; prompt: string; sessionId?: string; deny: string[] } {
   const sep = claudeArgs.indexOf("--");
   if (sep < 0 || sep !== claudeArgs.length - 2) throw new Error("chamada de etapa sem prompt posicional");
   const value = (flag: string) => { const i = claudeArgs.indexOf(flag); return i >= 0 && i < sep ? claudeArgs[i + 1] : undefined; };
   // O runner usa `--add-dir=<path>` (#9348); a forma separada também vale.
   const dirs = claudeArgs.slice(0, sep).flatMap((a, i) =>
     a.startsWith("--add-dir=") ? ["--add-dir", a.slice("--add-dir=".length)] : a === "--add-dir" ? ["--add-dir", claudeArgs[i + 1]] : []);
+  const settings = value("--settings");
+  const deny: string[] = settings ? (JSON.parse(settings) as { permissions?: { deny?: string[] } }).permissions?.deny ?? [] : [];
   return {
+    deny,
     prompt: toAgyPrompt(claudeArgs[sep + 1]),
     sessionId: value("--session-id"),
     args: [
@@ -51,15 +58,19 @@ export function toAgyArgs(claudeArgs: readonly string[]): { args: string[]; prom
 
 /** Resultado do `agy` no formato de `claude --output-format json`. Custo zero: a assinatura não cobra por chamada. */
 export function toClaudeEnvelope(stdout: string): { envelope: string; ok: boolean; reason: string } {
-  const r = findAgyResult(stdout) as { status?: string; response?: string; error?: unknown; num_turns?: number; usage?: AgyUsage } | undefined;
+  const r = findAgyResult(stdout) as { status?: string; response?: string; error?: unknown; num_turns?: number; usage?: AgyUsage; finished_reason?: string; denied_actions?: unknown } | undefined;
   const ok = r?.status === "SUCCESS";
   const error = typeof r?.error === "string" ? r.error : r?.error ? JSON.stringify(r.error) : "";
-  const reason = ok ? "" : `agy ${r?.status ?? "sem resultado"}${error ? `: ${error}` : ""}`.slice(0, 600);
+  // `finished_reason` e `denied_actions` são opcionais: só enriquecem a causa e o registro.
+  const denied = Array.isArray(r?.denied_actions) && r.denied_actions.length ? r.denied_actions : undefined;
+  const why = [error, r?.finished_reason, denied && `negado: ${JSON.stringify(denied)}`].filter(Boolean).join(" | ");
+  const reason = ok ? "" : `agy ${r?.status ?? "sem resultado"}${why ? `: ${why}` : ""}`.slice(0, 600);
   const u = r?.usage ?? {};
   const cached = u.cache_read_tokens ?? 0;
   const envelope = JSON.stringify({
     type: "result", subtype: ok ? "success" : "error", is_error: !ok, result: r?.response || reason,
     ...(ok ? {} : { terminal_reason: reason }),
+    ...(denied ? { permission_denials: denied } : {}),
     num_turns: r?.num_turns, total_cost_usd: 0,
     usage: { input_tokens: Math.max(0, (u.input_tokens ?? 0) - cached), cache_read_input_tokens: cached, output_tokens: u.output_tokens ?? 0 },
   });
@@ -78,8 +89,9 @@ export function resolveEditionBackend(flag: string | undefined, env: NodeJS.Proc
   if (!value) {
     try {
       value = (readConfig() as { edition_backend?: string } | undefined)?.edition_backend;
-    } catch {
-      value = undefined; // config ausente: o padrão vale
+    } catch (e) {
+      // Só config ausente cai no padrão: JSON quebrado não pode escolher o backend em silêncio.
+      if ((e as { code?: string }).code !== "ENOENT") throw e;
     }
   }
   if (!value || value === "claude") return "claude";
@@ -100,7 +112,7 @@ export function agyPreflight(execFn: Exec, env: NodeJS.ProcessEnv): { error: str
   try {
     const raw = String(execFn("agy", ["usage", "--json"], { encoding: "utf8", env, timeout: 60_000 }));
     const r = JSON.parse(raw) as { status?: string; command?: { data?: { groups?: { buckets?: Bucket[] }[] } } };
-    if (r.status !== "SUCCESS") return { error: "`agy usage` não devolveu a cota — rode `agy` e faça login.", warning: null };
+    if (r.status !== "SUCCESS") return { error: `\`agy usage\` não devolveu a cota (status ${r.status ?? "ausente"}) — rode \`agy\` e confira o login.`, warning: null };
     buckets = (r.command?.data?.groups ?? []).flatMap((g) => g.buckets ?? []);
   } catch (e) {
     const err = e as { status?: number | null; code?: string; message?: string };
@@ -110,8 +122,11 @@ export function agyPreflight(execFn: Exec, env: NodeJS.ProcessEnv): { error: str
     }
     return { error: null, warning: `preflight do agy não concluiu (${err.message ?? "erro desconhecido"}) — seguindo sem checar.` };
   }
+  // A fração em 0 é omitida do JSON (`omitempty`): balde com id e sem fração é balde vazio.
+  buckets = buckets.map((b) => ({ ...b, remaining_fraction: b.remaining_fraction ?? 0 }));
+  if (!buckets.some((b) => b.id?.startsWith("gemini"))) return { error: null, warning: "`agy usage` sem balde do Gemini — seguindo sem checar a cota." };
   const low = (limit: (b: Bucket) => number) =>
-    buckets.filter((b) => typeof b.remaining_fraction === "number" && b.remaining_fraction <= limit(b))
+    buckets.filter((b) => b.remaining_fraction! <= limit(b))
       .map((b) => `${b.id} ${Math.round(b.remaining_fraction! * 100)}% (volta ${b.reset_time})`);
   const empty = low((b) => (b.id?.startsWith("gemini") ? MIN_QUOTA : -1));
   if (empty.length) return { error: `cota do Gemini no agy esgotada: ${empty.join(", ")}`, warning: null };
@@ -119,10 +134,13 @@ export function agyPreflight(execFn: Exec, env: NodeJS.ProcessEnv): { error: str
   return { error: null, warning: short.length ? `cota baixa no agy: ${short.join(", ")}. Sem cota do Claude, os destaques saem no Gemini.` : null };
 }
 
-export function createAgyStageExec(run: Exec = execFileSync): Exec {
+export function createAgyStageExec(run: Exec = execFileSync, exists: (p: string) => boolean = existsSync): Exec {
   const exec = (_bin: string, claudeArgs: readonly string[], opts: Record<string, unknown>) => {
-    const { args, prompt, sessionId } = toAgyArgs(claudeArgs);
-    const env = { ...(opts.env as NodeJS.ProcessEnv), ...(sessionId ? { [AGY_SESSION_ENV]: sessionId } : {}) };
+    const { args, prompt, sessionId, deny } = toAgyArgs(claudeArgs);
+    // Sem a skill portada o modelo improvisaria com escrita e shell liberados.
+    const skill = join(String(opts.cwd ?? process.cwd()), prompt.match(/\(([^)]+SKILL\.md)\)/)![1]);
+    if (!exists(skill)) throw Object.assign(new Error(`skill do agy não existe: ${skill}`), { status: 1, stdout: "", stderr: "" });
+    const env = { ...(opts.env as NodeJS.ProcessEnv), ...(sessionId ? { [AGY_SESSION_ENV]: sessionId } : {}), [AGY_DENY_ENV]: JSON.stringify(deny) };
     let stdout: string;
     try {
       stdout = String(run("agy", args, {

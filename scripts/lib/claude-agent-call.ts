@@ -60,7 +60,11 @@ function askAgyAgent(agent: string, input: string, opts: AgentCallOptions): stri
       { cwd: opts.rootDir, env: restrictedChildEnv(opts.env ?? process.env), encoding: "utf8", timeout: opts.timeoutMs * 2 + 60_000, windowsHide: true },
     );
     if (r.status !== 0) throw new AgentCallError(`${agent}: ${String(r.stderr || r.error?.message || `agy saiu ${r.status}`).trim().slice(-600)}`);
-    return (JSON.parse(String(r.stdout).trim().split("\n").at(-1)!) as { reply: string }).reply;
+    try {
+      return (JSON.parse(String(r.stdout).trim().split("\n").at(-1)!) as { reply: string }).reply;
+    } catch (e) {
+      throw new AgentCallError(`${agent}: saída ilegível de agy-agent.ts: ${(e as Error).message}`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

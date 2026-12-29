@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { agyPreflight, createAgyStageExec, resolveEditionBackend, toClaudeEnvelope } from "../scripts/lib/agy-stage-exec.ts";
 import { askProjectAgent } from "../scripts/lib/claude-agent-call.ts";
 import { parseCliJsonUsage } from "../scripts/lib/cli-usage-json.ts";
+import { UNATTENDED_STAGE_DENY } from "../scripts/lib/edition-stage-runner.ts";
 import { main } from "../scripts/run-edition-stages.ts";
 
 type Exec = Parameters<typeof createAgyStageExec>[0];
@@ -22,7 +23,7 @@ test("chamada de etapa vira chamada do agy com a skill -agy e o resultado no env
     seen = { bin, args, input: o.input, env: o.env };
     return stream(JSON.parse(REAL_OK));
   }) as unknown as Exec;
-  const out = String(createAgyStageExec(run)("claude", claudeArgs, { env: {} }));
+  const out = String(createAgyStageExec(run, () => true)("claude", claudeArgs, { env: {} }));
   assert.equal(seen!.bin, "agy");
   assert.match(seen!.input, /diaria-2-escrita-agy/);
   assert.equal(seen!.env.DIARIA_AGY_SESSION_ID, "s1");
@@ -33,9 +34,9 @@ test("chamada de etapa vira chamada do agy com a skill -agy e o resultado no env
 
 test("falha e cota esgotada saem com a causa", () => {
   const run = (() => stream({ status: "ERROR", error: "RESOURCE_EXHAUSTED: quota" })) as unknown as Exec;
-  assert.throws(() => createAgyStageExec(run)("claude", claudeArgs, { env: {} }), /quota/);
+  assert.throws(() => createAgyStageExec(run, () => true)("claude", claudeArgs, { env: {} }), /quota/);
   const late = (() => { throw Object.assign(new Error("ETIMEDOUT"), { stdout: "" }); }) as unknown as Exec;
-  assert.throws(() => createAgyStageExec(late)("claude", claudeArgs, { env: {} }), /sem resultado.*ETIMEDOUT/);
+  assert.throws(() => createAgyStageExec(late, () => true)("claude", claudeArgs, { env: {} }), /sem resultado.*ETIMEDOUT/);
   assert.equal(toClaudeEnvelope("lixo").ok, false);
 });
 
@@ -43,12 +44,14 @@ test("backend: flag, ambiente, config e padrão", () => {
   const cfg = () => ({ edition_backend: "agy" });
   assert.equal(resolveEditionBackend("claude", { DIARIA_EDITION_BACKEND: "agy" }, cfg), "claude");
   assert.equal(resolveEditionBackend(undefined, {}, cfg), "agy");
-  assert.equal(resolveEditionBackend(undefined, {}, () => { throw new Error("sem config"); }), "claude");
+  assert.equal(resolveEditionBackend(undefined, {}, () => { throw Object.assign(new Error("sem config"), { code: "ENOENT" }); }), "claude");
   assert.throws(() => resolveEditionBackend("gemini", {}, cfg), /inválido/);
+  assert.throws(() => resolveEditionBackend(undefined, {}, () => JSON.parse("{")), SyntaxError);
 });
 
 test("preflight: cota zerada bloqueia, cota baixa avisa, sem login bloqueia", () => {
   const usage = (gemini: number, claude: number) =>
+    // Forma real de `agy usage --json` (agy 1.6.4, 29/12/2026); a fração em 0 pode vir omitida.
     (() => JSON.stringify({ status: "SUCCESS", command: { data: { groups: [
       { buckets: [{ id: "gemini-5h", remaining_fraction: gemini }] }, { buckets: [{ id: "3p-5h", remaining_fraction: claude }] },
     ] } } })) as unknown as Exec;
@@ -57,6 +60,8 @@ test("preflight: cota zerada bloqueia, cota baixa avisa, sem login bloqueia", ()
   const low = agyPreflight(usage(0.9, 0)!, {});
   assert.equal(low.error, null);
   assert.match(low.warning!, /3p-5h/);
+  const omitted = (() => JSON.stringify({ status: "SUCCESS", command: { data: { groups: [{ buckets: [{ id: "gemini-5h" }] }] } } })) as unknown as Exec;
+  assert.match(agyPreflight(omitted!, {}).error!, /esgotada/);
   const out = (() => { throw Object.assign(new Error("x"), { status: 1 }); }) as unknown as Exec;
   assert.match(agyPreflight(out!, {}).error!, /login/);
 });
@@ -66,6 +71,8 @@ test("mesma etapa roda pelos dois backends no CLI", () => {
     const root = mkdtempSync(join(tmpdir(), "agy-run-"));
     const bins: string[] = [];
     let done = false;
+    mkdirSync(join(root, ".agents/skills/diaria-1-pesquisa-agy"), { recursive: true });
+    writeFileSync(join(root, ".agents/skills/diaria-1-pesquisa-agy/SKILL.md"), "x");
     const code = main(["--edition", "261231", "--through", "1", "--backend", backend], {
       repoRootAbs: root,
       env: {},
@@ -98,4 +105,22 @@ test("rodízio pelo agy anexa só as imagens citadas que existem", () => {
   const opts = { rootDir: ROOT, cwd, tools: ["Read"], timeoutMs: 1000, env: { DIARIA_EDITION_BACKEND: "agy" }, spawn };
   assert.deepEqual(askProjectAgent("carrossel-revisor", "REFERENCIA: personagens.jpg, revisao-1.jpg", opts), { a: 1 });
   assert.deepEqual(args.filter((_, i) => args[i - 1] === "--image"), [join(cwd, "personagens.jpg")]);
+});
+
+test("etapa sem supervisão: as proibições do Claude Code valem no guard do agy", async () => {
+  // @ts-expect-error módulo .mjs sem tipos
+  const { decide } = await import("../.agents/hooks/guard.mjs");
+  let env: NodeJS.ProcessEnv = {};
+  const run = ((_b: string, _a: string[], o: { env: NodeJS.ProcessEnv }) => { env = o.env; return stream(JSON.parse(REAL_OK)); }) as unknown as Exec;
+  const settings = JSON.stringify({ permissions: { deny: [...UNATTENDED_STAGE_DENY] } });
+  createAgyStageExec(run, () => true)("claude", ["--settings", settings, ...claudeArgs], { env: {} });
+  const call = (CommandLine: string) =>
+    decide({ toolCall: { id: "1", name: "run_command", args: { CommandLine } } }, { settings: { hooks: { PreToolUse: [] } }, env, bash: null, platform: "linux" });
+  for (const c of ["curl http://x", "cd a && gh pr create", "git push", "X=1 node -e 'x'", "echo $(wget x)"]) assert.equal(call(c).decision, "deny", c);
+  assert.equal(call("npx tsx scripts/stage-1-run.ts").decision, undefined);
+});
+
+test("etapa cuja skill -agy não existe não é iniciada", () => {
+  const run = (() => assert.fail("não podia chamar o agy")) as unknown as Exec;
+  assert.throws(() => createAgyStageExec(run, () => false)("claude", claudeArgs, { env: {} }), /não existe/);
 });
