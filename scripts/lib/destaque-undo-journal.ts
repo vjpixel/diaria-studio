@@ -12,7 +12,8 @@
  *
  * Arquivo que mudou DEPOIS da operação (edição manual, writer-destaque) faz o
  * desfazer parar sem gravar nada; `force` prossegue e guarda a versão atual em
- * `{entrada}/overwritten/`.
+ * `{entrada}/overwritten/`. Arquivo que a operação não tocou e mudou depois
+ * (ex.: `03-social.md` após um swap) fica como está e sai em `left_as_is`.
  */
 import { createHash } from "node:crypto";
 import {
@@ -50,6 +51,8 @@ export interface UndoEntry {
   created_at: string;
   undone_at?: string;
   files: UndoFile[];
+  /** sha256, depois da operação, dos arquivos que ela não mudou. */
+  untouched: Record<string, string>;
 }
 
 interface Snap {
@@ -102,6 +105,10 @@ function writeEntry(editionDir: string, op: string, args: string[], before: Map<
     if (bh !== ah) files.push({ path, before: bh, after: ah, mtime_ms: b?.mtimeMs ?? null });
   }
   if (files.length === 0) return null;
+  const changedPaths = new Set(files.map((f) => f.path));
+  const untouched = Object.fromEntries(
+    [...after].filter(([path]) => !changedPaths.has(path)).map(([path, s]) => [path, hashOf(s.content)]),
+  );
   const root = journalRoot(editionDir);
   mkdirSync(root, { recursive: true });
   const seq = 1 + Math.max(0, ...readdirSync(root).map((n) => Number.parseInt(n, 10) || 0));
@@ -114,7 +121,7 @@ function writeEntry(editionDir: string, op: string, args: string[], before: Map<
   }
   mkdirSync(dir, { recursive: true });
   // Manifest por último: entrada pela metade não aparece em `listUndoEntries`.
-  const manifest: Omit<UndoEntry, "dir"> = { seq, op, args, created_at: new Date().toISOString(), files };
+  const manifest: Omit<UndoEntry, "dir"> = { seq, op, args, created_at: new Date().toISOString(), files, untouched };
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   return dir;
 }
@@ -153,6 +160,8 @@ export interface UndoResult {
   restored: string[];
   /** Mudaram depois da operação. */
   changed_since: string[];
+  /** Criados ou mudados depois, fora do que a operação tocou: não são desfeitos. */
+  left_as_is: string[];
   /** `force`: onde ficou a versão atual dos `changed_since`. */
   saved_current_to?: string;
 }
@@ -163,7 +172,7 @@ export function undoLastDestaqueChange(
   opts: { force?: boolean; dryRun?: boolean; now?: Date } = {},
 ): UndoResult {
   const entry = listUndoEntries(editionDir).filter((e) => !e.undone_at).pop();
-  if (!entry) return { status: "nothing", restored: [], changed_since: [] };
+  if (!entry) return { status: "nothing", restored: [], changed_since: [], left_as_is: [] };
   const todo: UndoFile[] = [];
   const changed: string[] = [];
   for (const f of entry.files) {
@@ -172,7 +181,12 @@ export function undoLastDestaqueChange(
     todo.push(f);
     if (now !== f.after) changed.push(f.path);
   }
-  const base = { op: entry.op, args: entry.args, changed_since: changed };
+  const touched = new Set(entry.files.map((f) => f.path));
+  const leftAsIs = [...snapshotEdition(editionDir)]
+    .filter(([path, s]) => !touched.has(path) && entry.untouched?.[path] !== hashOf(s.content))
+    .map(([path]) => path)
+    .sort();
+  const base = { op: entry.op, args: entry.args, changed_since: changed, left_as_is: leftAsIs };
   const restored = todo.map((f) => f.path);
   if (changed.length > 0 && !opts.force) return { ...base, status: "refused", restored: [] };
   if (opts.dryRun) return { ...base, status: "would_undo", restored };

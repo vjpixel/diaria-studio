@@ -75,8 +75,14 @@ function main(): void {
         "Confira com o editor. --force desfaz assim mesmo e guarda a versão atual deles.",
     );
     process.exitCode = 1;
-  } else if (r.status === "undone" && r.saved_current_to) {
+  } else if (r.saved_current_to) {
     console.error(`AVISO: a versão atual de ${r.changed_since.join(", ")} ficou em ${r.saved_current_to}.`);
+  }
+  if (r.status !== "refused" && r.left_as_is.length > 0) {
+    console.error(
+      `AVISO: mudaram depois do ${r.op} e NÃO são desfeitos (conferir se ainda falam do destaque que saiu): ` +
+        r.left_as_is.join(", "),
+    );
   }
 }
 

@@ -157,6 +157,19 @@ describe("desfazer troca e reordenação (#17637)", () => {
     assert.deepEqual(tree(dir), start);
   });
 
+  it("social emendado depois do swap não é desfeito, e o comando diz qual arquivo ficou", () => {
+    const dir = makeEdition();
+    swapRadar(dir);
+    const social = join(dir, "03-social.md");
+    const spliced = readFileSync(social, "utf8").replace("Texto a.", "Texto r.");
+    writeFileSync(social, spliced);
+    const r = run("undo-destaque-change.ts", dir, []);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual((JSON.parse(r.stdout) as { left_as_is: string[] }).left_as_is, ["03-social.md"]);
+    assert.match(r.stderr, /NÃO são desfeitos.*03-social\.md/);
+    assert.equal(readFileSync(social, "utf8"), spliced);
+  });
+
   it("--dry-run da troca não cria registro", () => {
     const dir = makeEdition();
     ok("swap-destaque.ts", dir, [...BASE, "--promote", "radar:0", "--demote", "d1", "--dry-run"]);
