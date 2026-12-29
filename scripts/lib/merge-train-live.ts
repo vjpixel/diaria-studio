@@ -63,6 +63,7 @@ import { defaultTrainCopiesRoot, makeTrainCopyDir } from "./merge-train-copies.t
 import { resolveWorktreeRemoval } from "./worktree-remove.ts"; // #8209
 import { listProcessesStrict } from "./list-processes.ts"; // #14335
 import { describeRescue, makeOrphanRescuer } from "./orphan-rescue.ts"; // #14335
+import { resolveMainCheckoutRoot } from "./main-checkout-root.ts"; // #17873
 import {
   parseClosesIssues,
   parseRefsIssues,
@@ -1200,7 +1201,8 @@ export function cleanupIntegrationBranch(runner: TrainRunner, branchName: string
   const worktreeResolved = resolveWorktreeRemoval(
     removeWorktree.ok ? { ok: true } : { ok: false, error: removeWorktree.stderr },
     worktreePath,
-    { getLiveProcesses: () => listProcessesStrict(), rescue: makeOrphanRescuer(mainCwd) },
+    // #17873: `mainCwd` pode ser um worktree; o resgate vai para o `data/` do checkout principal.
+    { getLiveProcesses: () => listProcessesStrict(), rescue: makeOrphanRescuer(resolveMainCheckoutRoot(mainCwd)) },
   );
   // Avisa só o que o aviso do git acima não disse: a casca que sobrou depois
   // de git ok, ou o desfecho da remoção parcial (preservada, ou limpa e onde
