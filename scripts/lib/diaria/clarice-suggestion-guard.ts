@@ -366,6 +366,7 @@ export interface FilteredClariceSuggestions<T> {
       | ClariceMeaningReason
       | ClariceMarkupReason
       | "markup_removal_ambiguous"
+      | "hashtag_accent"
       | "invalid_shape"
       | "fact_check_protected";
   }>;
@@ -579,6 +580,32 @@ function touchesCorrectedFact(from: string, to: string, corrected: string): bool
   return false;
 }
 
+const HASHTAG = /#[\p{L}\p{M}\p{N}_]+/gu;
+const HASHTAG_CHAR = /[\p{L}\p{M}\p{N}_]/u;
+
+/**
+ * Sugestão que só muda acento (ou cedilha) dentro de hashtag (#17635): as
+ * hashtags do projeto saem sem acento. A Clarice costuma mandar `from` sem o
+ * `#` (`InteligenciaArtificial`); aí vale `text`, o texto revisado: só é
+ * hashtag se toda ocorrência inteira de `from` nele vier logo depois de `#`.
+ * Sem `text` e sem `#` no trecho, não dá para saber: a sugestão passa.
+ */
+export function isHashtagAccentChange(from: string, to: string, text?: string): boolean {
+  if (from === to || stripAccents(from) !== stripAccents(to)) return false;
+  const unaccentTags = (s: string) => s.replace(HASHTAG, (tag) => stripAccents(tag));
+  if (from.includes("#")) return unaccentTags(from) === unaccentTags(to);
+  if (!text || !from || ![...from].every((c) => HASHTAG_CHAR.test(c))) return false;
+  let found = false;
+  for (let pos = text.indexOf(from); pos !== -1; pos = text.indexOf(from, pos + 1)) {
+    const prev = text[pos - 1] ?? "";
+    if (HASHTAG_CHAR.test(text[pos + from.length] ?? "")) continue;
+    if (prev !== "#" && HASHTAG_CHAR.test(prev)) continue;
+    if (prev !== "#") return false;
+    found = true;
+  }
+  return found;
+}
+
 /**
  * Separa as sugestões legítimas do ruído (#11798, fluxos manuais). Os fluxos em
  * que o LLM aplica "todas as sugestões" à mão (post semanal, artigo especial,
@@ -590,11 +617,13 @@ function touchesCorrectedFact(from: string, to: string, corrected: string): bool
  * fluxo, recusa também a mudança de sentido (`classifyClariceMeaningChange`,
  * #13052): identificador de produto/modelo trocado e comparativo virando
  * superlativo. Recusa ainda a remoção pura de marcação markdown (`**`/`__`/
- * `~~`, `classifyClariceMarkupRemoval`, #15859).
+ * `~~`, `classifyClariceMarkupRemoval`, #15859) e o acento em hashtag
+ * (`isHashtagAccentChange`, #17635; `text` é o texto revisado).
  */
 export function filterClariceSuggestions<T>(
   suggestions: T[],
   protection?: { correctedTexts: string[]; protectConditional: boolean },
+  text?: string,
 ): FilteredClariceSuggestions<T> {
   const kept: T[] = [];
   const dropped: FilteredClariceSuggestions<T>["dropped"] = [];
@@ -618,7 +647,8 @@ export function filterClariceSuggestions<T>(
       ? "fact_check_protected"
       : classifyClariceNoise(o.from, o.to) ??
         classifyClariceMeaningChange(o.from, o.to) ??
-        classifyClariceMarkupRemoval(o.from, o.to);
+        classifyClariceMarkupRemoval(o.from, o.to) ??
+        (isHashtagAccentChange(o.from, o.to, text) ? "hashtag_accent" : null);
     if (reason) {
       dropped.push({ suggestion: s, reason });
       continue;
