@@ -614,7 +614,6 @@ export function inlineSignupScript(source: string = ""): string {
         form.reset();
         setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
         ${signupSuccessCollapseJs()}
-        if (status && status.scrollIntoView) status.scrollIntoView({ behavior: "smooth", block: "center" });
       } else if (r.status === 429) {
         setStatus("Muitas tentativas. Tente de novo mais tarde.", false);
         if (btn) btn.disabled = false;

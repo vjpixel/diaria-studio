@@ -111,7 +111,7 @@ describe("#16273 produção automática", () => {
   it("#16669: a spec nova leva o título aprovado, não o do roteirista", async () => {
     const ask = (() => ({ ...spec, cenas: spec.cenas.map((c, k) => (k ? c : { ...c, titulo: "Outro título" })) })) as never;
     const item = { id: "video-1", formato: "video" as const, source_url: "https://ex.com/a" };
-    const { spec: s } = await writeSpec(".", item, "fatos", "Título aprovado", ask);
+    const { spec: s } = await writeSpec(mkdtempSync(join(tmpdir(), "spec-")), item, "fatos", "Título aprovado", ask);
     assert.equal(s.cenas[0].titulo, "Título aprovado");
     assert.equal(s.cenas[1].titulo, spec.cenas[1].titulo);
   });

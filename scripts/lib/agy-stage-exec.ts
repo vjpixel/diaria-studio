@@ -7,7 +7,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { findAgyResult, type AgyUsage } from "./agy-agent-call.ts";
+import { NOT_FOUND, TIMED_OUT } from "./tree-kill-exec.mjs";
 
 /** Coordena a etapa. Gemini: a cota do Claude no `agy` só cobre os destaques (#17570). */
 export const AGY_STAGE_MODEL = "gemini-4-neon-medium";
@@ -67,12 +69,15 @@ export function toClaudeEnvelope(stdout: string): { envelope: string; ok: boolea
   const reason = ok ? "" : `agy ${r?.status ?? "sem resultado"}${why ? `: ${why}` : ""}`.slice(0, 600);
   const u = r?.usage ?? {};
   const cached = u.cache_read_tokens ?? 0;
+  const usage = { input_tokens: Math.max(0, (u.input_tokens ?? 0) - cached), cache_read_input_tokens: cached, output_tokens: u.output_tokens ?? 0 };
   const envelope = JSON.stringify({
     type: "result", subtype: ok ? "success" : "error", is_error: !ok, result: r?.response || reason,
     ...(ok ? {} : { terminal_reason: reason }),
     ...(denied ? { permission_denials: denied } : {}),
     num_turns: r?.num_turns, total_cost_usd: 0,
-    usage: { input_tokens: Math.max(0, (u.input_tokens ?? 0) - cached), cache_read_input_tokens: cached, output_tokens: u.output_tokens ?? 0 },
+    usage,
+    // O `result` do `agy` não nomeia o modelo: vai o que a etapa pediu, só a sessão coordenadora.
+    ...(r?.usage ? { modelUsage: { [AGY_STAGE_MODEL]: { inputTokens: usage.input_tokens, cacheReadInputTokens: cached, outputTokens: usage.output_tokens, costUSD: 0 } } } : {}),
   });
   return { envelope, ok, reason };
 }
@@ -137,7 +142,37 @@ export function agyPreflight(execFn: Exec, env: NodeJS.ProcessEnv): { error: str
   return { error: null, warning: warnings.join(" ") || null };
 }
 
-export function createAgyStageExec(run: Exec = execFileSync, exists: (p: string) => boolean = existsSync): Exec {
+const TREE_KILL_EXEC = fileURLToPath(new URL("./tree-kill-exec.mjs", import.meta.url));
+
+/**
+ * `execFileSync` cujo `timeout` encerra o grupo de processos que o comando abriu
+ * (ver `tree-kill-exec.mjs` para o que escapa). O prazo de fora fica 1 min além,
+ * só para o caso de o supervisor travar.
+ */
+export function execWithTreeKill(run: Exec = execFileSync): Exec {
+  const exec = (command: string, args: readonly string[], opts: Record<string, unknown> & { timeout?: number }) => {
+    const { timeout } = opts;
+    if (!(typeof timeout === "number" && timeout > 0)) throw new Error(`execWithTreeKill exige timeout positivo (veio ${timeout})`);
+    try {
+      return run(process.execPath, [TREE_KILL_EXEC, String(timeout), command, ...args], { ...opts, timeout: timeout + 60_000, windowsHide: true });
+    } catch (e) {
+      const err = e as { status?: number | null; code?: string; stderr?: unknown; message: string };
+      // Com `code` (ENOBUFS, prazo de fora) a falha é do próprio `execFileSync`.
+      if (err.code || typeof err.status !== "number") throw err;
+      const stderr = String(err.stderr ?? "").trim();
+      const [code, why] = stderr.endsWith(TIMED_OUT) ? ["ETIMEDOUT", "prazo esgotado, grupo de processos encerrado"]
+        : stderr.endsWith(NOT_FOUND) ? ["ENOENT", "comando não encontrado"]
+        : [undefined, stderr.slice(-600)];
+      // A mensagem original é a linha de comando inteira do supervisor: esconderia a causa.
+      err.message = `${command} saiu ${err.status}: ${why}`;
+      if (code) err.code = code;
+      throw err;
+    }
+  };
+  return exec as unknown as Exec;
+}
+
+export function createAgyStageExec(run: Exec = execWithTreeKill(), exists: (p: string) => boolean = existsSync): Exec {
   const exec = (_bin: string, claudeArgs: readonly string[], opts: Record<string, unknown>) => {
     const { args, prompt, sessionId, deny } = toAgyArgs(claudeArgs);
     // Sem a skill portada o modelo improvisaria com escrita e shell liberados.

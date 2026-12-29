@@ -404,7 +404,8 @@ export function main(
     resolveClaudeBin: resolveBinFn,
     env: stageEnv,
     plan,
-    execFn: agy ? createAgyStageExec(execFn) : execFn,
+    // Sem `execFn` injetado, o `agy` roda sob o supervisor que mata a árvore no prazo.
+    execFn: agy ? createAgyStageExec(deps.execFn) : execFn,
     sessionSupervised: flags.has("session-supervised"),
     stage4PreGate,
     ...(assertSentinelFn ? { assertSentinelFn } : {}),
