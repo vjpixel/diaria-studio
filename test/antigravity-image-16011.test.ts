@@ -136,6 +136,23 @@ describe('Antigravity #16011', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it('#17645: crop_position "top" preserva o topo da imagem', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-crop-'));
+    try {
+      const out = path.join(dir, 'out.jpg');
+      await generateWithAntigravity({ positive: 'x', final_width: 400, final_height: 500, crop_position: 'top' }, out, {}, async (_args: string[], cwd: string) => {
+        const bottom = await sharp({ create: { width: 432, height: 288, channels: 3, background: 'blue' } }).png().toBuffer();
+        // Faixa vermelha no topo: some se o corte tirar de cima.
+        const top = await sharp({ create: { width: 432, height: 20, channels: 3, background: 'red' } }).png().toBuffer();
+        await sharp({ create: { width: 432, height: 576, channels: 3, background: 'black' } })
+          .composite([{ input: bottom, top: 288, left: 0 }, { input: top, top: 0, left: 0 }]).png().toFile(path.join(cwd, 'image.png'));
+        return { status: 0, stdout: '{"status":"SUCCESS"}' };
+      });
+      const { data } = await sharp(out).extract({ left: 200, top: 4, width: 1, height: 1 }).raw().toBuffer({ resolveWithObject: true });
+      assert.ok(data[0] > 200 && data[2] < 60, `topo cortado: ${[...data]}`);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('#17645: referência ausente ou que não é imagem falha antes de chamar o agy', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ref-'));
     try {

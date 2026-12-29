@@ -329,7 +329,8 @@ export async function generateCarouselImage(
       try {
         // O agy não faz 4:5 (sai 3:4): na pintura única o corte é pequeno. A folha
         // de quadros do vídeo mantém a tolerância, porque o corte desalinha a grade.
-        const agySd = use === "carrossel" ? { ...sd, max_aspect_mismatch: undefined } : sd;
+        // Corta só embaixo: o topo vazio é onde o texto do slide vai.
+        const agySd = use === "carrossel" ? { ...sd, max_aspect_mismatch: undefined, crop_position: "top" } : sd;
         const agy = () => (deps.agy ?? generateWithAntigravity)(agySd, out, config.antigravity ?? {});
         await agy().catch((e: unknown) => {
           if (!isAgyCapacityError(e)) throw e;

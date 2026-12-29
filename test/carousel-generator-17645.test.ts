@@ -19,7 +19,7 @@ function setup(config: CarouselImageDeps["config"], agyError?: string, codexErro
   mkdirSync(dir, { recursive: true });
   const ref = join(dir, "personagens.jpg");
   writeFileSync(ref, "referencia");
-  const calls: Array<{ who: string; sd: { reference_images: string[]; max_aspect_mismatch?: number } }> = [];
+  const calls: Array<{ who: string; sd: { reference_images: string[]; max_aspect_mismatch?: number; crop_position?: string } }> = [];
   const fake = (who: string, error?: string) => async (sd: object) => {
     calls.push({ who, sd: sd as never });
     if (error) throw new Error(error);
@@ -89,6 +89,7 @@ describe("#17645 gerador do carrossel por uso", () => {
     await t.run(2, { use: "carrossel" });
     assert.equal(t.calls[0].sd.max_aspect_mismatch, 1.04);
     assert.equal(t.calls[1].sd.max_aspect_mismatch, undefined);
+    assert.equal(t.calls[1].sd.crop_position, "top", "o topo é o espaço do texto");
   });
 
   it("gerador sem suporte no carrossel falha com mensagem clara", async () => {

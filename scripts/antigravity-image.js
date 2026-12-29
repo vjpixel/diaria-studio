@@ -219,7 +219,7 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
     }
     let pipeline = sharp(image);
     if (sd.final_width && sd.final_height) {
-      pipeline = pipeline.resize(sd.final_width, sd.final_height, buildResizeOptions());
+      pipeline = pipeline.resize(sd.final_width, sd.final_height, sd.crop_position ? { fit: 'cover', position: sd.crop_position } : buildResizeOptions());
     }
     await pipeline.jpeg({ quality: 90 }).toFile(outPath);
   } finally {
