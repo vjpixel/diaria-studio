@@ -97,7 +97,7 @@ import {
 } from "../lib/subscriber-state-snapshot.ts";
 import { ABERTURA_DEFINICAO_DESDE, fimJanelaSafraMs, loadAberturaDataSafe } from "../lib/primeira-abertura.ts";
 import { classifyAcquisition, type AcquisitionClass } from "../lib/metrics/acquisition-class.ts";
-import { aggregateMeasuredRowsByCanal, isInternalOrTestEmail, normalizeEmail } from "../lib/cac.ts";
+import { aggregateMeasuredRowsByCanal, normalizeEmail } from "../lib/cac.ts";
 import { readMonthCacheDetailed } from "../lib/apoia-se.ts";
 import { loadAmazonRevenueConfig } from "../lib/amazon-revenue-config.ts";
 import { loadHotmartMonthRevenue } from "../lib/hotmart-revenue-source.ts";
@@ -132,6 +132,7 @@ import {
   getCrossPlatformActiveSummary,
   getAllAliasesBySubscriber,
 } from "../lib/diaria-subscribers-db.ts";
+import { loadInternalSubscriberEmails } from "../lib/internal-subscribers.ts";
 import {
   latestSnapshotDate,
   listSnapshotDates,
@@ -516,6 +517,11 @@ interface KitSubscriptionRow {
   referring_site: string | null;
 }
 
+/** Insumos de identidade de `queryKitRegistros`, lidos 1x por montagem. */
+function loadKitIdentities(db: DatabaseSync) {
+  return { aliases: getAllAliasesBySubscriber(db), internal: loadInternalSubscriberEmails(db) };
+}
+
 /**
  * Lê os cadastros do Kit dentro de `janela` a partir do store unificado
  * (`diaria-subscribers-db.ts`).
@@ -534,11 +540,13 @@ interface KitSubscriptionRow {
  *
  * **1 `subscription` = 1 registro (#17846).** Os aliases são lidos à parte
  * (mesma pessoa tem várias linhas em `identity_alias`; JOIN solto multiplica o
- * cadastro). Se QUALQUER e-mail da pessoa, de qualquer plataforma, é interno
- * ou de teste, é ele que sai em `email`, para o
- * `filterInternalAndTestSubscribers` do registry excluir a pessoa.
+ * cadastro). Pessoa interna/de teste: ver `internal-subscribers.ts`.
  */
-function queryKitRegistros(db: DatabaseSync, janela: Janela): AcquisitionRecordInput[] {
+function queryKitRegistros(
+  db: DatabaseSync,
+  janela: Janela,
+  identities: ReturnType<typeof loadKitIdentities>,
+): AcquisitionRecordInput[] {
   const dias = new Set(enumerarDiasInclusive(janela.de, janela.ate));
   const rows = allRows<KitSubscriptionRow>(db
     .prepare(
@@ -548,7 +556,6 @@ function queryKitRegistros(db: DatabaseSync, janela: Janela): AcquisitionRecordI
        FROM subscription s
        WHERE s.platform = 'kit' AND s.entered_at IS NOT NULL`,
     ));
-  const aliasesBySubscriber = getAllAliasesBySubscriber(db);
   const out: AcquisitionRecordInput[] = [];
   for (const r of rows) {
     if (!r.entered_at) continue;
@@ -556,10 +563,9 @@ function queryKitRegistros(db: DatabaseSync, janela: Janela): AcquisitionRecordI
     if (Number.isNaN(createdMs)) continue;
     const dia = brtDateFromMs(createdMs);
     if (!dias.has(dia)) continue;
-    const aliases = aliasesBySubscriber.get(r.subscriber_id) ?? [];
-    const kitAliases = aliases.filter((a) => a.platform === "kit");
+    const kitAliases = (identities.aliases.get(r.subscriber_id) ?? []).filter((a) => a.platform === "kit");
     const email =
-      aliases.find((a) => a.email && isInternalOrTestEmail(a.email))?.email ??
+      identities.internal.get(r.subscriber_id) ??
       kitAliases.find((a) => a.email)?.email ??
       `kit-id:${kitAliases.find((a) => a.external_id)?.external_id ?? "desconhecido"}`;
     out.push({
@@ -581,8 +587,10 @@ function buildAcquisitionDeps(
   coverageLow: boolean,
   coverageMotivo: string | null,
 ): AcquisitionMetricDeps {
+  // Cache no fechamento: vale só para esta montagem, então não fica velho.
+  let identities: ReturnType<typeof loadKitIdentities> | undefined;
   return {
-    registros: (janela) => (db ? queryKitRegistros(db, janela) : []),
+    registros: (janela) => (db ? queryKitRegistros(db, janela, (identities ??= loadKitIdentities(db))) : []),
     capturaLog,
     subscriptionCoverageLow: coverageLow,
     subscriptionCoverageMotivo: coverageMotivo ?? undefined,

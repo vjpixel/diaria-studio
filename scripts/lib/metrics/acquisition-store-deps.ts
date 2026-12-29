@@ -21,6 +21,7 @@
 import { allRows } from "../sqlite-rows.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { getStoreCounts, REACTIVATION_ONLY_PLATFORM } from "../diaria-subscribers-db.ts";
+import { loadInternalSubscriberEmails } from "../internal-subscribers.ts";
 import type { AcquisitionMetricDeps, AcquisitionRecordInput, Janela } from "./registry.ts";
 
 /**
@@ -63,6 +64,7 @@ export function resolveSubscriptionCoverage(
 }
 
 interface SubscriptionAttributionRow {
+  subscriber_id: number;
   email: string | null;
   entered_at: string | null;
   utm_source: string | null;
@@ -95,7 +97,9 @@ export function registrosFromStore(db: DatabaseSync, janela: Janela): Acquisitio
       // produziria 1 linha de `subscription` × N linhas de alias casadas,
       // duplicando o cadastro no resultado. Aqui cada `subscription` traz NO
       // MÁXIMO 1 e-mail (o de menor `id`, escolha estável e determinística).
+      // Pessoa com QUALQUER e-mail interno/teste sai com esse (#17849).
       `SELECT
+         s.subscriber_id AS subscriber_id,
          (SELECT ia.email FROM identity_alias ia
           WHERE ia.subscriber_id = s.subscriber_id AND ia.email IS NOT NULL
           ORDER BY ia.id LIMIT 1) AS email,
@@ -105,17 +109,19 @@ export function registrosFromStore(db: DatabaseSync, janela: Janela): Acquisitio
        WHERE s.entered_at IS NOT NULL AND s.platform != ?`,
     ), REACTIVATION_ONLY_PLATFORM);
 
+  const internal = loadInternalSubscriberEmails(db);
   const out: AcquisitionRecordInput[] = [];
   for (const row of rows) {
     // Sem e-mail não há como `filterInternalAndTestSubscribers` decidir —
     // registro fica de fora em vez de entrar sem filtro de exclusão.
-    if (!row.email || !row.entered_at) continue;
+    const email = internal.get(row.subscriber_id) ?? row.email;
+    if (!email || !row.entered_at) continue;
     const dia = brtDayKey(row.entered_at);
     if (!dia || dia < janela.de || dia > janela.ate) continue;
     const created = Math.floor(new Date(row.entered_at).getTime() / 1000);
     if (Number.isNaN(created)) continue;
     out.push({
-      email: row.email,
+      email,
       dia,
       utm_source: row.utm_source,
       utm_medium: row.utm_medium,

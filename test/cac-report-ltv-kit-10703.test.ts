@@ -15,8 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { computeLtvSection, formatCacReportMarkdown } from "../scripts/cac-report.ts";
 import { buildCacReport, computeMonthBudgetUsage, type CacReport } from "../scripts/lib/cac.ts";
-import { computeChurnRate, computeKitLifetimeChurn, loadKitLifecycleRows, LTV_DEFAULT_HORIZON_MONTHS } from "../scripts/lib/ltv.ts";
-import { openDiariaSubscribersDb } from "../scripts/lib/diaria-subscribers-db.ts";
+import { computeChurnRate, computeKitLifetimeChurn, excludeInternalAndTestSubscribers, loadKitLifecycleRows, LTV_DEFAULT_HORIZON_MONTHS } from "../scripts/lib/ltv.ts";
+import { openDiariaSubscribersDb, ensureSubscriber } from "../scripts/lib/diaria-subscribers-db.ts";
 
 const NOW = new Date("2026-10-21T12:00:00Z");
 const DAY = 86_400_000;
@@ -261,5 +261,26 @@ describe("formatCacReportMarkdown — rastreio da seção LTV (#10703)", () => {
     assert.match(md, /1169 ativos do Kit/);
     assert.match(md, new RegExp(`horizonte de ${LTV_DEFAULT_HORIZON_MONTHS} meses`));
     assert.doesNotMatch(md, /Snapshots Beehiiv usados/);
+  });
+});
+
+describe("loadKitLifecycleRows — pessoa com e-mail de teste entre vários (#17849)", () => {
+  it("é excluída do ARPU/churn, inclusive com o alias de teste fora do Kit", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    const ts = NOW.toISOString();
+    for (const [i, platform] of ["kit", "beehiiv"].entries()) {
+      const id = ensureSubscriber(db, "kit", `ext-${i}`, `externo${i}@example.com`);
+      db.prepare(
+        "INSERT INTO identity_alias (subscriber_id, platform, external_id, email, created_at) VALUES (?, ?, NULL, ?, ?)",
+      ).run(id, platform, `vjpixel+test-ficticio${i}@example.com`, ts);
+      db.prepare("INSERT INTO subscription (subscriber_id, platform, status, entered_at, updated_at) VALUES (?, 'kit', 'active', ?, ?)").run(
+        id,
+        daysAgo(10),
+        ts,
+      );
+    }
+    const rows = loadKitLifecycleRows(db);
+    assert.equal(rows.length, 2);
+    assert.equal(excludeInternalAndTestSubscribers(rows).kept.length, 0);
   });
 });

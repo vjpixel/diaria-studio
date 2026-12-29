@@ -626,4 +626,32 @@ describe("buildMetricsData — 1 subscription Kit = 1 cadastro, com vários alia
   it("sem e-mail em nenhum alias, a assinatura segue contando 1", async () => {
     assert.equal(await contarCadastros(null, () => {}), 1);
   });
+
+  it("lê os aliases 1x por montagem, sem guardar entre montagens (#17849)", async () => {
+    clearMetricsCache();
+    const root = makeRoot();
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+    const original = DatabaseSync.prototype.prepare;
+    let leituras = 0;
+    DatabaseSync.prototype.prepare = function (this: unknown, sql: string) {
+      if (sql === "SELECT subscriber_id, platform, external_id, email FROM identity_alias") leituras++;
+      return original.call(this, sql);
+    };
+    try {
+      writeCapturaLog(root, [dia]);
+      const montar = async (): Promise<number> => {
+        const data = await buildMetricsData(root, { forceRefresh: true, now: () => new Date(`${dia}T18:00:00Z`) });
+        return (data.decomposicaoCadastros.series ?? []).reduce((total, p) => total + (p.valor ?? 0), 0);
+      };
+      seedKitSubscription(root, "um@example.com", `${dia}T10:00:00.000Z`);
+      assert.equal(await montar(), 1);
+      assert.equal(leituras, 1, "várias chamadas de registros(), 1 leitura");
+      seedKitSubscription(root, "dois@example.com", `${dia}T11:00:00.000Z`);
+      assert.equal(await montar(), 2, "a montagem seguinte relê o store");
+      assert.equal(leituras, 2);
+    } finally {
+      DatabaseSync.prototype.prepare = original;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
