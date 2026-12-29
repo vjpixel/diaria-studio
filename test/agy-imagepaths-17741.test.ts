@@ -83,6 +83,25 @@ test("a menos: referência pedida e não enviada falha sem gravar", async (t) =>
   assert.equal(fs.existsSync(out), false);
 });
 
+/** Regrava o `args` do `generate_image` do registro real. */
+const editArgs = (change: (args: Record<string, unknown>) => void) => (text: string) =>
+  text.trimEnd().split("\n").map((line) => {
+    const entry = JSON.parse(line);
+    for (const call of entry.tool_calls ?? []) if (call.name === "generate_image") change(call.args);
+    return JSON.stringify(entry);
+  }).join("\n");
+
+for (const [name, change] of [
+  ["sem a chave ImagePaths", (args: Record<string, unknown>) => { delete args.ImagePaths; }],
+  ["com ImagePaths vazio", (args: Record<string, unknown>) => { args.ImagePaths = []; }],
+] as const) {
+  test(`a menos: chamada ${name} falha sem gravar`, async (t) => {
+    const { promise, out } = await generate(t, { refs: 2, edit: editArgs(change) });
+    await assert.rejects(promise, /ANTIGRAVITY_MISSING_REFERENCE/);
+    assert.equal(fs.existsSync(out), false);
+  });
+}
+
 test("refinamento de imagem do próprio brain/ não conta como falta", async (t) => {
   const { promise } = await generate(t, {
     refs: 2,
