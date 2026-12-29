@@ -10,10 +10,13 @@
  * Grava `01-approved.json` e `01-approved-capped.json` (e o link em
  * `02-reviewed.md`/`02-draft.md`, se já existirem) e registra a troca em
  * `_internal/editor-link-swaps.json`. Destaque: usar `swap-destaque-link.ts`.
+ * O motivo gravado aparece no gate (`editor-link-fate`): na troca manual vem de
+ * `--reason-file`; "página não lida" é exclusivo do `--auto`.
+ * Item do 4º post (`## um`): o post não é reescrito, o comando sai em `next_steps`.
  *
  * Uso:
  *   --edition-dir DIR --auto          todo item de pool do editor com download falho (Etapa 2)
- *   --edition-dir DIR --url-file F [--replacement-file F] [--title-file F] [--summary-file F]
+ *   --edition-dir DIR --url-file F [--replacement-file F] [--title-file F] [--summary-file F] [--reason-file F]
  *
  * Exit: 0 ok (com `--auto`, também sem nada a trocar); 1 sem substituto legível;
  * 2 uso errado ou edição ilegível.
@@ -35,6 +38,7 @@ import {
   readStoryGroups,
   type EditorLink,
 } from "./lib/diaria/editor-links.ts";
+import { readUseMelhorPostState } from "./lib/use-melhor-post.ts";
 
 type Rec = Record<string, unknown>;
 
@@ -43,6 +47,10 @@ export interface SwapRequest {
   replacement?: string;
   title?: string;
   summary?: string;
+  /** Motivo da troca manual, como o gate vai mostrar. Ignorado com `unread`. */
+  reason?: string;
+  /** Troca disparada por download falho (`--auto`). */
+  unread?: boolean;
 }
 
 export interface SwapOutcome {
@@ -51,7 +59,10 @@ export interface SwapOutcome {
   to?: string;
   origin?: "editor_link" | "replacement";
   notes: string[];
+  next_steps?: string[];
 }
+
+const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** Campos que descrevem a página antiga e não valem para a nova. */
 const STALE_FIELDS = [
@@ -192,6 +203,11 @@ export async function swapPoolLink(
     next.editor_alternates = (next.editor_alternates as Rec[]).filter((a) => urlKey(String(a.url)) !== urlKey(chosen!.link.url));
   }
 
+  // Lido antes das escritas: o 4º post (`## um`) continua no link antigo.
+  const umUrl = readUseMelhorPostState(editionDir)?.item?.url;
+  const isUmItem = !!umUrl && urlKey(umUrl) === urlKey(req.url);
+  let reviewedSwapped = false;
+
   const writes: VerifiedWrite[] = [];
   datas.forEach((data, i) => {
     if (!data) return;
@@ -210,12 +226,17 @@ export async function swapPoolLink(
     const path = join(editionDir, name);
     if (!existsSync(path)) continue;
     const swapped = swapInMarkdown(readFileSync(path, "utf8"), req.url, { url: chosen.link.url, title, summary });
-    if (swapped !== null) writes.push({ path, content: swapped });
+    if (swapped === null) continue;
+    writes.push({ path, content: swapped });
+    if (name === "02-reviewed.md") reviewedSwapped = true;
   }
   const entry = {
     from: req.url,
     to: chosen.link.url,
-    reason: chosen.origin === "editor_link" ? "página não lida; outro link enviado pelo editor" : "página não lida; cobertura equivalente",
+    // Uma linha só: o gate lista um link por linha.
+    reason: req.unread
+      ? "página não lida; outro link enviado pelo editor"
+      : ["troca manual", req.reason?.replace(/\s+/g, " ").trim()].filter(Boolean).join(": "),
     at: (opts.now ?? (() => new Date()))().toISOString(),
   };
   writes.push({
@@ -226,7 +247,18 @@ export async function swapPoolLink(
   // Baixa o texto da URL nova para o writer-pool e o source-not-read.
   await prefetchPoolSources(capped ?? approved, internalDir, { fetchImpl });
 
-  return { ...outcome, swapped: true, to: chosen.link.url, origin: chosen.origin };
+  const next_steps: string[] = [];
+  if (isUmItem) {
+    // `--url` mantém o item no 4º post, mas só vale se o link novo está no 02-reviewed.md.
+    const pick = reviewedSwapped ? ` --url ${shellQuote(chosen.link.url)}` : "";
+    next_steps.push(
+      `O item trocado é o do 4º post social (## um), que segue com o link antigo: ` +
+        `npx tsx scripts/refresh-use-melhor-post.ts --edition-dir ${shellQuote(editionDir)}${pick} ` +
+        `e seguir o plano que ele imprimir.`,
+    );
+  }
+
+  return { ...outcome, swapped: true, to: chosen.link.url, origin: chosen.origin, next_steps };
 }
 
 /** Todo item de pool do editor cujo download falhou (manifest de `pool-sources/`). */
@@ -250,7 +282,7 @@ export async function swapUnreadEditorLinks(
     const found = findPoolItem(capped, e.url);
     if (!found || !(found.item.flag === "editor_submitted" || editor.has(urlKey(e.url)))) continue;
     try {
-      out.push(await swapPoolLink(editionDir, { url: e.url }, opts));
+      out.push(await swapPoolLink(editionDir, { url: e.url, unread: true }, opts));
     } catch (err) {
       // Um item sem título ou inconsistente não impede a troca dos demais.
       out.push({ url: e.url, swapped: false, notes: [(err as Error).message] });
@@ -259,26 +291,35 @@ export async function swapUnreadEditorLinks(
   return out;
 }
 
-async function main(argv: string[]): Promise<number> {
-  const args = parseArgs(expandFileArgs(argv, ["url", "replacement", "title", "summary"]));
+export async function main(argv: string[], opts: { fetchImpl?: typeof fetch } = {}): Promise<number> {
+  const args = parseArgs(expandFileArgs(argv, ["url", "replacement", "title", "summary", "reason"]));
   const dir = args.values["edition-dir"];
   const url = args.values.url;
   const auto = args.flags.has("auto");
   if (!dir || (!auto && !url)) {
-    console.error("Uso: swap-pool-link.ts --edition-dir DIR (--auto | --url-file F [--replacement-file F] [--title-file F] [--summary-file F])");
+    console.error("Uso: swap-pool-link.ts --edition-dir DIR (--auto | --url-file F [--replacement-file F] [--title-file F] [--summary-file F] [--reason-file F])");
+    return 2;
+  }
+  if (auto && args.values.reason !== undefined) {
+    console.error("swap-pool-link: --reason-file vale só na troca manual (--auto grava \"página não lida\")");
     return 2;
   }
   try {
     const editionDir = resolve(dir);
     const results = auto
-      ? await swapUnreadEditorLinks(editionDir)
+      ? await swapUnreadEditorLinks(editionDir, opts)
       : [
-          await swapPoolLink(editionDir, {
-            url: url!,
-            replacement: args.values.replacement,
-            title: args.values.title,
-            summary: args.values.summary,
-          }),
+          await swapPoolLink(
+            editionDir,
+            {
+              url: url!,
+              replacement: args.values.replacement,
+              title: args.values.title,
+              summary: args.values.summary,
+              reason: args.values.reason,
+            },
+            opts,
+          ),
         ];
     console.log(JSON.stringify({ changed: results.some((r) => r.swapped), results }, null, 2));
     return !auto && !results[0].swapped ? 1 : 0;
