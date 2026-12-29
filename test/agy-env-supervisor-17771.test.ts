@@ -3,18 +3,23 @@
  * próprio ambiente ao `agy`), e os scripts que o comando abre continuam
  * carregando. Roda cópias dos arquivos reais numa árvore falsa.
  */
-import { after, before, describe, it } from "node:test";
+import { after, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { agyPreflight } from "../scripts/lib/agy-stage-exec.ts";
 import { translateTitlesViaAgent } from "../scripts/lib/circle-stack-translate.ts";
 import { NOT_FOUND, TIMED_OUT } from "../scripts/lib/tree-kill-exec.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
+// Pela resolução do Node, não por `ROOT/node_modules`: worktree pode usar o de um diretório acima.
+const require = createRequire(import.meta.url);
+const TSX_CLI = require.resolve("tsx/cli");
+const TSX_LOADER = import.meta.resolve("tsx");
 const KEY = "BREVO_FAKE_API_KEY";
 // A barreira da suíte repõe as marcas de teste no filho, e o preload não
 // carrega com elas: um `--import` anterior a ele as remove.
@@ -31,9 +36,8 @@ describe("supervisor do agy e .env (#17771)", () => {
     for (const f of ["stage-child-dotenv.mjs", "tree-kill-exec.mjs", "tree-kill.js", "orphan-reaper.mjs"]) {
       cpSync(join(ROOT, "scripts", "lib", f), join(root, "scripts", "lib", f));
     }
-    cpSync(join(ROOT, "node_modules", "dotenv"), join(root, "node_modules", "dotenv"), { recursive: true });
+    cpSync(dirname(require.resolve("dotenv/package.json")), join(root, "node_modules", "dotenv"), { recursive: true });
     writeFileSync(join(root, "package.json"), '{"type":"module"}');
-    writeFileSync(join(root, ".env"), `${KEY}=falsa123\n`);
     writeFileSync(join(root, "scripts", "filho.mjs"), `console.log("script=" + (process.env.${KEY} ?? ""));\n`);
     writeFileSync(join(root, "scripts", "agent-cost-hook.mjs"), `console.log("hook=" + (process.env.${KEY} ?? ""));\n`);
     // Faz o papel do `agy`: um comando fora de `scripts/` que abre um script de lá.
@@ -50,6 +54,12 @@ describe("supervisor do agy e .env (#17771)", () => {
   });
 
   after(() => rmSync(root, { recursive: true, force: true }));
+
+  // Cada caso parte do mesmo estado, em qualquer ordem.
+  beforeEach(() => {
+    writeFileSync(join(root, ".env"), `${KEY}=falsa123\n`);
+    rmSync(failures, { force: true });
+  });
 
   const run = (args: string[], input = "") =>
     new Promise<{ code: number | null; stdout: string; stderr: string }>((done, fail) => {
@@ -77,6 +87,36 @@ describe("supervisor do agy e .env (#17771)", () => {
     const r = await supervise(60_000, [process.execPath, "agy-falso.mjs"], "entrada");
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(r.stdout.trim().split("\n"), ["agy=", "stdin=entrada", "script=falsa123"]);
+  });
+
+  it("o hook de custo não recebe a chave", async () => {
+    const r = await run([join("scripts", "agent-cost-hook.mjs")]);
+    assert.equal(r.stdout.trim(), "hook=", r.stderr);
+  });
+
+  it("`npx tsx` e `node --import tsx` num script de scripts/ carregam o .env (#17774)", async () => {
+    writeFileSync(join(root, "scripts", "filho.ts"), `console.log("ts=" + (process.env.${KEY} ?? ""));\n`);
+    for (const args of [[TSX_CLI], ["--import", TSX_LOADER]]) {
+      const r = await run([...args, join("scripts", "filho.ts")]);
+      assert.equal(r.stdout.trim(), "ts=falsa123", `${args.join(" ")}: ${r.stderr}`);
+      // `-e` depois do script é argumento dele, não código inline.
+      const comArg = await run([...args, join("scripts", "filho.ts"), "-e", "x"]);
+      assert.equal(comArg.stdout.trim(), "ts=falsa123", comArg.stderr);
+    }
+  });
+
+  it("código no argv não carrega o .env, mesmo com um script de scripts/ como argumento (#17774)", async () => {
+    const code = `console.log("eval=" + (process.env.${KEY} ?? ""))`;
+    const alvo = join("scripts", "filho.mjs");
+    const forms = [["-e", code], ["--eval", code], [`--eval=${code}`], ["-pe", code], ["-p", code], ["--print", code], ["--print=1", code]];
+    for (const runtime of [[], [TSX_CLI], ["--import", TSX_LOADER]]) {
+      for (const form of forms) {
+        // O tsx não trata `-pe` nem `--print=<valor>` como o node.
+        if (runtime[0] === TSX_CLI && (form[0] === "-pe" || form[0] === "--print=1")) continue;
+        const r = await run([...runtime, ...form, alvo]);
+        assert.equal(r.stdout.split("\n")[0], "eval=", `${[...runtime, form[0]].join(" ")}: ${r.stderr}`);
+      }
+    }
   });
 
   it("código de saída, prazo e comando ausente iguais", async () => {
