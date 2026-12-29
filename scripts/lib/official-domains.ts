@@ -280,6 +280,13 @@ export const OFFICIAL_SOURCES: OfficialSource[] = [
     domains: ["aws.amazon.com"],
   },
   {
+    // Portal oficial de desenvolvedores dos modelos Ling da inclusionAI (Ant Group).
+    company: "Ant Group / inclusionAI",
+    domains: ["developer.ant-ling.com", "ant-ling.com"],
+    detection_keywords: /\b(ant\s?group|inclusionai|ling-?[0-9])\b/i,
+    primary_domain: "developer.ant-ling.com",
+  },
+  {
     company: "Apple ML",
     domains: ["developer.apple.com", "machinelearning.apple.com"],
     detection_keywords: /\bapple (intelligence|ml|machine learning)\b/i,
