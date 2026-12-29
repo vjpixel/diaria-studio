@@ -7,7 +7,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync, chmodSync, symlinkSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
@@ -123,5 +123,61 @@ describe("#16865: close-stale-regen-prs.sh", { skip: FAKE_GH_SKIP_WIN32 }, () =>
 
   it("falha ao listar não derruba a run nem fecha nada", () => {
     assert.deepEqual(run("", 1).closed, []);
+  });
+});
+
+describe("#17760: check-regen-pages.sh", { skip: process.platform === "win32" }, () => {
+  const P = "workers/site/public/p";
+  /** Base com 12 páginas; `mudar` age sobre ela e o script lê o índice staged. */
+  function check(mudar: (p: string) => void) {
+    const dir = mkdtempSync(join(tmpdir(), "pages-17760-"));
+    try {
+      const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir });
+      git("init", "-q");
+      for (let i = 0; i < 12; i++) {
+        mkdirSync(join(dir, P, `e${i}`), { recursive: true });
+        writeFileSync(join(dir, P, `e${i}`, "index.html"), `pagina ${i}\n`.repeat(20));
+      }
+      git("add", "-A");
+      git("commit", "-qm", "base");
+      mudar(join(dir, P));
+      git("add", "-A");
+      const r = spawnSync("bash", [join(ROOT, ".github/scripts/check-regen-pages.sh")], { cwd: dir, encoding: "utf8" });
+      return { status: r.status, out: r.stdout + r.stderr };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const touch = (n: number) => (p: string) => {
+    for (let i = 0; i < n; i++) writeFileSync(join(p, `e${i}`, "index.html"), "nova nav\n");
+  };
+
+  it("aceita nada, 1, 2 e 10 páginas modificadas; o resto do patch não conta", () => {
+    for (const n of [0, 1, 2, 10]) assert.equal(check(touch(n)).status, 0, `${n} páginas`);
+    assert.equal(check((p) => writeFileSync(join(p, "..", "index.html"), "home\n")).status, 0);
+  });
+
+  const recusados: [string, (p: string) => void, RegExp][] = [
+    ["11 páginas", touch(11), /11 páginas/],
+    ["página nova", (p) => { mkdirSync(join(p, "nova")); writeFileSync(join(p, "nova/index.html"), "x\n"); }, /nova/],
+    ["página apagada", (p) => rmSync(join(p, "e0/index.html")), /e0/],
+    ["rename", (p) => { mkdirSync(join(p, "outro")); renameSync(join(p, "e0/index.html"), join(p, "outro/index.html")); }, /e0|outro/],
+    ["symlink", (p) => { rmSync(join(p, "e0/index.html")); symlinkSync("../e1/index.html", join(p, "e0/index.html")); }, /e0/],
+    ["mudança de modo", (p) => chmodSync(join(p, "e0/index.html"), 0o755), /e0/],
+    ["outro arquivo", (p) => writeFileSync(join(p, "e0/x.js"), "x\n"), /x\.js/],
+    ["subpasta", (p) => { mkdirSync(join(p, "e0/sub")); writeFileSync(join(p, "e0/sub/index.html"), "x\n"); }, /sub/],
+  ];
+  for (const [nome, mudar, msg] of recusados) {
+    it(`recusa ${nome}`, () => {
+      const r = check(mudar);
+      assert.equal(r.status, 1, r.out);
+      assert.match(r.out, /::error::/);
+      assert.match(r.out, msg);
+    });
+  }
+
+  it("o publish roda o check entre o apply e o commit", () => {
+    const wf = readFileSync(join(ROOT, ".github/workflows/regen-home.yml"), "utf8");
+    assert.match(wf, /apply-bot-patch\.sh[\s\S]*\n\s+bash \.github\/scripts\/check-regen-pages\.sh\n\s+git commit/);
   });
 });

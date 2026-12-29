@@ -65,6 +65,7 @@ import {
   extractHeroImage,
   formatDateLong,
   isFutureEditorialDate,
+  brtDateString,
   type BuildHomeFeedOptions,
   type HomeFeedEntry,
 } from "./site-home-page.ts";
@@ -342,8 +343,9 @@ export function countIndexableEditions(
 ): number {
   let n = 0;
   for (const loc of editionLocs) {
-    if (isFutureEditorialDate(resolveDate(loc), todayBrt)) continue;
-    if (isAfter(resolvePublishedAt(loc), lastRegenAt)) continue;
+    const date = resolveDate(loc);
+    if (isFutureEditorialDate(date, todayBrt)) continue;
+    if (isPendingRegen(date, resolvePublishedAt(loc), lastRegenAt)) continue;
     n++;
   }
   return n;
@@ -366,13 +368,25 @@ export function checkArchiveIndexLinkConsistency(
   for (const loc of editionLocs) {
     const date = resolveDate(loc);
     const isFuture = isFutureEditorialDate(date, todayBrt); // #8696: mesmo predicado da home
-    const publishedAt = resolvePublishedAt(loc);
-    const isPendingRegen = isAfter(publishedAt, lastRegenAt);
+    const pending = isPendingRegen(date, resolvePublishedAt(loc), lastRegenAt);
     const count = linkedCount(loc);
     if (count > 1) duplicated.push(loc);
-    else if (count === 0 && !isFuture && !isPendingRegen) missing.push(loc);
+    else if (count === 0 && !isFuture && !pending) missing.push(loc);
   }
   return { missing, duplicated };
+}
+
+/**
+ * Página que o índice ainda não tem como conter: entrou depois do último commit
+ * do índice (#8734), ou no MESMO commit com data editorial futura naquele
+ * instante (#17760: com o regen do dia falho, a publicação da noite leva
+ * `public/archive` junto da página de amanhã, que o gerador deixa fora).
+ */
+export function isPendingRegen(date: string | null, publishedAt: string | null, lastRegenAt: string | null): boolean {
+  if (isAfter(publishedAt, lastRegenAt)) return true;
+  if (!publishedAt || !lastRegenAt) return false;
+  const at = Date.parse(publishedAt);
+  return at === Date.parse(lastRegenAt) && isFutureEditorialDate(date, brtDateString(new Date(at)));
 }
 
 /**

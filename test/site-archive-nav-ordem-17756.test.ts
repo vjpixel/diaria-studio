@@ -4,20 +4,22 @@
  */
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { orderByPublishDate, parseSitemapPageEntries, runSyncNav } from "../scripts/backfill-archive-page-links-seo.ts";
-import { productionDeps, publishEditionSitePage } from "../scripts/publish-edition-site-page.ts";
+import { orderByPublishDate, parseSitemapPageEntries, runBackfill, runSyncNav } from "../scripts/backfill-archive-page-links-seo.ts";
+import { extractPageTitle, unescapeHtmlEntities } from "../scripts/lib/site-archive-page-backfill.ts";
+import { navNextLinkText, navPrevLinkText, normalizeArrowsForSite } from "../scripts/lib/shared/arrow-glyph.ts";
+import { buildSitePagePrBody, productionDeps, publishEditionSitePage } from "../scripts/publish-edition-site-page.ts";
 import type { GhRunner, LockRunner } from "../scripts/publish-edition-site-page.ts";
 import {
   checkArchiveIndexLinkConsistency,
   createPagePublishedAtResolver,
   resolveLastArchiveRegenTimestamp,
 } from "../scripts/lib/site-archive-index.ts";
-import { buildArchiveNeighborNavHtml } from "../scripts/lib/site-archive-pages.ts";
+import { ARCHIVE_NAV_NEXT_LABEL, ARCHIVE_NAV_PREV_LABEL, buildArchiveNeighborNavHtml } from "../scripts/lib/site-archive-pages.ts";
 import { brtDateString } from "../scripts/lib/site-home-page.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -33,6 +35,23 @@ function navLinks(html: string): Nav {
   return { navs: navs.length, prev: links("prev"), next: links("next") };
 }
 
+/** #17760: o texto de cada link é o `<title>` (decodificado) da página de destino. */
+function titleProblems(html: Map<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [slug, page] of html) {
+    const block = (page.match(/<nav class="archive-nav"[\s\S]*?<\/nav>/g) ?? []).join("");
+    for (const [, to, rel, text] of block.matchAll(/href="https:\/\/diar\.ia\.br\/p\/([^"]+)" rel="(prev|next)">([\s\S]*?)<\/a>/g)) {
+      const title = normalizeArrowsForSite(extractPageTitle(html.get(to) ?? "") ?? "");
+      const expected =
+        rel === "prev"
+          ? navPrevLinkText(ARCHIVE_NAV_PREV_LABEL + title)
+          : navNextLinkText(ARCHIVE_NAV_NEXT_LABEL + title);
+      if (unescapeHtmlEntities(text) !== expected) problems.push(`título do link ${rel} de ${slug} não é o de ${to}`);
+    }
+  }
+  return problems;
+}
+
 /**
  * Cadeia por "Anterior" sobre todas as edições; o "Próxima" que falta só passa
  * com a tolerância do índice do acervo (#8688/#8734): edição futura ou
@@ -46,6 +65,12 @@ function chainProblems(
   publishedAt: (loc: string) => string | null,
 ): string[] {
   const problems: string[] = [];
+  // #17760: "Próxima" nunca aponta para edição que ainda não saiu.
+  for (const [slug, { next }] of nav) {
+    for (const to of next) {
+      if (date.get(to)! > todayBrt) problems.push(`"Próxima" de ${slug} é edição futura: ${to}`);
+    }
+  }
   const older = new Set([...nav.values()].flatMap((n) => n.prev));
   const newest = [...nav.keys()].filter((s) => !older.has(s));
   if (newest.length !== 1) return [`pontas mais novas: ${newest.join(", ")}`];
@@ -82,9 +107,10 @@ function chainProblems(
 describe("#17756 — acervo real", () => {
   it("cadeia única, pares recíprocos e em ordem de data", () => {
     const entries = parseSitemapPageEntries(readFileSync(join(ROOT, PUBLIC, "sitemap.xml"), "utf8"));
-    const nav = new Map(
-      entries.map((e) => [e.slug, navLinks(readFileSync(join(ROOT, PUBLIC, "p", e.slug, "index.html"), "utf8"))]),
+    const html = new Map(
+      entries.map((e) => [e.slug, readFileSync(join(ROOT, PUBLIC, "p", e.slug, "index.html"), "utf8")]),
     );
+    const nav = new Map([...html].map(([slug, page]) => [slug, navLinks(page)]));
     const problems = chainProblems(
       nav,
       new Map(entries.map((e) => [e.slug, e.lastmod!])),
@@ -92,7 +118,7 @@ describe("#17756 — acervo real", () => {
       resolveLastArchiveRegenTimestamp(ROOT),
       createPagePublishedAtResolver(ROOT),
     );
-    assert.deepEqual(problems, []);
+    assert.deepEqual([...problems, ...titleProblems(html)], []);
   });
 });
 
@@ -110,6 +136,64 @@ describe("#17756 — tolerância do acervo até o regen", () => {
   });
   it("depois do regen, sem o link: reprova", () => {
     assert.deepEqual(chainProblems(pages, date, "2026-12-29", afterRegen, publishedAt), [`falta "Próxima" para ${url("c")}`]);
+  });
+  it("#17760: regen falho, c entrou no commit do índice na véspera dela: passa de madrugada", () => {
+    const at = "2026-12-28T23:00:00-03:00";
+    assert.deepEqual(chainProblems(pages, date, "2026-12-29", at, () => at), []);
+  });
+});
+
+describe("#17760 — o teste do acervo acusa", () => {
+  it('"Próxima" para edição futura', () => {
+    const nav = new Map<string, Nav>([
+      ["a", { navs: 1, prev: [], next: ["b"] }],
+      ["b", { navs: 1, prev: ["a"], next: [] }],
+    ]);
+    const date = new Map([["a", "2026-12-28"], ["b", "2026-12-29"]]);
+    const run = (today: string) => chainProblems(nav, date, today, null, () => null);
+    assert.deepEqual(run("2026-12-28"), [`"Próxima" de a é edição futura: b`]);
+    assert.deepEqual(run("2026-12-29"), []);
+  });
+
+  it("título de vizinho trocado, decodificando aspas e &", () => {
+    const tricky = `IA "forte" & o d'Ávila <agora>`;
+    const nav = buildArchiveNeighborNavHtml({ slug: "a", title: tricky });
+    const a = `<title>IA &quot;forte&quot; &amp; o d&#39;Ávila &lt;agora&gt;</title>`;
+    assert.deepEqual(titleProblems(new Map([["a", a], ["b", nav]])), []);
+    assert.deepEqual(titleProblems(new Map([["a", "<title>Outro</title>"], ["b", nav]])), [
+      "título do link prev de b não é o de a",
+    ]);
+  });
+});
+
+describe("#17760 — página sem <title> avisa", () => {
+  it("runSyncNav, runBackfill e o CLI devolvem o slug", () => {
+    const root = tmp("untitled");
+    for (const [slug, html] of [["a", page("a", "2026-12-24", "")], ["muda", "<html><body>sem título</body></html>"]]) {
+      mkdirSync(join(root, "p", slug), { recursive: true });
+      writeFileSync(join(root, "p", slug, "index.html"), html, "utf8");
+    }
+    const sitemap = `<urlset>${["a", "muda"].map((s) => `<url><loc>${url(s)}</loc><lastmod>2026-12-24</lastmod></url>`).join("")}</urlset>`;
+    writeFileSync(join(root, "sitemap.xml"), sitemap, "utf8");
+    const pages = join(root, "p");
+    assert.deepEqual(runSyncNav(pages, sitemap, { dryRun: true }).untitled, ["muda"]);
+    assert.deepEqual(runBackfill(pages, sitemap, { dryRun: true }).pagesUntitled, ["muda"]);
+    for (const mode of [["--sync-nav-only"], []]) {
+      const r = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "scripts/backfill-archive-page-links-seo.ts", ...mode, "--dry-run",
+          "--pages-dir", pages, "--sitemap", join(root, "sitemap.xml")],
+        { cwd: ROOT, encoding: "utf8" },
+      );
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /sem <title>, fora da cadeia: muda/);
+    }
+  });
+});
+
+describe("#17760 — corpo da PR de página", () => {
+  it("diz que a nav das vizinhas espera a data", () => {
+    assert.match(buildSitePagePrBody("x"), /só aponta para ela quando a data da edição já chegou/);
   });
 });
 

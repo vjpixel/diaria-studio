@@ -915,3 +915,59 @@ describe("countIndexableEditions — fronteira de página com a edição de aman
     assert.equal(n, 2);
   });
 });
+
+describe("#17760 — página de amanhã no mesmo commit do índice (regen do dia falhou)", () => {
+  const PUBLIC = "workers/site/public";
+  const loc = (slug: string) => `https://diar.ia.br/p/${slug}`;
+  const dates: Record<string, string> = { passada: "2026-12-28", amanha: "2026-12-29" };
+  const resolveDate = (l: string) => dates[l.split("/").pop()!] ?? null;
+
+  /** Git real: a publicação das 23:00 de 28/12 leva as duas páginas e o índice no mesmo commit. */
+  function repo() {
+    const root = mkdtempSync(join(tmpdir(), "diaria-17760-"));
+    const git = (args: string[], at?: string) => {
+      const r = spawnSync("git", args, {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, ...(at ? { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } : {}) },
+      });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    const commit = (files: Record<string, string>, at: string) => {
+      for (const [rel, content] of Object.entries(files)) {
+        mkdirSync(dirname(join(root, PUBLIC, rel)), { recursive: true });
+        writeFileSync(join(root, PUBLIC, rel), content, "utf8");
+      }
+      git(["add", "-A"]);
+      git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], at);
+    };
+    git(["init", "-q"]);
+    commit(
+      { "p/passada/index.html": "p", "p/amanha/index.html": "a", "archive/index.html": "sem as duas" },
+      "2026-12-28T23:00:00-03:00",
+    );
+    return { root, commit };
+  }
+
+  /** Às 02:00 de 29/12 (`today`), sem nenhuma linkada no índice. */
+  function check(root: string) {
+    const last = resolveLastArchiveRegenTimestamp(root);
+    const at = createPagePublishedAtResolver(root);
+    const locs = [loc("passada"), loc("amanha")];
+    return {
+      missing: checkArchiveIndexLinkConsistency(locs, resolveDate, () => 0, "2026-12-29", last, at).missing,
+      indexable: countIndexableEditions(locs, resolveDate, "2026-12-29", last, at),
+    };
+  }
+
+  it("tolera a de amanhã, continua reprovando a passada, e o regen seguinte encerra a tolerância", () => {
+    const { root, commit } = repo();
+    try {
+      assert.deepEqual(check(root), { missing: [loc("passada")], indexable: 1 });
+      commit({ "archive/index.html": "regen sem as duas" }, "2026-12-29T06:12:00-03:00");
+      assert.deepEqual(check(root), { missing: [loc("passada"), loc("amanha")], indexable: 2 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
