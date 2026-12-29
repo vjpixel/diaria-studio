@@ -54,7 +54,7 @@ import { fileURLToPath } from "node:url";
 import { draftToEmail, eiaEditionFromYymm, parseEiaLegend, captionForGenerator } from "./lib/mensal/monthly-render.ts"; // #2018-fix: captionForGenerator centralizado
 import { relinkMonthlyEditionHtml, relinkHealthWarning } from "./monthly-relink-to-diaria.ts"; // #4048, #16183
 import { uploadDestaqueImages, uploadEiaImages, uploadLivrosImage, LIVROS_PROMO_FILENAME } from "./lib/mensal/monthly-image-upload.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   draftHasLivrosBox,
   expectedImages,
@@ -402,6 +402,7 @@ export function previewFlagsProblem(f: { strict: boolean; dryRun: boolean; hasPr
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "monthly-preview-cloudflare")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const dryRun = argv.includes("--dry-run");
   const strict = argv.includes("--require-images");

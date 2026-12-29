@@ -41,7 +41,7 @@
 
 import { resolve } from "node:path";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { parseArgs as parseCliArgs, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { buildStudioState, type StudioState } from "./studio-ui/studio-state.ts";
 import type {
@@ -140,6 +140,7 @@ export async function pushStudioSnapshot(
 // ─── CLI ─────────────────────────────────────────────────────────────────────
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+  if (refuseDryRunValue(argv, "studio-snapshot-push")) { process.exitCode = 2; return; } // #17711
   loadProjectEnv();
   const { values } = parseCliArgs(argv);
   const rootDir = values["root-dir"] ? resolve(values["root-dir"]) : process.cwd();

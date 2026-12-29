@@ -74,7 +74,7 @@ import "dotenv/config";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, getIntArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import {
   latestSnapshotDate,
@@ -371,6 +371,7 @@ export async function runCapiBatch(deps: RunCapiBatchDeps = {}): Promise<CapiBat
 // ---------------------------------------------------------------------------
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "meta-capi-batch-send")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const root = getStringArg(argv, "root") ?? DEFAULT_BACKUP_ROOT;
   const snapshotDate = getStringArg(argv, "snapshot");

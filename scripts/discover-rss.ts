@@ -37,7 +37,7 @@ import Papa from "papaparse";
 import { fetchRss } from "./fetch-rss.ts";
 import { safeFetch, readTextCapped } from "./lib/safe-fetch.ts"; // #16379, #16380
 import { tagSegments } from "./lib/html-linear.ts"; // #16380
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -299,6 +299,7 @@ function parseArgs(argv: string[]): CliFlags {
 }
 
 async function main(): Promise<number | void> {
+  if (refuseDryRunValue(process.argv.slice(2), "discover-rss")) return 2; // #17711
   const flags = parseArgs(process.argv.slice(2));
   const csv = readFileSync(flags.csvPath, "utf8");
   const parsed = Papa.parse<SourceRow>(csv, {

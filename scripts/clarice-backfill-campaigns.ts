@@ -63,7 +63,7 @@
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
 
-import { hasFlag, isMainModule, getIntArg } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, getIntArg, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   runCampaignsBackfillBatch,
   fetchCampaignsCount,
@@ -100,6 +100,7 @@ const MAX_BATCH_SIZE = 50; // mesmo teto de página que a API Brevo aceita
 export const BACKFILL_KV_OPTS = { strictReads: true, strictWrites: true } as const;
 
 export async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "clarice-backfill-campaigns")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const dryRun = hasFlag(argv, "dry-run");
   const batchSize = getIntArg(argv, "batch-size", { min: 1, max: MAX_BATCH_SIZE }) ?? DEFAULT_BATCH_SIZE;

@@ -27,7 +27,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { parseArgs } from "node:util";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   openClariceDb,
   DEFAULT_DB_PATH,
@@ -537,6 +537,7 @@ export async function main(
   argv: string[] = process.argv.slice(2),
   deps: Partial<SummaryDeps> = {},
 ): Promise<number> {
+  if (refuseDryRunValue(argv, "clarice-db-summary")) return 2; // #17711
   const d: SummaryDeps = { ...defaultDeps, ...deps };
   let args: SummaryCliArgs;
   try {

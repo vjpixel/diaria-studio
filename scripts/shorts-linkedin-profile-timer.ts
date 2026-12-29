@@ -57,7 +57,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { acquireTimerLock } from "./lib/diaria/timer-lock.ts";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { hhmmBrt } from "./lib/shared/brt.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
@@ -586,6 +586,7 @@ async function runLinkedinTimerEdition(aammdd: string, dir: string, dryRun: bool
 }
 
 async function main(): Promise<number> {
+  if (refuseDryRunValue(process.argv.slice(2), "shorts-linkedin-profile-timer")) return 2; // #17711
   const { flags, values } = parseArgs(process.argv.slice(2));
   const aammdd = values["edition"] ?? aammddBrt(new Date());
   if (!/^\d{6}$/.test(aammdd)) {

@@ -18,7 +18,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { DEFAULT_ISSUE_REPO, ISSUE_REPOS_CONFIG_ROOT, loadIssueRepos, normalizeRepoSlug } from "./lib/issue-repos.ts";
 import { planLabelSync, requiredIssueLabels, type LabelInfo } from "./lib/issue-label-sync.ts";
 
@@ -51,6 +51,7 @@ function listLabels(repo: string, run: GhRunner): LabelInfo[] | string {
  * ler a allowlist pelo cwd caía no default só-studio e recusava o próprio design.
  */
 export function main(argv: string[], _cwd: string, run: GhRunner = defaultRunner): number {
+  if (refuseDryRunValue(argv, "sync-issue-labels")) return 2; // #17711
   const { values, flags } = parseArgs(argv);
   const repo = normalizeRepoSlug(values.repo);
   if (!repo) {

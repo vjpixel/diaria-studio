@@ -25,7 +25,7 @@
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { spawnGhSync } from "./lib/shared/gh-run.ts";
 import type { CiVerdict } from "./lib/continuo-ci-fixer-eligibility.ts";
 import { latestCommitDate, type PrCommitEntry } from "./lib/stale-red-pr-alarm.ts";
@@ -268,6 +268,7 @@ function apply(pr: GatheredInput, action: StuckPrAction): boolean {
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "continuo-resolve-stuck-prs")) { process.exitCode = 2; return; } // #17711
   const dryRun = hasFlag(process.argv.slice(2), "dry-run");
   const prs = ghJson<PrListRaw[]>([
     "pr",

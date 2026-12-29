@@ -17,7 +17,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { stripUnusedEmbedScripts } from "./lib/strip-embed-scripts.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -41,6 +41,7 @@ export function backfillStripEmbedScripts(dir: string, dryRun: boolean): { total
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRunValue(process.argv.slice(2), "backfill-strip-embed-scripts-16412")) process.exit(2); // #17711
   const argv = process.argv.slice(2);
   const dryRun = hasFlag(argv, "dry-run");
   const { total, changed } = backfillStripEmbedScripts(resolve(getArg(argv, "dir") || DEFAULT_DIR), dryRun);

@@ -35,7 +35,7 @@ import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHmac, createHash } from "node:crypto";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { mtimeMs } from "./lib/mtime.ts"; // #2048 item 10: helper compartilhado (catch→null)
@@ -419,6 +419,7 @@ export async function uploadHtml(args: {
 }
 
 async function main(): Promise<number | void> {
+  if (refuseDryRunValue(process.argv.slice(2), "upload-html-public")) return 2; // #17711
   const { values, flags } = parseCliArgs(process.argv.slice(2));
   const edition = values["edition"];
   const dryRun = flags.has("dry-run");

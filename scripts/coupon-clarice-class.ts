@@ -25,8 +25,10 @@ import {
   type CouponClariceClassPayload,
 } from "./lib/coupon-clarice-class.ts";
 import type { CouponUsageReport } from "./lib/stripe-coupons.ts";
+import { refuseDryRunValue } from "./lib/cli-args.ts";
 
 async function main(): Promise<number | void> {
+  if (refuseDryRunValue(process.argv.slice(2), "coupon-clarice-class")) return 2; // #17711
   loadProjectEnv();
   const dryRun = process.argv.includes("--dry-run");
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID ?? "";

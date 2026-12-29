@@ -35,7 +35,7 @@ import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import { computeStaleness } from "./lib/geo-citation-staleness-alarm.ts";
@@ -100,6 +100,7 @@ export function saveState(state: AiFetchStalenessAlarmState, statePath: string):
 }
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+  if (refuseDryRunValue(argv, "ai-fetch-staleness-alarm")) { process.exitCode = 2; return; } // #17711
   loadProjectEnv();
   const isDryRun = hasFlag(argv, "dry-run");
   const toOverride = getArg(argv, "to");

@@ -22,7 +22,7 @@
 import { readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { resolve, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { refreshSiteNavLinks, SITE_NAV_MARKER } from "./lib/shared/site-nav.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -66,6 +66,7 @@ export function refreshSiteNavUnder(rootDir: string, opts: { dryRun?: boolean } 
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "refresh-site-nav")) { process.exitCode = 2; return; } // #17711
   const { values, flags } = parseArgs(process.argv.slice(2));
   const rootDir = resolve(ROOT, values["root"] ?? "workers");
   const dryRun = flags.has("dry-run");

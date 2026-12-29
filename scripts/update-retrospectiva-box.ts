@@ -84,7 +84,7 @@
 import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   applyBoxPin,
   isBoxSlotOwnedBy,
@@ -546,6 +546,7 @@ export function runUpdateRetrospectivaBox(o: RunRetrospectivaBoxOptions): RunRet
 const ROOT = resolve(import.meta.dirname, "..");
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "update-retrospectiva-box")) { process.exitCode = 2; return; } // #17711
   const { values, flags } = parseArgs(process.argv.slice(2));
   const cycle = values["cycle"];
   // #13924: validade até o fim do mês de ENVIO do ciclo, salvo --expires.

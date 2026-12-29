@@ -37,7 +37,7 @@
  */
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { DASHBOARD_KV_NAMESPACE_ID } from "./lib/dashboard-kv.ts";
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { readClariceHourTestState, toHourTestKvState, readInvalidHourTestDays } from "./lib/clarice-hour-test.ts";
@@ -77,6 +77,7 @@ export async function pushClariceHourTestState(rootDir: string, dryRun: boolean)
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRunValue(process.argv.slice(2), "push-clarice-hour-test-kv")) process.exit(2); // #17711
   const dryRun = hasFlag(process.argv, "dry-run");
   pushClariceHourTestState(process.cwd(), dryRun).catch((e) => {
     console.error("[push-clarice-hour-test-kv] erro:", e);

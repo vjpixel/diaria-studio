@@ -53,7 +53,7 @@
  */
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { DASHBOARD_KV_NAMESPACE_ID } from "./lib/dashboard-kv.ts";
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { isValidMonthlyCycle } from "./lib/mensal/monthly-paths.ts";
@@ -88,6 +88,7 @@ async function pushCycle(cycle: string, dryRun: boolean, monthlyDirOverride?: st
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "push-link-titles-kv")) { process.exitCode = 2; return; } // #17711
   const dryRun = hasFlag(process.argv, "dry-run");
   const cycleArg = getArg(process.argv, "cycle");
   const all = hasFlag(process.argv, "all");

@@ -59,7 +59,7 @@ import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { notifyEditor, type NotifyEditorFinding, type NotifyEditorResult } from "./lib/editor-notify.ts";
 import { encryptBackup } from "./lib/backup-offsite-crypto.ts";
@@ -227,6 +227,7 @@ export interface OffsiteMainDeps {
 }
 
 export async function main(argv: string[] = process.argv.slice(2), deps: OffsiteMainDeps = {}): Promise<number> {
+  if (refuseDryRunValue(argv, "backup-offsite")) return 2; // #17711
   if (!deps.skipEnvLoad) loadProjectEnv();
   const log = deps.log ?? ((m: string) => console.log(m));
   const err = deps.log ?? ((m: string) => console.error(m));

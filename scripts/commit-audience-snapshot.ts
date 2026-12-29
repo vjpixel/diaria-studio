@@ -30,7 +30,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   AUDIENCE_SNAPSHOT_PATHSPEC,
   buildSnapshotCommitTitle,
@@ -138,6 +138,7 @@ export function commitAudienceSnapshot(root: string, deps: SnapshotPrDeps, opts:
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRunValue(process.argv.slice(2), "commit-audience-snapshot")) process.exit(2); // #17711
   const root = resolve(getStringArg(process.argv.slice(2), "root") ?? resolve(dirname(fileURLToPath(import.meta.url)), ".."));
   const result = commitAudienceSnapshot(root, productionDeps(), { dryRun: hasFlag(process.argv.slice(2), "dry-run") });
   console.log(JSON.stringify(result, null, 2));

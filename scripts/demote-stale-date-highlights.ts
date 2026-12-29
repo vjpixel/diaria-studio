@@ -38,7 +38,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { runCli } from "./lib/cli-exit.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
 import { loadCachedBody } from "./lib/url-body-cache.ts";
 import {
@@ -183,6 +183,7 @@ export async function runStaleDateDemotion(opts: {
 }
 
 async function main(): Promise<number | void> {
+  if (refuseDryRunValue(process.argv.slice(2), "demote-stale-date-highlights")) return 2; // #17711
   const rawArgv = process.argv.slice(2);
   const dryRun = rawArgv.includes("--dry-run");
   const noFetch = rawArgv.includes("--no-fetch");

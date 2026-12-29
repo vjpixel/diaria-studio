@@ -82,7 +82,7 @@ import { pathToFileURL } from "node:url";
 import type { DatabaseSync } from "node:sqlite";
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { DASHBOARD_KV_NAMESPACE_ID } from "./lib/dashboard-kv.ts";
 import { openClariceDb, DEFAULT_DB_PATH } from "./lib/clarice-db.ts";
 import { COHORT_ASSINANTES_ATIVOS } from "./lib/cohorts.ts";
@@ -232,6 +232,7 @@ export function computeMvStatusFromStore(db: DatabaseSync, now: Date = new Date(
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "clarice-mv-status")) { process.exitCode = 2; return; } // #17711
   const isDryRun = hasFlag(process.argv, "dry-run");
   const dbPath = getArg(process.argv, "db") || DEFAULT_DB_PATH;
   console.log(`[clarice-mv-status] lendo store ${dbPath}…`);

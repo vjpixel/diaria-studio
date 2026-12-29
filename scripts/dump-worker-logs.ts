@@ -64,7 +64,7 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule, parseArgs as parseCliArgs } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, parseArgs as parseCliArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "..");
@@ -206,6 +206,7 @@ export async function fetchAllEvents(
 }
 
 export async function main(rootDirOverride?: string): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "dump-worker-logs")) { process.exitCode = 2; return; } // #17711
   const rootDir = rootDirOverride ?? ROOT;
   loadProjectEnv(rootDir);
   const argv = process.argv.slice(2);

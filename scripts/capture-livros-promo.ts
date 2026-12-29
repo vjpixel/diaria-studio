@@ -38,7 +38,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { chromeLaunchOptions } from "./lib/chrome-launch.ts"; // #16379
 
 // Injetável nos testes (default = puppeteer real).
@@ -158,6 +158,7 @@ export async function captureLivrosPromo(
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "capture-livros-promo")) { process.exitCode = 2; return; } // #17711
   const args = process.argv.slice(2);
   const editionDirIdx = args.indexOf("--edition-dir");
   if (editionDirIdx === -1 || !args[editionDirIdx + 1]) {
