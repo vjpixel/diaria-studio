@@ -12,7 +12,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./antigravity-env.js";
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
-import { runWithTreeKill } from "./tree-kill.js";
+import { runForwardingSignals } from "./tree-kill-signals.ts";
 import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
 
 /** Repo próprio, clonado no perfil (docs/setup.md), fora deste checkout. */
@@ -283,7 +283,7 @@ async function realExec(args: string[], input: string, opts: { timeoutMs: number
   try {
     opts.images.forEach((p, n) => copyFileSync(p, join(cwd, imageName(p, n))));
     isolated = createIsolatedHome(sanitizedEnv(process.env));
-    return await runWithTreeKill("agy", hasImages ? restrictReadTo(args, cwd) : args, {
+    return await runForwardingSignals("agy", hasImages ? restrictReadTo(args, cwd) : args, {
       cwd, input, timeoutMs: opts.timeoutMs + 10_000, env: isolated.env,
       isDone: (out: string) => findAgyResult(out) !== undefined,
     });
