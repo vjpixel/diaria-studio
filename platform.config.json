@@ -315,16 +315,13 @@
     "email_policy": "urgent_only",
     "note": "#7957 — rollout reversível do portão scripts/lib/editor-notify.ts. 'legacy' (default): todo script já migrado pra notifyEditor manda e-mail em qualquer achado 'acao'/'urgente' tratado com sucesso (preserva o comportamento pré-#7957 de sempre e-mailar). 'urgent_only': só 'urgente' com issue RECÉM-CRIADA manda e-mail — o regime alvo da #7957. Trocar pra 'urgent_only' quando a migração dos ~44 scripts (item 3) estiver completa e o silêncio novo tiver sido validado."
   },
-  "image_generator": "codex",
-  "image_generator_note": "#16277 + #17649 (decisão do editor, 28/12/2026) — imagem sai por assinatura; a API do Google (gemini.model) só entra como último recurso (image_generator_last_resort), depois da falha de todos os geradores por assinatura daquele uso, a partir da edição image_generator_last_resort_from. 2:1: Codex (entrega 1774x887, reduz para 1600x800), agy de reserva (codex.fallback; 1344x756, ampliado ~1,19x), API. 4:5: Codex e API (o agy não chega a 1080x1350). É IA?: agy, Codex, API (#16125). Carrossel e vídeo: Codex e API. openai e cloudflare seguem recusados; gemini fora do último recurso também. Sem teto próprio: vale o limite do projeto no AI Studio. Desligar: apagar image_generator_last_resort. Ver docs/antigravity-image.md.",
+  "image_generator": "antigravity",
+  "image_generator_note": "#17651 + #17649 (decisão do editor, 28/12/2026): agy principal e Codex de reserva em todas as imagens (É IA?, 2:1 e 4:5), para gastar menos cota do Codex; o agy entrega 1K (1344x756 no 2:1, 864x1152 no 4:5) e o sharp amplia. A API do Google (gemini.model) é só o último recurso (image_generator_last_resort), depois da falha dos dois, a partir da edição image_generator_last_resort_from; carrossel e vídeo: Codex e API. openai e cloudflare são recusados, gemini fora do último recurso também; à mão, --allow-paid-api. Sem teto próprio: vale o limite do projeto no AI Studio. Desligar: apagar image_generator_last_resort. image_generator_by_use escolhe outro gerador por uso (eia | 2x1 | 4x5). Ver docs/antigravity-image.md.",
   "image_generator_last_resort": "gemini",
   "image_generator_last_resort_from": "261230",
-  "image_generator_by_use": {
-    "eia": "antigravity"
-  },
   "antigravity": {
     "model": "gemini-4-neon-low",
-    "timeout_seconds": 180,
+    "timeout_seconds": 240,
     "fallback": "codex"
   },
   "codex": {

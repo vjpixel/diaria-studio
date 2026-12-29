@@ -196,11 +196,11 @@ Pra Stage 6 publicação no Facebook.
 
 A pipeline gera imagem por assinatura (#16277). A API do Google, com `GEMINI_API_KEY`, só entra como último recurso depois de todos falharem (#17649).
 
-| Uso | Gerador | Reserva |
-|---|---|---|
-| Destaque 2:1 | Codex | `agy` |
-| Card 4:5 | Codex | nenhuma |
-| É IA? | `agy` | Codex |
+| Uso | Gerador | Reserva | Último recurso |
+|---|---|---|---|
+| Destaque 2:1 | `agy` | Codex | API do Google |
+| Card 4:5 | `agy` | Codex | API do Google |
+| É IA? | `agy` | Codex | API do Google |
 
 1. Codex CLI: instalar e rodar `codex login` com a conta ChatGPT ([`codex-image-setup.md`](./codex-image-setup.md)).
 2. `agy` (Antigravity): instalar o CLI oficial, fazer login com a conta Google da assinatura e deixá-lo no PATH ([`antigravity-image.md`](./antigravity-image.md)).

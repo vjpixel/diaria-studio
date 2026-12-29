@@ -56,6 +56,9 @@ export function runWithTreeKill(cmd, args, { cwd, input, timeoutMs, env, shell =
       const error = Object.assign(new Error(`timeout após ${timeoutMs}ms`), { code: 'ETIMEDOUT' });
       finish({ status: null, error });
     }, timeoutMs);
+    // Sem isto, um caractere acentuado partido entre dois pedaços vira U+FFFD.
+    child.stdout?.setEncoding?.('utf8');
+    child.stderr?.setEncoding?.('utf8');
     child.stdout?.on('data', (d) => {
       stdout += d;
       // #16273: destacado no Windows, o Codex termina o turno e o processo fica

@@ -1425,6 +1425,10 @@ export function stderrTail(stderr: string, max = 400): string {
   return redactSecrets(stderr).trim().slice(-max);
 }
 
+// Stage 3 espera 10 min pelo É IA?: agy 240 s + Codex 300 s deixam 60 s de folga,
+// então o agy só é repetido quando falha rápido.
+export const EIA_RETRY_MAX_FAILURE_MS = 30_000;
+
 /**
  * Os dois degraus por assinatura do É IA?. #17649: com a API paga ligada o
  * principal é repetido uma vez, e falha ao remontar o prompt da reserva é erro
@@ -1433,9 +1437,10 @@ export function stderrTail(stderr: string, max = 400): string {
 export function eiaImageSteps(
   lastResort: ImageLastResort | undefined,
   steps: { primary: () => void; preparePrompt: (fb: ImageFallback) => Promise<void>; fallback: (fb: ImageFallback) => void },
+  now: () => number = Date.now,
 ): { runPrimary: () => void | Promise<void>; runFallback: (fb: ImageFallback) => Promise<void> } {
   return {
-    runPrimary: lastResort ? () => retryOnce(steps.primary) : steps.primary,
+    runPrimary: lastResort ? () => retryOnce(steps.primary, { maxFailureMs: EIA_RETRY_MAX_FAILURE_MS, now }) : steps.primary,
     runFallback: async (fb) => {
       try {
         await steps.preparePrompt(fb);

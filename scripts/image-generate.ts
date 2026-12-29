@@ -458,8 +458,8 @@ async function main() {
   console.error(`Positive: ${positivePrompt.slice(0, 120)}...`);
 
   // Escolher backend de geração com base em platform.config.json >
-  // image_generator. Só assinatura ou local (#16277): "codex" (padrão),
-  // "antigravity" e "comfyui". API paga é recusada pelo schema.
+  // image_generator. Só assinatura ou local (#16277): "antigravity",
+  // "codex" (usado se a chave faltar) e "comfyui". API paga é recusada pelo schema.
   // #4625 item 4: valida via parsePlatformConfig (schema Zod) em vez de um
   // cast cru — mesmo fix aplicado em scripts/eia-compose.ts.
   const platformCfg = parsePlatformConfig(
@@ -537,6 +537,16 @@ async function main() {
       },
     });
     effectiveGenerator = outcome.backend;
+    // #17651: só o 2:1 tem sidecar (é ele que leva legenda); aqui fica o
+    // registro de quem fez cada imagem, inclusive o card 4:5.
+    logEvent({
+      edition: editionFromOutDir(normalizedOutDir),
+      stage: 3,
+      agent: "image-generate",
+      level: "info",
+      message: `${destaque} ${ratio} gerada por ${effectiveGenerator}`,
+      details: { destaque, ratio, generator: effectiveGenerator, configured: generator },
+    }, ROOT);
   } catch (e: unknown) {
     console.error(`image-generate: ${(e as Error).message}`);
     console.error(`image-generate: ${noPaidFallbackMessage(generator, resolveImageFallbackForUse(platformCfg, imageUse), lastResort)}`);

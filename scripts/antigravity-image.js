@@ -11,7 +11,7 @@ import { ALLOWED_ENV_VARS, DENY_RULES, createIsolatedHome, sanitizedEnv, trackTe
 import { checkAspect, parseCliArgs, runWithTreeKill } from './codex-image.js';
 import { exitCodeFor } from './lib/exit-code.js';
 
-export const DEFAULTS = { model: 'gemini-4-neon-low', timeout_seconds: 180 };
+export const DEFAULTS = { model: 'gemini-4-neon-low', timeout_seconds: 240 };
 export { ALLOWED_ENV_VARS, DENY_RULES, sanitizedEnv };
 
 /** Folga do kill externo sobre o `--print-timeout`, para o agy encerrar sozinho e dizer por quê. */

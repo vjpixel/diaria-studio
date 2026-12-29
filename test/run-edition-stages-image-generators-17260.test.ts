@@ -5,7 +5,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../scripts/run-edition-stages.ts";
@@ -29,6 +29,21 @@ function locks(agy: CodexStatusResult, codex: CodexStatusResult, extra: Partial<
   };
 }
 
+/** Config em que o 4:5 depende só do Codex (arranjo anterior ao #17651). */
+function withCodexOnly45(fn: (configPath: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), "diaria-17651-"));
+  try {
+    const p = join(dir, "platform.config.json");
+    writeFileSync(p, JSON.stringify({
+      image_generator: "codex", codex: { fallback: "antigravity" },
+      image_generator_by_use: { eia: "antigravity" }, antigravity: { fallback: "codex" },
+    }));
+    fn(p);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 const noticeFor = (opts: ApiKeyLockOptions) => formatImageGeneratorNotice(checkImageGenerators(opts), "261228");
 
 describe("#17260 checkImageGenerators (config real do repo)", () => {
@@ -47,11 +62,17 @@ describe("#17260 checkImageGenerators (config real do repo)", () => {
     assert.equal(noticeFor(locks(NO_AGY, OK_CODEX)), null);
   });
 
-  it("só o Codex ausente → o card 4:5 fica sem gerador: avisa Etapa 3, não a 1", () => {
-    const n = noticeFor(locks(OK_AGY, NO_CODEX));
-    assert.ok(n);
-    assert.match(n, /Etapa\(s\) 3\./);
-    assert.match(n, /não cobre todos os formatos.*Antigravity/);
+  it("só o Codex ausente (agy cobre tudo, #17651) → sem aviso", () => {
+    assert.equal(noticeFor(locks(OK_AGY, NO_CODEX)), null);
+  });
+
+  it("4:5 só no Codex e Codex ausente → avisa Etapa 3, não a 1", () => {
+    withCodexOnly45((configPath) => {
+      const n = noticeFor(locks(OK_AGY, NO_CODEX, { configPath }));
+      assert.ok(n);
+      assert.match(n, /Etapa\(s\) 3\./);
+      assert.match(n, /não cobre todos os formatos.*Antigravity/);
+    });
   });
 
   it("Codex 'Logged in' com refresh token inválido → bloqueado", () => {
@@ -68,8 +89,12 @@ describe("#17260 checkImageGenerators (config real do repo)", () => {
 
   it("timeout do `codex login status` / `agy usage` → não verificado, não 'vai falhar'", () => {
     const timeout: CodexStatusResult = { status: null, error: { code: "ETIMEDOUT", message: "spawnSync ETIMEDOUT" } };
-    assert.equal(checkImageGenerators(locks(OK_AGY, timeout)).status, "unverified");
-    assert.equal(checkImageGenerators(locks(timeout, NO_CODEX)).status, "blocked"); // ausência do Codex é certa
+    assert.equal(checkImageGenerators(locks(OK_AGY, timeout)).status, "ok"); // agy cobre tudo
+    assert.equal(checkImageGenerators(locks(timeout, NO_CODEX)).status, "unverified"); // o agy ainda pode cobrir
+    withCodexOnly45((configPath) => {
+      assert.equal(checkImageGenerators(locks(OK_AGY, timeout, { configPath })).status, "unverified");
+      assert.equal(checkImageGenerators(locks(timeout, NO_CODEX, { configPath })).status, "blocked"); // ausência do Codex é certa
+    });
     assert.equal(checkImageGenerators(locks(timeout, timeout)).status, "unverified");
     assert.equal(checkImageGenerators(locks(timeout, OK_CODEX)).status, "ok"); // Codex cobre tudo
     // agy ausente + Codex sem resposta: o Codex cobriria tudo, então não é certo.

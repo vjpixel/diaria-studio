@@ -244,11 +244,17 @@ const MERGE_STATE_QUERY =
   "{pullRequest(number:$number){state autoMergeRequest{enabledAt} mergeQueueEntry{id}}}}";
 
 /**
- * Orçamento de tempo do `gh` (#8793). O hook tem `timeout: 10` no settings.
- * Pior caso: ~0,5s de startup do Node + resolução da raiz do repo + 2s desta
- * consulta + até 3 tentativas x 2s de lock (`CAS_ATTEMPTS` x
- * `LOCK_TIMEOUT_MS`) = ~8,5s. Estourar os 10s mataria o hook antes de
- * consumir.
+ * Prazo da consulta ao `gh` (#8793).
+ *
+ * #17142: o hook é `async` no settings, porque no Windows o processo pode sair
+ * e nunca ser dado como encerrado, e a sessão esperava por ele durante horas.
+ * No modo async o harness não aplica o `timeout`, então não há teto total. Cada
+ * chamada tem o seu: git 10s, `gh` 2s, D1 3s, lock 2s por tentativa. O I/O de
+ * arquivo em `data/` não tem prazo nenhum.
+ *
+ * O consumo pode sair depois de a sessão seguir: até lá, uma concessão SEM
+ * `--pr` ainda vale para um segundo merge, e uma concessão genérica nova pode
+ * ser consumida no lugar da antiga. Conceder com `--pr` evita os dois casos.
  */
 const GH_MERGE_STATE_TIMEOUT_MS = 2_000;
 

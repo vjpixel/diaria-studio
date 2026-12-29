@@ -182,8 +182,9 @@ export function resolveImageGeneratorsInUse(cfg: ImageGeneratorConfig): ImageGen
 
 /**
  * #16125: fallback do gerador DO USO (nunca encadeia, ver `resolveImageFallback`).
- * #16277: o card 4:5 não aceita o `agy` de reserva. Ele só entrega 1K (abaixo
- * de 1080×1350), então falha do Codex no 4:5 é erro, nunca imagem ampliada.
+ * #16277: com o Codex de principal no 4:5, o `agy` não entra de reserva (só
+ * entrega 1K, abaixo de 1080×1350) e a falha é erro. Não vale para o `agy` de
+ * principal, que o editor aceitou ampliado (#17651).
  */
 export function resolveImageFallbackForUse(cfg: ImageGeneratorConfig, use?: ImageUse): ImageFallback | undefined {
   const fb = resolveImageFallback({ ...cfg, image_generator: resolveImageGenerator(cfg, use) });
@@ -232,12 +233,18 @@ export function signalFromExit(status: number | null | undefined): string | unde
   return Object.entries(osConstants.signals).find(([, n]) => n === status - 128)?.[0];
 }
 
-/** #17649: repetição única, em série, do gerador antes de o degrau contar como falha. */
-export async function retryOnce(run: () => void | Promise<void>): Promise<void> {
+/** #17649: repetição única, em série, do gerador antes de o degrau contar como
+ * falha; só quando ele falhou em menos de `maxFailureMs` (falha demorada não
+ * cabe no prazo da etapa). */
+export async function retryOnce(
+  run: () => void | Promise<void>,
+  { maxFailureMs = Infinity, now = Date.now }: { maxFailureMs?: number; now?: () => number } = {},
+): Promise<void> {
+  const t0 = now();
   try {
     await run();
   } catch (e) {
-    if (blocksLastResort(e)) throw e;
+    if (blocksLastResort(e) || now() - t0 >= maxFailureMs) throw e;
     console.warn(`${causeOf(e)}; repetindo uma vez antes da API paga`);
     await run();
   }

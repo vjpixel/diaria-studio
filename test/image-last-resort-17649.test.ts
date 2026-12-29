@@ -28,7 +28,7 @@ import {
 import { generateWithGemini } from "../scripts/gemini-image.js";
 // @ts-expect-error — módulo JS sem tipos
 import { ALLOW_PAID_FLAG, PIPELINE_LAST_RESORT_FLAG, requirePaidImageOptIn } from "../scripts/lib/paid-image-flag.js";
-import { eiaImageSteps } from "../scripts/eia-compose.ts";
+import { EIA_RETRY_MAX_FAILURE_MS, eiaImageSteps } from "../scripts/eia-compose.ts";
 import { withCodexSlot, withCodexSolo } from "../scripts/lib/codex-solo-lock.ts";
 import { runImageScript } from "../scripts/lib/run-image-script.ts";
 // @ts-expect-error — módulo JS sem tipos
@@ -49,6 +49,8 @@ const ON: ImageGeneratorConfig = { ...REAL, image_generator_last_resort: "gemini
 
 const tmp = () => mkdtempSync(join(tmpdir(), "last-resort-"));
 const LOCKS = tmp();
+const platform = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as { antigravity: { timeout_seconds: number }; codex: { timeout_seconds?: number } };
+const REAL_TIMEOUTS = { antigravity: platform.antigravity.timeout_seconds, codex: platform.codex.timeout_seconds ?? 300 };
 
 /** Roda a cadeia real de um uso com executores falsos; devolve a ordem das chamadas. */
 async function chain(use: ImageUse, failing: string[], cfg = ON) {
@@ -74,8 +76,8 @@ async function chain(use: ImageUse, failing: string[], cfg = ON) {
 describe("#17649: ordem da cadeia por uso", () => {
   const orders: Array<[ImageUse, string[]]> = [
     ["eia", ["antigravity", "codex", "gemini"]],
-    ["2x1", ["codex", "antigravity", "gemini"]],
-    ["4x5", ["codex", "gemini"]],
+    ["2x1", ["antigravity", "codex", "gemini"]],
+    ["4x5", ["antigravity", "codex", "gemini"]],
   ];
   for (const [use, order] of orders) {
     it(`${use}: a API só depois que ${order.slice(0, -1).join(" e ")} falham`, async () => {
@@ -362,6 +364,30 @@ describe("#17649: casos que não autorizam a API", () => {
       fallback: () => assert.fail("reserva não devia rodar"),
     }));
     assert.deepEqual([primary, r.paid, r.result], [2, 0, "antigravity"]);
+  });
+
+  it("É IA?: agy 429 e Codex ok não chama a API; só a falha dos dois chama", async () => {
+    for (const codexFails of [false, true]) {
+      const r = await paidAfter(eiaImageSteps("gemini", {
+        primary: () => { throw new Error("429 quota"); },
+        preparePrompt: async () => {},
+        fallback: () => { if (codexFails) throw new Error("codex caiu"); },
+      }));
+      assert.deepEqual([r.paid, r.result], codexFails ? [1, "gemini"] : [0, "codex"]);
+    }
+  });
+
+  it("É IA?: falha demorada do principal não é repetida (prazo de 10 min da etapa)", async () => {
+    let clock = 0;
+    let primary = 0;
+    await paidAfter(eiaImageSteps("gemini", {
+      primary: () => { primary++; clock += 240_000; throw new Error("ANTIGRAVITY_TIMEOUT"); },
+      preparePrompt: async () => {},
+      fallback: () => {},
+    }, () => clock));
+    assert.equal(primary, 1);
+    const worst = EIA_RETRY_MAX_FAILURE_MS / 1000 + REAL_TIMEOUTS.antigravity + REAL_TIMEOUTS.codex;
+    assert.ok(worst < 600, `pior caso por assinatura: ${worst} s`);
   });
 
   it("É IA?: falha ao remontar o prompt é erro próprio, sem API", async () => {

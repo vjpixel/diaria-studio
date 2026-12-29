@@ -298,6 +298,7 @@ describe("#10681 — os dois hooks usam o MESMO detector", () => {
       .filter((h) => JSON.stringify(h.args ?? []).includes("consume-merge-grant-on-merge.mjs"));
     assert.equal(entries.length, 1);
     assert.equal(entries[0].if, undefined, "filtro `if` prefixado reabre o furo do #10681 no consumidor");
+    assert.equal(entries[0].async, true, "síncrono, um processo que o Windows não encerra trava a sessão por horas (#17142)");
   });
 });
 
