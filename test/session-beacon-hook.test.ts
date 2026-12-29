@@ -227,6 +227,10 @@ describe("#17681: cwd dentro de data/", () => {
     }
     assert.equal(isUnderDataLink(join(repo, "database"), repo), false);
     assert.equal(isUnderDataLink(repo, repo), false);
+    // Caso comum (cwd no repo): nem o link `data` é lido.
+    const readlink = () => assert.fail("não deveria ler o link");
+    assert.equal(isUnderDataLink(join(repo, "scripts"), repo, { readlink }), false);
+    assert.equal(isUnderDataLink(join(repo, "data", "x"), repo, { readlink }), true);
   });
 });
 

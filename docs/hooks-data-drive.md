@@ -26,7 +26,7 @@ Tudo em `os.tmpdir()`:
 - **Teto.** Até 16 filhos em voo por máquina para o beacon (`diaria-beacon-inflight`) e outros 16 para o run-log (`diaria-runlog-inflight`). O marcador guarda o pid do filho e só é recolhido com o filho morto (a idade, 7 dias, é reserva contra reuso de pid). Filho do beacon e do run-log grava direto, sem lançar outro processo. Spawn só conta quando devolve pid.
 - **Confirmação.** O filho do beacon grava o instante do lançamento que escreveu (`diaria-beacon-confirm/<sessão>`). O hook guarda em `diaria-beacon-stamp/<sessão>` os caminhos ainda não confirmados e os manda junto no lançamento seguinte; o anterior a um `git commit` vai só como tocado, nunca de volta a `dirty_paths`. Lançamento sem confirmação há mais de 10 min vira `systemMessage`, repetido no máximo a cada 10 min. É também o que denuncia um Windows que mate o filho junto com o hook.
 - **Limpeza.** O filho apaga estado de sessão com mais de 7 dias, no máximo uma vez por dia.
-- **`cwd` dentro de `data/`.** O beacon reconhece por texto (o link e o alvo dele) e não sobe a árvore a partir dali.
+- **`cwd` dentro de `data/`.** O beacon reconhece por texto (o link e o alvo dele) e não sobe a árvore a partir dali. Com o `cwd` no repo, nem o link é lido; fora dele, lê só a entrada do link, no disco local.
 - **Relógio.** `lastHeartbeat` mais de 60 s à frente de quem grava não segura o freio nem o relógio.
 
 **Consequência para os guards.** Uma coordenadora viva cujo heartbeat fica parado por 90 min (`SOFT_STALE_MS`), por exemplo com o Drive travado, deixa de contar como ativa em `block-gh-pr-merge-subagent` e `block-branch-checkout-main`. O aviso de falta de confirmação aparece bem antes.

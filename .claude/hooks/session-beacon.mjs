@@ -984,15 +984,20 @@ export function isUnderDataLink(dir, repoRoot, { readlink = readlinkSync, platfo
       const s = resolvePath(p).replaceAll("\\", "/").replace(/^\/\/\?\//, "").replace(/\/+$/, "");
       return platform === "win32" ? s.toLowerCase() : s;
     };
-    const link = join(repoRoot, "data");
-    const roots = [link];
-    try {
-      roots.push(resolvePath(repoRoot, String(readlink(link)).replace(/^\\\\\?\\/, "")));
-    } catch {
-      // `data` ausente ou diretório comum
-    }
     const at = norm(dir);
-    return roots.map(norm).some((r) => at === r || at.startsWith(`${r}/`));
+    const within = (root) => {
+      const r = norm(root);
+      return at === r || at.startsWith(`${r}/`);
+    };
+    const link = join(repoRoot, "data");
+    if (within(link)) return true;
+    // Dentro do repo e fora de `data/`, o alvo não importa: nem o link é lido.
+    if (within(repoRoot)) return false;
+    try {
+      return within(resolvePath(repoRoot, String(readlink(link)).replace(/^\\\\\?\\/, "")));
+    } catch {
+      return false; // `data` ausente ou diretório comum
+    }
   } catch {
     return false;
   }
