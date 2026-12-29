@@ -36,6 +36,7 @@ import { applyBrandWordmark } from "./brand-wordmark.ts"; // #4797 — wordmark 
 import { SIGNUP_FORM_FETCH_TIMEOUT_MS } from "../site-home-page.ts"; // #6981: mesmo timeout do form da home (#6979) — reusa a constante em vez de escolher outro número
 import { clientUtmPayloadFieldsJs, clientOriginSignalPayloadFieldsJs } from "./client-utm-payload.ts"; // #7535 (Camada 1): utm_source/medium/campaign do querystring no payload — cobre arquivo E hub (os 2 consumidores deste módulo); #8003: referrer/click_id como sinal separado
 import { pushSignupConversionEventJs } from "./seo-meta.ts"; // #7358: evento de conversão no sucesso do cadastro — todo consumidor deste script (arquivo, hub, entity; livros/cursos têm cópia local própria, ver build-livros-page.ts/gate-page.ts) já carrega o container GTM via renderAnalyticsHead
+import { signupSuccessCollapseJs } from "./signup-success-js.ts";
 
 const TEAL = COLORS.brand;
 const INK = COLORS.ink;
@@ -270,8 +271,7 @@ export function renderCuradoriaCtaSubscribeScript(): string {
             ${pushSignupConversionEventJs("email", "r.body.event_id")}
             form.reset();
             setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
-            var fields = form.querySelectorAll("input, button");
-            for (var i = 0; i < fields.length; i++) { fields[i].disabled = true; fields[i].style.display = "none"; }
+            ${signupSuccessCollapseJs()}
             if (status && status.scrollIntoView) status.scrollIntoView({ behavior: "smooth", block: "center" });
           } else if (r.status === 429) {
             setStatus("Muitas tentativas. Tente de novo mais tarde.", false);

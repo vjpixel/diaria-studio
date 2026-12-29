@@ -652,7 +652,11 @@
             form.reset();
             setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
             var fields = form.querySelectorAll("input, button");
-            for (var i = 0; i < fields.length; i++) { fields[i].disabled = true; fields[i].style.display = "none"; }
+            for (var i = 0; i < fields.length; i++) fields[i].disabled = true;
+            var blocks = form.children;
+            for (var j = 0; status && j < blocks.length; j++) {
+              if (blocks[j] !== status) blocks[j].style.display = "none";
+            }
             if (status && status.scrollIntoView) status.scrollIntoView({ behavior: "smooth", block: "center" });
           } else if (r.status === 429) {
             setStatus("Muitas tentativas. Tente de novo mais tarde.", false);

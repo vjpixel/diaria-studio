@@ -71,6 +71,7 @@ import {
 } from "./lib";
 import { renderAnalyticsHead } from "../../../scripts/lib/shared/seo-meta.ts"; // #5498: container GTM
 import { SIGNUP_FORM_FETCH_TIMEOUT_MS } from "../../../scripts/lib/site-home-page.ts"; // #6981: mesmo timeout do form da home (#6979) — reusa a constante em vez de escolher outro número
+import { signupSuccessCollapseJs } from "../../../scripts/lib/shared/signup-success-js.ts";
 import { DS_COLORS, DS_FONTS } from "./ds-tokens.generated";
 // #3517: share card pós-jogo — script de wiring dos botões (Web Share API +
 // fallback copiar-link) reusado LITERALMENTE do mesmo helper que
@@ -612,8 +613,7 @@ export function inlineSignupScript(source: string = ""): string {
       if (r.status === 200 && r.body && r.body.ok) {
         form.reset();
         setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
-        var fields = form.querySelectorAll("input, button");
-        for (var i = 0; i < fields.length; i++) { fields[i].disabled = true; fields[i].style.display = "none"; }
+        ${signupSuccessCollapseJs()}
         if (status && status.scrollIntoView) status.scrollIntoView({ behavior: "smooth", block: "center" });
       } else if (r.status === 429) {
         setStatus("Muitas tentativas. Tente de novo mais tarde.", false);

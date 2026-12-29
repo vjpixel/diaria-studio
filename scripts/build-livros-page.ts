@@ -90,6 +90,7 @@ import {
 } from "./lib/shared/geo-faq.ts"; // #4558 Parte B: estrutura GEO (FAQ + JSON-LD FAQPage/Article + autoria)
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #4051: /jogar/subscribe mora no worker `poll` (eia.diar.ia.br)
 import { SIGNUP_FORM_FETCH_TIMEOUT_MS } from "./lib/site-home-page.ts"; // #6981: mesmo timeout do form da home (#6979) — reusa a constante em vez de escolher outro número
+import { signupSuccessCollapseJs } from "./lib/shared/signup-success-js.ts";
 import { clientUtmPayloadFieldsJs, clientOriginSignalPayloadFieldsJs } from "./lib/shared/client-utm-payload.ts"; // #7535 (Camada 1): utm_source/medium/campaign do querystring no payload; #8003: referrer/click_id como sinal separado
 import { LIVROS_FOOTER_NAV_UTM } from "./lib/shared/utm-registry.ts"; // #4537 item 2 — era literal solto, último dos 3 (Cursos/Arquivo já migrados) fora do registry
 import {
@@ -273,7 +274,7 @@ const CTA_FOOTER: SubscribeCtaVariant = {
   heading: "Chegou até aqui? Assine a diar.ia.br — 5 minutos por dia com o que importa em IA.",
 };
 
-function renderSubscribeCta(v: SubscribeCtaVariant, variantClass: "hero" | "end"): string {
+export function renderSubscribeCta(v: SubscribeCtaVariant, variantClass: "hero" | "end"): string {
   return `      <div class="cta-subscribe cta-subscribe--${variantClass}">
         <form id="${esc(v.id)}" class="cta-subscribe-form" data-source="${esc(v.source)}" novalidate>
           <p class="cta-text">${esc(v.heading)}</p>
@@ -358,8 +359,7 @@ export function renderSubscribeCtaScript(): string {
             ${pushSignupConversionEventJs("email", "r.body.event_id")}
             form.reset();
             setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
-            var fields = form.querySelectorAll("input, button");
-            for (var i = 0; i < fields.length; i++) { fields[i].disabled = true; fields[i].style.display = "none"; }
+            ${signupSuccessCollapseJs()}
             if (status && status.scrollIntoView) status.scrollIntoView({ behavior: "smooth", block: "center" });
           } else if (r.status === 429) {
             setStatus("Muitas tentativas. Tente de novo mais tarde.", false);
