@@ -4024,7 +4024,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     description: "refaz a tag do resumo semanal antes do envio: a escolha pode mudar depois da aprovacao, #17315",
     steps: [{ key: "sync", script: "scripts/sync-apoio-semanal-tag-kit.ts", args: ["--push"] }],
     logPath: "apoio-semanal/.tag-sync.log",
-    // Domingo 08:20 BRT: o Kit resolve a tag na hora do envio (09:00) e a tag leva minutos para assentar.
+    // Domingo 08:20 BRT: supoe que o Kit resolve a tag no envio (09:00), nao na criacao; a conferir no 1o envio (#17315).
     schedule: { kind: "weekly", dayOfWeek: "Sunday", hour: 8, minute: 20 },
     guard: {
       requiredFile: "editions",

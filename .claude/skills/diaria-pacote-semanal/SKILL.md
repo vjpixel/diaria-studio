@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # /diaria-pacote-semanal
 
-Produz numa invocação os quatro conteúdos semanais que saem de quatro skills
+Produz numa invocação os cinco conteúdos semanais, quatro deles de skills
 separadas, cortando o tempo do editor: em vez de revisar 4 a 5 prévias com
 um gate cada, ele revisa UM Artifact com uma seção por produto e aprova uma
 vez (decisões do editor de 13/11/2026 na #13022; o Claude em Dia entrou em
@@ -381,10 +381,11 @@ Na mesma leva:
   `npx tsx scripts/publish-apoio-semanal-kit.ts --saturday {S} --rebuild`
   (monta o rascunho com os cliques de agora, por cima do que a task de sábado
   07:30 deixou; não toca o Kit). A prévia sai em
-  `data/apoio-semanal/{S}/preview.html`. **Retomada depois de ajuste do editor:
-  sem `--rebuild`**, que descartaria o ajuste. Exit 2 = recusa, com o motivo no
-  stderr: levar ao gate, sem segurar os outros. Os `AVISO:` do stderr vão ao
-  bloco de avisos.
+  `data/apoio-semanal/{S}/preview.html`; guardar o `sha` e o `sendAt` do JSON.
+  Recusa por rascunho já ajustado (retomada): rodar sem `--rebuild`. Outro
+  exit 2: produto parado, sem segurar os outros; levar o motivo ao gate e
+  **não** mostrar a `preview.html` antiga. Os `AVISO:` do stderr vão ao bloco
+  de avisos.
 
 **Paste antecipado (#13037):** assim que o render do LinkedIn terminar,
 enquanto os outros renders rodam, se `chromeAvailable: true` e sem
@@ -440,7 +441,9 @@ Antes de publicar, nas páginas montadas à mão (doctype e charset, #13055):
      horário (`sendAt` em BRT), como o gate do Passo 6 de
      `/diaria-claude-semanal`;
    - resumo dos apoiadores (o `preview.html` como página de apoio, embutida e
-     linkada): assunto, itens por seção e o horário (`{D}` 09:00 BRT).
+     linkada): assunto, itens por seção e o horário (`sendAt` em BRT:
+     `{D}` 09:00, ou daqui a 5 min se já passou). A seleção dele é própria:
+     troca no ranking compartilhado não o altera.
 3. **O ranking compartilhado** (título, edição, taxa, onde cada item entrou)
    para o editor trocar um item sem abrir arquivo.
 4. **Status do paste do LinkedIn:** rascunho colado e auditoria aceita,
@@ -492,8 +495,10 @@ mesmo endereço:
   `data/apoio-semanal/{S}/draft.json`, corpo em `draft.html` (edição
   cirúrgica: tirar item, trocar frase). Depois, rodar
   `publish-apoio-semanal-kit.ts --saturday {S}`, sem `--rebuild`, que refaz só
-  a prévia. O editor pode deixar o resumo fora da semana: não agendar
-  e listar no Passo 8.
+  a prévia e dá um `sha` novo (o anterior deixa de valer). O editor pode deixar
+  o resumo fora da semana: rodar
+  `publish-apoio-semanal-kit.ts --saturday {S} --pular` (silencia o aviso de
+  pendência), não agendar e listar no Passo 8.
 
 **Invalidar o rascunho após ajustes:** depois de `--swap` ou `--pick` (ou `--order`),
 reexecutar a seleção e o render dos produtos afetados. Se o HTML ou título
@@ -561,7 +566,10 @@ Com o "aprovar":
      volta ao gate); o exit do próprio `--send` segue só a tabela do Passo 7
      de `/diaria-claude-semanal`;
    - resumo dos apoiadores:
-     `npx tsx scripts/publish-apoio-semanal-kit.ts --saturday {S} --send`.
+     `npx tsx scripts/publish-apoio-semanal-kit.ts --saturday {S} --send --sha {sha}`,
+     com o `sha` da prévia mostrada no gate. **Só roda se o Passo 5 dele
+     terminou limpo**; parado ali, é exceção pendente no Passo 8. O script
+     recusa se o rascunho mudou depois da prévia: refazê-la e voltar ao gate.
      Sincroniza a tag, agenda o rascunho revisado para `{D}` 09:00 BRT (ou para
      daqui a 5 min, se já passou) e relê no Kit. `sem-destinatarios` = ninguém
      marcou o resumo: nada criado, e não é erro. Exit 2 = recusa antes de
