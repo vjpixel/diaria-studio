@@ -284,11 +284,16 @@ with tempfile.TemporaryDirectory() as tmp:
     painel = np.full((500, 400, 3), 60, np.uint8)
     # Cenário em cinza: o vermelho é só o do objeto.
     painel[:470] = cv2.resize(cv2.cvtColor(cv2.cvtColor(FUNDO, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR), (400, 470))
-    painel =cv2.copyMakeBorder(painel, 10, 10, 10, 10, cv2.BORDER_REPLICATE)
-    painel[-22:-10] = (0, 0, 220)  # só nos últimos 2,4% do painel útil
+    painel = cv2.copyMakeBorder(painel, 10, 10, 10, 10, cv2.BORDER_REPLICATE)
+    painel[-35:-10] = (0, 0, 220)  # só nos últimos 5% do painel útil
     cv2.imwrite(ida, np.tile(painel, (4, 4, 1)))
     p.revisao(ida, volta)
     folha = p.ler(volta)
-    assert folha.shape[:2] == (4 * 485, 4 * 400), folha.shape
+    assert folha.shape[:2] == (4 * 470, 4 * 400), folha.shape
     vermelho = (folha[..., 2] > 180) & (folha[..., 1] < 60) & (folha[..., 0] < 60)
     assert not vermelho.any(), "o pé que some no vídeo ainda aparece para o revisor"
+
+# #17653: o pé que o recorte final deixa de fora é medido, e passa da folga quando a pintura acaba cedo.
+assert abs(p.pe_perdido(p.enquadre([(0, p.H)]))) < 1e-6
+assert abs(p.pe_perdido(p.enquadre([(0, 1215)])) - 0.1) < 1e-3
+assert p.pe_perdido(p.enquadre([(0, 1215)])) > p.PE_FOLGA

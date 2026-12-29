@@ -8,7 +8,8 @@ Uso:
     python -P scripts/carrossel/pintura.py guias ROTEIRO.jpg PREFIXO
       ROTEIRO: folha 4x4 com as 16 poses. Grava PREFIXO-0.jpg a PREFIXO-3.jpg (2x2).
     python -P scripts/carrossel/pintura.py revisao ROTEIRO.jpg SAIDA.jpg
-      A folha 4x4 já com o recorte do quadro pronto, para o carrossel-revisor.
+      A folha 4x4 das poses sem o pé que o quadro pronto pode perder, para o carrossel-revisor.
+      O recorte das laterais e do topo não aparece nela.
     python -P scripts/carrossel/pintura.py montar ROTEIRO.jpg PREFIXO BASE.png SAIDA.mp4 FINAL.jpg PROVA.jpg
       PREFIXO-0.jpg a PREFIXO-3.jpg são as folhas 2x2 já pintadas; BASE é a camada de texto
       (PNG transparente de 1080x1350). Com CARROSSEL_LIMPA (pasta), as 16 pinturas sem texto
@@ -30,7 +31,7 @@ JX, JY, JW, JH = 5.4, 6.75, 637.2, 796.5  # janela de 1,35 dentro do alinhamento
 ACAO = [(i, 3) for i in range(16)]  # 8 pinturas por segundo
 FINAL = [(i, 6) for i in (14, 13, 15, 12, 14, 13, 15, 12, 14, 15)]  # 4 por segundo
 ZOOM, ZOOM_MAX = 1.07, 1.15  # recorte do quadro pronto: o normal, e o teto quando falta pintura
-PE_FOLGA = 0.03  # pé que o quadro pronto ainda pode perder, quando falta pintura embaixo (#17653)
+PE_FOLGA = 0.06  # pé que o quadro pronto pode perder sem aviso (#17653); igual a PE_FOLGA em carrossel-rodizio.ts
 PENA = 14  # px de mistura entre a pintura e a pose, na borda que a pintura não cobre
 FIOS = min(4, os.cpu_count() or 1)  # pinturas tratadas ao mesmo tempo: o OpenCV solta o GIL
 
@@ -298,6 +299,12 @@ def enquadre(faixas):
     return np.float32([[s, 0, -(s - 1) / 2 * W], [0, s, -s * ini]])
 
 
+def pe_perdido(zoom):
+    """Fração do pé das poses que o recorte de `enquadre` deixa de fora."""
+    s = zoom[1, 1]
+    return float(1 - (-zoom[1, 2] / s + H / s) / H)
+
+
 def encaixar(p, m, pose):
     """Pintura no tamanho final, reamostrada uma vez; a borda que ela não cobre vem da pose."""
     u, v, x, y = mapa(p, m)
@@ -414,7 +421,7 @@ def guias(roteiro, prefixo):
 
 
 def revisao(roteiro, saida):
-    """A folha como o `montar` a enquadra, sem o pé que ele ainda pode cortar: é esta que o revisor aprova."""
+    """A folha das poses do `montar`, sem o pé que ele ainda pode cortar: é esta que o revisor aprova."""
     pe = round(H * (1 - PE_FOLGA))
     gravar(saida, grade([p[:pe] for p in poses(roteiro)], 4, (400, round(500 * pe / H))), 85)
 
@@ -445,6 +452,8 @@ def montar(roteiro, prefixo, base, saida, final, prova):
     zoom = enquadre(faixas)
     if min(f[1] for f in faixas) - max(f[0] for f in faixas) < H / ZOOM_MAX:
         print("[aviso] a pintura não cobre o quadro: pode sobrar faixa na borda; conferir a prova")
+    if pe_perdido(zoom) > PE_FOLGA:
+        print(f"[aviso] o quadro pronto corta {pe_perdido(zoom):.0%} do pé, mais do que o revisor viu: conferir a prova")
     out = [cv2.warpAffine(x, zoom, (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT) for x in out]
     texto = ler_texto(base)
     out = [sombra(x) for x in out]

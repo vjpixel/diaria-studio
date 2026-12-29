@@ -203,6 +203,9 @@ export function coverTitleProblem(ed: string, item: { destaque: string; id: stri
   }
 }
 
+/** Igual a PE_FOLGA em pintura.py: a folha do revisor vem sem essa fração do pé. */
+const PE_FOLGA = 0.06;
+
 /**
  * Quanto do alto da PINTURA o texto real do slide cobre, em %, com 30 px de folga. A montagem corta a
  * pintura: `composeStill` tira 3% de cada lado; `pintura.py` amplia 7% a partir do pé (ou de um pouco acima, se falta
@@ -210,7 +213,7 @@ export function coverTitleProblem(ed: string, item: { destaque: string; id: stri
  */
 export async function textZonePct(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number, formato: CarouselFormat): Promise<number> {
   const t = ((await textBottom(scene, n)) + 30) / 1350;
-  return Math.ceil(100 * (formato === "desenho" ? 0.03 + t * 0.94 : (t + 0.07) / 1.07));
+  return Math.ceil(100 * (formato === "desenho" ? 0.03 + t * 0.94 : (t + 0.07) / 1.07 / (1 - PE_FOLGA)));
 }
 
 /** Problemas do texto dos slides que o script consegue ver sozinho. */
