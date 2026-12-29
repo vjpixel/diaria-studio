@@ -18,7 +18,7 @@ const TEXT_CHARS = 260;
 /**
  * Limites contra descarte em massa (erro do modelo ou título com instrução): o
  * lote real medido removeu 7% do bucket. Fato muito coberto passa de 8 links
- * (#17676: 9 na 261123), e recusar o grupo derruba a edição toda para o Jaccard.
+ * (#17676: 11 na 261123), e recusar o grupo derruba a edição toda para o Jaccard.
  */
 const MAX_GROUP_SIZE = 16;
 const MAX_REMOVED_FRACTION = 1 / 3;

@@ -18,10 +18,11 @@
  *         clusters pra rastreabilidade.
  *
  * Ranking intra-cluster:
- *   1. Fonte cadastrada (discovered_source=false) antes de discovered.
- *   2. Título real antes de placeholder (`(newsletter:X)`).
- *   3. Score maior primeiro (se presente).
- *   4. Ordem original como desempate final.
+ *   1. Página aberta antes de página paga.
+ *   2. Fonte cadastrada (discovered_source=false) antes de discovered.
+ *   3. Título real antes de placeholder (`(newsletter:X)`).
+ *   4. Score maior primeiro (se presente).
+ *   5. Ordem original como desempate final.
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -35,6 +36,7 @@ import { runCli } from "./lib/cli-exit.ts";
 import { isOfficialLancamentoUrl } from "./lib/launch-heuristics.ts"; // #8722
 import { toClusterSource, type ClusterArticle, type ClusterSource } from "./lib/cluster-sources.ts"; // #17676
 import { registrableDomain } from "./lib/registrable-domain.ts";
+import { unionNewsletterMentions } from "./lib/newsletter-mention-bonus.ts";
 import { groupTopicsWithAgy } from "./lib/topic-agy.ts"; // #16604
 import { isNonDescriptiveTitle } from "./lib/placeholder-title-guard.ts"; // #10440, #10929
 
@@ -297,7 +299,8 @@ export function clusterArticles(
 /**
  * Dentro de cada cluster, rankeia por: submissão do editor (entre duas, a de
  * página acessível, #17580) > domínio oficial
- * (#8722) > fonte cadastrada > discovered, título real > placeholder, score maior > menor, ordem
+ * (#8722) > página aberta > paga (#17676: o gate 4 acusa erro quando o destaque
+ * é pago e há fonte aberta) > fonte cadastrada > discovered, título real > placeholder, score maior > menor, ordem
  * original como desempate.
  *
  * #8722: o `top_url` é o único membro que segue pro scoring. Sem os dois
@@ -321,6 +324,8 @@ export function rankWithinCluster(members: Article[]): Article[] {
         const blocked = (a: Article): number => (a.verify_verdict === "accessible" ? 0 : 1);
         if (blocked(x.a) !== blocked(y.a)) return blocked(x.a) - blocked(y.a);
       }
+      const paid = (a: Article): number => (a.highlight_only === true || a.verify_verdict === "paywall" ? 1 : 0);
+      if (paid(x.a) !== paid(y.a)) return paid(x.a) - paid(y.a);
       const xDisc = x.a.discovered_source ? 1 : 0;
       const yDisc = y.a.discovered_source ? 1 : 0;
       if (xDisc !== yDisc) return xDisc - yDisc;
@@ -346,24 +351,36 @@ function keepEditorAlternates(top: Article, losers: Article[]): Article {
   return alternates.length > 0 ? { ...top, editor_alternates: alternates } : top;
 }
 
+/** Hospedam código e modelo de qualquer um: não são veículo cobrindo o fato. */
+const NOT_OUTLETS = new Set(["github.com", "huggingface.co"]);
+
 /**
  * #17676: os links dobrados viram `cluster_sources` do vencedor, que é o que o
  * bônus de cobertura conta. Um por veículo: outra página do mesmo site não é
- * mais uma fonte cobrindo o fato.
+ * mais uma fonte cobrindo o fato, e dela ficam só as menções em newsletter.
  */
 function keepCoverage(top: Article, losers: Article[]): Article {
   const sourcesOf = (a: Article): ClusterSource[] =>
     Array.isArray(a.cluster_sources) ? (a.cluster_sources as ClusterSource[]) : [];
   const own = sourcesOf(top);
   const outlet = (url: string): string => registrableDomain(url) ?? url;
-  const seen = new Set([top.url, ...own.map((s) => s.url)].map(outlet));
+  const seen = new Set([...NOT_OUTLETS, ...[top.url, ...own.map((s) => s.url)].map(outlet)]);
   const added: ClusterSource[] = [];
+  let mentions = unionNewsletterMentions(top.newsletter_mentions);
   for (const s of losers.flatMap((a) => [toClusterSource(a as ClusterArticle), ...sourcesOf(a)])) {
-    if (seen.has(outlet(s.url))) continue;
+    if (seen.has(outlet(s.url))) {
+      mentions = unionNewsletterMentions(mentions, s.newsletter_mentions);
+      continue;
+    }
     seen.add(outlet(s.url));
+    if (s.title && isPlaceholderTitle(s.title)) delete s.title;
     added.push(s);
   }
-  return added.length > 0 ? { ...top, cluster_sources: [...own, ...added] } : top;
+  return {
+    ...top,
+    ...(added.length > 0 ? { cluster_sources: [...own, ...added] } : {}),
+    ...(mentions.length > 0 ? { newsletter_mentions: mentions } : {}),
+  };
 }
 
 /**
