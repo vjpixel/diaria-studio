@@ -116,10 +116,68 @@ describe('Antigravity #16011', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
-  it('rejects unvalidated references before invoking agy', async () => {
-    await assert.rejects(generateWithAntigravity({ ...sd, reference_images: ['ref.jpg'] }, 'unused.jpg', {}, () => {
+  it('#17645: a referência vai como cópia na pasta da execução, nunca pelo caminho original', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ref-'));
+    try {
+      const ref = path.join(dir, 'original-da-edicao.png');
+      await sharp({ create: { width: 40, height: 40, channels: 3, background: 'blue' } }).png().toFile(ref);
+      for (const extra of [{}, { raw_prompt: 'a storyboard sheet' }]) {
+        await generateWithAntigravity({ ...sd, ...extra, reference_images: [ref] }, path.join(dir, 'out.jpg'), {}, async (args: string[], cwd: string) => {
+          const staged = path.join(cwd, 'ref0.jpg');
+          assert.equal((await sharp(staged).metadata()).format, 'jpeg');
+          assert.ok(args[1].includes(JSON.stringify([staged])), args[1]);
+          assert.match(args[1], /ImagePaths/);
+          assert.ok(!args[1].includes('original-da-edicao'));
+          if ('raw_prompt' in extra) assert.match(args[1], /a storyboard sheet/);
+          await sharp({ create: { width: 320, height: 180, channels: 3, background: 'red' } }).png().toFile(path.join(cwd, 'image.png'));
+          return { status: 0, stdout: '{"status":"SUCCESS"}' };
+        });
+      }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('#17645: crop_position "top" preserva o topo da imagem', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-crop-'));
+    try {
+      const out = path.join(dir, 'out.jpg');
+      await generateWithAntigravity({ positive: 'x', final_width: 400, final_height: 500, crop_position: 'top' }, out, {}, async (_args: string[], cwd: string) => {
+        const bottom = await sharp({ create: { width: 432, height: 288, channels: 3, background: 'blue' } }).png().toBuffer();
+        // Faixa vermelha no topo: some se o corte tirar de cima.
+        const top = await sharp({ create: { width: 432, height: 20, channels: 3, background: 'red' } }).png().toBuffer();
+        await sharp({ create: { width: 432, height: 576, channels: 3, background: 'black' } })
+          .composite([{ input: bottom, top: 288, left: 0 }, { input: top, top: 0, left: 0 }]).png().toFile(path.join(cwd, 'image.png'));
+        return { status: 0, stdout: '{"status":"SUCCESS"}' };
+      });
+      const { data } = await sharp(out).extract({ left: 200, top: 4, width: 1, height: 1 }).raw().toBuffer({ resolveWithObject: true });
+      assert.ok(data[0] > 200 && data[2] < 60, `topo cortado: ${[...data]}`);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('#17645: reference_mode (retrato da capa) é recusado antes de chamar o agy', async () => {
+    await assert.rejects(generateWithAntigravity({ ...sd, reference_images: ['ref.jpg'], reference_mode: 'identity' }, 'unused.jpg', {}, () => {
       assert.fail('must not invoke agy');
-    }), /ANTIGRAVITY_REFERENCE_UNVALIDATED/);
+    }), /ANTIGRAVITY_REFERENCE_MODE_UNSUPPORTED/);
+  });
+
+  it('#17645: referência ausente ou que não é imagem falha antes de chamar o agy', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ref-'));
+    try {
+      const text = path.join(dir, 'notas.jpg');
+      fs.writeFileSync(text, 'não é imagem');
+      for (const ref of [text, path.join(dir, 'ausente.jpg')]) {
+        await assert.rejects(generateWithAntigravity({ ...sd, reference_images: [ref] }, 'unused.jpg', {}, () => {
+          assert.fail('must not invoke agy');
+        }), /ANTIGRAVITY_INVALID_REFERENCE/);
+      }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('#17645: sem referência, o prompt não cita ImagePaths; max_aspect_mismatch vale como no Codex', async () => {
+    await assert.rejects(generateWithAntigravity({ ...sd, max_aspect_mismatch: 1.04 }, 'unused.jpg', {}, async (args: string[], cwd: string) => {
+      assert.doesNotMatch(args[1], /ImagePaths/);
+      await sharp({ create: { width: 320, height: 180, channels: 3, background: 'red' } }).png().toFile(path.join(cwd, 'image.png'));
+      return { status: 0, stdout: '{"status":"SUCCESS"}' };
+    }), /proporção errada/);
   });
 
   it('registers primary/fallback routing, schema and reader credit', () => {

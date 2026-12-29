@@ -23,7 +23,7 @@
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgs, getIntArg, getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, getIntArg, getStringArg, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { generate, next, record, report } from "./lib/blind-label-core.ts";
 import { FEATURE_REGISTRY, getFeature } from "./lib/blind-label-features.ts";
 
@@ -156,6 +156,7 @@ function main() {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "blind-label-sample.ts", ["record", "generate"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

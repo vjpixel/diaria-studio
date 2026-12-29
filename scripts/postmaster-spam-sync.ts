@@ -192,7 +192,7 @@
 import { gFetch } from "./google-auth.ts";
 import { uploadTextToWorkerKV, getTextFromWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { DASHBOARD_KV_NAMESPACE_ID } from "./lib/dashboard-kv.ts";
 import { POSTMASTER_SPAM_KV_KEY } from "./postmaster-spam-entry.ts";
 import { HEALTH_SAMPLE_DAYS } from "./lib/shared/clarice-weekly-plan.ts";
@@ -825,6 +825,7 @@ function makeReadPreviousCampaignSpam(kvKey: string): SyncDomainDeps["readPrevio
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "postmaster-spam-sync")) { process.exitCode = 2; return; } // #17711
   const isDryRun = hasFlag(process.argv, "dry-run");
   const windowArg = getArg(process.argv, "window-days");
 

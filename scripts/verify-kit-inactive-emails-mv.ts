@@ -49,7 +49,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import Papa from "papaparse";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { listAllKitSubscribers } from "./lib/kit-subscribers.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { readStore, normalizeEmail, DEFAULT_STORE_PATH, type BrevoDiariaStore } from "./lib/brevo-diaria-store.ts";
@@ -92,6 +92,7 @@ function toCsv(emails: string[]): string {
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "verify-kit-inactive-emails-mv")) { process.exitCode = 2; return; } // #17711
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const dryRun = hasFlag(argv, "dry-run");

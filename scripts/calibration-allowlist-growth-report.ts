@@ -19,7 +19,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import {
   countDomainLiterals,
   parseGitNumstatLog,
@@ -128,6 +128,7 @@ async function main(): Promise<void> {
   process.stdout.write(`${r.ok ? "registrado" : "falha ao registrar"}: ${rel}\n`);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "calibration-allowlist-growth-report.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(`[calibration-allowlist-growth-report] erro: ${(e as Error).message}`);

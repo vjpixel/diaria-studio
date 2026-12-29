@@ -50,7 +50,7 @@
  * dado antes de qualquer leitura).
  */
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { getTextFromWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { mkdirSync, existsSync, readFileSync } from "node:fs";
@@ -258,6 +258,7 @@ export function appendAiFetchLog(
 }
 
 async function main(): Promise<number> {
+  if (refuseDryRunValue(process.argv.slice(2), "ai-fetch-report")) return 2; // #17711
   const { values, flags } = parseCliArgs(process.argv.slice(2));
   const dryRun = flags.has("dry-run");
   const endDate = values["date"] ? String(values["date"]) : todayUtc();

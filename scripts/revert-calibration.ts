@@ -46,7 +46,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -137,7 +137,8 @@ export function executeRevertPlan(plan: RevertPlan, cwd: string): { ok: boolean;
   return { ok: true };
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "revert-calibration.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const { values } = parseArgs(process.argv.slice(2));
   const sha = values["sha"];
   const reason = values["reason"];

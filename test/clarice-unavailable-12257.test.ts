@@ -99,6 +99,8 @@ describe("#12257 — teto de tempo total da Clarice", () => {
     const started = Date.now();
     await assert.rejects(withTotalDeadline(work, 50), (e: unknown) => e instanceof ClariceDeadlineError);
     assert.ok(Date.now() - started < 2_000, "corta no teto, não espera os retries");
+    // #17631: o teto não cancela `work`; esperar aqui evita promessa pendente.
+    await assert.rejects(work);
   });
 
   it("withTotalDeadline devolve o resultado e não segura o processo em sucesso", async () => {
@@ -117,7 +119,14 @@ describe("#12257 — teto de tempo total da Clarice", () => {
     const originalCwd = process.cwd();
     const originalArgv = process.argv;
     const originalApiKey = process.env.CLARICE_API_KEY;
-    globalThis.fetch = hangingFetch;
+    // #17631: o mock só pode sair depois que as chamadas abandonadas pelo teto
+    // terminarem, senão elas caem no fetch real.
+    let fetchStarted = 0;
+    let fetchSettled = 0;
+    globalThis.fetch = (url, init) => {
+      fetchStarted++;
+      return hangingFetch(url, init).finally(() => { fetchSettled++; });
+    };
     process.env.CLARICE_API_KEY = "test-key";
     process.chdir(tmpDir);
     process.argv = [
@@ -126,6 +135,8 @@ describe("#12257 — teto de tempo total da Clarice", () => {
       "--retry", "--max-attempts", "1", "--timeout-ms", "300", "--paragraph-timeout-ms", "300",
       "--deadline-ms", "100",
       "--edition", "999999",
+      // #17631: a sonda tem timeout próprio de 20s, sem flag para encurtar.
+      "--no-probe",
     ];
     try {
       const started = Date.now();
@@ -143,7 +154,11 @@ describe("#12257 — teto de tempo total da Clarice", () => {
       // As tentativas abandonadas (timeout de 300ms, fallback por-parágrafo)
       // terminam depois do teto: não podem logar, nem aqui nem no run-log do
       // cwd original depois do chdir de volta (o data/ real, no checkout).
-      await new Promise((r) => setTimeout(r, 1_000));
+      // 1 tentativa do chunk + 1 do fallback para cada um dos 2 parágrafos.
+      const limit = Date.now() + 5_000;
+      while (fetchSettled < 3 && Date.now() < limit) await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, 100));
+      assert.deepEqual({ fetchStarted, fetchSettled }, { fetchStarted: 3, fetchSettled: 3 }, "nenhuma chamada pendente");
       const after = readFileSync(join(tmpDir, "data", "run-log.jsonl"), "utf8").trim().split("\n");
       assert.equal(after.length, events.length, "nenhum evento depois do clarice_unavailable");
     } finally {

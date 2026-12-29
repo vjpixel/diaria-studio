@@ -48,7 +48,7 @@ import {
 } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import https from "node:https";
-import { parseArgs as parseCliArgs, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import {
   loadHealth,
   computeFailureStreak,
@@ -1296,6 +1296,7 @@ async function main() {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "build-diaria-dashboard-data.ts", ["push"])) process.exit(2); // #17730
 // So roda main() quando invocado diretamente (nao quando importado em testes)
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {

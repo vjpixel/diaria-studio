@@ -58,7 +58,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsWithTrueDefault as parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   brandKindLabel,
   catalogEntryFor,
@@ -285,6 +285,7 @@ function validateInScratch(
 }
 
 export function main(argv: string[] = process.argv.slice(2)): number {
+  if (refuseDryRunValue(argv, "replant-intentional-error")) return 2; // #17711
   const values = parseArgs(argv);
   const dryRun = values["dry-run"] === "true" || argv.includes("--dry-run");
   const allowElsewhere = values["allow-elsewhere"] === "true" || argv.includes("--allow-elsewhere");

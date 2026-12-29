@@ -18,6 +18,7 @@ A resposta é **só um objeto JSON**, sem comentário nem cerca de código:
 - A cena 1 é a capa e mostra só o título, que já vem aprovado em TÍTULO DA CAPA: repita-o em `titulo` e ilustre esse fato. Como a capa não tem texto de apoio, a cena 2 apresenta quem é citado nele (ex.: "a IA da Meta"). Cada cena seguinte acrescenta um fato. A penúltima traz a ressalva ou o limite, quando os fatos têm uma. A última diz o que muda para quem lê.
 - Se a notícia não tem sequência de acontecimentos (relatório, lançamento), encadeie a explicação: o que houve, como funciona, por que importa, o que falta saber.
 - Use só os FATOS recebidos. Não some número, nome, data, causa nem conselho. O que é alegação continua atribuído a quem alega. Teste, estimativa e opinião não viram fato.
+- Ao encurtar, não corte a palavra que dá o sentido. Os fatos diziam "contas criadas em massa" e o slide saiu "buscava contas em massa e revenda de acesso": sem "criadas", vira procurar contas que já existiam. Se não couber, corte outra coisa.
 
 ## Texto dos slides (português do Brasil)
 

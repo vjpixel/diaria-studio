@@ -34,7 +34,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveRunLogPath } from "./lib/run-log.ts";
 import { readRunLog } from "./report-stage4-timing.ts";
 import type { RunLogEntry } from "./lib/stage4-timing-report.ts";
@@ -151,4 +151,5 @@ function main(): void {
   console.log(`gravado em ${outPath}`);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "derive-touch-minutes.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) main();

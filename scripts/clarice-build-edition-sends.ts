@@ -84,7 +84,7 @@ import {
   type SendPlanEntry,
   type SendsSummaryEntry,
 } from "./lib/send-plan.ts";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { CLARICE_SEED_EMAIL } from "./lib/clarice-seed.ts";
 import { fetchQueuedCampaignListIds } from "./lib/brevo-client.ts";
 import { firstName } from "./lib/clarice-name.ts";
@@ -441,6 +441,7 @@ export function assertCohortConsistent(
 // ---------------------------------------------------------------------------
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+  if (refuseDryRunValue(argv, "clarice-build-edition-sends")) { process.exitCode = 2; return; } // #17711
   const cycle = requireCycleArg(argv);
   const dryRun = hasFlag(argv, "dry-run");
   const dbPath = getArg(argv, "db") || DEFAULT_DB_PATH;

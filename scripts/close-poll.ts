@@ -47,7 +47,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHmac } from "node:crypto";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts"; // #535 / #3516
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts"; // #535 / #3516
 import { parseEiaMeta } from "./lib/schemas/eia-meta.ts"; // #1031
 import { dohFetch } from "./lib/doh-fetch.ts"; // #1365 — DoH fallback pra ISPs com UDP/53 broken
 import { monthlyDir as resolveMonthlyDir, isValidMonthlyCycle } from "./lib/mensal/monthly-paths.ts"; // #2009 — marker mensal
@@ -713,6 +713,7 @@ async function main(): Promise<void> {
 // repo (`isMainModule` de `./lib/cli-args.ts`). Comportamento do CLI real
 // (`npx tsx scripts/close-poll.ts ...`) inalterado — `import.meta.url` só
 // bate com o entrypoint quando rodado diretamente.
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "close-poll.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().catch(err => { console.error(err); process.exit(1); });
 }

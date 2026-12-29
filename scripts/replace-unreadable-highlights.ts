@@ -42,7 +42,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { readExistingManifest, type PrefetchedSource } from "./run-fact-checker.ts";
 import { fetchSourceText } from "./fetch-source-text.ts";
@@ -306,6 +306,7 @@ export async function replaceUnreadableHighlights(
 }
 
 async function main(): Promise<number | void> {
+  if (refuseDryRunValue(process.argv.slice(2), "replace-unreadable-highlights")) return 2; // #17711
   const { values: args, flags } = parseArgs(process.argv.slice(2));
   if (!args["edition-dir"]) {
     console.error("Uso: replace-unreadable-highlights.ts --edition-dir data/editions/AAMM/AAMMDD/ [--dry-run]");

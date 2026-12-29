@@ -58,7 +58,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { updateBroadcast, listSegments, type KitSubscriberFilter } from "./lib/kit-broadcasts.ts";
 import { DIARIA_AUDIENCE_SEGMENTS_RETRY, brevoDiariaCampaignPresence, resolveDiariaAudience, verifyDiariaAudienceFilter, type DiariaExclusionSegmentConfig } from "./lib/kit-diaria-audience.ts"; // #10437, #13982
 import { readKitSemAberturaInBrevoCount } from "./lib/kit-sem-abertura.ts"; // #10437
@@ -378,7 +378,8 @@ export async function main(
   process.exitCode = result.ok ? 0 : result.code;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "schedule-newsletter-kit.ts")) process.exitCode = 1; // #17747
+else if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     // #464 (achado do review, PR #6096): sem este `.catch`, uma exceção não
     // tratada (JSON.parse malformado em readPublishedState, erro de I/O em

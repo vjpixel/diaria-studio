@@ -116,7 +116,7 @@ import {
   type FormSigWriteResult,
 } from "./onboarding-followup-run.ts";
 import { isKitTransientError } from "./onboarding-welcome-run.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 import type { OnboardingStore } from "./lib/onboarding-store.ts";
 import { splitForgotten, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts";
@@ -879,6 +879,7 @@ async function main(): Promise<void> {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "onboarding-form-base-prep.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   void runCli(main, {
     onError: (e) => process.stderr.write(`${LOG} erro: ${redactEmails((e as Error).message)}\n`),

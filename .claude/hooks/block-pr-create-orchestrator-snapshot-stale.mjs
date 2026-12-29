@@ -37,8 +37,7 @@
 // bloquear.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
@@ -48,6 +47,8 @@ import {
 } from "./block-pr-create-pii-runtime-artifacts.mjs";
 import { isForeignRepoGhCommand } from "./lib/gh-target-repo.mjs";
 import { isStudioCheckout, studioLogRoot } from "./lib/studio-checkout.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
+import { persistHookRunLog } from "./lib/hook-run-log.mjs";
 
 /** Var de ambiente do escape hatch — nome único pra não colidir com nenhum
  * outro guard/flag do repo. */
@@ -130,24 +131,17 @@ export function buildSnapshotDenyMessage(output) {
  * `logTscGuardEvent` em `block-pr-create-tsc-failure.mjs`. Fail-soft: uma
  * falha ao logar nunca pode propagar nem bloquear o hook.
  */
-export function logSnapshotGuardEvent(message, details, { repoRoot, appendFn = appendFileSync, mkdirFn = mkdirSync } = {}) {
-  try {
-    if (typeof repoRoot !== "string" || repoRoot === "") return;
-    const event = {
-      timestamp: new Date().toISOString(),
-      edition: null,
-      stage: null,
-      agent: "pr-create-orchestrator-snapshot-guard",
-      level: "info",
-      message,
-      details,
-    };
-    const logPath = join(repoRoot, "data", "run-log.jsonl");
-    mkdirFn(dirname(logPath), { recursive: true });
-    appendFn(logPath, JSON.stringify(event) + "\n", "utf8");
-  } catch {
-    // Swallow everything — mesmo contrato do resto deste diretório.
-  }
+export function logSnapshotGuardEvent(message, details, { repoRoot, appendFn, mkdirFn } = {}) {
+  const event = {
+    timestamp: new Date().toISOString(),
+    edition: null,
+    stage: null,
+    agent: "pr-create-orchestrator-snapshot-guard",
+    level: "info",
+    message,
+    details,
+  };
+  persistHookRunLog(repoRoot, event, { appendFn, mkdirFn });
 }
 
 // #2019: CLI guard — só roda o corpo do hook quando este arquivo é o
@@ -230,9 +224,10 @@ if (
         );
       }
       // ok: true — snapshot em dia, sem output, cai no fluxo normal de permissão.
-    } catch {
+    } catch (err) {
       // Fail-open, sempre: um hook quebrado não pode travar `gh pr create`
-      // legítimo.
+      // legítimo. Avisa (#17625).
+      warnHookFailure("block-pr-create-orchestrator-snapshot-stale", err);
     }
   });
 }

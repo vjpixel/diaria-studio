@@ -45,7 +45,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseArgsLib, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { readSocialPublished, rewriteSocialPosts, type PostEntry } from "./lib/social-published-store.ts";
 import { extractDestaqueBlock, extractSection } from "./lib/extract-section.ts";
@@ -225,6 +225,7 @@ const USAGE =
   "[--extra-stores [--extra-window-days N]] [--dry-run] [--json] [--grace-hours N]";
 
 async function main(): Promise<number> {
+  if (refuseDryRunValue(process.argv.slice(2), "reconcile-social-permalinks")) return 2; // #17711
   loadProjectEnv();
   const { values, flags } = parseArgsLib(process.argv.slice(2));
   const editionDir = values["edition-dir"];

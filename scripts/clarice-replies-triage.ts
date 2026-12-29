@@ -79,7 +79,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { GOOGLE_CREDENTIALS_FILE, resolveSecretFile } from "./lib/secret-files.ts";
 import {
@@ -692,6 +692,7 @@ export async function main(
   return 0;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-replies-triage.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().then(
     (code) => process.exit(code),

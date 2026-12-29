@@ -908,6 +908,29 @@ describe("buildReviewInstruction — agentes do pr-review-toolkit (#4234)", () =
   // O agente do plugin tem toolset completo e revisa `git diff` unstaged por
   // default — duas armadilhas: revisar o diff errado, e churnar um checkout
   // compartilhado com o coordenador (incidentes 260703/260708).
+  // #17629: a instrução mandava `gh api`, que o guard de review cru bloqueia.
+  it("todo effort manda postar pelos comandos que os guards aceitam", () => {
+    for (const effort of ["low", "high", "max"]) {
+      const msg = buildReviewInstruction("https://github.com/vjpixel/diaria-studio/pull/17", effort);
+      assert.ok(
+        msg.includes(
+          "inline PR comments, one per finding, with `npx tsx scripts/gh-pr-review-api.ts comment --pr 17 --path <file> --line <line> --body-file <file.md>`",
+        ),
+        msg,
+      );
+      assert.ok(msg.includes("A general (non-inline) comment goes through `gh pr comment 17 --body-file <file.md>`"), msg);
+      assert.ok(msg.includes("never with a raw `gh api` call"), msg);
+      assert.ok(msg.includes("post a general comment (`gh pr comment 17 --body-file <file.md>`)"), msg);
+      assert.doesNotMatch(msg, /`gh pr comment`\/`gh api`/);
+    }
+  });
+
+  it("PR de outro repo leva --repo nos dois comandos", () => {
+    const msg = buildReviewInstruction("https://github.com/vjpixel/diaria-design/pull/9", "low");
+    assert.match(msg, /gh-pr-review-api\.ts comment --pr 9 [^`]*--repo vjpixel\/diaria-design`/);
+    assert.match(msg, /gh pr comment 9 --body-file <file\.md> --repo vjpixel\/diaria-design`/);
+  });
+
   it("todo effort exige escopo de diff explícito e agente read-only", () => {
     for (const effort of ["low", "high", "max"]) {
       const msg = buildReviewInstruction(PR, effort);

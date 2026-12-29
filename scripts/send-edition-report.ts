@@ -555,7 +555,8 @@ export function renderManualEditsSection(m: EditionManualEdits, series: SeriesSu
                 .join("")}</ul>`;
       // #9647: título/arte de destaque trocado ou reposicionado — consequência, não conta.
       const cascades = g.cascades?.length ? ` <small>(+${g.cascades.length} em cascata, não contam)</small>` : "";
-      return `<tr><td>${escapeHtml(name)}${g.baseline ? ` <small>(${escapeHtml(g.baseline)})</small>` : ""}</td><td>${status}${cascades}</td></tr>`;
+      const boxes = g.boxes?.length ? ` <small>(+${g.boxes.length} troca(s) de caixa, não contam)</small>` : "";
+      return `<tr><td>${escapeHtml(name)}${g.baseline ? ` <small>(${escapeHtml(g.baseline)})</small>` : ""}</td><td>${status}${cascades}${boxes}</td></tr>`;
     })
     .join("\n");
   // #9641: sequência da meta da #7972 + inclusões (meta intermediária) + cortes (fora da contagem).

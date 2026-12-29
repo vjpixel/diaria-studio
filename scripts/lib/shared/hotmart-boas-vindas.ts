@@ -31,7 +31,11 @@
  *   `sem_email` e `falha_permanente` gravam `hotmart:boas-vindas-pendente:{t}`
  *   (só motivo e data, sem dado pessoal) para o reenvio manual.
  * - 1ª onda: compra aprovada até 21/12/2026, às 23h59 de Brasília, leva o
- *   texto com os bônus. Depois disso, o texto sem eles.
+ *   texto com os bônus dela.
+ * - 2ª onda (vjpixel/fluxo-criativo#87): compra de 29/12/2026 a 16/01/2027, às
+ *   23h59, leva a ficha e, enquanto `SESSAO_1H_DISPONIVEL` for `true`, a sessão
+ *   individual de 1 hora (10 primeiras compras; o editor desliga à mão). Fora
+ *   dos dois períodos, o texto sai sem bônus.
  * - Conversa individual: entra no texto da 1ª onda até o editor desligar à
  *   mão, com a variável `BOAS_VINDAS_SEM_CONVERSA=1` no Worker (decisão do
  *   usuário em 17/12/2026: ele mesmo desliga quando as 20 vagas acabarem).
@@ -63,6 +67,12 @@ export const BREVO_TIMEOUT_MS = 8000;
 export const BREVO_CONTA_TIMEOUT_MS = 2000;
 /** 21/12/2026 às 23h59min59s em Brasília (UTC-3). */
 export const FIM_BONUS_MS = Date.UTC(2026, 11, 22, 2, 59, 59, 999);
+/** Bônus da 2ª onda: de 29/12/2026, 0h, a 16/01/2027, 23h59min59s, em Brasília. */
+export const INICIO_BONUS_2A_ONDA_MS = Date.UTC(2026, 11, 29, 3);
+export const FIM_BONUS_2A_ONDA_MS = Date.UTC(2027, 0, 17, 2, 59, 59, 999);
+/** `false` depois da 10ª compra da 2ª onda, junto com a constante de mesmo nome
+ *  em `workers/site/public/produto/delegueclaude/script.js`. */
+export const SESSAO_1H_DISPONIVEL: boolean = true;
 export const GRUPO_TURMA_URL = "https://chat.whatsapp.com/JtvTzBm6u9d2OktYWVyJwS";
 export const REMETENTE_PADRAO = { email: "pixel@diar.ia.br", name: "Pixel" };
 
@@ -148,6 +158,13 @@ export function ondaDaCompra(ms: number): 1 | 2 {
   return ms <= FIM_BONUS_MS ? 1 : 2;
 }
 
+export type Bonus2aOnda = "nenhum" | "ficha" | "ficha_e_sessao";
+
+export function bonus2aOnda(ms: number, sessaoDisponivel = SESSAO_1H_DISPONIVEL): Bonus2aOnda {
+  if (ms < INICIO_BONUS_2A_ONDA_MS || ms > FIM_BONUS_2A_ONDA_MS) return "nenhum";
+  return sessaoDisponivel ? "ficha_e_sessao" : "ficha";
+}
+
 function escapar(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
@@ -171,7 +188,7 @@ const LINKS = [GRUPO_TURMA_URL, FICHA_PLANEJAMENTO_URL, AGENDA_CONVERSA_URL].fil
  * Monta o e-mail. Parágrafos em texto simples; o HTML é o mesmo texto, com os
  * links clicáveis.
  */
-export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, conversa: boolean): Mensagem {
+export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, conversa: boolean, bonus2: Bonus2aOnda = "nenhum"): Mensagem {
   const saudacao = primeiroNome ? `Oi, ${primeiroNome}!` : "Oi!";
   const paragrafos: string[] = [
     saudacao,
@@ -202,6 +219,17 @@ export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, convers
     } else {
       paragrafos.push(`Preencha a Ficha de Planejamento antes do primeiro encontro: ${FICHA_PLANEJAMENTO_URL}`);
     }
+  }
+  if (onda === 2 && bonus2 !== "nenhum") {
+    const ficha = "a Ficha de Planejamento, com as perguntas que ajudam você a escolher e planejar o seu projeto antes do primeiro encontro";
+    paragrafos.push(bonus2 === "ficha_e_sessao"
+      ? [
+          "Como você comprou até 16/01, também ganhou os bônus:",
+          `- ${ficha};`,
+          "- uma sessão individual de 1 hora para tirar dúvidas depois do curso, entre 24/01 e 04/02. Perto da data, eu aviso como marcar.",
+        ].join("\n")
+      : `Como você comprou até 16/01, também ganhou ${ficha}.`);
+    paragrafos.push(`Preencha a Ficha de Planejamento antes do primeiro encontro: ${FICHA_PLANEJAMENTO_URL}`);
   }
   paragrafos.push("Qualquer dúvida, é só responder este e-mail ou escrever para pixel@diar.ia.br.");
   paragrafos.push("Até 18/01,\nPixel");
@@ -261,7 +289,7 @@ const PRODUTOS = new Map<number, ProdutoBoasVindas>([
     montar(nome, compraMs, env) {
       const onda = ondaDaCompra(compraMs);
       const conversa = onda === 1 && env.BOAS_VINDAS_SEM_CONVERSA !== "1";
-      return { msg: montarMensagem(nome, onda, conversa), onda, conversa };
+      return { msg: montarMensagem(nome, onda, conversa, bonus2aOnda(compraMs)), onda, conversa };
     },
   }],
   [CONTEUDO_AUTENTICO_PRODUTO_ID, {

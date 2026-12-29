@@ -1,7 +1,7 @@
 /** Caixa estável da votação (#11200). Sem rede; dry-run por padrão. */
 import { existsSync, mkdirSync, readFileSync, renameSync, openSync, closeSync, unlinkSync } from "node:fs";
 import { resolve, dirname } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { applyBoxPin, serializeConfigSurgically, type BoxesDivulgacaoConfig } from "./lib/box-slot-pin.ts";
 import { readBallotInput } from "./voto-tema-open.ts";
@@ -102,6 +102,7 @@ export function updateVotoBox(o: { root: string; ciclo: string; push?: boolean; 
     return warning + content;
   } finally { closeSync(fd); unlinkSync(lock); }
 }
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "update-voto-tema-box.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   const { values, flags } = parseArgs(process.argv.slice(2));
   try {

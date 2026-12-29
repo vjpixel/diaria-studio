@@ -26,7 +26,7 @@
  * Exit: 0 ok; 1 uso inválido ou `--answers` mal formado (nada é gravado).
  */
 
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runMain } from "./lib/exit-handler.ts";
 import {
   formatGateQuestions,
@@ -70,6 +70,7 @@ async function main(): Promise<void> {
   process.stdout.write(JSON.stringify(file) + "\n");
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "generic-study-gate-feedback.ts", ["record"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   runMain(main);
 }

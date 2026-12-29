@@ -61,7 +61,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { checkIsAncestor, getDiffLineStats, getOwnCommitsDiffStats } from "./lib/diff-line-stats.ts";
 import { logEvent } from "./lib/run-log.ts";
@@ -141,6 +141,7 @@ function mergeCommitOfPr(pr: number, cwd: string): string | null {
 }
 
 async function main(): Promise<number | void> {
+  if (refuseDryRunValue(process.argv.slice(2), "measure-round-diff-stats")) return 2; // #17711
   const argv = process.argv.slice(2);
   const base = getArg(argv, "base");
   const explicitHead = getArg(argv, "head");

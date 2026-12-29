@@ -241,6 +241,7 @@ function wireCtaForm(fetchImpl: (url: string, options: any) => Promise<any>, ema
   };
   form.querySelector = (sel: string) => selectors[sel] ?? null;
   form.querySelectorAll = (sel: string) => (sel === "input, button" ? [email, optin, website, btn] : []);
+  form.children = [email, optin, website, btn, status];
   form.getAttribute = (attr: string) => (attr === "data-source" ? "hub-google-gemini" : null);
   form.reset = () => {};
 

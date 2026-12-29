@@ -54,7 +54,7 @@
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, join, dirname } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { buildReplayDirName, createReplayFixture, withTemporaryEvalFixtures } from "./lib/replay-stage-input.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import {
@@ -853,6 +853,7 @@ function main(): void {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "eval-prompt-regression.ts", ["live"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

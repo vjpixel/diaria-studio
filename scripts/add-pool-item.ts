@@ -51,7 +51,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expandFileArgs, parseArgsWithTrueDefault, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgsWithTrueDefault, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { writeFilesVerified, type VerifiedWrite } from "./lib/write-files-verified.ts";
 import { SECTIONS, type SectionBucket } from "./lib/section-naming.ts";
 import { stripUseMelhorTempo } from "./lib/lint-checks/use-melhor-tempo.ts"; // #14718
@@ -270,6 +270,7 @@ export function addPoolItem(
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "add-pool-item")) { process.exitCode = 2; return; } // #17711
   const args = parseArgsWithTrueDefault(expandFileArgs(process.argv.slice(2), ["url", "title", "summary"]));
   const editionDir = args["edition-dir"];
   const url = args.url;

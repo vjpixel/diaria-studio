@@ -24,7 +24,7 @@ import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 // crus) porque o call site abaixo é exatamente o padrão acquire→try→
 // finally-release que o helper existe pra encapsular.
 import { withFileLock } from "./lib/file-lock.ts";
-import { getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 
 const ROOT = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 const EAI_USED_PATH = resolve(ROOT, "data", "eia-used.json");
@@ -82,6 +82,7 @@ function isTitlePresent(entries: EaiUsedEntry[], title: string): boolean {
 }
 
 function main() {
+  if (refuseDryRunValue(process.argv.slice(2), "sync-eia-used")) { process.exitCode = 2; return; } // #17711
   let parsed: ReturnType<typeof parseSyncEiaArgs>;
   try {
     parsed = parseSyncEiaArgs(process.argv.slice(2));

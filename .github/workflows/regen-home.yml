@@ -21,7 +21,8 @@ name: Regenerar home às 06:00 BRT
 #
 # A página `/p/{slug}` continua saindo antes, no Stage 6 — decisão explícita
 # do editor (08/09/2026): "a página da edição pode ficar pronta antes, sem
-# problema". A fronteira das 06:00 é só da HOME.
+# problema". Fora dela, o título só aparece a partir das 06:00: na home, no
+# índice, no feed e no "Próxima" da edição anterior (#17756).
 #
 # Por que GitHub Actions e não uma scheduled task no `300`
 # (`scripts/lib/scheduled-tasks.ts`): `gen-home-page.ts` lê SÓ entrada já
@@ -114,6 +115,12 @@ jobs:
 
       - run: npm ci
 
+      # #17756: o "Próxima" da edição anterior só entra quando a data da nova
+      # chega (a publicação da véspera não o grava). Antes dos geradores, que
+      # leem as páginas. Sem mudança de vizinho, não altera arquivo nenhum.
+      - name: Acertar a nav entre edições (/p/)
+        run: npx tsx scripts/backfill-archive-page-links-seo.ts --sync-nav-only
+
       - name: Regenerar index.html
         run: npx tsx scripts/gen-home-page.ts
 
@@ -155,12 +162,12 @@ jobs:
       - name: Regenerar página de vídeos (/videos)
         run: npx tsx scripts/gen-videos-page.ts
 
-      - name: Detectar mudança na home/índice
+      - name: Detectar mudança na home/índice/nav
         id: diff
         run: |
           set -euo pipefail
           # `add` + `diff --cached`: página NOVA (untracked) também conta.
-          git add -- workers/site/public/index.html workers/site/public/archive workers/site/public/feed.xml workers/site/public/videos
+          git add -- workers/site/public/index.html workers/site/public/archive workers/site/public/feed.xml workers/site/public/videos workers/site/public/p
           git diff --cached --binary > "$RUNNER_TEMP/regen.patch"
           if [ -s "$RUNNER_TEMP/regen.patch" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -192,6 +199,7 @@ jobs:
           test/site-archive-index-8353.test.ts
           test/site-feed-8333.test.ts
           test/site-videos-13323.test.ts
+          test/site-archive-nav-ordem-17756.test.ts
 
       - name: Entregar o patch ao job de publicação
         if: steps.diff.outputs.changed == 'true'
@@ -262,9 +270,9 @@ jobs:
           # workflow gera (nem o script de merge, que roda com o token).
           bash .github/scripts/apply-bot-patch.sh "$RUNNER_TEMP/regen.patch" \
             workers/site/public/index.html workers/site/public/archive \
-            workers/site/public/feed.xml workers/site/public/videos
+            workers/site/public/feed.xml workers/site/public/videos workers/site/public/p
           git commit -m "chore(#7686): regenera home das 06:00 BRT" \
-                     -m "Regeneração automática de workers/site/public/index.html e do índice do acervo (workers/site/public/archive/, #8353) para incluir a edição cuja data de envio chegou. Gerado por .github/workflows/regen-home.yml."
+                     -m "Regeneração automática de workers/site/public/index.html e do índice do acervo (workers/site/public/archive/, #8353) e da nav entre edições (workers/site/public/p/, #17756) para incluir a edição cuja data de envio chegou. Gerado por .github/workflows/regen-home.yml."
           git push --force origin "$BRANCH"
 
           # A branch leva a data: busca só PR ABERTA (a 2ª execução do dia
@@ -277,7 +285,7 @@ jobs:
             gh pr create --base master --head "$BRANCH" \
               --title "chore(#7686): regenera home das 06:00 BRT" \
               --body "$(printf '%s\n' \
-                'Regeneração automática da home (`workers/site/public/index.html`) no horário de envio da edição.' \
+                'Regeneração automática da home (`workers/site/public/index.html`) e da nav entre edições (`workers/site/public/p/`) no horário de envio da edição.' \
                 '' \
                 'Aberta por `.github/workflows/regen-home.yml`, que mergeia quando os checks passam. O `deploy-site.yml` publica o Worker `site` no push em master.' \
                 '' \

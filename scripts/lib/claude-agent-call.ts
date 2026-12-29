@@ -2,8 +2,11 @@
  * claude-agent-call.ts (#16273) — chama um agente do projeto por `claude --print`
  * (assinatura, #5608) e devolve o JSON da resposta. Só lê o arquivo do agente.
  */
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BACKEND_ENV } from "./agy-stage-exec.ts";
 import { callClaudeCli, ClaudeCliError } from "./claude-cli-subprocess.ts";
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
 import { restrictedChildEnv } from "./stage-child-env.ts";
@@ -31,9 +34,51 @@ export interface AgentCallOptions {
   tools: readonly string[];
   timeoutMs: number;
   call?: typeof callClaudeCli;
+  /** #17572: default `process.env`; o backend `agy` troca o processo que atende. */
+  env?: NodeJS.ProcessEnv;
+  spawn?: typeof spawnSync;
+}
+
+/** O lookbehind mantém o custo linear em texto longo sem espaço. */
+const imageNames = (text: string): string[] => text.match(/(?<![\w.-])[\w.-]+\.(?:jpe?g|png|webp)\b/gi) ?? [];
+
+/**
+ * Mesmo agente pelo `agy` (`scripts/agy-agent.ts`). Lá não há leitura de disco:
+ * as imagens que o pedido cita e existem em `cwd` seguem anexadas.
+ */
+function askAgyAgent(agent: string, input: string, opts: AgentCallOptions): string {
+  const dir = mkdtempSync(join(tmpdir(), "agy-ask-"));
+  try {
+    const file = join(dir, "input.txt");
+    writeFileSync(file, input);
+    const cited = opts.tools.includes("Read") ? [...new Set(imageNames(input))] : [];
+    // Nome que só aparece dentro de URL não é pedido de anexo: não avisa (#17727).
+    const asked = new Set(imageNames(input.replace(/(?::\/\/|\bwww\.)[^\s"'<>()[\]{},;|`]*/gi, " ")));
+    const absent = cited.filter((n) => !existsSync(join(opts.cwd, n)));
+    const missing = absent.filter((n) => asked.has(n));
+    if (missing.length) console.error(`[aviso] ${agent}: imagem citada não existe em ${opts.cwd} e não foi anexada: ${missing.join(", ")}`);
+    const images = cited.filter((n) => !absent.includes(n)).map((n) => join(opts.cwd, n));
+    const r = (opts.spawn ?? spawnSync)(
+      process.execPath,
+      [
+        "--import", "tsx", join(opts.rootDir, "scripts", "agy-agent.ts"), "--agent", agent, "--input-file", file,
+        "--timeout-seconds", String(Math.ceil(opts.timeoutMs / 1000)), ...images.flatMap((p) => ["--image", p]),
+      ],
+      { cwd: opts.rootDir, env: restrictedChildEnv(opts.env ?? process.env), encoding: "utf8", timeout: opts.timeoutMs * 2 + 60_000, windowsHide: true },
+    );
+    if (r.status !== 0) throw new AgentCallError(`${agent}: ${String(r.stderr || r.error?.message || `agy saiu ${r.status}`).trim().slice(-600)}`);
+    try {
+      return (JSON.parse(String(r.stdout).trim().split("\n").at(-1)!) as { reply: string }).reply;
+    } catch (e) {
+      throw new AgentCallError(`${agent}: saída ilegível de agy-agent.ts: ${(e as Error).message}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export function askProjectAgent<T>(agent: string, input: string, opts: AgentCallOptions): T {
+  if ((opts.env ?? process.env)[BACKEND_ENV] === "agy") return parseJsonReply<T>(askAgyAgent(agent, input, opts));
   const md = readFileSync(join(opts.rootDir, ".claude", "agents", `${agent}.md`), "utf8");
   const spec = parseAgentModelSpec(md);
   if (!spec.model) throw new Error(`${agent}.md sem model`);

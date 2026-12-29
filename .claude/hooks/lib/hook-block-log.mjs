@@ -8,10 +8,10 @@
 // exatamente ela). A mensagem de deny NUNCA é gravada: várias interpolam
 // comando, caminho ou trecho do input.
 
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hookRunLogEvent, runLogInflightDir, spawnInSlot, spoolHookRunLogLine } from "./hook-run-log.mjs";
 
 /** Motivo fixo por hook que bloqueia. Hook novo que nega entra aqui. */
 export const HOOK_BLOCK_MOTIVOS = Object.freeze({
@@ -90,13 +90,16 @@ export function logHookBlock(hook, reason, constants = {}, { env = process.env }
       Object.keys(constants).find((k) => k.includes("REASON") && typeof constants[k] === "string" && constants[k] === reason) ??
       "dinamico";
     const event = { hook: name, motivo: HOOK_BLOCK_MOTIVOS[name] ?? "sem motivo cadastrado", codigo };
-    const child = spawn(process.execPath, [WRITER, JSON.stringify(event), env.DIARIA_HOOK_BLOCK_LOG_ROOT ?? ""], {
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
+    const failed = spawnInSlot((marker) => [WRITER, JSON.stringify(event), env.DIARIA_HOOK_BLOCK_LOG_ROOT ?? "", marker], {
+      dir: runLogInflightDir(),
     });
-    child.on("error", () => {});
-    child.unref();
+    if (failed !== null) {
+      // Só lê o `.git`: `hookBlockLogRoot` abriria `data/` neste processo.
+      const root = env.DIARIA_HOOK_BLOCK_LOG_ROOT || mainCheckoutRoot(join(LIB_DIR, "..", "..", ".."));
+      spoolHookRunLogLine(root, hookRunLogEvent(event.hook, "info", "hook_block", event), {
+        requireData: !env.DIARIA_HOOK_BLOCK_LOG_ROOT,
+      });
+    }
   } catch {
     // o registro nunca muda a decisão do hook
   }

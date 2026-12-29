@@ -1413,4 +1413,16 @@
       <news:title>Quem manda nos agentes da Anthropic? Outros agentes</news:title>
     </news:news>
   </url>
+  <url>
+    <loc>https://diar.ia.br/p/usa-o-claude-no-desktop-ele-podia-vasculhar-sua-maquina</loc>
+    <lastmod>2026-12-29</lastmod>
+    <news:news>
+      <news:publication>
+        <news:name>diar.ia.br</news:name>
+        <news:language>pt</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-29T00:00:00.000Z</news:publication_date>
+      <news:title>Usa o Claude no Desktop? Ele podia vasculhar sua máquina</news:title>
+    </news:news>
+  </url>
 </urlset>

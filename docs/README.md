@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (216 arquivos)
+## Índice (218 arquivos)
 
-### `docs/` (200)
+### `docs/` (202)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -27,6 +27,7 @@
 | [`agent-eval-pr-14532.md`](./agent-eval-pr-14532.md) | Evidência do gate de eval — PR #14532 | A run 46533600137 falhou porque o diff alterou o corpo de `.claude/agents/writer-destaque.md` sem resultado de eval registrado (label `agent-eval:passed`… |
 | [`agent-migration-triage.md`](./agent-migration-triage.md) | Triagem: agentes LLM → scripts TS determinísticos (#1094) | Decisão por agente atual em `.claude/agents/`, com follow-ups concretos. Substitui (consolida) as análises prévias em `archive/llm-ts-migration-analysis.md` e… |
 | [`ai-crawlers-policy.md`](./ai-crawlers-policy.md) | Crawlers de IA ficam liberados nas nossas superfícies | Movido do `CLAUDE.md` (#6935 PR 2 — curadoria do teto de bytes). Enforcement real é a config de zona da Cloudflare + os `robots.txt` servidos pelos Workers de… |
+| [`antigravity-edicao.md`](./antigravity-edicao.md) | Edição no Antigravity (`agy`) (#17569) | O Claude Code segue como padrão. As skills `-agy` rodam o mesmo playbook na assinatura do Google, sem chave de API paga e com os créditos de IA desligados nos… |
 | [`antigravity-image.md`](./antigravity-image.md) | Backend de imagem Antigravity (#16011) | `image_generator: "antigravity"` usa `antigravity.model` e `antigravity.timeout_seconds`. `antigravity.fallback` configura um único fallback (o fallback do… |
 | [`apex-cutover-rollback.md`](./apex-cutover-rollback.md) | Plano de rollback do cutover do apex `diar.ia.br` (#467) | Preparado em 25/08/2026, antes de qualquer ação. Existe porque a capacidade central do cutover — `custom_domain = true` no apex depois que a Beehiiv soltar o… |
 | [`apex-cutover-status-5125.md`](./apex-cutover-status-5125.md) | Verificação do cutover do apex — #5125 |  |
@@ -71,7 +72,7 @@
 | [`claude-md-uso-e-sessoes.md`](./claude-md-uso-e-sessoes.md) | Como usar e sessões (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
 | [`claude-pilot-design.md`](./claude-pilot-design.md) | Piloto: newsletter focada em Claude (Anthropic ecossistema) — Design (#60) | Versão: draft 2026-05-08 · Owner: Pixel · Status: pre-launch experiment design |
 | [`claude-session-version-drift-alarm-setup.md`](./claude-session-version-drift-alarm-setup.md) | Alarme de drift de versão em sessão Claude Code de vida longa | Isto é um alarme SEM POLÍTICA (opção 3 do #6927, decisão do editor). Ele não reinicia sessão nenhuma, não desliga o auto-update, e não escolhe entre as duas… |
-| [`codex-image-setup.md`](./codex-image-setup.md) | Codex como gerador de imagens (#9088) | `platform.config.json → image_generator = "codex"` (padrão desde #16277) gera as imagens pelo Codex CLI, que usa a assinatura ChatGPT, sem cobrança por uso… |
+| [`codex-image-setup.md`](./codex-image-setup.md) | Codex como gerador de imagens (#9088) | O Codex CLI é a reserva do `agy` na geração de imagens (#17651; era o principal desde #16277). Ele usa a assinatura ChatGPT, sem cobrança por uso (princípio… |
 | [`cohorts-schedule.md`](./cohorts-schedule.md) | Agendamento do crawl de coortes de engajamento (#2426, só v2 desde #9330) | A tabela de Coortes de engajamento do clarice-dashboard é um snapshot pré-computado: o dashboard só lê o KV (`cohorts:engagement`); quem popula é… |
 | [`comfyui-setup.md`](./comfyui-setup.md) | ComfyUI Setup — diar.ia.br Studio | Guia para instalar e configurar o ComfyUI com LoRA Van Gogh impasto para geração das imagens da newsletter. |
 | [`context-caching-audit-3438.md`](./context-caching-audit-3438.md) | Auditoria de context caching — `context/` (#3438) | Medições refeitas em 260809 — ver `docs/token-usage-audit-260809.md`. `context/` passou de 24 arquivos / 204.888 bytes para 36 / 277.077 (+35% em 24 dias); o… |
@@ -117,6 +118,7 @@
 | [`gtm-signup-tracking-setup.md`](./gtm-signup-tracking-setup.md) | GTM — material de importação: gatilho único de cadastro (#5546) | Preparado para a #5500 ("gatilho único de cadastro no GTM"), que carrega a label `windows` e exige interface logada — a importação, publicação e verificação em… |
 | [`headless-context-trim.md`](./headless-context-trim.md) | Corte do contexto fixo nos spawns headless (#14930) | Toda sessão de Claude Code carrega, antes da 1ª resposta, as definições dos conectores claude.ai e dos plugins sincronizados da conta. O app desktop do editor… |
 | [`home-meta-check-setup.md`](./home-meta-check-setup.md) | Smoke-test dos eixos de drift da home/edição pública | Nome herdado, escopo mudou (#6498, 28/08/2026). Até o cutover do apex (#467), a home `https://diar.ia.br/` era um tema Beehiiv — daí o nome original… |
+| [`hooks-data-drive.md`](./hooks-data-drive.md) | Hooks síncronos e `data/` no Google Drive (#17681, #17142) | `data/` é link para o Google Drive. No Zen, a abertura de um arquivo ali já não voltou (pilha de kernel em #17142), e um hook síncrono preso nisso trava a… |
 | [`http-retry-inventory.md`](./http-retry-inventory.md) | Inventário de retry HTTP — #14127 | Levantamento em 26/11/2026, antes da substituição. A estimativa de ~20 da issue não é um total confirmado: a busca abaixo encontra também polling, locks… |
 | [`hub-drift-check-setup.md`](./hub-drift-check-setup.md) | Smoke-test de drift entre HUB_META e o Worker `arquivo` publicado | `test/hub-registry-completeness.test.ts` cruza os 3 registries de hub temático (`HUB_LOADERS`, `HUB_REGISTRY`, `HUB_META`) entre si — 6 asserções, CI… |
 | [`infra-300-watchdog.md`](./infra-300-watchdog.md) | Vigia externo do 300 (#12981) | Deployado e armado em 25/11/2026 (Worker com secrets Gmail, cron `*/5`, timer de heartbeat no 300). Ensaio feito no mesmo dia (passo 6 abaixo): 1 e-mail… |

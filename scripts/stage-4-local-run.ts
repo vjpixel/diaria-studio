@@ -54,7 +54,7 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { fatalAsExit2 } from "./lib/cli-in-process.ts";
 import { logEvent } from "./lib/run-log.ts";
 import {
@@ -250,7 +250,8 @@ async function main(): Promise<void> {
   process.exitCode = result.code;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "stage-4-local-run.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error("Fatal:", e);
     process.exit(2);

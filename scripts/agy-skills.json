@@ -1,0 +1,13 @@
+{
+  "sourceDir": ".claude/skills",
+  "skills": {
+    "humanizador": {
+      "source": "~/.claude/skills/humanizador/SKILL.md",
+      "description": "Remove marcas de texto gerado por IA em português brasileiro. Use ao editar ou revisar textos para que soem mais naturais.",
+      "notes": [
+        "O playbook mora no perfil do usuário (`~` é a pasta dele). Se o arquivo não existir, pare e peça ao editor para seguir o passo do humanizador em `docs/setup.md`.",
+        "Trabalhe no texto que o editor passar e siga todos os passos do playbook, sem resumir o processo."
+      ]
+    }
+  }
+}

@@ -21,7 +21,7 @@
  * Env: BREVO_DIARIA_API_KEY, REATIVAR_SECRET (o mesmo do worker `reativar`).
  */
 
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { brevoGet, brevoPost, brevoPut } from "./lib/brevo-client.ts";
 import { computeReativarToken, isReusableReativarToken, REATIVAR_TOKEN_ATTR } from "./lib/shared/reativar-token.ts";
@@ -97,6 +97,7 @@ export async function runInjectReativarToken(args: {
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "inject-reativar-token-brevo")) { process.exitCode = 2; return; } // #17711
   loadProjectEnv();
   const { flags, values } = parseArgs(process.argv.slice(2));
   const listId = Number(values["list-id"]);

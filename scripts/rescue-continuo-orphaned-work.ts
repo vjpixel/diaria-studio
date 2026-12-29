@@ -55,7 +55,7 @@ import {
   type RescueOutcome,
   type MasterCommitRescueOutcome,
 } from "./lib/continuo-tick-closure.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import type { GitSpawnFn as SpawnFn, SpawnResult } from "./lib/spawn-types.ts";
 
 /** Adapta `execFileSync` (usado só aqui, `gh pr create`) pro formato
@@ -397,6 +397,7 @@ function main(): void {
   process.exitCode = process.exitCode ?? 0;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "rescue-continuo-orphaned-work.ts", ["push"])) process.exit(2); // #17730
 // Guard (#7340, achado ao vivo durante a implementação desta própria issue):
 // sem isto, qualquer `import` deste módulo — inclusive de um teste que só
 // quer `resolveRescuedExitCode` — executava `main()` de verdade contra o

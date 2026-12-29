@@ -22,7 +22,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { checkOneOffScriptValidity, REPORT_ONLY_ONE_OFF_NAME_PATTERN } from "./lib/one-off-script-validity.ts";
 import { findScriptsSemChamador } from "./lib/scripts-sem-chamador.ts";
 import {
@@ -237,6 +237,7 @@ function main(): void {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "dead-code-report.ts", ["publish"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

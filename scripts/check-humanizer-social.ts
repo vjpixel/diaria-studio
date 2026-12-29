@@ -127,7 +127,7 @@ import { refreshSocialHash } from "./refresh-social-hash.ts";
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { lintAntithesisReveal, lintTrailingEditorialHook, type AntithesisRevealMatch, type TrailingEditorialHookMatch } from "./lint-social-md.ts";
 import { computeSectionHashes, extractSocialSections, isCardsSection } from "./lib/social-lint-rules.ts"; // #3446: hash por-seção p/ re-humanização scoped
 import { editionUrlCandidates, hashSocialContent, socialMatchesSealHash } from "./lib/humanizer-social-seal.ts"; // #9679: fonte única do sha256
@@ -718,7 +718,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   if (!editionDirArg) {
     console.error(
       "Uso: check-humanizer-social.ts [--write|--check|--reseal-surgical|--record-run|--record-clarice-pending|--provenance] --edition-dir data/editions/AAMMDD/ " +
-        "[--bypass-reason <motivo>] [--unproven-ok <motivo> [--unproven-ok-section d2,...] [--clarice-unavailable <desfecho>]] [--step humanizador|clarice --pre <arq> --post <arq> [--sections a,b] [--note <motivo>]]",
+        "[--bypass-reason <motivo>] [--unproven-ok <motivo> [--unproven-ok-section d2,...] [--clarice-unavailable <desfecho>]] [--step humanizador|clarice --pre <arq> --post <arq> [--sections a,b] [--note <motivo> | --clarice-rejected <motivo>]]",
     );
     process.exit(1);
   }
@@ -755,6 +755,16 @@ export function main(argv: string[] = process.argv.slice(2)): void {
       process.exit(1);
     }
     const note = values["note"]?.trim() || undefined;
+    // #17635: a Clarice rodou e as sugestões foram recusadas.
+    const rejected = values["clarice-rejected"]?.trim() || undefined;
+    if (flags.has("clarice-rejected") || (values["clarice-rejected"] !== undefined && !rejected)) {
+      console.error('[check-humanizer-social] ERRO: --clarice-rejected exige o motivo: --clarice-rejected "<motivo>" (#17635). Nada foi gravado.');
+      process.exit(1);
+    }
+    if (rejected && (step !== "clarice" || note)) {
+      console.error("[check-humanizer-social] ERRO: --clarice-rejected só vale para --step clarice e não combina com --note (#17635). Nada foi gravado.");
+      process.exit(1);
+    }
     if (note && step === "humanizador") {
       // #11609 (restaurado no #13933): snapshots idênticos não provam o humanizador nem com motivo — o caminho é --unproven-ok no --write.
       console.error(
@@ -777,15 +787,16 @@ export function main(argv: string[] = process.argv.slice(2)): void {
       readFileSync(prePath, "utf8"),
       readFileSync(postPath, "utf8"),
       sections,
-      { note },
+      { note, rejected },
     );
-    if (plan.noop && !note) {
+    if (plan.noop && !note && !rejected) {
       // #11674/#11609: recusa sem gravar — snapshots iguais em todo o escopo não provam o passo.
       console.error(
         step === "clarice"
           ? "[check-humanizer-social] RECUSADO — --pre e --post são idênticos em todo o escopo: nada prova que a Clarice rodou. " +
               'Se ela rodou e não sugeriu nada, repita com --note "<motivo>" (fica gravado no run e aparece como ' +
-              '"sem sugestões" no --provenance). Se a Clarice está FORA DO AR, não use --note: ' +
+              '"sem sugestões" no --provenance). Se ela sugeriu e tudo foi recusado, use ' +
+              '--clarice-rejected "<motivo>" (#17635). Se a Clarice está FORA DO AR, não use --note: ' +
               "--record-clarice-pending --reason clarice_unavailable (#13848), ou --clarice-unavailable no " +
               "stage4-social-reseal.ts seal (#14957). Nada foi gravado (#11674)."
           : "[check-humanizer-social] RECUSADO — --pre e --post são idênticos em todo o escopo: nada prova que o humanizador rodou " +
@@ -889,7 +900,11 @@ export function main(argv: string[] = process.argv.slice(2)): void {
         : r.kept
           ? " (texto mantido)"
           : "";
-      const claricePlain = r.clarice_unchanged ? " (sem sugestões, --note)" : ""; // #11674
+      const claricePlain = r.clarice_rejected
+        ? ` (rodou, sugestões recusadas: ${r.clarice_rejected})` // #17635
+        : r.clarice_unchanged
+          ? " (sem sugestões, --note)" // #11674
+          : "";
       // #13848: pendência registrada com --record-clarice-pending.
       const pending = r.clarice_pending ? claricePendingFor(sectionHashes[r.section], record) : undefined;
       const clariceLabel = r.clarice
@@ -1057,6 +1072,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "check-humanizer-social.ts", ["write", "reseal-surgical", "record-run", "record-clarice-pending"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

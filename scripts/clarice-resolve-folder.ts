@@ -12,7 +12,7 @@
  *   npx tsx scripts/clarice-resolve-folder.ts [--name "Clarice novos"]
  *   # stdout: JSON { folderId, resolved, error? }
  */
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { resolveOrCreateBrevoFolder } from "./lib/brevo-client.ts";
 
@@ -57,7 +57,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   console.log(JSON.stringify(result, null, 2));
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-resolve-folder.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(String((e as Error)?.stack || e));
     process.exit(1);

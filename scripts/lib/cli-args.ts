@@ -175,6 +175,12 @@ export function hasFlag(argv: string[], flag: string): boolean {
   return parseArgs(argv).flags.has(flag);
 }
 
+/** #17747: scripts cujo ensaio tem outro nome; a recusa cita o nome. */
+const REHEARSAL_HINTS: Record<string, string> = {
+  "clarice-envio-run.ts": "--plan-only",
+  "run-merge-train.ts": "scripts/plan-merge-train.ts (só mostra o plano)",
+};
+
 /**
  * #17292: recusa `--dry-run` num script que a ignoraria e escreveria de verdade.
  * Sem `effectFlags`, o script não tem modo de ensaio e qualquer `--dry-run`
@@ -191,7 +197,8 @@ export function refuseDryRun(
   const has = (flag: string) => argv.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
   if (!has("dry-run")) return false;
   if (effectFlags === undefined) {
-    err(`[${script}] --dry-run recusado: este script não tem modo de ensaio. Nada foi feito (#17292).`);
+    const rehearsal = REHEARSAL_HINTS[script];
+    err(`[${script}] --dry-run recusado: este script ${rehearsal ? `não aceita essa flag, o ensaio é ${rehearsal}` : "não tem modo de ensaio"}. Nada foi feito (#17292).`);
     return true;
   }
   const effect = effectFlags.find(has);

@@ -75,7 +75,7 @@ describe("sources RSS fixes (#1266)", () => {
     "Microsoft",          // feed 200 mas 0 items (stale)
     // "Mistral AI News" saiu desta lista em #9644: ganhou mistral.ai/news/rss
     // (achado em #9424, 02/10/2026) — assertion positiva abaixo.
-    "Anthropic",          // sem feed oficial conhecido
+    // "Anthropic" saiu em #17675: lê o sitemap.xml oficial, filtrado por seção e pela data da página.
     // "Agent Pulse" removida em #1637-39: roundup newsletter no aggregator-blocklist
     // (agentpulse.beehiiv.com), conteúdo sempre filtrado → desativada de sources.csv.
     // #8110: sitemap.xml não é RSS (nunca foi, confirmado 403 em qualquer

@@ -34,6 +34,10 @@ import {
   FICHA_PLANEJAMENTO_URL,
   AGENDA_CONVERSA_URL,
   ondaDaCompra,
+  bonus2aOnda,
+  FIM_BONUS_2A_ONDA_MS,
+  INICIO_BONUS_2A_ONDA_MS,
+  SESSAO_1H_DISPONIVEL,
 } from "../scripts/lib/shared/hotmart-boas-vindas.ts";
 import { makeTrackedKv, type TrackedKv } from "./_helpers/make-tracked-kv.ts";
 
@@ -167,6 +171,19 @@ describe("boas-vindas da turma: regras puras", () => {
     assert.ok(!/Ficha de Planejamento[^.]*PDF/.test(comConversa.texto));
   });
 
+  it("2ª onda: bônus só no período, e a sessão de 1 hora só enquanto houver vaga (fluxo-criativo#87)", () => {
+    assert.equal(bonus2aOnda(INICIO_BONUS_2A_ONDA_MS - 1, true), "nenhum");
+    assert.equal(bonus2aOnda(INICIO_BONUS_2A_ONDA_MS, true), "ficha_e_sessao");
+    assert.equal(bonus2aOnda(Date.UTC(2027, 0, 17, 2, 59), true), "ficha_e_sessao"); // 16/01 23h59 BRT
+    assert.equal(bonus2aOnda(FIM_BONUS_2A_ONDA_MS + 1, true), "nenhum");
+    assert.equal(bonus2aOnda(INICIO_BONUS_2A_ONDA_MS, false), "ficha");
+    const com = montarMensagem("Maria", 2, false, "ficha_e_sessao").texto;
+    assert.ok(com.includes("sessão individual de 1 hora") && com.includes("24/01 e 04/02") && com.includes(FICHA_PLANEJAMENTO_URL));
+    assert.ok(!/30 minutos|1ª onda|conversa/i.test(com));
+    const sem = montarMensagem("Maria", 2, false, "ficha").texto;
+    assert.ok(sem.includes(FICHA_PLANEJAMENTO_URL) && !sem.includes("sessão individual"));
+  });
+
   it("todas as versões citam o Guia do Curso e as skills", () => {
     for (const m of [montarMensagem("Maria", 1, true), montarMensagem("Maria", 1, false), montarMensagem("Maria", 2, false)]) {
       assert.ok(m.texto.includes("Guia do Curso em PDF") && m.texto.includes("as skills usadas nas demonstrações"));
@@ -223,6 +240,14 @@ describe("boas-vindas da turma: webhook", () => {
     await worker.fetch(webhook(payload({ aprovada: APROVADA_2A_ONDA })), envWith(kv));
     assert.equal(chamadas.length, 1);
     assert.ok(!/bônus da 1ª onda/i.test(String(chamadas[0]!.body.textContent)));
+  });
+
+  it("compra na 2ª onda recebe os bônus dela pelo webhook (fluxo-criativo#87)", async () => {
+    const kv = makeTrackedKv({}, { listPageSize: 1 });
+    await worker.fetch(webhook(payload({ aprovada: INICIO_BONUS_2A_ONDA_MS + 60_000 })), envWith(kv));
+    const texto = String(chamadas[0]!.body.textContent);
+    assert.ok(texto.includes(FICHA_PLANEJAMENTO_URL));
+    assert.equal(texto.includes("sessão individual de 1 hora"), SESSAO_1H_DISPONIVEL);
   });
 
   it("com BOAS_VINDAS_SEM_CONVERSA=1 a 1ª onda sai sem a conversa individual", async () => {

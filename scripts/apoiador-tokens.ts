@@ -50,7 +50,7 @@
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { kitFetch } from "./lib/kit-client.ts";
 import { fetchKitCustomFieldKeys } from "./lib/kit-worker-custom-fields-guard.ts";
@@ -266,6 +266,7 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   if (result.failed > 0) process.exit(1);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "apoiador-tokens.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     const guard = e instanceof ApoiadorTokensError;

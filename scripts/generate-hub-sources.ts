@@ -15,7 +15,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import type { RawCachedPost } from "./lib/raw-cached-post.ts";
 import {
   HUB_KEYWORD_PATTERNS,
@@ -83,6 +83,7 @@ function runGenerate(hub: string, opts: { dryRun: boolean }, posts?: RawCachedPo
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "generate-hub-sources")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const all = argv.includes("--all");
   const hubIdx = argv.indexOf("--hub");

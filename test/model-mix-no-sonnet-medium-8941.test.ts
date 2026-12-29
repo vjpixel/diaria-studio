@@ -310,6 +310,7 @@ describe("#16650 — pares decididos", () => {
       (n): [string, string, string] => [agent(n), "claude-haiku-5-5", "medium"],
     ),
     [agent("carrossel-roteirista"), "claude-opus-5-6", "low"],
+    [agent("carrossel-conferente"), "claude-opus-5-6", "low"],
     // `low` empatou com `medium` numa edição passada (26/12/2026).
     [agent("writer-monthly"), "claude-opus-5-6", "low"],
     [agent("writer-anual"), "claude-opus-5-6", "low"],

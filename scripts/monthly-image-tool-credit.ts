@@ -27,7 +27,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { isValidMonthlyCycle, monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { applyImageToolToMonthlyDraft } from "./lib/mensal/monthly-image-tool-draft.ts";
 import { resolveEditionImageGenerator } from "./lib/shared/image-generator-sidecar.ts";
@@ -78,6 +78,7 @@ export function runImageToolCredit(o: RunImageToolCreditOptions): number {
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "monthly-image-tool-credit")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const cycle = getArg(argv, "cycle");
   if (!isValidMonthlyCycle(cycle)) {

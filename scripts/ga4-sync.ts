@@ -77,7 +77,7 @@ import { fileURLToPath } from "node:url";
 
 import { gFetch, GoogleAuthError } from "./google-auth.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getIntArg, getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getIntArg, getStringArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   resolveGa4PropertyId,
   runGa4Report,
@@ -295,6 +295,7 @@ export function saveSnapshot(
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "ga4-sync")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const dryRun = hasFlag(argv, "dry-run");
   let days: number;

@@ -52,7 +52,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, 
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runTsx } from "./lib/run-tsx.ts";
 import { md5OfFile } from "./lib/shared/file-md5.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
@@ -533,6 +533,7 @@ export async function applyBoxSlotToEdition(opts: ApplyBoxSlotToEditionOpts): Pr
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "apply-box-slot")) { process.exitCode = 2; return; } // #17711
   const { values } = parseArgs({
     options: {
       edition: { type: "string" },

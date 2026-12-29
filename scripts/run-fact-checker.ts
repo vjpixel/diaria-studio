@@ -35,7 +35,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { sectionHeaderRegex, ALL_SECTION_NAMES_PATTERN } from "./lib/section-naming.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { fetchSourceText } from "./fetch-source-text.ts";
@@ -55,6 +55,8 @@ import {
   partialCoverageProblems,
   PARTIAL_FILE,
   planFactCheckScope,
+  POOL_UNIT,
+  poolDelta,
   readUnitSourceInputs,
   sameUnitHashes,
   SCOPE_FILE,
@@ -1049,6 +1051,7 @@ export function planScopeForEdition(editionDir: string, opts: { forceFull?: bool
   const scope = planFactCheckScope(parseUnitHashes(previous?.unit_hashes), stamps.unit_hashes, {
     hasPreviousResult,
     forceFull: opts.forceFull,
+    previousClaims: hasPreviousResult ? (previous!.claims as FactClaim[]) : undefined,
   });
   const file: FactCheckScopeFile = { ...scope, planned_at: new Date().toISOString(), ...stamps };
   mkdirSync(internalDir, { recursive: true });
@@ -1090,11 +1093,15 @@ export function fullPlanStamps(
  * quando não há plano legível, o plano não é `none`, ou os hashes por unidade
  * do resultado não são os que o plano comparou (o `fact-check.json` não é o
  * que o plano declarou intacto).
+ * (#17634) Plano NENHUMA com item removido ou box trocado: os hashes do pool
+ * diferem, e o recarimbo só vale com os claims sem dono descartados (`claims`
+ * no retorno), refeito aqui sobre o resultado, nunca lido do plano.
  */
 export function nonePlanStamps(
   internalDir: string,
   resultUnitHashes: unknown,
-): { content_hash: FactCheckContentHash; unit_hashes: FactCheckUnitHashes } | null {
+  resultClaims: FactClaim[] = [],
+): { content_hash: FactCheckContentHash; unit_hashes: FactCheckUnitHashes; claims?: FactClaim[] } | null {
   try {
     const scope = JSON.parse(readFileSync(join(internalDir, SCOPE_FILE), "utf8")) as Partial<FactCheckScopeFile>;
     if (scope.mode !== "none") return null;
@@ -1102,8 +1109,14 @@ export function nonePlanStamps(
     const planUnits = parseUnitHashes(scope.unit_hashes);
     const resultUnits = parseUnitHashes(resultUnitHashes);
     if (!contentHash || !planUnits || !resultUnits) return null;
-    if (!sameUnitHashes(planUnits, resultUnits)) return null;
-    return { content_hash: contentHash, unit_hashes: planUnits };
+    const stamps = { content_hash: contentHash, unit_hashes: planUnits };
+    const delta = poolDelta(resultUnits, planUnits, resultClaims);
+    const withoutPool = (h: FactCheckUnitHashes) => ({ ...h, units: { ...h.units, [POOL_UNIT]: "" } });
+    if (!sameUnitHashes(withoutPool(planUnits), withoutPool(resultUnits))) return null;
+    if (delta && !delta.full && delta.recheck.length === 0) {
+      return { ...stamps, ...(delta.dropped.length > 0 ? { claims: delta.kept } : {}) };
+    }
+    return sameUnitHashes(planUnits, resultUnits) ? stamps : null;
   } catch {
     return null;
   }
@@ -1113,7 +1126,8 @@ export function formatScopeInstructions(scope: FactCheckScopeFile, editionDir: s
   const internal = `${editionDir.replace(/[/\\]+$/, "")}/_internal`;
   if (scope.mode === "none") {
     return [
-      `  Escopo do fact-check (#14035): NENHUMA unidade mudou (${scope.reason}) — não despachar o fact-checker;`,
+      `  Escopo do fact-check (#14035): NENHUMA unidade a checar (${scope.reason}) — não despachar o fact-checker;`,
+      ...(scope.pool_dropped ? [`    o passo 2 descarta ${scope.pool_dropped} claim(s) de item removido ou box trocado (#17634);`] : []),
       `    seguir direto para o passo 2 com --input-json ${internal}/fact-check.json --check-blocking.`,
     ];
   }
@@ -1121,6 +1135,7 @@ export function formatScopeInstructions(scope: FactCheckScopeFile, editionDir: s
     return [
       `  Escopo do fact-check (#14035): PARCIAL — rechecar ${scope.units.join(", ")}; reaproveitar ${scope.reused.join(", ") || "(nada)"}.`,
       `    Despachar o fact-checker com units: ${JSON.stringify(scope.units)} e out_path: ${internal}/${PARTIAL_FILE};`,
+      ...(scope.pool_items ? [`    e com pool_items: ${JSON.stringify(scope.pool_items)} (só estes itens do pool, #17634);`] : []),
       `    passo 2: --input-json ${internal}/${PARTIAL_FILE} --merge-partial --check-blocking.`,
     ];
   }
@@ -1167,9 +1182,20 @@ export function mergePartialIntoResult(
     scope.units,
     (rawPartial as { units?: unknown } | null)?.units,
     partial.claims,
+    { planned: scope.pool_items, echoed: (rawPartial as { pool_items?: unknown } | null)?.pool_items },
   );
   if (problems.length > 0) throw new Error(`parcial não cobre o plano: ${problems.join("; ")}`);
-  const { claims } = mergePartialClaims(previous.claims, partial.claims, scope.units);
+  // #17634: recorte do pool refeito aqui; se não bate com o plano, recusa.
+  const delta = previous.unit_hashes ? poolDelta(previous.unit_hashes, unitHashes, previous.claims) : null;
+  const wholePool = scope.units.includes(POOL_UNIT) && !scope.pool_items;
+  const expected = scope.pool_items ?? [];
+  if (!wholePool && (delta ? delta.full || delta.recheck.join("\n") !== expected.join("\n") : !!scope.pool_items)) {
+    throw new Error("recorte do pool não bate com o plano — re-check completo");
+  }
+  const byItem = !wholePool && !!delta;
+  const { claims } = mergePartialClaims(byItem ? delta.kept : previous.claims, partial.claims, scope.units, {
+    keepPool: byItem,
+  });
   const merged = normalizeFactCheckResult(
     { claims, checked_at: partial.checked_at, content_hash: contentHash, unit_hashes: unitHashes },
     edition,
@@ -1354,6 +1380,7 @@ function extractEditionId(editionDir: string): string {
 }
 
 async function main(): Promise<number | void> {
+  if (refuseDryRunValue(process.argv.slice(2), "run-fact-checker")) return 2; // #17711
   const { values: args, flags } = parseArgs(process.argv.slice(2));
 
   // (#8996) Modo utilitário — formata a mensagem "indisponível" do gate de
@@ -1483,8 +1510,10 @@ async function main(): Promise<number | void> {
     } else if (!flags.has("merge-partial")) {
       // #14306: plano NENHUMA — as unidades provadamente não mudaram desde o
       // fact-check; o carimbo do arquivo inteiro passa a ser o do plano.
-      const none = nonePlanStamps(internalDir, result.unit_hashes);
+      const none = nonePlanStamps(internalDir, result.unit_hashes, result.claims);
       if (none) {
+        // #17634: sem o item, os claims dele saem e o resumo é recontado.
+        if (none.claims) result = normalizeFactCheckResult({ ...result, claims: none.claims }, edition, { manifest });
         result.content_hash = none.content_hash;
         result.unit_hashes = none.unit_hashes;
       }

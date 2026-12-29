@@ -2,7 +2,7 @@
  * coverage-bonus.ts (#3920)
  *
  * Bônus de score determinístico por cobertura ampla: quando várias fontes
- * cobrem a MESMA história (cluster same-story detectado no dedup, ver
+ * cobrem a MESMA história (cluster same-story do dedup ou do topic-cluster, ver
  * `scripts/lib/cluster-sources.ts`), cada fonte ALÉM da primeira soma pontos
  * ao score do conteúdo. Cobertura ampla = sinal de relevância.
  *

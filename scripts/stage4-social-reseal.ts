@@ -29,8 +29,8 @@
  *   npx tsx scripts/stage4-social-reseal.ts prepare --edition-dir DIR
  *   npx tsx scripts/stage4-social-reseal.ts after-humanizer --edition-dir DIR [--sections a,b]
  *   npx tsx scripts/stage4-social-reseal.ts seal --edition-dir DIR --reason "motivo" \
- *     [--sections a,b] [--clarice-no-suggestions | --clarice-unavailable ["exit e motivo"]
- *      | --clarice-pending "exit e motivo"] [--unproven-ok "motivo"]
+ *     [--sections a,b] [--clarice-no-suggestions | --clarice-rejected "motivo"
+ *      | --clarice-unavailable ["exit e motivo"] | --clarice-pending "exit e motivo"] [--unproven-ok "motivo"]
  *
  * `--sections` vazio = fluxo FULL-FILE (sem `--sections` no `--record-run` e
  * sem verify). `after-humanizer` recusa `--note` (exit 6, nada roda): nota não
@@ -39,7 +39,9 @@
  * recusou); seção única mantida de fato vai para `--write --unproven-ok` à mão,
  * fora do composto. `--clarice-no-suggestions` registra a
  * Clarice com `--note "Clarice sem sugestões"` (#11674): só quando ela rodou de
- * fato. `--clarice-pending` é a Clarice fora do ar (#13848), com o desfecho
+ * fato. `--clarice-rejected "motivo"` (#17635) é a Clarice que rodou e teve as
+ * sugestões recusadas: registrado como tal nas seções do escopo que saíram
+ * idênticas. `--clarice-pending` é a Clarice fora do ar (#13848), com o desfecho
  * obrigatório; `--clarice-unavailable` é o mesmo registro com o desfecho
  * opcional (#14957). Registro da Clarice recusado por `noop_without_note`
  * (pre = post sem nota) sai com `hint` citando as duas saídas legítimas.
@@ -239,6 +241,8 @@ export interface SealOptions {
   /** Clarice fora do ar (#13848): o desfecho vira `--detail`; `""` = sem desfecho (#14957). */
   claricePending?: string;
   clariceNoSuggestions?: boolean;
+  /** #17635: a Clarice rodou e as sugestões foram recusadas (motivo). */
+  clariceRejected?: string;
   /**
    * Bypass explícito do verify falho (#15262): vira `--unproven-ok` do
    * `--write`, com `--unproven-ok-section` nas seções que o verify não provou.
@@ -302,7 +306,8 @@ export const UNPROVEN_SEAL_HINT =
 export const CLARICE_NOOP_HINT =
   "Registro da Clarice recusado: --pre e --post idênticos (noop_without_note). " +
   "Clarice fora do ar: repita o seal com --clarice-unavailable [\"<exit e motivo>\"] (grava a pendência, #13848) " +
-  "e não use --note. Clarice rodou e não sugeriu nada: --clarice-no-suggestions (#11674).";
+  "e não use --note. Clarice rodou e não sugeriu nada: --clarice-no-suggestions (#11674). " +
+  'Sugeriu e tudo foi recusado: --clarice-rejected "<motivo>" (#17635).';
 
 export function runSeal(editionDir: string, opts: SealOptions, deps: ResealDeps): SealReport {
   const social = join(editionDir, "03-social.md");
@@ -327,6 +332,7 @@ export function runSeal(editionDir: string, opts: SealOptions, deps: ResealDeps)
     // #17350: sem --sections o registro cobre o arquivo inteiro, inclusive seção em que a Clarice não rodou.
     if (opts.sections.length) clariceArgs.push("--sections", opts.sections.join(","));
     if (opts.clariceNoSuggestions) clariceArgs.push("--note", CLARICE_NO_SUGGESTIONS_NOTE);
+    if (opts.clariceRejected) clariceArgs.push("--clarice-rejected", opts.clariceRejected);
   }
   clariceArgs.push("--edition-dir", editionDir);
   const c = deps.exec(HUMANIZER, clariceArgs);
@@ -350,7 +356,7 @@ export function runSeal(editionDir: string, opts: SealOptions, deps: ResealDeps)
   ) {
     // segue: `keptIdentical` já está em `unproven`, que vai para o `--write`.
   } else if (c.code !== 0) {
-    const noop = opts.claricePending === undefined && !opts.clariceNoSuggestions && out(c).includes("noop_without_note");
+    const noop = opts.claricePending === undefined && !opts.clariceNoSuggestions && !opts.clariceRejected && out(c).includes("noop_without_note");
     return { steps, warnings, ...(noop ? { hint: CLARICE_NOOP_HINT } : {}), exit: 2 };
   }
 
@@ -417,7 +423,7 @@ function splitSections(v: string | undefined): string[] {
 
 const USAGE =
   "Uso: stage4-social-reseal.ts prepare|after-humanizer|seal --edition-dir DIR " +
-  "[--sections a,b] [--reason M] [--clarice-no-suggestions | --clarice-unavailable [D] | --clarice-pending D] [--unproven-ok M]";
+  "[--sections a,b] [--reason M] [--clarice-no-suggestions | --clarice-rejected M | --clarice-unavailable [D] | --clarice-pending D] [--unproven-ok M]";
 
 export function main(argv: string[], deps: ResealDeps = realDeps()): number {
   const { values, flags, positional } = parseArgs(argv);
@@ -456,9 +462,15 @@ export function main(argv: string[], deps: ResealDeps = realDeps()): number {
         console.error("seal exige --reason (vai como --bypass-reason do --write).");
         return 6;
       }
-      const modes = [pendingArg !== undefined || flags.has("clarice-pending"), unavailable, flags.has("clarice-no-suggestions")];
+      const rejectedArg = values["clarice-rejected"];
+      const rejected = flags.has("clarice-rejected") || rejectedArg !== undefined;
+      const modes = [pendingArg !== undefined || flags.has("clarice-pending"), unavailable, flags.has("clarice-no-suggestions"), rejected];
       if (modes.filter(Boolean).length > 1) {
-        console.error("--clarice-pending, --clarice-unavailable e --clarice-no-suggestions são exclusivos.");
+        console.error("--clarice-pending, --clarice-unavailable, --clarice-no-suggestions e --clarice-rejected são exclusivos.");
+        return 6;
+      }
+      if (rejected && !rejectedArg?.trim()) {
+        console.error('--clarice-rejected exige o motivo: --clarice-rejected "<motivo>" (#17635).');
         return 6;
       }
       if (flags.has("clarice-pending")) {
@@ -479,6 +491,7 @@ export function main(argv: string[], deps: ResealDeps = realDeps()): number {
           sections,
           claricePending: pending,
           clariceNoSuggestions: flags.has("clarice-no-suggestions"),
+          clariceRejected: rejectedArg?.trim(),
           unprovenOk: values["unproven-ok"],
         },
         deps,

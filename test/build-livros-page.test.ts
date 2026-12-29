@@ -480,6 +480,7 @@ function wireLivrosCtaForm(fetchImpl: (url: string, options: any) => Promise<any
   };
   form.querySelector = (sel: string) => selectors[sel] ?? null;
   form.querySelectorAll = (sel: string) => (sel === "input, button" ? [email, optin, website, btn] : []);
+  form.children = [email, optin, website, btn, status];
   form.getAttribute = (attr: string) => (attr === "data-source" ? "livros-hero" : null);
   form.reset = () => {};
 

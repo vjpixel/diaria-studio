@@ -35,8 +35,8 @@
  * ## Idempotência
  *
  * Cada bloco é guardado por um marcador que só existe DEPOIS de aplicado
- * (`og:type` pra SEO, `class="archive-nav"` pra nav) — rodar 2x é sempre um
- * no-op na 2ª vez, mesma disciplina de `commitAndPushSitePage`/outros
+ * (`og:type` pra SEO; a nav é comparada com a que os vizinhos pedem, #17756)
+ * — rodar 2x é sempre um no-op na 2ª vez, mesma disciplina de `commitAndPushSitePage`/outros
  * scripts idempotentes do projeto.
  */
 
@@ -88,6 +88,7 @@ export interface BackfillResult {
   html: string;
   changed: boolean;
   addedSeo: boolean;
+  /** Nav inserida ou trocada. */
   addedNav: boolean;
   /** #8390 — `<meta name="robots" content="max-image-preview:large">`. */
   addedRobots: boolean;
@@ -219,16 +220,45 @@ function backfillSeo(html: string, ctx: BackfillContext): { html: string; change
 }
 
 /**
- * Aplica o backfill de nav prev/next (#8353 item 1) numa página que ainda
- * não tem `ARCHIVE_NAV_MARKER`. Sem `prev` nem `next` resolvidos (post mais
- * antigo/mais recente do acervo, ou vizinho sem título conhecido), devolve o
- * HTML intocado — mesmo fail-soft de `buildArchiveNeighborNavHtml`.
+ * Deixa a nav prev/next (#8353 item 1) como os vizinhos de `ctx` pedem: insere
+ * se falta, troca no mesmo lugar se aponta para outro lado (#17756: ela muda
+ * quando sai uma edição nova). Sem `prev` nem `next`, devolve o HTML intocado.
  */
-function backfillNav(html: string, ctx: BackfillContext): { html: string; changed: boolean } {
+export function syncArchiveNav(
+  html: string,
+  ctx: Pick<BackfillContext, "prev" | "next">,
+): { html: string; changed: boolean } {
   const navHtml = buildArchiveNeighborNavHtml(ctx.prev, ctx.next);
   if (!navHtml) return { html, changed: false };
-  const out = html.replace(/<body[^>]*>/i, (full) => `${full}${navHtml}`);
-  return { html: out, changed: true };
+  const current = html.match(ARCHIVE_NAV_BLOCK_RE)?.[0];
+  if (current === undefined) {
+    const out = insertArchiveNav(html, navHtml);
+    return { html: out, changed: out !== html };
+  }
+  if (current === navHtml) return { html, changed: false };
+  return { html: html.replace(current, () => navHtml), changed: true };
+}
+
+/** Slugs para onde a nav já gravada na página aponta (#17756). */
+export function readArchiveNavSlugs(html: string): { prev?: string; next?: string } {
+  const out: { prev?: string; next?: string } = {};
+  const base = archiveUrlForSlug("");
+  for (const m of (html.match(ARCHIVE_NAV_BLOCK_RE)?.[0] ?? "").matchAll(ARCHIVE_NAV_LINK_RE)) {
+    const [, href, rel] = m;
+    if (href.startsWith(base)) out[rel as "prev" | "next"] = href.slice(base.length);
+  }
+  return out;
+}
+
+export const GLOBAL_NAV_BLOCK_RE = /<nav class="dnav"[^>]*data-site-nav="global"[^>]*>[\s\S]*?<\/nav>/i;
+
+/**
+ * #17751: a nav de edições vem sempre depois do menu do site. Página que ainda
+ * não tem menu a recebe no topo do `<body>`, e o menu entra acima depois.
+ */
+export function insertArchiveNav(html: string, navHtml: string): string {
+  const anchor = GLOBAL_NAV_BLOCK_RE.test(html) ? GLOBAL_NAV_BLOCK_RE : /<body[^>]*>/i;
+  return html.replace(anchor, (full) => `${full}${navHtml}`);
 }
 
 const ARCHIVE_NAV_BLOCK_RE = /<nav class="archive-nav"[^>]*>[\s\S]*?<\/nav>/i;
@@ -275,7 +305,7 @@ export function refreshArchiveNeighborNav(html: string): { html: string; changed
 
 /**
  * #8497 — injeta o menu global (`renderSiteNav`) no topo do `<body>`,
- * ACIMA da nav prev/next do #8353 já injetada por `backfillNav` — mesma
+ * ACIMA da nav prev/next do #8353 já injetada por `syncArchiveNav` — mesma
  * ordem que `buildArchivePageHtml` (gerador do zero) produz. Guardado por
  * `SITE_NAV_MARKER`, checado pelo caller (`backfillArchivePageOnDisk`)
  * antes de chamar esta função, mesmo padrão dos demais backfills deste
@@ -379,11 +409,9 @@ export function backfillArchivePageOnDisk(html: string, ctx: BackfillContext): B
     addedSeo = seoResult.changed;
   }
 
-  if (!out.includes(ARCHIVE_NAV_MARKER)) {
-    const navResult = backfillNav(out, ctx);
-    out = navResult.html;
-    addedNav = navResult.changed;
-  }
+  const navResult = syncArchiveNav(out, ctx);
+  out = navResult.html;
+  addedNav = navResult.changed;
 
   // Roda DEPOIS do backfillSeo: quando ele acabou de escrever o bloco novo,
   // o JSON-LD já sai com `image` (buildArchiveNewsArticleJsonLd), e este

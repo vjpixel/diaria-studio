@@ -39,7 +39,7 @@ import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   tallySubmissionsPageToSurveyResponses,
   type TallySubmissionsListResponse,
@@ -124,6 +124,7 @@ export async function fetchAllTallyResponses(
 }
 
 export async function main(rootDirOverride?: string): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "fetch-tally-audience")) { process.exitCode = 2; return; } // #17711
   const rootDir = rootDirOverride ?? ROOT;
   loadProjectEnv(rootDir);
   const dryRun = hasFlag(process.argv.slice(2), "dry-run");

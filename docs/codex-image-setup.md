@@ -1,8 +1,8 @@
 # Codex como gerador de imagens (#9088)
 
-`platform.config.json → image_generator = "codex"` (padrão desde #16277) gera as imagens pelo **Codex CLI**, que usa a **assinatura ChatGPT**, sem cobrança por uso (princípio "Zero custo recorrente"). Backend: `scripts/codex-image.js`, mesmo contrato dos outros (`sdPromptPath outJpgPath filenamePrefix`).
+O **Codex CLI** é a reserva do `agy` na geração de imagens (#17651; era o principal desde #16277). Ele usa a **assinatura ChatGPT**, sem cobrança por uso (princípio "Zero custo recorrente"). Backend: `scripts/codex-image.js`, mesmo contrato dos outros (`sdPromptPath outJpgPath filenamePrefix`).
 
-> **Quem gera o quê (#16125, #16277), tabela em `docs/antigravity-image.md`:** destaques 2:1 pelo Codex com o `agy` de reserva; card 4:5 só pelo Codex; É IA? pelo `agy` com o Codex de reserva. Nenhum caminho cai em API paga, então o setup abaixo é obrigatório em toda máquina que gera imagem. A legenda sai "Criada com ChatGPT" nas imagens que o Codex gerou (sidecar do gerador efetivo, #9095).
+> **Quem gera o quê (#16125, #16277), tabela em `docs/antigravity-image.md`:** `agy` nas imagens, com o Codex de reserva (#17651); o vídeo único do Instagram sai só pelo Codex (#17645). A API paga é só o último recurso (#17649), então o setup abaixo é obrigatório em toda máquina que gera imagem. A legenda sai "Criada com ChatGPT" nas imagens que o Codex gerou (sidecar do gerador efetivo, #9095).
 
 ## Setup (1x por máquina — Neo E `300`)
 
@@ -20,7 +20,7 @@ A edição diária hoje é rodada à mão (timer agendado do `300` cancelado em 
 - **Sem pay-per-token.** `OPENAI_API_KEY`/`CODEX_API_KEY`/`OPENAI_BASE_URL` são removidas do ambiente do subprocesso (mesma lógica do #5608 pro Claude). O `.env` pode ter a key sem contaminar o Codex.
 - **Login ChatGPT forçado:** `-c forced_login_method="chatgpt"` faz o CLI recusar uma API key guardada em `~/.codex/auth.json`.
 - **Lento:** ~2 min por imagem (timeout `codex.timeout_seconds`, default 300).
-- **Falha barulhenta:** sem arquivo de saída, timeout ou proporção incompatível → exit ≠ 0. Nunca sucesso sem imagem. Com `codex.fallback` (`antigravity`), o 2:1 cai no `agy` e o log traz `image-generate: codex falhou — fallback configurado`; o 4:5 não tem reserva e a etapa para (#16277).
+- **Falha barulhenta:** sem arquivo de saída, timeout ou proporção incompatível → exit ≠ 0. Nunca sucesso sem imagem. O Codex é a reserva do `agy` (`antigravity.fallback`); depois dos dois vem a API do Google, último recurso (#17649, ver `docs/antigravity-image.md`).
 
 ## Crédito da imagem
 
@@ -28,11 +28,10 @@ Legenda "Criada com ChatGPT" (`imageGeneratorCredit`, `scripts/lib/newsletter-re
 
 ## Config
 
-Vigente desde #16277:
+Vigente desde #17651:
 
 ```json
-"image_generator": "codex",
-"image_generator_by_use": { "eia": "antigravity" },
-"antigravity": { "model": "gemini-4-neon-low", "timeout_seconds": 180, "fallback": "codex" },
+"image_generator": "antigravity",
+"antigravity": { "model": "gemini-4-neon-low", "timeout_seconds": 240, "fallback": "codex" },
 "codex": { "model": "gpt-5.6-luna", "reasoning_effort": "low", "timeout_seconds": 300, "fallback": "antigravity" }
 ```

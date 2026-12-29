@@ -84,6 +84,7 @@ function makeForm(opts: {
   form.querySelector = (sel: string) => selectors[sel] ?? null;
   form.querySelectorAll = (sel: string) =>
     sel === "input, button" ? [email, optin, website, name, btn] : [];
+  form.children = [email, optin, website, name, btn, status];
   form.getAttribute = (attr: string) => (attr === "data-source" ? (opts.dataSource ?? "") : null);
   form.reset = () => {};
 

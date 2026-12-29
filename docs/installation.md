@@ -53,7 +53,7 @@ cp .env.example .env
 | Variável | Pra que serve | Como obter |
 |---|---|---|
 | `CLARICE_API_KEY` | MCP Clarice (revisão PT-BR) | conta Clarice.ai |
-| `GEMINI_API_KEY` | Só texto: tradução do É IA? e monitor GEO. Não gera imagem (#16277, seção 7) | https://aistudio.google.com/apikey |
+| `GEMINI_API_KEY` | Texto (tradução do É IA?, monitor GEO) e imagem só como último recurso (#17649, seção 7) | https://aistudio.google.com/apikey |
 | `GOOGLE_CLIENT_ID` | Gmail inbox-drain + upload de imagens sociais | Console Cloud → Credentials → OAuth Client ID (Desktop app) |
 | `GOOGLE_CLIENT_SECRET` | idem | mesma tela |
 
@@ -145,7 +145,9 @@ Setup único no Cloud Console (não precisa repetir por máquina):
 2. Selecionar o projeto que corresponde ao `GOOGLE_CLIENT_ID` do `.env` (o
    prefixo numérico do client_id é o project number).
 3. Em **OAuth consent screen** → editar:
-   - **App name**: `Diar.ia`
+   - **App name**: manter o que já está lá. Não usar `diar.ia.br`, que na conta
+     do editor é o app do Google Ads, de outro projeto (para revogar o acesso,
+     ver [`secret-rotation.md`](./secret-rotation.md), que não depende do nome).
    - **User support email**: `vjpixel@gmail.com` (ou email do editor)
    - **App logo** (opcional): PNG quadrado ≥120px — pode usar
      https://diar.ia.br/favicon-512.png
@@ -164,7 +166,7 @@ Validar:
 
 1. Apagar `~/.config/diaria/.credentials.json` (e `data/.credentials.json`, se ainda existir: ele volta a ser lido sem o novo)
 2. Rodar `npx tsx scripts/oauth-setup.ts`
-3. Consent screen deve mostrar **Diar.ia** (e logo, se configurado) — não
+3. Consent screen deve mostrar o nome do app (e logo, se configurado) — não
    "Projeto sem título".
 
 ---
@@ -194,13 +196,15 @@ Pra Stage 6 publicação no Facebook.
 
 ## 7. Geração de imagens (Codex e `agy`)
 
-A pipeline gera imagem só por assinatura, sem API paga (#16277). Não há chave para configurar.
+A pipeline gera imagem por assinatura (#16277). A API do Google, com `GEMINI_API_KEY`, só entra como último recurso depois de todos falharem (#17649).
 
-| Uso | Gerador | Reserva |
-|---|---|---|
-| Destaque 2:1 | Codex | `agy` |
-| Card 4:5 | Codex | nenhuma |
-| É IA? | `agy` | Codex |
+| Uso | Gerador | Reserva | Último recurso |
+|---|---|---|---|
+| Destaque 2:1 | `agy` | Codex | API do Google |
+| Card 4:5 | `agy` | Codex | API do Google |
+| É IA? | `agy` | Codex | API do Google |
+| Carrossel ilustrado do Instagram | `agy` | Codex | API do Google |
+| Vídeo único do Instagram | Codex | nenhuma | API do Google |
 
 1. Codex CLI: instalar e rodar `codex login` com a conta ChatGPT ([`codex-image-setup.md`](./codex-image-setup.md)).
 2. `agy` (Antigravity): instalar o CLI oficial, fazer login com a conta Google da assinatura e deixá-lo no PATH ([`antigravity-image.md`](./antigravity-image.md)).

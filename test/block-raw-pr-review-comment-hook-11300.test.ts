@@ -99,11 +99,11 @@ describe("hook block-raw-pr-review-comment.mjs (processo)", () => {
       assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny");
     }
   });
-  it("silencioso pra comando legítimo e fail-open em JSON inválido", () => {
+  it("silencioso pra comando legítimo e fail-open com aviso em JSON inválido (#17625)", () => {
     assert.equal(run({ tool_name: "Bash", agent_type: "dev-fixer", tool_input: { command: "gh pr view 5" } }).stdout, "");
     const bad = spawnSync("node", [HOOK], { input: "not json", encoding: "utf8" });
     assert.equal(bad.status, 0);
-    assert.equal(bad.stdout, "");
+    assert.match(JSON.parse(bad.stdout).systemMessage, /fail-open/);
   });
   it("registrado em .claude/settings.json (PreToolUse Bash, via despachante #14045)", () => {
     assert.ok(armedBashPreToolUseGuards().includes("block-raw-pr-review-comment.mjs"));

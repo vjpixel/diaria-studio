@@ -130,7 +130,7 @@ import { checkEiaGuard, applyVerifyResults, markScheduleAccepted } from "./clari
 import { findExistingConflicts, normalizeImportCsv, countRows, type WaveDef } from "./clarice-import-waves.ts";
 import { ensureEditorCopyRow } from "./lib/editor-copy.ts"; // #3455 / #3643 bug 3
 import { dashboardRequestInit } from "./lib/clarice-dashboard-auth.ts"; // #16360
-import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { SEND_HOUR_UTC } from "./lib/clarice-wave-plan.ts"; // #7047
 import { assertScheduleLeadTime } from "./lib/schedule-guard.ts"; // #7047
@@ -1728,7 +1728,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   );
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-schedule-ramp.ts", ["build-audience", "import", "create", "schedule", "send-test", "update-html"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   // #9911: main() devolve 1 nos guards (uso, crédito, conflito, É IA?) e
   // runCli grava process.exitCode (1 no erro fatal) — process.exit() depois
   // dos fetches da Brevo/dashboard sai 127 no Windows.

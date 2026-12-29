@@ -32,7 +32,7 @@ import { readSentinel, resolveSentinelEndMs } from "./lib/pipeline-state.ts";
 import { autoUpdateStageStatusOnSentinel } from "./pipeline-sentinel.ts";
 import { isValidEditionDir } from "./lib/edition-utils.ts"; // #1680: desacopla do módulo dedup inteiro
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts"; // #2463/#3025: layout flat+nested
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -120,6 +120,7 @@ export function listEditionDirs(editionsDir: string, editionFilter?: string): st
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "backfill-stage-status")) { process.exitCode = 2; return; } // #17711
   const args = parseArgs(process.argv.slice(2));
   const editionsDir = resolve(ROOT, "data", "editions");
   if (!existsSync(editionsDir)) {

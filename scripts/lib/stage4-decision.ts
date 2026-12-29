@@ -31,6 +31,7 @@
  * tratados como "ausente" (nunca lança).
  */
 
+import { formatPaidImageNotice } from "./paid-image-usage.ts"; // #17649
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -360,13 +361,21 @@ export function readStage4DecisionForConsumption(
   const hashes = computeGateContentHashes(editionDir, contentFiles);
   const result = resolveStage4DecisionForConsumption(decision, mtimesMs, hashes);
   if (!result.usable) return result;
+  // #17649: o fast-path pula o resumo; o aviso de gasto com imagem vai no mesmo
+  // campo que o playbook já imprime.
+  const notices: string[] = [];
   try {
-    const { banner } = recordClariceGateUnavailable(editionDir, "painel", { log: opts.log });
-    return banner === "" ? result : { ...result, clarice_unavailable_block: banner };
+    notices.push(recordClariceGateUnavailable(editionDir, "painel", { log: opts.log }).banner);
   } catch (err) {
     console.error(`stage4-decision: aviso da Clarice não lido (${(err as Error).message}); seguindo sem o banner`);
-    return result;
   }
+  try {
+    notices.push(formatPaidImageNotice(editionDir));
+  } catch (err) {
+    console.error(`stage4-decision: uso da API paga não lido (${(err as Error).message})`);
+  }
+  const block = notices.filter(Boolean).join("\n\n");
+  return block === "" ? result : { ...result, clarice_unavailable_block: block };
 }
 
 if (isMainModule(import.meta.url)) {
