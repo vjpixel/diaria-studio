@@ -64,6 +64,7 @@ import { enumerateEditionDirs } from "./lib/find-current-edition.ts"; // #2463/#
 import { buildTimelineRows } from "./render-overnight-timeline.ts";
 import { EPIC_DEFERRED_STATUS } from "./overnight-statusline.ts"; // #3072 (review do #3071)
 import { normalizeIssues } from "./lib/plan-issues-normalize.ts"; // #4860: plan.issues também pode ser dict (develop)
+import { ehNossoVideo, idsDosNossosVideos } from "./lib/link-ctr-nosso-video.ts"; // #17496
 import type {
   DashboardData,
   SourceHealthEntry,
@@ -298,8 +299,10 @@ export function parseCsvLine(line: string): string[] {
  */
 export function buildTopCategoriesFromRows(rows: CsvRow[]): CtrByCategoryRow[] {
   const catMap = new Map<string, { count: number; clicks: number; ctrs: number[] }>();
+  const nossosVideos = idsDosNossosVideos(rows); // #17496
   for (const r of rows) {
     if (r.enrichment_state === "never_enriched") continue; // #5153
+    if (ehNossoVideo(r.base_url, nossosVideos)) continue; // #17496
     const cat = r.category || "Outro";
     const clicks = parseInt(r.unique_verified_clicks, 10) || 0;
     const ctr = parseFloat(r.ctr_pct) || 0;
