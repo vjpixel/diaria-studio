@@ -277,9 +277,9 @@ cada vídeo, #11912) e:
 - **Facebook** (as duas páginas): agenda pela API para o horário.
 - **YouTube Short, LinkedIn pessoal, Threads e Instagram dentro do teto**:
   ficam `pending_schedule` com dono `timer-300` (`Diaria-Shorts-Cortes`), que
-  publica na 1ª execução depois do horário. O YouTube sobe público sem
-  `publishAt` (projeto não auditado, #15227) e o timer posta o comentário
-  quando o vídeo está público. **Fixar o comentário só pelo Studio**: desde
+  publica na 1ª execução depois do horário. O YouTube sobe público, sem
+  `publishAt`: é o mesmo timer que posta o comentário quando o vídeo está
+  público (#15227). **Fixar o comentário só pelo Studio**: desde
   a #15549 o timer deixa o pedido em `data/youtube-pin-queue/` e a task do Neo
   `diaria-youtube-fixar-comentario` fixa; o editor só recebe e-mail se a
   fixação falhar. A capa vertical do feed não sai pelo timer: depois do

@@ -1465,7 +1465,8 @@ function emitAstNode(node, out, ctx, extraRedirects, pipeShell) {
     case "ArithmeticCommand":
       emitAstCompoundRedirects(extraRedirects, out, ctx, pipeShell);
       if (node.expression) emitAstArithmeticExpansions(node.expression, out, ctx);
-      else if (/[`$]/.test(node.body ?? "")) throw new ShellAstUnsupported("aritmética sem AST");
+      // Sem `expression` só o `(( ))` vazio; `body` ausente não é vazio (#17488).
+      else if (!/^\s*$/.test(node.body ?? "?")) throw new ShellAstUnsupported("aritmética sem AST");
       return;
     default:
       throw new ShellAstUnsupported(`nó ${node.type}`);
@@ -1612,12 +1613,17 @@ function emitAstPartExpansions(part, out, ctx, inDq = false) {
       return;
     case "ArithmeticExpansion":
       if (part.expression) emitAstArithmeticExpansions(part.expression, out, ctx);
-      else if (/[`$]/.test(part.text ?? "")) throw new ShellAstUnsupported("aritmética sem AST");
+      // Sem `expression` só a aritmética vazia: a conferência é do conteúdo,
+      // porque o próprio marcador tem `$` (#17488).
+      else if (!EMPTY_ARITHMETIC_RE.test(part.text ?? "")) throw new ShellAstUnsupported("aritmética sem AST");
       return;
     default:
       throw new ShellAstUnsupported(`parte ${part.type}`);
   }
 }
+
+/** `$(( ))` e `$[ ]` sem nada dentro. */
+const EMPTY_ARITHMETIC_RE = /^\$(?:\(\(\s*\)\)|\[\s*\])$/;
 
 function emitAstArithmeticExpansions(e, out, ctx) {
   if (!e || typeof e !== "object") throw new ShellAstUnsupported("operando ausente");
@@ -1640,7 +1646,8 @@ function emitAstArithmeticExpansions(e, out, ctx) {
     case "ArithmeticWord":
       // `$x` é só valor; `${ … }`, `$( … )` e crase dentro de uma palavra
       // aritmética não vêm estruturados: volta ao tokenizador.
-      if (/[`]|\$[({[]/.test(e.value ?? "")) throw new ShellAstUnsupported("palavra aritmética");
+      if (typeof e.value !== "string") throw new ShellAstUnsupported("palavra aritmética sem texto");
+      if (/[`]|\$[({[]/.test(e.value)) throw new ShellAstUnsupported("palavra aritmética");
       return;
     case "ArithmeticCommandExpansion":
       emitAstSubshellScript(e.script, undefined, out, ctx);
@@ -3486,13 +3493,59 @@ export function findConflictingClaimSessionId(repoRoot, checkoutRoot, callerSess
 }
 
 /**
+ * #17536: com a máquina carregada o git passa do prazo de 1 s (59 de 428
+ * chamadas com duas suítes em paralelo). Sem resposta dele, o mesmo dado sai
+ * direto do disco: `.git` (pasta, ou arquivo `gitdir: X`) aponta o diretório
+ * git do checkout, onde ficam `HEAD`, `commondir` e os marcadores de operação.
+ * `null` quando não dá para ler.
+ */
+export function gitDirFromFs(checkoutRoot) {
+  try {
+    const dotGit = join(checkoutRoot, ".git");
+    if (statSync(dotGit).isDirectory()) return dotGit;
+    const m = /^gitdir: (.+?)\s*$/m.exec(readFileSync(dotGit, "utf8"));
+    return m ? resolvePath(checkoutRoot, m[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `git rev-parse --git-common-dir` de um worktree vinculado, pelo disco (#17536). */
+function commonDirFromFs(checkoutRoot) {
+  const gitDir = gitDirFromFs(checkoutRoot);
+  if (!gitDir) return null;
+  try {
+    const rel = readFileSync(join(gitDir, "commondir"), "utf8").trim();
+    return rel ? resolvePath(gitDir, rel) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `getHeadState` pelo disco (#17536). `.invalid` é o HEAD falso do reftable. */
+function headStateFromFs(checkoutRoot) {
+  const gitDir = gitDirFromFs(checkoutRoot);
+  if (!gitDir) return { kind: "error" };
+  try {
+    const head = readFileSync(join(gitDir, "HEAD"), "utf8").trim();
+    const name = /^ref: refs\/heads\/(.+)$/.exec(head)?.[1];
+    if (name && name !== ".invalid") return { kind: "branch", name };
+    if (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head)) return { kind: "detached" };
+  } catch {
+    // ilegível: cai no erro abaixo
+  }
+  return { kind: "error" };
+}
+
+/**
  * Estado do HEAD do worktree (`cwd: checkoutRoot`), separando os três casos
  * que o check de branch trata de forma diferente (#14214, review da PR #14303):
  * - `{ kind: "branch", name }`: HEAD numa branch;
  * - `{ kind: "detached" }`: `git rev-parse --abbrev-ref HEAD` devolveu o
  *   literal `"HEAD"` (rebase com conflito, bisect, cherry-pick, ou checkout
  *   destacado de propósito);
- * - `{ kind: "error" }`: o git falhou ou estourou o timeout — fail-open.
+ * - `{ kind: "error" }`: nem o git (falha ou timeout) nem o disco responderam
+ *   (#17536) — fail-open.
  */
 export function getHeadState(checkoutRoot) {
   try {
@@ -3504,11 +3557,11 @@ export function getHeadState(checkoutRoot) {
       timeout: 1000,
       windowsHide: true,
     }).trim();
-    if (out === "") return { kind: "error" };
+    if (out === "") return headStateFromFs(checkoutRoot);
     if (out === "HEAD") return { kind: "detached" };
     return { kind: "branch", name: out };
   } catch {
-    return { kind: "error" };
+    return headStateFromFs(checkoutRoot);
   }
 }
 
@@ -3541,11 +3594,12 @@ export const IN_PROGRESS_GIT_PATHS = Object.freeze([
  * curso no worktree (algum `git rev-parse --git-path X` existe). É o que libera o
  * commit com HEAD destacado: o commit do próprio rebase com conflito. Uma
  * chamada só ao git para todos os marcadores (#14321; eram 4). Falha do git,
- * ou saída com número de linhas diferente do de marcadores, conta como "em
- * curso" (fail-open, mesma regra do resto do hook).
+ * ou saída com número de linhas diferente do de marcadores, procura os
+ * marcadores no diretório git lido do disco (#17536); sem ele, conta como "em
+ * curso" (fail-open) e chama `onUnverified`.
  */
-export function hasOperationInProgress(checkoutRoot) {
-  let lines;
+export function hasOperationInProgress(checkoutRoot, onUnverified = () => {}) {
+  let lines = null;
   try {
     lines = execFileSync("git", ["rev-parse", ...IN_PROGRESS_GIT_PATHS.flatMap((m) => ["--git-path", m])], {
       cwd: checkoutRoot,
@@ -3557,9 +3611,16 @@ export function hasOperationInProgress(checkoutRoot) {
       .map((l) => l.trim())
       .filter((l) => l !== "");
   } catch {
-    return true;
+    // segue para o disco
   }
-  if (lines.length !== IN_PROGRESS_GIT_PATHS.length) return true;
+  if (lines?.length !== IN_PROGRESS_GIT_PATHS.length) {
+    const gitDir = gitDirFromFs(checkoutRoot);
+    if (!gitDir) {
+      onUnverified("a operação em curso");
+      return true;
+    }
+    lines = IN_PROGRESS_GIT_PATHS.map((m) => join(gitDir, m));
+  }
   return lines.some((gitPath) => existsSync(resolvePath(checkoutRoot, gitPath)));
 }
 
@@ -3644,12 +3705,20 @@ export function runHook(
       // achou o commit), cai no `baseCwd` de antes.
       const targets = commitTargetDirs(command, baseCwd);
       const callerSessionId = payload.session_id;
+      // #17536: o que não deu para conferir; vira `systemMessage` se o commit passar.
+      const unverified = [];
       for (const probeCwd of new Set(targets.length > 0 ? targets : [baseCwd])) {
         // try por alvo (#14321): a exceção num diretório não pula a checagem
         // dos outros commits da cadeia.
         let reason = null;
         try {
-          reason = check(probeCwd, callerSessionId);
+          reason = check(probeCwd, callerSessionId, {
+            onUnverified: (what) =>
+              unverified.push(
+                `block-worktree-alien-commit: commit em ${probeCwd} liberado sem conferir ${what} ` +
+                  "(git falhou ou estourou o prazo, e o disco não respondeu; #17536).",
+              ),
+          });
         } catch (err) {
           warn(`block-worktree-alien-commit: erro ao checar ${probeCwd}: ${err?.message ?? err} (fail-open)`);
         }
@@ -3666,6 +3735,10 @@ export function runHook(
           return;
         }
       }
+      if (unverified.length > 0) {
+        for (const line of unverified) warn(line);
+        write(JSON.stringify({ systemMessage: unverified.join("\n") }));
+      }
     } catch (err) {
       // Fail-open, sempre: um hook quebrado não pode travar `git commit`
       // legítimo. Mas não em silêncio (#14321).
@@ -3678,7 +3751,7 @@ export function runHook(
  * (#14321: extraído do `runHook` para julgar cada commit da cadeia no
  * diretório em que ele de fato roda). Fail-open em qualquer estado ambíguo.
  */
-export function denyReasonForCommitAt(probeCwd, callerSessionId) {
+export function denyReasonForCommitAt(probeCwd, callerSessionId, { onUnverified = () => {} } = {}) {
       // `probeCwd` pode ser uma SUBPASTA do worktree (a sessão pode ter
       // dado `cd` antes do `git commit`), não necessariamente a raiz — usa
       // `git rev-parse --show-toplevel` pra resolver a raiz de verdade, que
@@ -3708,19 +3781,23 @@ export function denyReasonForCommitAt(probeCwd, callerSessionId) {
       // corretamente nele; `join(checkoutRoot, commonDir, "..")` (bug
       // anterior) faz concatenação de string e produz um path inexistente
       // quando `commonDir` já é absoluto (reproduzido ao vivo neste worktree).
-      let repoRoot = checkoutRoot;
+      let commonDir = "";
       try {
         // windowsHide (#7959): mesma razão de getHeadBranch acima.
-        const commonDir = execFileSync("git", ["rev-parse", "--git-common-dir"], {
+        commonDir = execFileSync("git", ["rev-parse", "--git-common-dir"], {
           cwd: checkoutRoot,
           encoding: "utf8",
           timeout: 1000,
           windowsHide: true,
         }).trim();
-        if (commonDir) repoRoot = resolvePath(commonDir, "..");
       } catch {
-        // fail-open: usa checkoutRoot mesmo
+        // segue para o disco
       }
+      // #17536: sem o common dir a claim era procurada no próprio worktree, que
+      // não tem `data/`, e o commit passava calado.
+      commonDir ||= commonDirFromFs(checkoutRoot) ?? "";
+      if (!commonDir) onUnverified("a claim do worktree");
+      const repoRoot = commonDir ? resolvePath(checkoutRoot, commonDir, "..") : checkoutRoot;
 
       // Lido uma vez, reusado pelos dois checks abaixo (claim conflitante +
       // divergência de branch) — evita 2 leituras do mesmo arquivo.
@@ -3735,9 +3812,11 @@ export function denyReasonForCommitAt(probeCwd, callerSessionId) {
       if (!claimedBranch) return null;
       // #14214: HEAD destacado só passa com rebase/cherry-pick/bisect/merge/
       // revert/sequencer em curso (`IN_PROGRESS_GIT_PATHS`); destacado sem operação, com claim de branch, é
-      // negado com motivo próprio. Falha do git (timeout) segue fail-open.
+      // negado com motivo próprio. Falha do git (timeout) lê o disco (#17536);
+      // sem os dois, segue fail-open com aviso.
       const head = getHeadState(checkoutRoot);
+      if (head.kind === "error") onUnverified("a branch do HEAD");
       if (head.kind === "branch" && head.name !== claimedBranch) return BLOCK_REASON_BRANCH_DIVERGE;
-      if (head.kind === "detached" && !hasOperationInProgress(checkoutRoot)) return BLOCK_REASON_DETACHED;
+      if (head.kind === "detached" && !hasOperationInProgress(checkoutRoot, onUnverified)) return BLOCK_REASON_DETACHED;
       return null;
 }

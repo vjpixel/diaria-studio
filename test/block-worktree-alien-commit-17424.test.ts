@@ -97,8 +97,8 @@ describe("#17424: teto de substituições abertas", () => {
 });
 
 describe("#17424: campo obrigatório ausente cai no tokenizador", () => {
-  /** Parser real com o campo `key` apagado de todo nó do tipo `type`. */
-  const without = (type: string, key: string) => (source: string) => {
+  /** Parser real com os campos `keys` apagados de todo nó do tipo `type`. */
+  const without = (type: string, ...keys: string[]) => (source: string) => {
     const strip = (node: unknown): unknown => {
       if (Array.isArray(node)) return node.map(strip);
       if (!node || typeof node !== "object") return node;
@@ -108,12 +108,12 @@ describe("#17424: campo obrigatório ausente cai no tokenizador", () => {
       for (const k of ["parts", "script", "expression"]) {
         if (k in node && !(k in out)) out[k] = strip((node as Record<string, unknown>)[k]);
       }
-      if (out.type === type) delete out[key];
+      if (out.type === type) for (const key of keys) delete out[key];
       return out;
     };
     return strip(parse(source));
   };
-  const cases: [string, string, string][] = [
+  const cases: [string, string | string[], string][] = [
     ["Assignment", "value", `x=${S}`],
     ["TestUnary", "operand", `[[ -n ${S} ]]`],
     ["TestBinary", "left", `[[ ${S} == c ]]`],
@@ -125,11 +125,15 @@ describe("#17424: campo obrigatório ausente cai no tokenizador", () => {
     ["ArithmeticUnary", "operand", `(( -${S} ))`],
     ["ArithmeticTernary", "consequent", `(( 1 ? ${S} : 2 ))`],
     ["ArithmeticGroup", "expression", `(( (${S}) ))`],
+    ["ArithmeticWord", "value", `(( \${a:-${S}} ))`],
+    // #17488: sem `expression` e com conteúdo (ou sem `body`) não é vazia.
+    ["ArithmeticExpansion", "expression", `echo $(( ${S} ))`],
+    ["ArithmeticCommand", ["expression", "body"], `(( ${S} ))`],
   ];
   for (const [type, key, command] of cases) {
-    it(`${type}.${key}`, () => {
+    it(`${type}.${[key].flat().join("+")}`, () => {
       assertSeen(command);
-      const previous = setShellParserForTest(without(type, key));
+      const previous = setShellParserForTest(without(type, ...[key].flat()));
       try {
         // AST descartada (`null`) ou statement lido pelo tokenizador.
         if (parserEntries(command) !== null) assert.ok(astCommits(command) >= 1, JSON.stringify(parserEntries(command)));
@@ -137,6 +141,27 @@ describe("#17424: campo obrigatório ausente cai no tokenizador", () => {
       } finally {
         setShellParserForTest(previous);
       }
+    });
+  }
+});
+
+describe("#17488: aritmética vazia segue lida pela AST", () => {
+  for (const empty of ["$(( ))", "$(())", "$((\n))", "$[ ]", "$[]"]) {
+    it(JSON.stringify(empty), () => {
+      // O tokenizador partiria o statement em vários segmentos.
+      const words = parserEntries(`echo ${empty} a`)?.map((e) => e.words);
+      assert.deepEqual(words, [["echo", empty, "a"]]);
+    });
+  }
+});
+
+describe("#17488: `(( ))` vazio segue lido pela AST", () => {
+  for (const empty of ["(( ))", "(())", "((\n))"]) {
+    it(JSON.stringify(empty), () => {
+      assert.deepEqual(
+        parserEntries(`${empty}; echo a`)?.map((e) => e.words),
+        [["echo", "a"]],
+      );
     });
   }
 });

@@ -1091,6 +1091,20 @@ describe("fetchCouponUsage — recupera redemption via invoice quando sub.discou
     return mkRes(404, { error: { code: "unexpected" } });
   }) as unknown as typeof fetch;
 
+  it("#16499: metadata lgpd_esquecido no customer tira o e-mail do report", async () => {
+    const marcado = (async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await mockFetch(input, init);
+      if (!new URL(String(input)).pathname.startsWith("/v1/customers/")) return res;
+      // `metadata`: https://docs.stripe.com/api/customers/object
+      return new Response(JSON.stringify({ ...((await res.json()) as object), metadata: { lgpd_esquecido: "1" } }));
+    }) as typeof fetch;
+    const report = await fetchCouponUsage("rk_test_dummy", marcado);
+    const row = report["NEWS50"].redemptions[0];
+    assert.equal(row.customer_email, "removido (LGPD)");
+    assert.ok(!JSON.stringify(report).includes("paid@example.com"));
+    assert.equal(row.paid_cents, 44900, "o financeiro não muda");
+  });
+
   it("a assinatura sem discount ao vivo aparece via invoice; customer/charges são buscados", async () => {
     const report = await fetchCouponUsage("rk_test_dummy", mockFetch);
     assert.equal(report["NEWS50"].rowCount, 1, "sub_paid recuperada via invoice (#2879)");

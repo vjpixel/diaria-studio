@@ -890,7 +890,8 @@ async function runPhaseA(deps: Stage0RunDeps, opts: Stage0RunOptions, report: Re
     const dataPermission = deps.exec("scripts/setup-data-permission.ts", ["--check"]);
     if (dataPermission.code !== 0) {
       const detail = dataPermission.stderr.trim().split("\n")[0];
-      report.note(`⚠️  0c — gravar em data/ pode pedir aprovação: ${detail}`);
+      const risk = detail.includes("regras deny") ? "credenciais de data/ podem ficar legíveis" : "gravar em data/ pode pedir aprovação";
+      report.note(`⚠️  0c — ${risk}: ${detail}`);
       logEvent(deps, opts.edition, "warn", `setup-data-permission --check saiu com ${dataPermission.code}`, { details: detail });
     }
   }

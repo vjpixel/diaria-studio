@@ -200,6 +200,8 @@ export interface RunResult {
   skipped_no_email: number;
   /** #16499: pediram exclusão; nem KV nem atributo na Brevo. */
   skipped_forgotten: number;
+  /** #16499: pessoas com pedido de exclusão cujas chaves KV não saíram. */
+  forgotten_removal_failed: number;
   failed: number;
   /**
    * #4532 (achado type-design, fleet review pré-merge do #4532):
@@ -240,19 +242,23 @@ export async function run(args: {
   // Segredos: todos os de `resolveApoiadorSecrets()`, não só o do token de voto.
   const apagarChaves = makeRemoverChaves({ poll: kvConfig, epocaDe: async (email) => (await epocaDe(email)) ?? 0 });
   let segredoConferido: Promise<void> | undefined;
+  let segredoDivergente = false;
   const removeForgotten =
     args.removeForgotten ??
     (async (email: string) => {
       // Só avisa (o envio não espera): sem o segredo certo, sobram tokens no KV.
-      segredoConferido ??= (async () => assertSegredoCoerente(resolveApoiadorSecrets()))().catch((e) =>
-        console.error(`[inject-poll-token-brevo] AVISO: remoção LGPD pode ficar incompleta: ${erroSemDadoPessoal(e)}`),
-      );
+      segredoConferido ??= (async () => assertSegredoCoerente(resolveApoiadorSecrets()))().catch((e) => {
+        segredoDivergente = true;
+        console.error(`[inject-poll-token-brevo] AVISO: remoção LGPD pode ficar incompleta: ${erroSemDadoPessoal(e)}`);
+      });
       await segredoConferido;
       const epoca = await epocaDe(email);
       await apagarChaves(email);
       if (epoca === null) throw new Error("remoção incompleta: época de revogação desconhecida, só a 0 foi apagada");
+      if (segredoDivergente) throw new Error("remoção incompleta: segredo do apoiador desta máquina diverge do em uso");
     });
   let skippedForgotten = 0;
+  let forgottenRemovalFailed = 0;
 
   if (!dryRun) {
     await ensureContactAttribute(apiOpts.apiKey);
@@ -278,6 +284,7 @@ export async function run(args: {
       (msg) => console.error(`[inject-poll-token-brevo] ${msg}`),
     );
     skippedForgotten += lgpd.forgotten.length;
+    forgottenRemovalFailed += lgpd.failed;
 
     for (const contact of lgpd.kept) {
       const current = contact.attributes?.[ATTR_NAME];
@@ -327,6 +334,7 @@ export async function run(args: {
     skipped_already_correct: skippedAlready,
     skipped_no_email: skippedNoEmail,
     skipped_forgotten: skippedForgotten,
+    forgotten_removal_failed: forgottenRemovalFailed,
     failed: failedTotal,
     failedContacts,
     dry_run: dryRun,

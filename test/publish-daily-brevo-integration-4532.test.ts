@@ -46,6 +46,11 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../scripts/publish-daily-brevo.ts";
+import { appendForgetRequest, forgetSignalPath } from "../scripts/lib/lgpd-forget-ledger.ts";
+
+// #16499: registro de exclusões isolado de `data/`.
+const lgpdDir = mkdtempSync(join(tmpdir(), "publish-daily-brevo-lgpd-"));
+const LEDGER_VAZIO = join(lgpdDir, "vazio", "forget-ledger.jsonl");
 
 const LIST_ID = 42;
 const API_KEY_ENV = "TEST_BREVO_DIARIA_API_KEY_4532";
@@ -73,10 +78,13 @@ function restoreProcessExit(): void {
 }
 
 before(() => {
+  process.env.LGPD_FORGET_LEDGER_PATH = LEDGER_VAZIO;
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
 });
 
 after(() => {
+  delete process.env.LGPD_FORGET_LEDGER_PATH;
+  rmSync(lgpdDir, { recursive: true, force: true });
   process.argv = originalArgv;
   for (const k of ENV_KEYS) {
     if (savedEnv[k] === undefined) delete process.env[k];
@@ -196,10 +204,15 @@ interface RouterOpts {
    * `/v3/smtp/statistics/aggregatedReport`. Default 0 ("conta zerada"), que
    * é o dia normal e mantém estes casos testando o que sempre testaram. */
   transactionalRequestsToday?: number;
+  /** #16499 — `contacts/remove` não tira ninguém. */
+  removeFails?: boolean;
+  /** #16499 — o DELETE do KV responde 500. */
+  kvDeleteFails?: boolean;
 }
 
 function installRouter(opts: RouterOpts): void {
   calls = [];
+  const removidos = new Set<string>();
   const {
     totalSubscribers,
     attributesExist = true,
@@ -207,6 +220,8 @@ function installRouter(opts: RouterOpts): void {
     putStatus = 204,
     listContactsStatus,
     transactionalRequestsToday = 0,
+    removeFails = false,
+    kvDeleteFails = false,
   } = opts;
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -247,11 +262,17 @@ function installRouter(opts: RouterOpts): void {
         const offset = Number(url.searchParams.get("offset") ?? "0");
         const limit = Number(url.searchParams.get("limit") ?? "50");
         const pageIdx = offset / limit;
-        const page = contactsPages[pageIdx] ?? [];
+        const page = (contactsPages[pageIdx] ?? []).filter((c) => !removidos.has(c.email ?? ""));
         return jsonRes(200, { contacts: page, count: contactsPages.flat().length });
       }
       if (method === "PUT" && url.pathname.startsWith("/v3/contacts/") && !url.pathname.startsWith("/v3/contacts/lists")) {
         return putStatus >= 200 && putStatus < 300 ? noContentRes(putStatus) : jsonRes(putStatus, { message: "erro" });
+      }
+      // OpenAPI `removeContactFromList` (https://api.brevo.com/v3/swagger_definition_v3.yml), exemplo `emailsArray`.
+      if (method === "POST" && url.pathname === `/v3/contacts/lists/${LIST_ID}/contacts/remove`) {
+        const { emails } = body as { emails: string[] };
+        if (!removeFails) for (const e of emails) removidos.add(e);
+        return jsonRes(201, removeFails ? { success: [], failure: emails } : { success: emails, failure: [] });
       }
       if (method === "POST" && url.pathname === "/v3/emailCampaigns") {
         return jsonRes(201, { id: 999 });
@@ -263,6 +284,9 @@ function installRouter(opts: RouterOpts): void {
       if (method === "GET" && url.pathname === "/v3/account") {
         return jsonRes(200, { plan: [{ type: "free", credits: 0, creditsType: "sendLimit" }] });
       }
+    }
+    if (url.hostname === "api.cloudflare.com" && method === "DELETE") {
+      return jsonRes(kvDeleteFails ? 500 : 200, { success: !kvDeleteFails, errors: [], messages: [] });
     }
     if (url.hostname === "api.cloudflare.com" && method === "PUT" && url.pathname.includes("/storage/kv/namespaces/")) {
       return jsonRes(200, { success: true, result: {} });
@@ -649,5 +673,86 @@ describe("publish-daily-brevo.ts main() — REATIVAR_TOKEN fail-soft (#8194)", (
       process.exitCode = undefined;
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("publish-daily-brevo.ts main() — pedido de exclusão (#16499)", () => {
+  const FORA = "saiu@example.com";
+  const REMOVE = `/v3/contacts/lists/${LIST_ID}/contacts/remove`;
+  const contatos = [["saiu", "a", "b", "c", "d", "e"].map((n) => ({ email: `${n}@example.com`, attributes: {} }))];
+  const criou = () => calls.some((c) => c.method === "POST" && c.pathname === "/v3/emailCampaigns");
+  const listagens = () =>
+    calls.filter((c) => c.method === "GET" && c.pathname === `/v3/contacts/lists/${LIST_ID}/contacts`).length;
+
+  async function rodar(ledger: string, opts: Partial<RouterOpts> = {}): Promise<string> {
+    const root = mkTmpRoot();
+    const stderr: string[] = [];
+    const originalWrite = process.stderr.write.bind(process.stderr);
+    (process.stderr as NodeJS.WriteStream).write = ((c: string | Uint8Array) => (stderr.push(String(c)), true)) as typeof process.stderr.write;
+    process.env.LGPD_FORGET_LEDGER_PATH = ledger;
+    try {
+      writePlatformConfig(root);
+      writeEdition(root, EDITION_DATE);
+      setAllCredentials();
+      installRouter({ totalSubscribers: 6, contactsPages: contatos, ...opts });
+      process.argv = ["node", "publish-daily-brevo.ts", `data/editions/${EDITION_DATE}`, "--i-reviewed-the-copy"];
+      process.exitCode = undefined;
+      await main(root);
+      return stderr.join("");
+    } finally {
+      process.env.LGPD_FORGET_LEDGER_PATH = LEDGER_VAZIO;
+      (process.stderr as NodeJS.WriteStream).write = originalWrite;
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  function comPedido(): string {
+    const ledger = join(lgpdDir, "pedido", "forget-ledger.jsonl");
+    appendForgetRequest(ledger, FORA, "test_poll_secret", "2026-12-28", "teste");
+    return ledger;
+  }
+
+  it("tira da lista antes de criar a campanha, sem o endereço no aviso", async () => {
+    const out = await rodar(comPedido());
+    const remove = calls.findIndex((c) => c.pathname === REMOVE);
+    assert.ok(remove >= 0);
+    assert.deepEqual(calls[remove].body, { emails: [FORA] });
+    assert.ok(remove < calls.findIndex((c) => c.method === "POST" && c.pathname === "/v3/emailCampaigns"));
+    assert.match(out, /1 contato\(s\) com pedido de exclusão tirado/);
+    assert.ok(!out.includes(FORA));
+  });
+
+  it("segue na lista depois da remoção: exit 10, nenhuma campanha", async () => {
+    const out = await rodar(comPedido(), { removeFails: true });
+    assert.equal(process.exitCode, 10);
+    assert.ok(!criou());
+    assert.ok(!out.includes(FORA));
+  });
+
+  it("registro sumido: nenhuma campanha", async () => {
+    const ledger = join(lgpdDir, "sumido", "forget-ledger.jsonl");
+    mkdirSync(join(lgpdDir, "sumido"), { recursive: true });
+    writeFileSync(forgetSignalPath(ledger), "{}\n");
+    const out = await rodar(ledger);
+    assert.equal(process.exitCode, 10);
+    assert.match(out, /registro de exclusões/);
+    assert.ok(!criou());
+  });
+
+  it("chaves KV não apagadas: aviso manda rodar o lgpd-forget, sem barrar", async () => {
+    const out = await rodar(comPedido(), { kvDeleteFails: true });
+    assert.match(out, /AVISO: LGPD.*chaves KV de 1 pessoa.*lgpd-forget/);
+    assert.ok(criou());
+    assert.ok(!out.includes(FORA));
+  });
+
+  it("registro vazio: nenhuma listagem a mais nem remoção", async () => {
+    await rodar(LEDGER_VAZIO);
+    const semPedido = listagens();
+    assert.ok(!calls.some((c) => c.pathname === REMOVE));
+    assert.ok(criou());
+    await rodar(comPedido(), { contactsPages: [contatos[0].slice(1).concat({ email: "f@example.com", attributes: {} })] });
+    assert.equal(listagens(), semPedido + 1, "com pedido no registro, 1 listagem a mais");
+    assert.ok(!calls.some((c) => c.pathname === REMOVE), "ninguém na lista: nada a remover");
   });
 });
