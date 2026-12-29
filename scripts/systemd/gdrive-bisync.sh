@@ -141,6 +141,8 @@ done
 # `RCLONE_DRY_RUN` no ambiente faz o rclone simular sem este script saber, e a
 # rodada carimbaria sucesso (#17747). Recusa em vez de limpar: quem exportou a
 # variável pode estar esperando um ensaio.
+# Definida e vazia o rclone aborta ("invalid value"); sem ela o comportamento é o mesmo (#17747).
+if [ -z "${RCLONE_DRY_RUN:-}" ]; then unset RCLONE_DRY_RUN; fi
 if [ "$DRY_RUN" -eq 0 ]; then
   case "${RCLONE_DRY_RUN:-}" in
     ''|0|f|F|false|FALSE|False) ;;

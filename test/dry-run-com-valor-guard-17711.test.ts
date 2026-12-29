@@ -279,11 +279,14 @@ describe("#17730 guard: flag de efeito junto de --dry-run é recusada", () => {
  * #17747: script que age por padrão. O sinal abaixo pega a escrita externa feita
  * no próprio arquivo (método HTTP de escrita, `gh` que escreve, helper de nome
  * conhecido). Limite: escrita por script filho ou por função de `lib/` com outro
- * nome passa; os casos assim já achados estão em `ACT_BY_DEFAULT`.
+ * nome passa, e `rmSync` recursivo genérico também (quase sempre é limpeza de
+ * temporário); os casos assim já achados estão em `ACT_BY_DEFAULT`.
  */
 const EXTERNAL_WRITE: RegExp[] = [
   /\bmethod\s*:\s*["'`](?:POST|PUT|PATCH|DELETE)\b/,
   /["'](?:pr|issue)["']\s*,\s*["'](?:create|comment|edit|merge|close|ready)["']/,
+  /["'](?:-X|--method)(?:["']\s*,\s*["']|=)(?:POST|PUT|PATCH|DELETE)\b/,
+  /(?<!function )\bremoveWorktreeDirSafely\s*\(/,
   /(?<!function )\b(?:wranglerKv(?:Put|Delete)|sendPushNotification|sendGmail\w*|addPr(?:Labels)?\w*Rest|postToWorkerQueue|(?:create|update|delete|schedule|publish|send|upload|push|submit)(?=[A-Z])\w*(?:Broadcast|Campaign|Subscriber|Draft|Images|Sitemap|Thumbnail|File)\w*)\s*\(/,
 ];
 
@@ -317,6 +320,8 @@ const ACT_BY_DEFAULT = [
   "send-monthly-apoiadores", "smoke-test-vote", "stage-0-run", "stage-1-run", "stage-2-run", "stage-3-run",
   "stage-4-checks-run", "stage-4-local-run", "threads-personal-token-refresh", "upload-annual-images-public",
   "upload-images-public", "youtube-oauth-setup",
+  "clarice-optin", "gh-pr-review-api", "image-generate", "lib/worktree-remove", "preflight-poll-dispatch",
+  "pull-master", "run-continuo-ratelimit-watchdog", "sync-code", "sync-env", "write-hermes-config",
 ].map((s) => `${s}.ts`);
 
 function writesExternally(source: string): boolean {
@@ -348,7 +353,8 @@ describe("#17747 guard: script que age por padrão recusa --dry-run", () => {
 
   it("o detector reprova um script novo que envia e ignora --dry-run", () => {
     const entry = `if (isMainModule(import.meta.url)) {\n  main();\n}`;
-    for (const call of [`await fetch(u, { method: "POST" });`, `gh(["pr", "merge", n]);`, `await createBroadcast(x);`]) {
+    for (const call of [`await fetch(u, { method: "POST" });`, `gh(["pr", "merge", n]);`, `await createBroadcast(x);`,
+      `gh(["api", "-X", "DELETE", u]);`, `gh(["api", "--method=PATCH", u]);`, `removeWorktreeDirSafely(t);`]) {
       const src = `${call}\n${entry}`;
       assert.equal(writesExternally(src) && !handlesDryRun(src), true, call);
     }

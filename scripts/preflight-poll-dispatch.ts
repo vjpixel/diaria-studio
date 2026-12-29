@@ -29,7 +29,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts"; // #1803 review: .env
 import { renderHaltBanner } from "./lib/gate-banner.ts";
 import { runTsx } from "./lib/run-tsx.ts"; // #1811
@@ -361,7 +361,8 @@ async function main(): Promise<void> {
 }
 
 // CLI guard portável (Windows + Unix) — só roda main() em execução direta.
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "preflight-poll-dispatch.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(`[preflight-poll-dispatch] unexpected error: ${(e as Error).message}`);
     process.exitCode = 1;

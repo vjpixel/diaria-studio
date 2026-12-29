@@ -6,7 +6,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -21,7 +21,8 @@ function run(script: string, args: string[], extraEnv: Record<string, string> = 
     const stateDir = join(sb, "state");
     const log = join(sb, "rclone.log");
     const rclone = join(sb, "rclone");
-    writeFileSync(rclone, `#!/bin/sh\necho "$@" >> "${log}"\n`);
+    const envLog = join(sb, "rclone.env");
+    writeFileSync(rclone, `#!/bin/sh\necho "$@" >> "${log}"\necho "\${RCLONE_DRY_RUN-ausente}" >> "${envLog}"\n`);
     chmodSync(rclone, 0o755);
     const r = spawnSync("/bin/sh", [join(SYSTEMD, script), ...args], {
       encoding: "utf8",
@@ -37,7 +38,8 @@ function run(script: string, args: string[], extraEnv: Record<string, string> = 
         ...extraEnv,
       },
     });
-    return { status: r.status, stderr: r.stderr, rclone: existsSync(log), state: existsSync(stateDir) };
+    const rcloneEnv = existsSync(envLog) ? readFileSync(envLog, "utf8").trim().split("\n") : [];
+    return { status: r.status, stderr: r.stderr, rclone: existsSync(log), state: existsSync(stateDir), rcloneEnv };
   } finally {
     rmSync(sb, { recursive: true, force: true });
   }
@@ -95,5 +97,17 @@ describe("#17730 gdrive-bisync: dry-run com valor é recusado", { skip: process.
     const r = run("gdrive-bisync.sh", ["--dry-run"], { RCLONE_DRY_RUN: "true" });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.rclone, true);
+  });
+
+  // O rclone real aborta com a variável definida e vazia.
+  it("RCLONE_DRY_RUN vazio não chega ao rclone", () => {
+    for (const script of ["gdrive-bisync.sh", "gdrive-data-bisync.sh"]) {
+      for (const args of [[], ["--dry-run"]]) {
+        const r = run(script, args, { RCLONE_DRY_RUN: "" });
+        assert.equal(r.status, 0, `${script}: ${r.stderr}`);
+        assert.ok(r.rcloneEnv.length > 0, `${script}: rclone não rodou`);
+        assert.deepEqual([...new Set(r.rcloneEnv)], ["ausente"], script);
+      }
+    }
   });
 });

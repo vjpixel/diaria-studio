@@ -336,7 +336,8 @@ async function associate(): Promise<void> {
 const wantsAuth = process.argv.includes("--auth");
 if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "google-ads-associate-token.ts")) process.exitCode = 2; // #17747
 else if (findUnknownFlags(process.argv.slice(2), ["auth"]).length > 0) {
-  console.error("✖ Flag desconhecida: só --auth é aceita. Nada foi feito.");
+  const unknown = findUnknownFlags(process.argv.slice(2), ["auth"]).map((f) => f.split("=")[0]).join(", ");
+  console.error(`✖ Flag desconhecida: ${unknown}. Só --auth é aceita. Nada foi feito.`);
   process.exitCode = 2;
 } else runCli(() => (wantsAuth ? runConsentFlow() : associate()), {
   // Fecha o último caminho que escaparia como stack cru — rejeições do fluxo
