@@ -45,12 +45,20 @@ function track(event, data) {
 
 track("Visita");
 
-// Bônus da primeira onda (fluxo-criativo#47): valem até 21/12, às 23h59 de Brasília.
+// Bônus da segunda onda (fluxo-criativo#87): valem até 16/01, às 23h59 de Brasília.
 // Depois disso a turma continua à venda pelo mesmo preço, e tudo o que fala dos bônus
 // (marcado com data-bonus no HTML) sai da página. ?fim_bonus=1 simula o depois.
-const BONUS_ATE = Date.parse("2026-12-21T23:59:59-03:00");
+const BONUS_ATE = Date.parse("2027-01-16T23:59:59-03:00");
 const bonusVencidos = Date.now() > BONUS_ATE || new URLSearchParams(window.location.search).has("fim_bonus");
 if (bonusVencidos) document.querySelectorAll("[data-bonus]").forEach((el) => el.remove());
+
+// Sessão individual de 1 hora, só para as 10 primeiras compras. O editor desliga à mão:
+// depois da 10ª, trocar para false aqui e em SESSAO_1H_DISPONIVEL (hotmart-boas-vindas.ts);
+// um teste trava os dois juntos. ?fim_sessao=1 simula o depois.
+const SESSAO_1H_DISPONIVEL = true;
+if (!SESSAO_1H_DISPONIVEL || new URLSearchParams(window.location.search).has("fim_sessao")) {
+  document.querySelectorAll("[data-sessao]").forEach((el) => el.remove());
+}
 
 // O checkout abre em nova aba: esta aba não navega, e o evento do pixel não é cancelado (#8982).
 // Sem CHECKOUT_URL, os botões levam à caixa da oferta.

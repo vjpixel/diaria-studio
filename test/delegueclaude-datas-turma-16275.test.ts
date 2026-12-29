@@ -22,7 +22,9 @@ const SESSAO = [[24, 1], [4, 2]];
 /** Fim do grupo da turma no WhatsApp: um mês depois do último encontro. */
 const FIM_GRUPO = "21/02";
 const pagina = readFileSync(resolve(import.meta.dirname, "../workers/site/public/produto/delegueclaude/index.html"), "utf8");
-const emails = [montarMensagem("Maria", 1, true), montarMensagem("Maria", 1, false), montarMensagem("Maria", 2, false)];
+/** Fora dos bônus, a página só cita datas da turma. */
+const paginaSemBonus = pagina.replace(/<(span|li)[^>]* data-bonus[^>]*>[\s\S]*?<\/\1>/g, "");
+const emails = [montarMensagem("Maria", 1, true), montarMensagem("Maria", 1, false), montarMensagem("Maria", 2, false), montarMensagem("Maria", 2, false, "ficha_e_sessao")];
 
 describe("delegueclaude: datas da turma na página e no e-mail (#16275)", () => {
   it("a turma vai de segunda a quinta", () => {
@@ -37,7 +39,7 @@ describe("delegueclaude: datas da turma na página e no e-mail (#16275)", () => 
     const noites = [...pagina.matchAll(/class="quando">(\S+), (\d{1,2})\/01/g)].map((m) => `${m[1]} ${m[2]}`);
     assert.deepEqual(noites, [`Segunda ${INICIO}`, `Terça ${INICIO + 1}`, `Quarta ${INICIO + 2}`, `Quinta ${FIM}`]);
     assert.ok(pagina.includes(`em ${FIM}/01`) && pagina.includes(`antes de ${INICIO}/01`));
-    const soltas = [...pagina.matchAll(/\b(\d{1,2})\/01\b/g)].map((m) => Number(m[1]));
+    const soltas = [...paginaSemBonus.matchAll(/\b(\d{1,2})\/01\b/g)].map((m) => Number(m[1]));
     assert.deepEqual(soltas.filter((d) => d < INICIO || d > FIM), [], "a página cita data de janeiro fora da turma");
   });
 
@@ -47,7 +49,7 @@ describe("delegueclaude: datas da turma na página e no e-mail (#16275)", () => 
         assert.ok(corpo.includes(`de segunda, ${INICIO}/01, a quinta, ${FIM}/01`));
         assert.ok(corpo.includes(`Antes de ${INICIO}/01`) && corpo.includes(`Até ${INICIO}/01`));
         // As janelas das conversas individuais ("entre X e Y") não são datas da turma.
-        const semJanelas = corpo.replace(/entre \d{1,2}\/\d{2} e \d{1,2}\/\d{2}/g, "");
+        const semJanelas = corpo.replace(/entre \d{1,2}\/\d{2} e \d{1,2}\/\d{2}|comprou até 16\/01/g, "");
         const datas = [...semJanelas.matchAll(/\b(\d{1,2})\/01\b/g)].map((m) => Number(m[1]));
         assert.deepEqual(datas.filter((d) => d !== INICIO && d !== FIM), [], "o e-mail cita data de janeiro fora da turma");
       }
@@ -57,15 +59,15 @@ describe("delegueclaude: datas da turma na página e no e-mail (#16275)", () => 
   it("as janelas da conversa e da sessão são as decididas, na página e no e-mail (#16285)", () => {
     // A página escreve "24/1" e o e-mail, "24/01": compara os números.
     const janela = (texto: string, antes: string) => {
-      const m = texto.split(antes)[1]?.match(/^entre (\d{1,2})\/(\d{1,2}) e (\d{1,2})\/(\d{1,2})/);
+      const m = texto.split(antes)[1]?.match(/^(?:para tirar as suas dúvidas, )?entre (\d{1,2})\/(\d{1,2}) e (\d{1,2})\/(\d{1,2})/);
       assert.ok(m, `sem janela depois de "${antes}"`);
       return [[Number(m[1]), Number(m[2])], [Number(m[3]), Number(m[4])]];
     };
-    assert.deepEqual(janela(pagina, "ajustar o seu projeto ("), CONVERSA);
     assert.deepEqual(janela(emails[0].texto, "30 minutos comigo, "), CONVERSA);
-    assert.deepEqual(janela(pagina, "depois do curso ("), SESSAO);
+    assert.deepEqual(janela(pagina, "depois do curso:</b> "), SESSAO);
     assert.deepEqual(janela(emails[0].texto, "depois do curso, "), SESSAO);
     assert.deepEqual(janela(emails[1].texto, "depois do curso, "), SESSAO);
+    assert.deepEqual(janela(emails[3].texto, "depois do curso, "), SESSAO);
   });
 
   it("a conversa acaba antes do primeiro encontro; a sessão começa depois do último", () => {
@@ -82,15 +84,14 @@ describe("delegueclaude: datas da turma na página e no e-mail (#16275)", () => 
     assert.equal(FIM_GRUPO, `${FIM}/02`);
   });
 
-  it("a conversa de planejamento é das 20 primeiras compras; a sessão final, de toda a 1ª onda (#16285)", () => {
-    const itens = [...pagina.matchAll(/<li class="bonus" data-bonus>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
-    const conversa = itens.filter((t) => t.includes("conversa individual"));
-    const sessao = itens.filter((t) => t.includes("sessão individual"));
-    assert.equal(conversa.length, 1);
-    assert.equal(sessao.length, 1);
-    assert.ok(conversa[0].includes("<b>Bônus até 21/12, para as 20 primeiras compras:</b>"));
-    assert.ok(sessao[0].includes("<b>Bônus até 21/12:</b>"));
-    assert.match(pagina, /A conversa individual de 30 minutos [^.<]*vale para as 20 primeiras compras até 21\/12/);
-    assert.ok(!emails[1].texto.includes("conversa individual") && emails[1].texto.includes("sessão individual"));
+  it("2ª onda: ficha para todos e sessão de 1 hora só para as 10 primeiras compras (fluxo-criativo#87)", () => {
+    const itens = [...pagina.matchAll(/<li class="bonus" data-bonus( data-sessao)?>([\s\S]*?)<\/li>/g)];
+    assert.equal(itens.length, 2);
+    const [ficha, sessao] = itens;
+    assert.ok(!ficha![1] && ficha![2]!.includes("ficha de planejamento") && !ficha![2]!.includes("10 primeiras"));
+    assert.ok(sessao![1] && sessao![2]!.includes("sessão individual de 1 hora") && sessao![2]!.includes("Só para as 10 primeiras compras"));
+    assert.ok(itens.every((m) => m[2]!.includes("Bônus até 16/01")));
+    assert.ok(!pagina.includes("30 minutos"), "a página ainda cita bônus da 1ª onda");
+    assert.ok(emails[1].texto.includes("sessão individual de 30 minutos"));
   });
 });
