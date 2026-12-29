@@ -7,18 +7,22 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { carouselToolsNotice, missingTools, type ToolProbeDeps } from "../scripts/lib/carousel-rotation-tools.ts";
+import { carouselToolsNotice, missingTools, MISSING_AGY, MISSING_CODEX, type ToolProbeDeps } from "../scripts/lib/carousel-rotation-tools.ts";
 import { montageSetupCommand } from "../scripts/lib/diaria/video-montage-env.ts";
 import { main } from "../scripts/run-edition-stages.ts";
 
 const CONFIG = { publishing: { social: { instagram: { rodizio_carrossel: { enabled: true, inicio: "261224" } } } } };
 
-function deps(broken: string[], platform: NodeJS.Platform = "win32") {
+function deps(broken: string[], platform: NodeJS.Platform = "win32", agy = false) {
   const calls: string[] = [];
   const d: ToolProbeDeps = {
     ok: (cmd, args) => {
       calls.push(`${cmd} ${args.join(" ")}`);
       return !broken.some((b) => `${cmd} ${args.join(" ")}`.includes(b));
+    },
+    agyOk: () => {
+      calls.push("agy usage");
+      return agy;
     },
     exists: () => false,
     env: {},
@@ -53,7 +57,17 @@ describe("#17349 carouselToolsNotice", () => {
     }
   });
   it("o rodízio só de imagem não exige Python nem ffmpeg", () => {
-    assert.deepEqual(missingTools(["desenho"], deps(["cv2", "-version"]).d), []);
+    assert.deepEqual(missingTools(["desenho"], {}, deps(["cv2", "-version"]).d), []);
+  });
+  it("#17645: com o agy de principal, basta um dos dois geradores logado", () => {
+    const cfg = { image_generator: "antigravity", image_generator_by_use: { video: "codex" } };
+    assert.deepEqual(missingTools(["desenho"], cfg, deps(["login status"], "linux", true).d), []);
+    assert.deepEqual(missingTools(["desenho"], cfg, deps(["login status"], "linux").d), [MISSING_CODEX, MISSING_AGY]);
+    // O vídeo segue só no Codex: o agy logado não o salva.
+    assert.deepEqual(missingTools(["video"], cfg, deps(["login status"], "linux", true).d), [MISSING_CODEX]);
+    const { d, calls } = deps([], "linux", true);
+    assert.deepEqual(missingTools(["desenho"], cfg, d), []);
+    assert.ok(!calls.includes("agy usage"), "Codex logado: o agy não precisa ser sondado");
   });
   it("comando de setup do Windows não depende de uv", () => {
     assert.doesNotMatch(montageSetupCommand("win32"), /\buv\b/);

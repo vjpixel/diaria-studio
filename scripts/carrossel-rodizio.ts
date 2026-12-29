@@ -18,7 +18,7 @@
  * aprovação, com falha ou sem tempo, sai o carrossel de sempre, e o registro de
  * publicação grava o formato que de fato foi pedido (`carousel_format`).
  *
- * LLM só pela assinatura (`lib/claude-agent-call.ts`, #5608); imagem só pelo Codex.
+ * LLM só pela assinatura (`lib/claude-agent-call.ts`, #5608); imagem pelo gerador do uso (`carrossel`/`video`, #17645).
  */
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
@@ -122,7 +122,7 @@ async function start(ed: string): Promise<number> {
   writeJson(join(ed, ROTATION_PLAN), plan);
   const items = currentItems(ed);
   const todo = items.filter((i) => i.formato !== "atual" && (!i.estado || i.estado.etapa === "falhou"));
-  const missing = todo.length ? missingTools(todo.map((i) => i.formato)) : [];
+  const missing = todo.length ? missingTools(todo.map((i) => i.formato), platformConfig()) : [];
   for (const i of todo) {
     mkdirSync(i.dir, { recursive: true });
     if (missing.length) {
