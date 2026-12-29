@@ -33,6 +33,13 @@ FINAL = [(i, 6) for i in (14, 13, 15, 12, 14, 13, 15, 12, 14, 15)]  # 4 por segu
 ZOOM, ZOOM_MAX = 1.07, 1.15  # recorte do quadro pronto: o normal, e o teto quando falta pintura
 PE_FOLGA = 0.06  # pé que o quadro pronto pode perder sem aviso (#17653); igual a PE_FOLGA em carrossel-rodizio.ts
 PENA = 14  # px de mistura entre a pintura e a pose, na borda que a pintura não cobre
+RECUSADA = 3  # exit do `revisao` quando a folha não serve (SHEET_REFUSED em carrossel-narrativo.ts)
+
+
+class FolhaRecusada(SystemExit):
+    """A folha das poses não serve; o ambiente está bom."""
+
+
 FIOS = min(4, os.cpu_count() or 1)  # pinturas tratadas ao mesmo tempo: o OpenCV solta o GIL
 
 
@@ -229,7 +236,7 @@ def estabilizar(ps, n=4):
     y1 = min(p.shape[0] - des[i // n][1] for i, p in enumerate(ps))
     w, h = x1 - x0, y1 - y0
     if min(w / ps[0].shape[1], h / ps[0].shape[0]) < 0.8:
-        raise SystemExit("o enquadramento do roteiro muda demais entre as linhas: refazer o roteiro")
+        raise FolhaRecusada("o enquadramento do roteiro muda demais entre as linhas: refazer o roteiro")
     # Mesmo formato da arte, sem esticar. De lado a sobra sai por igual; na altura, só do topo, que é o fundo
     # reservado ao texto: no pé ficam as mãos e o objeto da ação (#17653).
     lw, lh = min(w, round(h * ARTE[0] / ARTE[1])), min(h, round(w * ARTE[1] / ARTE[0]))
@@ -481,7 +488,11 @@ if __name__ == "__main__":
     if len(a) == 3 and a[0] == "guias":
         guias(*a[1:])
     elif len(a) == 3 and a[0] == "revisao":
-        revisao(*a[1:])
+        try:
+            revisao(*a[1:])
+        except FolhaRecusada as e:
+            print(e, file=sys.stderr)
+            sys.exit(RECUSADA)
     elif len(a) == 7 and a[0] == "montar":
         montar(*a[1:])
     else:

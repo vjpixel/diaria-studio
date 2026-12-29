@@ -233,7 +233,7 @@ function runPython(python: string, args: string[], script = PY): Promise<string>
     p.on("error", (e) => fail(new Error(`${python}: ${e.message}`)));
     p.on("close", (code) => {
       if (code === 0) ok(out.trim());
-      else fail(new Error(`${basename(script)} ${args[0]} (exit ${code}): ${out.trim().slice(-600)}`));
+      else fail(Object.assign(new Error(`${basename(script)} ${args[0]} (exit ${code}): ${out.trim().slice(-600)}`), { pyExit: code }));
     });
   });
 }
@@ -403,6 +403,9 @@ export function keepProductionAlive(dir: string, parentPid: number = process.ppi
   }
 }
 
+/** Entra no hash da pintura: mudar o recorte das poses no pintura.py pede valor novo, senão a pintura antiga é reaproveitada. */
+const ENQUADRAMENTO = "pe-inteiro-17653";
+
 const sha = (...parts: Array<string | Buffer>) => {
   const h = createHash("sha256");
   for (const p of parts) h.update(createHash("sha256").update(p).digest());
@@ -452,15 +455,31 @@ export function collectSlides(dir: string, cenas: NarrativeScene[], acceptWarnin
   return slides;
 }
 
-/** Folha que o revisor vê: recortada como o quadro final, ou a crua no `desenho` e quando o recorte falha. */
-export async function writeReviewSheet(sheet: string, out: string, n: number, still: boolean, run: (args: string[]) => Promise<unknown>): Promise<void> {
+/** Exit do `revisao` do pintura.py (RECUSADA) quando a folha não serve; ambiente quebrado sai com outro código. */
+export const SHEET_REFUSED = 3;
+const rawSheetNote = (n: number) => `cena ${n}: folha crua no revisor, sem o recorte do pé`;
+/** Cenas em que o passo `revisao` mandou a folha crua, lidas da saída dele. */
+export const rawSheetScenes = (output: string): Set<number> =>
+  new Set([...output.matchAll(/^cena (\d+): folha crua no revisor/gm)].map((m) => Number(m[1])));
+
+/**
+ * Folha que o revisor vê: recortada como o quadro final, ou a crua no `desenho` e quando o pintura.py recusa a folha.
+ * Outra falha (Python ou OpenCV) sobe: o revisor não aprova uma imagem que não é a do vídeo (#17653).
+ */
+export async function writeReviewSheet(sheet: string, out: string, n: number, still: boolean, run: (args: string[]) => Promise<string | void>): Promise<void> {
   // `desenho` é uma pintura parada: vai como está.
-  const cropped = !still && (await run(["revisao", sheet, out]).then(() => true, (e: Error) => {
-    // Folha que o recorte recusa: o revisor vê a crua, e o `pintar` acusa o mesmo erro.
-    console.warn(`cena ${n}: ${e.message}`);
-    return false;
-  }));
-  if (!cropped) await sharp(sheet).resize(1600).jpeg({ quality: 85 }).toFile(out);
+  if (!still) {
+    try {
+      const avisos = await run(["revisao", sheet, out]);
+      if (avisos) console.warn(`cena ${n}: ${avisos}`);
+      return;
+    } catch (e) {
+      if ((e as { pyExit?: number }).pyExit !== SHEET_REFUSED) throw e;
+      // O `pintar` acusa o mesmo erro, se o revisor deixar a folha passar.
+      console.warn(`cena ${n}: ${(e as Error).message}\n${rawSheetNote(n)}`);
+    }
+  }
+  await sharp(sheet).resize(1600).jpeg({ quality: 85 }).toFile(out);
 }
 
 async function upload(dir: string, spec: NarrativeSpec, editionDir: string, acceptWarnings: boolean): Promise<number> {
@@ -574,7 +593,7 @@ async function main(): Promise<number> {
   if (step !== "subir" && step !== "juntar" && absent.length) throw new Error(`sem roteiro das cenas ${absent.join(", ")}`);
 
   const paintedFrom = (n: number) => join(wip, `tinta-${n}.sha`);
-  const storyboardHash = (n: number) => sha(readFileSync(at(`roteiro-${n}.jpg`)));
+  const storyboardHash = (n: number) => sha(ENQUADRAMENTO, readFileSync(at(`roteiro-${n}.jpg`)));
 
   if (step === "revisao") {
     for (const n of scenes) await writeReviewSheet(at(`roteiro-${n}.jpg`), at(`revisao-${n}.jpg`), n, still, (args) => runPython(python(), args));
@@ -590,7 +609,9 @@ async function main(): Promise<number> {
     const badStoryboards: Array<{ item: unknown; error: Error }> = [];
     for (const n of scenes) {
       // Roteiro trocado (até à mão) invalida a pintura.
-      if (redo || staleScenes([n], (i) => readText(paintedFrom(i)), storyboardHash).length) dropPaint(n);
+      const outdated = staleScenes([n], (i) => readText(paintedFrom(i)), storyboardHash).length > 0;
+      if (outdated && !redo) console.warn(`[aviso] cena ${n}: pintura de outro roteiro ou de um enquadramento anterior, pintando de novo`);
+      if (redo || outdated) dropPaint(n);
       writeFileSync(paintedFrom(n), storyboardHash(n));
       const ks = [0, 1, 2, 3].filter((k) => !existsSync(paintFile(dir, n, k)));
       if (!ks.length) skipped([n]);
@@ -610,7 +631,7 @@ async function main(): Promise<number> {
 
   if (step === "montar") {
     const old = staleScenes(scenes, (n) => readText(paintedFrom(n)), storyboardHash);
-    if (old.length) throw new Error(`pintura feita de outro roteiro nas cenas ${old.join(", ")}: rode "pintar --cenas ${old.join(",")}"`);
+    if (old.length) throw new Error(`pintura feita de outro roteiro, ou de um enquadramento anterior, nas cenas ${old.join(", ")}: rode "pintar --cenas ${old.join(",")}"`);
     await assertBrandSerifAvailable("carrossel-narrativo");
     const py = still ? "" : python();
     // Só o vídeo lê as pinturas sem texto: desenho e animado não as gravam (#16773).

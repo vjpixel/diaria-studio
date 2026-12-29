@@ -8,11 +8,12 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import sharp from "sharp";
 
-import { collectSlides, collectVideo, parseScenes, assertCleanFrames, assertReelsCeiling, cleanFrameHashPath, cleanFramesDir, renderSceneBase, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, slideTotal, staleScenes, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
+import { collectSlides, collectVideo, parseScenes, assertCleanFrames, assertReelsCeiling, cleanFrameHashPath, cleanFramesDir, renderSceneBase, renderTextBase, retryNoImage, runPool, slideInputsHash, SHEET_REFUSED, slideRecordPath, slideTotal, staleScenes, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
 import { resolveVideoPython } from "../scripts/lib/diaria/video-montage-env.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { checkAspect, generateWithCodex, recoverSessionImage, runWithTreeKill, turnCompleted } from "../scripts/codex-image.js";
@@ -278,9 +279,74 @@ describe("#16273 produção", () => {
     assert.equal(r.status, 0, r.stdout + r.stderr);
   });
 
+  it("#17653: `pintura.py revisao` grava a folha recortada e sai com 3 só na folha recusada", { skip: semCv }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "revisao-"));
+    const script = join(ROOT, "scripts/carrossel/pintura.py");
+    const run = (...a: string[]) => spawnSync(py, ["-B", ...a], { encoding: "utf8" });
+    // Folha lisa 1600x2000; na torta, o cenário anda a cada linha.
+    const make = (out: string, shift: number) => run("-c", [
+      "import sys, numpy as np, cv2",
+      "c = np.random.default_rng(1).integers(0, 255, (125, 100, 3), np.uint8)",
+      "c = cv2.resize(c, (400, 500), interpolation=cv2.INTER_NEAREST)",
+      "rows = [np.tile(np.roll(c, int(sys.argv[2]) * r, axis=0), (1, 4, 1)) for r in range(4)]",
+      "cv2.imwrite(sys.argv[1], np.vstack(rows))",
+    ].join("\n"), out, String(shift));
+    const ok = join(dir, "ok.png");
+    assert.equal(make(ok, 0).status, 0);
+    const saida = join(dir, "revisao.jpg");
+    const r = run(script, "revisao", ok, saida);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(existsSync(saida));
+    // Cada linha 10% abaixo da anterior: somadas, passam do que o enquadramento aceita.
+    const torta = join(dir, "torta.png");
+    assert.equal(make(torta, 50).status, 0);
+    const recusada = run(script, "revisao", torta, saida);
+    assert.equal(recusada.status, SHEET_REFUSED, recusada.stdout + recusada.stderr);
+    assert.match(recusada.stderr, /refazer o roteiro/);
+    const ilegivel = run(script, "revisao", join(dir, "nao-existe.png"), saida);
+    assert.equal(ilegivel.status, 1, "folha que nem abre é erro, não vira folha crua");
+  });
+
   it("video_unico.py: bate todas as letras na ordem, com o acento junto da linha", { skip: semCv }, () => {
     const r = spawnSync(py, ["-B", join(ROOT, "test/fixtures/video-unico-16273.py"), join(ROOT, "scripts/carrossel")], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stdout + r.stderr);
+  });
+
+  /** Roda o CLI de verdade com um "Python" de mentira no `--python`: não precisa de OpenCV. */
+  function cli(step: string, fake: string, extra: (dir: string) => void = () => {}) {
+    const dir = mkdtempSync(join(tmpdir(), "cli-"));
+    writeFileSync(join(dir, "spec.json"), JSON.stringify({ ...spec, formato: "video" }));
+    writeFileSync(join(dir, "roteiro-1.jpg"), "folha");
+    extra(dir);
+    const python = join(dir, "python-falso.sh");
+    writeFileSync(python, `#!/bin/sh\n${fake}\n`, { mode: 0o755 });
+    const r = spawnSync(process.execPath, ["--import", "tsx", join(ROOT, "scripts/carrossel-narrativo.ts"), step, "--dir", dir, "--cenas", "1", "--python", python], { cwd: ROOT, encoding: "utf8" });
+    return { dir, status: r.status, out: r.stdout + r.stderr };
+  }
+  const noShell = process.platform === "win32" && "o dublê é um script sh";
+
+  it("#17653: o passo `revisao` da CLI chama o recorte do pintura.py e repete os avisos", { skip: noShell }, () => {
+    // Argumentos: -P pintura.py revisao ENTRADA SAIDA.
+    const r = cli("revisao", 'echo "[aviso] linha 2 do roteiro"; echo "$3 $4" > "$5"');
+    assert.equal(r.status, 0, r.out);
+    assert.equal(readFileSync(join(r.dir, "revisao-1.jpg"), "utf8").trim(), `revisao ${join(r.dir, "roteiro-1.jpg")}`);
+    assert.match(r.out, /cena 1: \[aviso\] linha 2/);
+  });
+  it("#17653: Python quebrado no passo `revisao` derruba o passo", { skip: noShell }, () => {
+    const r = cli("revisao", "echo \"ModuleNotFoundError: No module named 'cv2'\" >&2; exit 1");
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /No module named 'cv2'/);
+    assert.ok(!existsSync(join(r.dir, "revisao-1.jpg")));
+  });
+  it("#17653: pintura feita sobre o enquadramento anterior não monta em silêncio", { skip: noShell }, () => {
+    // O hash antigo: só o roteiro, sem o enquadramento.
+    const h = (b: string | Buffer) => createHash("sha256").update(b);
+    const r = cli("montar", "exit 0", (dir) => {
+      mkdirSync(join(dir, "pintura"));
+      writeFileSync(join(dir, "pintura", "tinta-1.sha"), h(h("folha").digest()).digest("hex"));
+    });
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /enquadramento anterior, nas cenas 1/);
   });
 
   it("texto que cabe vira fundo 1080x1350; o que não cabe pede reescrita", async () => {

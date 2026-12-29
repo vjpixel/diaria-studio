@@ -28,7 +28,8 @@ Percorra os 16 painéis em ordem e compare cada um com o anterior. Reprove quand
 4. os painéis 13 a 16 não mostram a mesma pose final, ou o final não é o descrito;
 5. a quantidade está errada: conte os objetos que a cena manda contar, painel por painel;
 6. a câmera muda de lugar ou de distância;
-7. em algum painel, cabeça, chapéu, rosto ou objeto da ação entra na área do texto. Na reescrita, afaste a câmera e peça figuras e objetos abaixo dela, com fundo vazio e escuro em cima.
+7. em algum painel, cabeça, chapéu, rosto ou objeto da ação entra na área do texto. Na reescrita, afaste a câmera e peça figuras e objetos abaixo dela, com fundo vazio e escuro em cima;
+8. em algum painel, o objeto da ação ou a mão que age sai pela borda de baixo ou encosta nela. A folha já vem com o recorte do pé do quadro final: o que não aparece nela não aparece no vídeo. Se a CENA avisar que a folha é crua, conte os 6% de baixo de cada painel como cortados. Na reescrita, peça o objeto da ação inteiro, com margem livre abaixo dele.
 
 ## Formato `desenho`: uma pintura só
 

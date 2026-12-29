@@ -29,7 +29,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, openSync, readFile
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cleanFramesDir, collectSlides, collectVideo, renderTextBase, slideRecordPath, textBottom } from "./carrossel-narrativo.ts";
+import { cleanFramesDir, collectSlides, collectVideo, rawSheetScenes, renderTextBase, slideRecordPath, textBottom } from "./carrossel-narrativo.ts";
 import {
   FULL_ROTATION_EDITIONS,
   formatRotationReport,
@@ -206,7 +206,7 @@ export function coverTitleProblem(ed: string, item: { destaque: string; id: stri
   }
 }
 
-/** Igual a PE_FOLGA em pintura.py: a folha do revisor vem sem essa fração do pé. */
+/** Igual a PE_FOLGA em pintura.py: a folha recortada do revisor vem sem essa fração do pé. */
 export const PE_FOLGA = 0.06;
 
 /**
@@ -214,9 +214,17 @@ export const PE_FOLGA = 0.06;
  * pintura: `composeStill` tira 3% de cada lado; `pintura.py` amplia 7% a partir do pé (ou de um pouco acima, se falta
  * pintura no pé, o que só afasta as figuras do texto).
  */
-export async function textZonePct(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number, formato: CarouselFormat): Promise<number> {
+export async function textZonePct(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number, formato: CarouselFormat, cropped = true): Promise<number> {
   const t = ((await textBottom(scene, n)) + 30) / 1350;
-  return Math.ceil(100 * (formato === "desenho" ? 0.03 + t * 0.94 : (t + 0.07) / 1.07 / (1 - PE_FOLGA)));
+  return Math.ceil(100 * (formato === "desenho" ? 0.03 + t * 0.94 : (t + 0.07) / 1.07 / (cropped ? 1 - PE_FOLGA : 1)));
+}
+
+/** O que o revisor precisa saber do pé da folha que recebe (#17653). */
+export function sheetNote(formato: CarouselFormat, cropped: boolean): string {
+  if (formato === "desenho") return "";
+  return cropped
+    ? "folha: já recortada no pé como o quadro final; confira a borda de baixo de cada painel\n"
+    : "folha: crua, sem o recorte do pé; o quadro final perde os 6% de baixo de cada painel\n";
 }
 
 /** Problemas do texto dos slides que o script consegue ver sozinho. */
@@ -371,13 +379,13 @@ export async function produce(ed: string, id: string): Promise<number> {
       step(`roteiros das cenas ${pending.join(", ")} (rodada ${round})`);
       paint("roteiro", "--dir", dir, "--cenas", pending.join(","));
       const spec = parseNarrativeSpec(readJson(specFile));
-      narrativo("revisao", "--dir", dir, "--cenas", pending.join(","));
+      const raw = rawSheetScenes(narrativo("revisao", "--dir", dir, "--cenas", pending.join(",")));
       const zones = new Map<number, number>();
-      for (const n of pending) zones.set(n, await textZonePct(spec.cenas[n - 1], n, item.formato));
+      for (const n of pending) zones.set(n, await textZonePct(spec.cenas[n - 1], n, item.formato, !raw.has(n)));
       const review = () => parseReview(
         askAgent<ReviewReply>(
           "carrossel-revisor",
-          `FORMATO: ${paintingFormat(item.formato)}\nPERSONAGENS: ${spec.personagens}\nREFERENCIA: personagens.jpg\n\n` + pending.map((n) => `CENA ${n}: arquivo revisao-${n}.jpg\ntexto: cobre os ${zones.get(n)}% de cima\nelenco: ${spec.cenas[n - 1].elenco}\ncena: ${spec.cenas[n - 1].cena}`).join("\n\n"),
+          `FORMATO: ${paintingFormat(item.formato)}\nPERSONAGENS: ${spec.personagens}\nREFERENCIA: personagens.jpg\n\n` + pending.map((n) => `CENA ${n}: arquivo revisao-${n}.jpg\ntexto: cobre os ${zones.get(n)}% de cima\n${sheetNote(item.formato, !raw.has(n))}elenco: ${spec.cenas[n - 1].elenco}\ncena: ${spec.cenas[n - 1].cena}`).join("\n\n"),
           dir,
           ["Read"],
         ),

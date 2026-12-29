@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import sharp from "sharp";
-import { applyCoverTitle, approvedCoverTitle, buildPlan, effectiveState, parseReview, PE_FOLGA, repaintable, sourceText, textProblems, textZonePct, toMeasurement, writeSpec, type ItemState } from "../scripts/carrossel-rodizio.ts";
-import { composeStill, writeReviewSheet } from "../scripts/carrossel-narrativo.ts";
+import { applyCoverTitle, approvedCoverTitle, buildPlan, effectiveState, parseReview, PE_FOLGA, repaintable, sheetNote, sourceText, textProblems, textZonePct, toMeasurement, writeSpec, type ItemState } from "../scripts/carrossel-rodizio.ts";
+import { composeStill, rawSheetScenes, SHEET_REFUSED, writeReviewSheet } from "../scripts/carrossel-narrativo.ts";
 import { AgentCallError, askProjectAgent, parseJsonReply } from "../scripts/lib/claude-agent-call.ts";
 import { ClaudeCliError } from "../scripts/lib/claude-cli-subprocess.ts";
 import { formatRotationReport, FULL_ROTATION_EDITIONS, readRotationConfig, rotationFor, summarizeRotation, type RotationMeasurement } from "../scripts/lib/carousel-rotation.ts";
@@ -145,7 +145,9 @@ describe("#16273 produção automática", () => {
     const esperado = (100 * (t + 0.07)) / 1.07 / (1 - PE_FOLGA);
     assert.ok(Math.abs(video - esperado) <= 1.5, `${video} != ${esperado}`);
   });
-  it("#17653: folha do revisor é recortada no video, cópia no desenho e no recorte que falha", async () => {
+  it("#17653: folha do revisor é recortada no video e cópia no desenho ou na folha recusada", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const warned = () => warn.mock.calls.map((c) => String(c.arguments[0])).join("\n");
     const dir = mkdtempSync(join(tmpdir(), "folha-"));
     const sheet = join(dir, "roteiro-1.jpg");
     writeFileSync(sheet, await sharp({ create: { width: 800, height: 1000, channels: 3, background: "#a00" } }).jpeg().toBuffer());
@@ -162,11 +164,36 @@ describe("#16273 produção automática", () => {
     await writeReviewSheet(sheet, desenho, 1, true, recorte);
     assert.equal(calls.length, 1);
     assert.equal((await sharp(desenho).metadata()).width, 1600);
+    assert.deepEqual([...rawSheetScenes(warned())], []);
     const falha = join(dir, "falha.jpg");
-    await writeReviewSheet(sheet, falha, 1, false, async () => {
-      throw new Error("folha recusada");
+    await writeReviewSheet(sheet, falha, 3, false, async () => {
+      throw Object.assign(new Error("folha recusada"), { pyExit: SHEET_REFUSED });
     });
     assert.equal((await sharp(falha).metadata()).width, 1600);
+    assert.deepEqual([...rawSheetScenes(warned())], [3]);
+  });
+  it("#17653: falha de ambiente no recorte sobe e não grava folha", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "folha-"));
+    for (const erro of [new Error("python: ENOENT"), Object.assign(new Error("No module named cv2"), { pyExit: 1 })]) {
+      const out = join(dir, "revisao.jpg");
+      await assert.rejects(writeReviewSheet(join(dir, "roteiro-1.jpg"), out, 1, false, async () => Promise.reject(erro)), (e) => e === erro);
+      assert.ok(!existsSync(out));
+    }
+  });
+  it("#17653: os avisos do recorte que dá certo aparecem", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    await writeReviewSheet("a.jpg", "b.jpg", 4, false, async () => "[aviso] linha 2 do roteiro: pode haver salto");
+    assert.match(String(warn.mock.calls[0]?.arguments[0]), /^cena 4: \[aviso\] linha 2/);
+  });
+  it("#17653: na folha crua, a porcentagem do texto e o aviso ao revisor acompanham a imagem", async () => {
+    const cena = { titulo: "Um título que ocupa duas linhas do slide", texto: "palavra ".repeat(10) };
+    const crua = await textZonePct(cena, 2, "video", false);
+    const recortada = await textZonePct(cena, 2, "video");
+    assert.ok(crua < recortada, `${crua} >= ${recortada}`);
+    assert.ok(Math.abs(crua - recortada * (1 - PE_FOLGA)) <= 1.5);
+    assert.match(sheetNote("video", true), /já recortada no pé.*borda de baixo/);
+    assert.match(sheetNote("video", false), /crua/);
+    assert.equal(sheetNote("desenho", true), "");
   });
   it("veredito do revisor: cena sem resposta ou reprovada sem conserto é erro, nunca aprovação", () => {
     assert.deepEqual(parseReview({ cenas: [{ n: 2, ok: true }] }, [2]).map((c) => c.ok), [true]);
