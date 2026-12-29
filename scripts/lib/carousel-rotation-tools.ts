@@ -42,6 +42,7 @@ function realDeps(): ToolProbeDeps {
 
 export const MISSING_CODEX = "Codex ausente ou sem login";
 export const MISSING_AGY = "agy ausente ou sem login";
+export const MISSING_GENERATOR = "gerador de imagem que faça o carrossel (agy ou Codex) em platform.config.json";
 export const MISSING_OPENCV = "Python sem OpenCV";
 export const MISSING_FFMPEG = "ffmpeg";
 
@@ -65,6 +66,7 @@ export function missingTools(formats: readonly CarouselFormat[], platformConfig:
   const dead = chains.filter((c) => !(codexOk && c.includes("codex")) && !(agyOk && c.includes("antigravity")));
   if (dead.some((c) => c.includes("codex"))) missing.push(MISSING_CODEX);
   if (dead.some((c) => c.includes("antigravity"))) missing.push(MISSING_AGY);
+  if (dead.some((c) => !c.includes("codex") && !c.includes("antigravity"))) missing.push(MISSING_GENERATOR);
   if (formats.some((f) => f === "animado" || f === "video")) {
     const py = resolveVideoPython({ env: deps.env.DIARIA_VIDEO_PYTHON, platform: deps.platform, home: deps.home, exists: deps.exists }).python;
     if (!deps.ok(py, ["-c", "import cv2, numpy"], { shell: false, timeoutMs })) missing.push(MISSING_OPENCV);
@@ -73,8 +75,23 @@ export function missingTools(formats: readonly CarouselFormat[], platformConfig:
   return missing;
 }
 
+/**
+ * #17645: o que falta para CADA formato. Sem Codex o vídeo para, mas o
+ * ilustrado segue pelo `agy`. Cada programa é sondado uma vez só.
+ */
+export function missingToolsByFormat(formats: readonly CarouselFormat[], platformConfig: unknown, deps: ToolProbeDeps = realDeps()): Map<CarouselFormat, string[]> {
+  const seen = new Map<string, boolean>();
+  const once = (key: string, probe: () => boolean) => {
+    if (!seen.has(key)) seen.set(key, probe());
+    return seen.get(key)!;
+  };
+  const cached: ToolProbeDeps = { ...deps, ok: (cmd, args, o) => once(`${cmd} ${args.join(" ")}`, () => deps.ok(cmd, args, o)), agyOk: () => once("agy", deps.agyOk) };
+  return new Map([...new Set(formats)].map((f) => [f, missingTools([f], platformConfig, cached)]));
+}
+
 function installCommand(item: string, platform: NodeJS.Platform): string {
   if (item === MISSING_CODEX) return "instalar o Codex CLI e rodar `codex login` (docs/codex-image-setup.md)";
+  if (item === MISSING_GENERATOR) return "corrigir image_generator / image_generator_by_use";
   if (item === MISSING_AGY) return "instalar o CLI `agy` e autenticar a conta Google (docs/antigravity-image.md)";
   if (item === MISSING_FFMPEG) {
     if (platform === "win32") return "winget install --id Gyan.FFmpeg -e (abrir um terminal novo depois)";

@@ -78,7 +78,7 @@ async function stageReferences(refs, dir) {
   for (const [i, ref] of refs.entries()) {
     const file = path.join(dir, `ref${i}.jpg`);
     try {
-      await sharp(ref).jpeg({ quality: 95 }).toFile(file);
+      await sharp(ref).rotate().flatten({ background: '#fff' }).jpeg({ quality: 95 }).toFile(file);
     } catch (e) {
       throw new Error(`ANTIGRAVITY_INVALID_REFERENCE: ${path.basename(String(ref))}: ${e.message}`);
     }
@@ -157,6 +157,17 @@ export function excerpt(response, side = 140) {
   return text.length <= side * 2 ? text : `${text.slice(0, side)} […] ${text.slice(-side)}`;
 }
 
+/**
+ * #17645: a causa vem na prosa do modelo. Classificar pela resposta inteira, antes
+ * do `excerpt`, que pode cortar o código do meio. Frases reais em
+ * `test/carousel-generator-17645.test.ts`.
+ */
+export function classifyAgyFailure(text) {
+  if (/HTTP 429|RESOURCE_EXHAUSTED|quota (?:will reset|resets)/i.test(text)) return 'QUOTA';
+  if (/HTTP 503|No capacity available/i.test(text)) return 'CAPACITY';
+  return undefined;
+}
+
 async function defaultRun(args, cwd, timeoutMs, env) {
   // Sem shell: o prompt é um argumento literal, inclusive no Windows.
   return runWithTreeKill('agy', args, { cwd, timeoutMs, env });
@@ -194,7 +205,10 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
       // #16294: a causa pode vir no começo ou no fim da resposta; guardar os dois.
       // A lista vai antes e curta: o run-log guarda só os últimos 400 caracteres.
       const others = listBrainFiles(isolated.home).join(', ').slice(0, 60);
-      throw new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar imagem${others ? ` [brain/: ${others}]` : ''}: ${excerpt(result.response)}`);
+      throw Object.assign(
+        new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar imagem${others ? ` [brain/: ${others}]` : ''}: ${excerpt(result.response)}`),
+        { agyFailure: classifyAgyFailure(String(result.response ?? '')) },
+      );
     }
     // Todas as candidatas passam pela checagem antes de qualquer escolha.
     const candidates = found.map((file) => {
@@ -223,7 +237,10 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
     if (sd.final_width && sd.final_height) {
       pipeline = pipeline.resize(sd.final_width, sd.final_height, sd.crop_position ? { fit: 'cover', position: sd.crop_position } : buildResizeOptions());
     }
-    await pipeline.jpeg({ quality: 90 }).toFile(outPath);
+    // Grava ao lado e renomeia, como o Codex: processo morto no meio não deixa JPEG parcial que a retomada tomaria por pronto.
+    const partial = `${outPath}.parcial`;
+    await pipeline.jpeg({ quality: 90 }).toFile(partial);
+    fs.renameSync(partial, outPath);
   } finally {
     // Nenhuma das duas lança: a falha de limpeza não troca o resultado.
     isolated?.cleanup();

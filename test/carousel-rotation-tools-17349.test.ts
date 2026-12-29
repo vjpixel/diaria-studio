@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { carouselToolsNotice, missingTools, MISSING_AGY, MISSING_CODEX, type ToolProbeDeps } from "../scripts/lib/carousel-rotation-tools.ts";
+import { carouselToolsNotice, missingTools, missingToolsByFormat, MISSING_AGY, MISSING_CODEX, MISSING_GENERATOR, type ToolProbeDeps } from "../scripts/lib/carousel-rotation-tools.ts";
 import { montageSetupCommand } from "../scripts/lib/diaria/video-montage-env.ts";
 import { main } from "../scripts/run-edition-stages.ts";
 
@@ -68,6 +68,16 @@ describe("#17349 carouselToolsNotice", () => {
     const { d, calls } = deps([], "linux", true);
     assert.deepEqual(missingTools(["desenho"], cfg, d), []);
     assert.ok(!calls.includes("agy usage"), "Codex logado: o agy não precisa ser sondado");
+  });
+  it("#17645: sem Codex, o vídeo para e o ilustrado segue pelo agy; cada programa é sondado uma vez", () => {
+    const cfg = { image_generator: "antigravity", image_generator_by_use: { video: "codex" } };
+    const { d, calls } = deps(["login status"], "linux", true);
+    const by = missingToolsByFormat(["desenho", "video", "desenho"], cfg, d);
+    assert.deepEqual([...by], [["desenho", []], ["video", [MISSING_CODEX]]]);
+    assert.equal(new Set(calls).size, calls.length, `sonda repetida: ${calls.join("; ")}`);
+  });
+  it("#17645: gerador sem suporte no carrossel não passa por máquina pronta", () => {
+    assert.deepEqual(missingTools(["desenho"], { image_generator: "comfyui" }, deps([]).d), [MISSING_GENERATOR]);
   });
   it("comando de setup do Windows não depende de uv", () => {
     assert.doesNotMatch(montageSetupCommand("win32"), /\buv\b/);

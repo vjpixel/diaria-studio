@@ -20,7 +20,7 @@ npx tsx scripts/carrossel-rodizio.ts status --edition-dir {EDITION_DIR}
 ```
 
 - `itens` vazio, ou algum `falhou`/`não iniciado` → `npx tsx scripts/carrossel-rodizio.ts iniciar --edition-dir {EDITION_DIR}` (retoma de onde parou; exige o gate 4 aprovado). `detalhe` diz o motivo; "esta máquina não produz" = rodar esta skill no Neo.
-- `produzindo` → leva de 30 minutos a 1h30, conforme a velocidade do Codex. Dizer isso e parar; não fazer polling. Log em `_internal/carrossel/{item}/producao.log`.
+- `produzindo` → leva de 30 minutos a 1h30, conforme a velocidade do `agy` e do Codex. Dizer isso e parar; não fazer polling. Log em `_internal/carrossel/{item}/producao.log`.
 - `aguardando_aprovacao` com destaques → passo 2.
 
 ## 2. Prévia e aprovação

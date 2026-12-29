@@ -203,6 +203,8 @@ A pipeline gera imagem por assinatura (#16277). A API do Google, com `GEMINI_API
 | Destaque 2:1 | `agy` | Codex | API do Google |
 | Card 4:5 | `agy` | Codex | API do Google |
 | É IA? | `agy` | Codex | API do Google |
+| Carrossel ilustrado do Instagram | `agy` | Codex | API do Google |
+| Vídeo único do Instagram | Codex | nenhuma | API do Google |
 
 1. Codex CLI: instalar e rodar `codex login` com a conta ChatGPT ([`codex-image-setup.md`](./codex-image-setup.md)).
 2. `agy` (Antigravity): instalar o CLI oficial, fazer login com a conta Google da assinatura e deixá-lo no PATH ([`antigravity-image.md`](./antigravity-image.md)).

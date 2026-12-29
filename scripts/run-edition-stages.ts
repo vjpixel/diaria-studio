@@ -62,7 +62,7 @@
  * sai 0.
  *
  * **Rodízio do carrossel (#17349).** Nos mesmos momentos, avisa o que falta na
- * máquina para produzir o rodízio (Codex, OpenCV, ffmpeg). Só aviso.
+ * máquina para produzir o rodízio (`agy` ou Codex, OpenCV, ffmpeg). Só aviso.
  *
  * Uso:
  *   npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised]

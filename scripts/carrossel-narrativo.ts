@@ -45,7 +45,7 @@ import { generateWithCodex } from "./codex-image.js";
 import { generateWithGemini } from "./gemini-image.js";
 import { withCodexSlot, withCodexSolo, type CodexLockOptions } from "./lib/codex-solo-lock.ts";
 // @ts-expect-error — módulo JS sem tipos
-import { generateWithAntigravity } from "./antigravity-image.js";
+import { classifyAgyFailure, generateWithAntigravity } from "./antigravity-image.js";
 import { LAST_RESORT_GENERATOR, blocksLastResort, resolveImageFallbackForUse, resolveImageGenerator, resolveImageLastResort, runWithImageFallback, type CarouselImageUse, type ImageGeneratorConfig } from "./lib/image-backends.ts";
 import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
@@ -256,14 +256,9 @@ export function carouselEditionContext(dir: string): { editionDir: string; editi
   return { editionDir, edition: /^\d{6}$/.test(name) ? name : null };
 }
 
-/** `true` = o `agy` disse que a cota de imagem acabou. */
-export function isAgyQuotaError(e: unknown): boolean {
-  return /HTTP 429|RESOURCE_EXHAUSTED|quota will reset/i.test(e instanceof Error ? e.message : String(e));
-}
-
-/** `true` = servidor do Google sem capacidade na hora: falha em ~35 s e costuma passar na repetição. */
-export function isAgyCapacityError(e: unknown): boolean {
-  return /HTTP 503|No capacity available/i.test(e instanceof Error ? e.message : String(e));
+/** `QUOTA` = cota de imagem esgotada; `CAPACITY` = servidor cheio na hora (falha em ~35 s e costuma passar na repetição). */
+function agyFailure(e: unknown): "QUOTA" | "CAPACITY" | undefined {
+  return (e as { agyFailure?: "QUOTA" | "CAPACITY" } | null)?.agyFailure ?? classifyAgyFailure(e instanceof Error ? e.message : String(e));
 }
 
 /** Cota do `agy` esgotada neste processo: as imagens seguintes vão direto ao Codex. */
@@ -327,18 +322,19 @@ export async function generateCarouselImage(
     const runAgy = async () => {
       if (quota.exhausted) throw new Error("ANTIGRAVITY_QUOTA: cota de imagem do agy esgotada nesta rodada");
       try {
-        // O agy não faz 4:5 (sai 3:4): na pintura única o corte é pequeno. A folha
+        // O agy não faz 4:5: na pintura única, 1.08 aceita o 3:4 (razão 1,067) e recusa 1:1 e 9:16. A folha
         // de quadros do vídeo mantém a tolerância, porque o corte desalinha a grade.
         // Corta só embaixo: o topo vazio é onde o texto do slide vai.
-        const agySd = use === "carrossel" ? { ...sd, max_aspect_mismatch: undefined, crop_position: "top" } : sd;
+        const agySd = use === "carrossel" ? { ...sd, max_aspect_mismatch: 1.08, crop_position: "top" } : sd;
         const agy = () => (deps.agy ?? generateWithAntigravity)(agySd, out, config.antigravity ?? {});
         await agy().catch((e: unknown) => {
-          if (!isAgyCapacityError(e)) throw e;
+          // Outra imagem em paralelo pode ter esgotado a cota nesse meio-tempo.
+          if (agyFailure(e) !== "CAPACITY" || quota.exhausted) throw e;
           console.warn(`${basename(out)}: agy sem capacidade no servidor; repetindo uma vez`);
           return agy();
         });
       } catch (e) {
-        if (isAgyQuotaError(e)) quota.exhausted = true;
+        if (agyFailure(e) === "QUOTA") quota.exhausted = true;
         throw e;
       }
     };
