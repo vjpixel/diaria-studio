@@ -409,6 +409,7 @@ export interface CtrParseResult {
   totalEditions: number;
   filteredAprofunde: number;
   filteredNonEditorial: number;
+  filteredNossoVideo: number;
 }
 
 /**
@@ -438,6 +439,7 @@ export function parseCtrFromCsv(csv: string, today: Date = new Date()): CtrParse
   const dates = new Set<string>();
   let filteredAprofunde = 0;
   let filteredNonEditorial = 0;
+  let filteredNossoVideo = 0;
   const nossosVideos = idsDosNossosVideos(data); // #17496
 
   const num = (s: string | undefined): number => {
@@ -464,6 +466,13 @@ export function parseCtrFromCsv(csv: string, today: Date = new Date()): CtrParse
       continue;
     }
 
+    // #17496: o nosso vídeo não entra em NENHUM agregado do perfil (categoria,
+    // origem, fonte): o perfil é lido por quem pontua os artigos.
+    if (ehNossoVideo(rec.base_url, nossosVideos)) {
+      filteredNossoVideo++;
+      continue;
+    }
+
     const date = (rec.date ?? "").trim();
     const origin = (rec.origin ?? "").trim();
     const category = (rec.category ?? "").trim();
@@ -483,11 +492,8 @@ export function parseCtrFromCsv(csv: string, today: Date = new Date()): CtrParse
       map.set(key, existing);
     };
 
-    // #17496: o nosso vídeo não mede interesse por categoria; origem e domínio seguem.
-    if (!ehNossoVideo(rec.base_url, nossosVideos)) {
-      add(byCategory, category);
-      add(byCatOrigin, `${category}|${origin}`);
-    }
+    add(byCategory, category);
+    add(byCatOrigin, `${category}|${origin}`);
     add(byOrigin, origin);
     if (domain && domain.includes(".")) add(byDomain, domain);
   }
@@ -497,10 +503,11 @@ export function parseCtrFromCsv(csv: string, today: Date = new Date()): CtrParse
     byCatOrigin,
     byOrigin,
     byDomain,
-    totalLinks: data.length - filteredAprofunde - filteredNonEditorial,
+    totalLinks: data.length - filteredAprofunde - filteredNonEditorial - filteredNossoVideo,
     totalEditions: dates.size,
     filteredAprofunde,
     filteredNonEditorial,
+    filteredNossoVideo,
   };
 }
 
@@ -946,7 +953,7 @@ export function main(deps: UpdateAudienceDeps = {}): UpdateAudienceResult {
     ...(ctr
       ? [
           `**links analisados:** ${ctr.totalLinks} (${ctr.totalEditions} edições, 7+ dias de idade)`,
-          `**filtros aplicados (#1564):** ${ctr.filteredAprofunde} rows com anchor "Aprofunde" excluídas (regime pré-mar/2026); **(#4839):** ${ctr.filteredNonEditorial} rows de hosts não-editoriais excluídas (rodapé LinkedIn, crédito de imagem Wikimedia/Wikidata, afiliado Amazon, links de casa, apoia.se); exponential decay com time constant ${DECAY_TIME_CONSTANT_DAYS}d aplicado (half-life ~${Math.round(DECAY_TIME_CONSTANT_DAYS * Math.log(2))}d)`,
+          `**filtros aplicados (#1564):** ${ctr.filteredAprofunde} rows com anchor "Aprofunde" excluídas (regime pré-mar/2026); **(#4839):** ${ctr.filteredNonEditorial} rows de hosts não-editoriais excluídas (rodapé LinkedIn, crédito de imagem Wikimedia/Wikidata, afiliado Amazon, links de casa, apoia.se); **(#17496):** ${ctr.filteredNossoVideo} rows do nosso vídeo excluídas; exponential decay com time constant ${DECAY_TIME_CONSTANT_DAYS}d aplicado (half-life ~${Math.round(DECAY_TIME_CONSTANT_DAYS * Math.log(2))}d)`,
         ]
       : []),
   ];

@@ -1,7 +1,8 @@
 /**
  * link-ctr-nosso-video.ts (#17496): separa o NOSSO vídeo dos vídeos de terceiros
- * em `data/link-ctr-table.csv`, para os cálculos POR CATEGORIA (decisão do
- * editor, 29/12/2026). A tabela por link continua com todos os cliques.
+ * em `data/link-ctr-table.csv`. O nosso fica na tabela por link, com todos os
+ * cliques, mas não influencia a escolha dos artigos (decisão do editor,
+ * 29/12/2026): sai do perfil de audiência inteiro e das categorias do painel.
  *
  * Nosso vídeo = id do YouTube que aparece em ALGUMA linha com a campanha que só
  * a diar.ia.br grava (`video-d1-{AAMMDD}`, imagem do D1; `video-box0-{AAMMDD}`,

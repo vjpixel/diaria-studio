@@ -38,15 +38,19 @@ describe("nosso vídeo x vídeo de terceiro (#17496)", () => {
     assert.deepEqual(linhas.map((l) => ehNossoVideo(l.base_url, ids)), [true, true, true, true, false, false]);
   });
 
-  it("perfil e afinidade: categoria só com o terceiro; domínio e origem intactos", () => {
+  it("perfil e afinidade: categoria, fonte e origem só com o terceiro", () => {
     const [header, ...rest] = [Object.keys(linhas[0]), ...linhas.map((l) => Object.values(l))];
     const csv = [header, ...rest].map((c) => c.join(",")).join("\n");
     const r = parseCtrFromCsv(csv, new Date("2026-11-17"))!;
     assert.equal(r.byCategory.get("Curiosidade")!.count, 2);
     assert.equal(r.byCategory.get("Curiosidade")!.clicks, 3);
     assert.equal(r.byCatOrigin.get("Curiosidade|INT")!.clicks, 3);
-    assert.equal(r.byDomain.get("youtu.be")!.count, 6);
-    assert.equal(r.byOrigin.get("INT")!.count, 6);
+    for (const agg of [r.byDomain.get("youtu.be")!, r.byOrigin.get("INT")!]) {
+      assert.equal(agg.count, 2);
+      assert.equal(agg.clicks, 3);
+    }
+    assert.equal(r.filteredNossoVideo, 4);
+    assert.equal(r.totalLinks, 2);
   });
 
   it("painel: top_categories sem o nosso vídeo", () => {
