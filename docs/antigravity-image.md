@@ -174,7 +174,7 @@ Limites:
   confirmação.
 - Cada regra foi medida com poucas execuções e depende do CLI: repetir depois
   de atualizar o `agy`.
-- As chamadas do projeto não atualizam o `agy` (`AGY_CLI_DISABLE_AUTO_UPDATE`,
+- As chamadas com HOME isolado não atualizam o `agy` (`AGY_CLI_DISABLE_AUTO_UPDATE`,
   #17689): no Windows o atualizador segurava a pasta com o HOME isolado. A
   atualização vem do uso interativo ou de `agy update`.
 
