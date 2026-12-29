@@ -100,7 +100,7 @@ describe("run-test-email-lints: lint que não roda aparece (#17795)", () => {
     try {
       writeFileSync(
         join(e.internal, "test-email-fetch.json"),
-        JSON.stringify({ email_file: e.opts.emailFile, email_subject: "[teste] Manchete" }),
+        JSON.stringify({ email_file: e.opts.emailFile, email_subject: "[teste] Manchete", body_bytes: 12 }),
       );
       const r = await runTestEmailLints({ ...e.opts, subjectReceivedFile: undefined }, deps());
       assert.deepEqual(r.failed, []);
@@ -154,6 +154,35 @@ describe("run-test-email-lints: lint que não roda aparece (#17795)", () => {
     }
   });
 
+  it("ok exige o corpo em disco: sem --email-file ou com arquivo apagado, recusa", async () => {
+    const e = edition();
+    try {
+      await runTestEmailLints(e.opts, deps());
+      assert.match(lintReportBlocksOk(e.dir) ?? "", /--email-file/);
+      rmSync(e.opts.emailFile);
+      assert.match(lintReportBlocksOk(e.dir, e.opts.emailFile) ?? "", /--email-file/);
+    } finally {
+      e.done();
+    }
+  });
+
+  it("sem newsletter-final.html a completude não rodou: nunca sai `ran`", async () => {
+    const e = edition();
+    try {
+      rmSync(join(e.internal, "newsletter-final.html"));
+      const r = await runTestEmailLints(e.opts, deps());
+      assert.equal(r.status, "lint_failed");
+      assert.deepEqual(r.failed, ["completeness"]);
+    } finally {
+      e.done();
+    }
+  });
+
+  it("nova busca do e-mail apaga o laudo anterior", () => {
+    const src = readFileSync(join(ROOT, "scripts/fetch-test-email.ts"), "utf8");
+    assert.match(src, /rmSync\(resolve\(internalDir, `lint-test-email-\$\{edition\}\.json`\)/);
+  });
+
   it("laudo de outro corpo de e-mail não libera ok", async () => {
     const e = edition();
     try {
@@ -182,7 +211,9 @@ describe("run-test-email-lints: lint que não roda aparece (#17795)", () => {
   });
 
   it("com os lints reais (sem rede no corpo), o laudo sai completo", async () => {
-    const e = edition();
+    // Link com merge tag: extraído e pulado pelo lint de links, sem rede.
+    const body = '<a href="https://poll.diaria.workers.dev/vote?email={{email}}&edition=261008&choice=A">v</a>';
+    const e = edition({ body, finalHtml: body });
     try {
       const r = spawnSync(
         process.execPath,
@@ -213,9 +244,11 @@ describe("run-test-email-lints: mapeamento e guard #4694", () => {
     assert.ok(extractEncodingDropCharAndContext(line));
   });
 
-  it("imagem confirmada no 06-public-images não vira linha", () => {
+  it("imagem confirmada no upload não vira linha por imagem, mas é contada", () => {
     const issue = { type: "image_unreachable", severity: "warning", url: "https://w/img/a.jpg", expected_local_file: "a.jpg" };
-    assert.deepEqual(mapIssues("image_freshness", [issue], '{"url":"https://w/img/a.jpg"}'), []);
+    assert.deepEqual(mapIssues("image_freshness", [issue], '{"url":"https://w/img/a.jpg"}'), [
+      "info:image_freshness_unverified: 1 imagem(ns) do upload não baixada(s) agora",
+    ]);
     assert.match(mapIssues("image_freshness", [issue], "{}")[0], /^info:image_unreachable/);
   });
 

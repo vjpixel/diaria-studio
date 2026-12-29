@@ -18,11 +18,12 @@
  *
  * Grava `_internal/test-email-{AAMMDD}.txt` (dump) e
  * `_internal/lint-test-email-{AAMMDD}.json` (laudo). O laudo anterior é
- * apagado no começo: falha nunca deixa um laudo velho para ser lido.
+ * apagado quando a rodada começa (erro de uso sai antes e não o apaga; quem
+ * barra laudo velho é o sha256 conferido pelo `record-kit-review.ts`).
  *
  * Exit: 0 = todos rodaram (achado, mesmo blocker, não muda o exit);
  * 1 = algum não rodou (laudo gravado com `status: "lint_failed"`);
- * 2 = uso (sem laudo).
+ * 2 = uso ou corpo ausente (nenhum laudo novo).
  */
 
 import { spawnSync } from "node:child_process";
@@ -79,7 +80,8 @@ const defaultDeps: RunnerDeps = {
   },
   resolves: async (url) => {
     const r = await checkLinkTracking(`<a href="${url}">x</a>`, undefined, 1, "delivered");
-    return r.total_urls_checked > 0 && r.issues.length === 0;
+    // `passed`, não `checked`: 401/403/429 são pulados sem confirmar nada.
+    return r.passed > 0 && r.issues.length === 0;
   },
 };
 
@@ -88,6 +90,7 @@ const s = (v: unknown): string => (v === undefined || v === null ? "" : String(v
 /** Laudo de um lint → strings do `issues[]` do review. @pure */
 export function mapIssues(name: LintName, issues: readonly RawIssue[], publicImagesRaw = ""): string[] {
   const out: string[] = [];
+  let unverified = 0;
   for (const i of issues) {
     const category = s(i.category);
     const type = s(i.type);
@@ -129,7 +132,8 @@ export function mapIssues(name: LintName, issues: readonly RawIssue[], publicIma
       const file = s(i.expected_local_file);
       if (i.severity === "blocker") out.push(`email:image_stale: ${file} — ${s(i.details)}`);
       // #3941: imagem confirmada no Worker → o erro de rede não vira linha.
-      else if (!s(i.url) || !publicImagesRaw.includes(s(i.url))) {
+      else if (s(i.url) && publicImagesRaw.includes(s(i.url))) unverified++;
+      else {
         out.push(`info:image_unreachable: ${file} — ${s(i.url)} retornou erro após retries`);
       }
     } else {
@@ -137,6 +141,7 @@ export function mapIssues(name: LintName, issues: readonly RawIssue[], publicIma
       out.push(category === "delivered_size_unmeasured" ? `info:${category}` : `info:${category}: ${s(i.detail)}`);
     }
   }
+  if (unverified > 0) out.push(`info:image_freshness_unverified: ${unverified} imagem(ns) do upload não baixada(s) agora`);
   return out;
 }
 
@@ -176,19 +181,25 @@ function readIfExists(path: string): string {
   return existsSync(path) ? readFileSync(path, "utf8") : "";
 }
 
-/** Assunto recebido do resumo do `fetch-test-email.ts`, se for do mesmo e-mail. */
-function subjectFromFetch(internal: string, emailFile: string): string | null {
+/**
+ * Assunto recebido do resumo do `fetch-test-email.ts`, se for do mesmo e-mail.
+ * O path do corpo é constante, então o tamanho também precisa bater.
+ */
+function subjectFromFetch(internal: string, emailFile: string, bytes: number): { path: string } | { why: string } {
   try {
     const f = JSON.parse(readFileSync(resolve(internal, "test-email-fetch.json"), "utf8")) as {
       email_file?: string;
       email_subject?: string;
+      body_bytes?: number;
     };
-    if (!f.email_file || resolve(f.email_file) !== emailFile || !f.email_subject) return null;
+    if (!f.email_file || resolve(f.email_file) !== emailFile || f.body_bytes !== bytes || !f.email_subject) {
+      return { why: "test-email-fetch.json não é deste e-mail ou não tem assunto" };
+    }
     const out = resolve(internal, "arg-subject-received.txt");
     writeFileSync(out, f.email_subject);
-    return out;
-  } catch {
-    return null;
+    return { path: out };
+  } catch (e) {
+    return { why: (e as Error).message };
   }
 }
 
@@ -212,13 +223,13 @@ export async function runTestEmailLints(opts: RunOptions, deps: RunnerDeps = def
     issues.push(`lint_failed: ${name}: ${detail}`);
   };
 
-  // Completude (#2317). Sem HTML local, assume completo e avisa, como o helper antigo.
+  // Completude (#2317). Sem HTML local ela não roda, e o laudo não pode sair `ran`.
   let completeness: TestEmailLintReport["completeness"] = "unknown";
   const finalHtml = resolve(internal, "newsletter-final.html");
   if (existsSync(finalHtml) && statSync(finalHtml).size > 0) {
     completeness = classifyFetchCompleteness(body.length, statSync(finalHtml).size);
   } else {
-    issues.push("info:check_completeness_failed: newsletter-final.html ausente ou vazio — assumindo fetch completo");
+    fail("completeness", "newsletter-final.html ausente ou vazio");
   }
 
   const publicImages = readIfExists(resolve(editionDir, "06-public-images.json"));
@@ -245,14 +256,16 @@ export async function runTestEmailLints(opts: RunOptions, deps: RunnerDeps = def
   const source = resolve(editionDir, "02-reviewed.md");
 
   // Assunto (#1645): sem os dois lados o lint pularia o check calado.
-  const received = opts.subjectReceivedFile ?? subjectFromFetch(internal, emailFile);
+  const fromFetch = opts.subjectReceivedFile ? null : subjectFromFetch(internal, emailFile, body.length);
+  const received = opts.subjectReceivedFile ?? (fromFetch && "path" in fromFetch ? fromFetch.path : null);
   const expected = opts.subjectExpectedFile;
   const subjectArgs: string[] = [];
   if (received && expected && existsSync(received) && existsSync(expected)) {
     subjectArgs.push("--subject-received-file", resolve(received), "--subject-expected-file", resolve(expected));
     if (opts.prevTitleFile) subjectArgs.push("--prev-title-file", resolve(opts.prevTitleFile));
   } else {
-    fail("subject", "assunto recebido ou esperado indisponível (--subject-received-file / --subject-expected-file)");
+    const why = fromFetch && "why" in fromFetch ? ` (${fromFetch.why})` : "";
+    fail("subject", `assunto recebido ou esperado indisponível: --subject-received-file / --subject-expected-file${why}`);
   }
 
   const content = lint(
@@ -273,7 +286,10 @@ export async function runTestEmailLints(opts: RunOptions, deps: RunnerDeps = def
   if (encoding) issues.push(...mapIssues("encoding", encoding));
 
   const links = lint("link_tracking", "lint-test-email-link-tracking.ts", ["--email-file", dump], out("lint-link-tracking"));
-  if (links) {
+  // Zero URL extraída = o lint não viu o corpo.
+  if (links && JSON.parse(readFileSync(out("lint-link-tracking"), "utf8")).total_urls_extracted === 0) {
+    fail("link_tracking", "nenhuma URL extraída do corpo");
+  } else if (links) {
     const sources = ["newsletter-final-kit.html", "newsletter-final.html"]
       .map((f) => readIfExists(resolve(internal, f)))
       .join("\n");

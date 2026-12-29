@@ -43,9 +43,20 @@ export function lintReportBlocksOk(editionDir: string, emailFile?: string): stri
   if (report.status !== "ran") {
     return `laudo dos lints com status ${JSON.stringify(report.status)} (${(report.failed ?? []).join(", ") || "fetch truncado"})`;
   }
-  if (emailFile && existsSync(emailFile)) {
-    const sha = createHash("sha256").update(readFileSync(emailFile)).digest("hex");
-    if (sha !== report.email_sha256) return "laudo dos lints é de outro corpo de e-mail: rode run-test-email-lints.ts de novo";
+  if (!emailFile || !existsSync(emailFile)) {
+    return "falta o corpo entregue: passe --email-file com o arquivo sobre o qual os lints rodaram";
   }
+  const sha = createHash("sha256").update(readFileSync(emailFile)).digest("hex");
+  if (sha !== report.email_sha256) return "laudo dos lints é de outro corpo de e-mail: rode run-test-email-lints.ts de novo";
   return null;
+}
+
+/** Achados `email:` do laudo (vazio se ausente ou ilegível; quem barra isso é `lintReportBlocksOk`). */
+export function lintReportFindings(editionDir: string): string[] {
+  try {
+    const report = JSON.parse(readFileSync(testEmailReportPath(editionDir), "utf8")) as Partial<TestEmailLintReport>;
+    return (report.issues ?? []).filter((i) => i.startsWith("email:"));
+  } catch {
+    return [];
+  }
 }

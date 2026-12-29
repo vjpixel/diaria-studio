@@ -518,7 +518,8 @@ npx tsx scripts/clarice-schedule-group.ts --cycle $CYCLE --group {dia} \
 # 5. E-mail de teste + verificação
 npx tsx scripts/clarice-schedule-group.ts --cycle $CYCLE --group {dia} --send-test
 # (buscar o e-mail com fetch-test-email.ts --platform brevo e só então
-#  dispatchar o agente review-test-email com email_file; ver /diaria-mensal 5d)
+#  dispatchar o agente review-test-email com email_file; receita em
+#  /diaria-mensal 5d, com o assunto DESTE grupo e --sent-after = hora deste envio)
 
 # 6. Gabarito É IA? — OBRIGATÓRIO antes de agendar. Confira
 #    _internal/.close-poll-clarice.json do ciclo ANTES de chegar aqui — o

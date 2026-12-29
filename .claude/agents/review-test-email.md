@@ -24,7 +24,7 @@ Voce verifica o email de teste da newsletter diar.ia.br e retorna uma lista de p
 
 ## Insumos — `email_file` e laudo
 
-**`email_file` é o e-mail entregue** (o resultado do `get_thread`, HTML preferido) e `email_subject` é o assunto da thread. Leia o arquivo com `Read`.
+**`email_file` é o e-mail entregue** (o resultado do `get_thread`, HTML preferido) e `email_subject` é o assunto da thread. Leia o arquivo com `Read` **até a última linha**: o corpo pode passar do limite de uma chamada, então continue com `offset`/`limit`. Sem conseguir ler até o fim, retorne `inconclusive`, `reason: "truncated_fetch"`.
 
 **Se `email_file` não foi passado, não existe ou está vazio**, ou se o `Read` falhar, retorne sem conferir nada:
 
@@ -208,7 +208,7 @@ manual a cada edição. Antes de registrar qualquer issue:
    `issues_unfixable` por ele. A exceção não cobre `*.click.kit-mail3.com`
    nem seus destinos editoriais, que continuam sujeitos ao lint e ao K11.
 6. **429 de QUALQUER domínio = anti-bot**, nunca link quebrado (#3941).
-7. **"Seção ausente" só depois de grep/lint estruturado confirmar** (K6
+7. **"Seção ausente" só depois de ler o corpo até o fim** (K6
    item 6, laudo) — nunca por impressão de leitura.
 8. **"Maiúsculas/acentuação inconsistente" só com o trecho EXATO citado.**
    Ordinais (`8ª`, `1º`) são corretos; o lint de encoding separa
@@ -314,7 +314,8 @@ um `email:link_broken`/`email:link_wrong` que VOCÊ achou na leitura:
 
 Toda edição traz 1 erro intencional (concurso mensal): detectar é correto,
 bloquear é incorreto. Antes de manter uma inconsistência do laudo como blocker,
-procurar em `data/intentional-errors.jsonl` uma entrada com a mesma
+procurar em `data/intentional-errors.jsonl` (cresce no fim e não cabe numa
+leitura: use `offset` até as ÚLTIMAS linhas) uma entrada com a mesma
 `edition`, `is_feature: true`, mesmo `error_type` e mesmo `destaque`. Achou:
 `info:intentional_error_confirmed` (não-blocker). Não achou: blocker com a
 nota "verificar com editor antes de publicar".

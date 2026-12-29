@@ -763,12 +763,13 @@ Se o script falhar com erro de API:
 
 ```bash
 npx tsx scripts/fetch-test-email.ts --edition-dir data/monthly/$CYCLE/ --platform brevo \
-  --title-file data/monthly/$CYCLE/_internal/arg-email-title.txt
+  --title-file data/monthly/$CYCLE/_internal/arg-email-title.txt \
+  --sent-after {test_sent_at de _internal/05-published.json}
 ```
 
 - Exit 0 → `email_file` e `email_subject` saem do JSON.
-- Exit 4 (Gmail REST indisponível) → buscar no top-level pelo conector Gmail (prefixo por `scripts/resolve-mcp-connector.ts --connector gmail`; `subject:"{subject}" newer_than:1d`, `FULL_CONTENT`, parte `text/html`) e gravar o corpo em `data/monthly/$CYCLE/_internal/.email-body.tmp` (Write).
-- Exit 3, ou sem conector → **não despachar**: avisar no banner `⚠ e-mail de teste NÃO revisado` com o motivo. Nunca tratar como "sem achados".
+- Exit 4 (Gmail REST indisponível) → buscar no top-level pelo conector Gmail (prefixo por `scripts/resolve-mcp-connector.ts --connector gmail`; `subject:"{subject}" newer_than:1d`, `FULL_CONTENT`, parte `text/html`) e gravar o corpo em `data/monthly/$CYCLE/_internal/.email-body.tmp` (Write); `email_subject` é o assunto da thread achada, nunca o esperado.
+- Exit 3, qualquer outro exit, ou sem conector → **não despachar**: avisar no banner `⚠ e-mail de teste NÃO revisado` com o motivo. Nunca tratar como "sem achados".
 
 ```
 Agent({

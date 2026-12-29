@@ -43,7 +43,7 @@ import {
 } from "./lib/kit-review-record.ts";
 import { isIntentionalErrorPlaceholder } from "./lib/intentional-errors.ts";
 import { SENT_AFTER_SKEW_MS } from "./fetch-test-email.ts";
-import { lintReportBlocksOk } from "./lib/test-email-lint-report.ts";
+import { lintReportBlocksOk, lintReportFindings } from "./lib/test-email-lint-report.ts";
 import { readSentinel, resolveSentinelEndMs } from "./lib/pipeline-state.ts";
 import { autoUpdateStageStatusOnSentinel } from "./pipeline-sentinel.ts";
 
@@ -212,6 +212,11 @@ if (isMainModule(import.meta.url)) {
     if (args.status === "ok") {
       const blocked = lintReportBlocksOk(editionDir, args["email-file"]);
       if (blocked) throw new Error(`review_status=ok recusado: ${blocked} (#17795)`);
+      // Só avisa: o passo 4.5 do §5f descarta falso-positivo legítimo.
+      const found = lintReportFindings(editionDir);
+      if (found.length > 0) {
+        console.error(`record-kit-review: WARN ok com ${found.length} achado(s) email: no laudo dos lints: ${found.join(" | ")}`);
+      }
     }
     const r = recordKitReview(editionDir, {
       status: args.status,
