@@ -5,7 +5,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -109,6 +109,28 @@ describe("#17646: suíte sem credencial por padrão", () => {
     assert.deepEqual(readdirSync(env.DIARIA_SECRETS_DIR!), []);
     // O cache é do XDG inteiro: fontconfig e afins podem escrever nele.
     assert.ok(!existsSync(join(env.XDG_CACHE_HOME!, "diaria", "google-access-token.json")));
+  });
+
+  it("pasta que não se apaga na saída não deixa a suíte vermelha", { skip: process.platform === "win32" }, () => {
+    const r = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const fs = await import("node:fs");
+        const m = await import(${mod("test-suite-preload.mjs")});
+        const dir = m.withTestSuiteBarrier(process.env).DIARIA_SECRETS_DIR;
+        fs.writeFileSync(dir + "/preso", "x");
+        fs.chmodSync(dir, 0o500);
+        console.log(dir);`,
+      ],
+      { env: { ...base(), TMPDIR: home, [TEST_SUITE_ENV]: "" }, encoding: "utf8", timeout: 30_000 },
+    );
+    const dir = r.stdout.trim();
+    if (dir) chmodSync(dir, 0o700); // para o `after` conseguir apagar
+    assert.equal(r.status, 0, r.stderr);
+    // Root apaga mesmo sem permissão: aí não há aviso.
+    if (process.getuid?.() !== 0) assert.match(r.stderr, /^\[suíte\] sobrou .+: E[A-Z]+$/m);
   });
 
   it("credencial no caminho antigo (data/) é invisível", () => {

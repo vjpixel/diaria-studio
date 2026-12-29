@@ -63,7 +63,13 @@ function emptyDir(env) {
   if (!ownEmptyDir) {
     const dir = fs.mkdtempSync(join(os.tmpdir(), "diaria-suite-sem-credencial-"));
     for (const sub of ["config", "cache"]) fs.mkdirSync(join(dir, sub));
-    process.once("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+    process.once("exit", () => {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } catch (e) {
+        process.stderr.write(`[suíte] sobrou ${dir}: ${e.code}\n`); // não muda o código de saída
+      }
+    });
     ownEmptyDir = dir;
   }
   return ownEmptyDir;
@@ -87,8 +93,9 @@ function emptySecretsEnv(env) {
 
 /**
  * Ambiente com a barreira: marca, `dotenv` apontado para arquivo vazio, pastas
- * vazias de segredo e cache, e o preload somado ao `NODE_OPTIONS` existente. Não remove credencial (isso é do
- * `run-tests.ts`: um teste pode passar credencial fictícia ao próprio filho).
+ * vazias de segredo e cache, e o preload somado ao `NODE_OPTIONS` existente.
+ * Não remove credencial (isso é do `run-tests.ts`: um teste pode passar
+ * credencial fictícia ao próprio filho).
  */
 export function withTestSuiteBarrier(env) {
   const current = env.NODE_OPTIONS ?? "";
