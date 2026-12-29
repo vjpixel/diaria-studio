@@ -1596,7 +1596,7 @@ async function main(): Promise<void> {
         const refused = decideMergeRequests(repoRoot, {
           pr: Number(values.pr),
           repo: requireRepoFlag(values, flags),
-          ...(values.from ? { requestedBy: values.from } : {}),
+          ...(values["requested-by"] ? { requestedBy: values["requested-by"] } : {}),
           status: "refused",
           reason,
           decidedBy: sessionId,
@@ -1919,7 +1919,7 @@ async function main(): Promise<void> {
             "sem ele, gh pr merge foi bloqueado repetidamente pelo guard #5716 mesmo com lock adquirido.\n" +
             "  request-merge --pr N --sha SHA40 [--repo o/n] (#17816): pede a concessão à coordenadora sem SendMessage; " +
             "não autoriza nada. merge-requests: lista os pedidos conferindo o HEAD atual (SHA diferente invalida). " +
-            "refuse-merge-request --pr N --reason \"...\" [--from SESSAO]: recusa, só coordenadora.\n" +
+            "refuse-merge-request --pr N --reason \"...\" [--requested-by SESSAO]: recusa, só coordenadora.\n" +
             "  self-authorize-merge --reason \"...\" [--pr N] (#7303): escape hatch pra quando gh pr merge está " +
             "bloqueado e a ÚNICA coordenadora ativa é continuo (cron, não conversa — grant-merge normal é " +
             "estruturalmente inalcançável). Recusa se houver coordenadora overnight/develop ativa (peça " +

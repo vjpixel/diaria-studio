@@ -34,7 +34,7 @@ npx tsx scripts/lib/session-registry.ts merge-requests
 A saída é um JSON com os pedidos das últimas 24h. Cada pendente é conferido contra o HEAD atual da PR: SHA diferente ou PR fora de `OPEN` vira `invalid`, com o motivo, e a sessão pede de novo. `headChecked: false` num pendente quer dizer que o `gh` não respondeu: não conceder sem conferir. Para cada pendente conferido, depois das verificações do passo 3:
 
 - **conceder:** `grant-merge --kind {overnight|develop} --granted-to {requestedBy} --pr N` (marca o pedido como `granted`);
-- **recusar:** `refuse-merge-request --pr N --reason "motivo" [--from {requestedBy}] [--repo owner/name]`.
+- **recusar:** `refuse-merge-request --pr N --reason "motivo" [--requested-by {requestedBy}] [--repo owner/name]`.
 
 Quem pediu lê a resposta com o mesmo `merge-requests` e, concedido, segue a ordem de sempre (`check-merge-grant`, `merge-lock-acquire --pr N`, merge, `merge-lock-release --pr N`). Entre máquinas o pedido viaja pelo sync do Drive, como o resto de `data/sessions/`.
 
