@@ -59,6 +59,28 @@ test("registro ausente ou ilegível só entra em problems", (t) => {
   assert.deepEqual([broken.extra, broken.missing, broken.problems.length], [[], [], 1]);
 });
 
+test("argumento renomeado avisa; linha cortada não esconde o que foi lido; refinamento não conta", (t) => {
+  const home = homeWithFixture(t);
+  const file = path.join(brainOf(home), "427fc65e-c22f-4200-8af0-d0d0df355dd6", ".system_generated", "logs", "transcript_full.jsonl");
+  const real = fs.readFileSync(file, "utf8");
+
+  fs.writeFileSync(file, real.replace('"ImagePaths":', '"image_paths":'));
+  const renamed = checkAgyImagePaths(home, [REF0, REF1]);
+  assert.deepEqual([renamed.extra, renamed.missing, renamed.problems.length], [[], [], 1]);
+
+  fs.writeFileSync(file, `${real.trimEnd()}\n{cortado`);
+  const cut = checkAgyImagePaths(home, [REF0]);
+  assert.deepEqual([cut.extra, cut.problems.length], [[REF1], 1]);
+
+  const call = { name: "generate_image", args: { Prompt: "p", ImagePaths: [path.join(brainOf(home), "id", "a.png")] } };
+  fs.writeFileSync(file, `${real.trimEnd()}\n${JSON.stringify({ tool_calls: [call] })}\n`);
+  assert.deepEqual(checkAgyImagePaths(home, [REF0, REF1]), { extra: [], missing: [], problems: [] });
+});
+
+/**
+ * Simulado: stdout e layout do `brain/` seguem `antigravity-image-16011.test.ts`
+ * e `docs/antigravity-image.md`.
+ */
 /** `run` falso que deixa no HOME isolado a imagem e, se pedido, o registro real. */
 function fakeAgy(withRecord: boolean) {
   return async (_args: string[], _cwd: string, _ms: number, env: Record<string, string>) => {

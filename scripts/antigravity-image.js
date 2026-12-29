@@ -141,9 +141,14 @@ function generatedAt(file, stat) {
   return stamp ? Number(stamp[1]) : stat.mtimeMs;
 }
 
+/** Argumentos de `generate_image` vistos em registro real (agy 1.6.5). */
+const KNOWN_IMAGE_ARGS = new Set(['AspectRatio', 'ImageName', 'ImagePaths', 'Prompt']);
+
 /** Caminhos de um `ImagePaths` registrado; `undefined` se o formato não for reconhecido. */
 function recordedImagePaths(args) {
   if (!args || typeof args !== 'object' || typeof args.Prompt !== 'string') return undefined;
+  // Sem o campo, só vale "nenhum arquivo" se não sobrar chave nova: pode ser o argumento renomeado.
+  if (!('ImagePaths' in args) && Object.keys(args).some((k) => !KNOWN_IMAGE_ARGS.has(k))) return undefined;
   let value = args.ImagePaths ?? [];
   // `transcript.jsonl` grava cada argumento como JSON dentro de string; o `_full` grava o valor.
   if (typeof value === 'string') {
@@ -153,16 +158,23 @@ function recordedImagePaths(args) {
   return Array.isArray(value) && value.every((p) => typeof p === 'string') ? value : undefined;
 }
 
-/** `ImagePaths` de cada `generate_image` de um transcript; lança se não der para ler. */
-function transcriptCalls(file) {
-  return fs.readFileSync(file, 'utf8').split('\n').filter((line) => line.trim())
-    .flatMap((line) => JSON.parse(line).tool_calls ?? [])
-    .filter((call) => call?.name === 'generate_image')
-    .map((call) => {
-      const paths = recordedImagePaths(call.args);
-      if (!paths) throw new Error('argumentos de generate_image em formato desconhecido');
-      return paths;
-    });
+/** `ImagePaths` de cada `generate_image`; o que não der para ler vai para `problems` sem descartar o resto. */
+function transcriptCalls(file, problems) {
+  const calls = [];
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      for (const call of JSON.parse(line).tool_calls ?? []) {
+        if (call?.name !== 'generate_image') continue;
+        const paths = recordedImagePaths(call.args);
+        if (paths) calls.push(paths);
+        else problems.push('argumentos de generate_image em formato desconhecido');
+      }
+    } catch (e) {
+      problems.push(e.message.slice(0, 120));
+    }
+  }
+  return calls;
 }
 
 /**
@@ -184,15 +196,13 @@ export function checkAgyImagePaths(home, sent) {
     const logs = path.join(brain, dir, '.system_generated', 'logs');
     const file = ['transcript_full.jsonl', 'transcript.jsonl'].map((n) => path.join(logs, n)).find((f) => fs.existsSync(f));
     if (!file) continue;
-    try {
-      for (const paths of transcriptCalls(file)) {
-        calls += 1;
-        const got = new Set(paths.map(norm));
-        for (const p of paths) if (!wanted.has(norm(p))) extra.add(p);
-        for (const p of sent) if (!got.has(norm(p))) missing.add(p);
-      }
-    } catch (e) {
-      problems.push(e.message.slice(0, 120));
+    for (const paths of transcriptCalls(file, problems)) {
+      calls += 1;
+      const got = new Set(paths.map(norm));
+      // Imagem do próprio `brain/` é refinamento (#17590), não arquivo alheio nem troca das referências.
+      const own = paths.filter((p) => norm(p).startsWith(norm(brain) + path.sep));
+      for (const p of paths) if (!wanted.has(norm(p)) && !own.includes(p)) extra.add(p);
+      if (!own.length) for (const p of sent) if (!got.has(norm(p))) missing.add(p);
     }
   }
   if (!calls && !problems.length) problems.push('nenhuma chamada de generate_image registrada');
