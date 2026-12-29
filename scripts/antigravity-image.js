@@ -161,7 +161,10 @@ function recordedImagePaths(args) {
 /** `ImagePaths` de cada `generate_image`; o que não der para ler vai para `problems` sem descartar o resto. */
 function transcriptCalls(file, problems) {
   const calls = [];
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+  let text;
+  // Existir não garante abrir (EACCES, EISDIR, EBUSY): erro de leitura também só avisa.
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { problems.push(e.code ?? e.message); return calls; }
+  for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     try {
       for (const call of JSON.parse(line).tool_calls ?? []) {

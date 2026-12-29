@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+// @ts-expect-error script .js sem declaração de tipos
 import { checkAgyImagePaths, generateWithAntigravity } from "../scripts/antigravity-image.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/agy-transcript-17741/brain", import.meta.url));
@@ -57,6 +58,13 @@ test("registro ausente ou ilegível só entra em problems", (t) => {
   fs.writeFileSync(path.join(logs, "transcript.jsonl"), "{cortado");
   const broken = checkAgyImagePaths(home, [REF0]);
   assert.deepEqual([broken.extra, broken.missing, broken.problems.length], [[], [], 1]);
+});
+
+test("registro que existe mas não abre só entra em problems, sem perder os outros", (t) => {
+  const home = homeWithFixture(t);
+  // Diretório com o nome do registro: `existsSync` aceita e a leitura falha com EISDIR.
+  fs.mkdirSync(path.join(brainOf(home), "id", ".system_generated", "logs", "transcript.jsonl"), { recursive: true });
+  assert.deepEqual(checkAgyImagePaths(home, [REF0]), { extra: [REF1], missing: [], problems: ["EISDIR"] });
 });
 
 test("argumento renomeado avisa; linha cortada não esconde o que foi lido; refinamento não conta", (t) => {
