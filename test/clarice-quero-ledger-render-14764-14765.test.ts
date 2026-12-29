@@ -63,17 +63,27 @@ describe("#14764 ledger de rascunhos do quero da Clarice", () => {
     const ledgerPath = join(dir, "sub", "drafted.json");
     const triageDir = join(dir, "triage");
     writeFileSync(inPath, JSON.stringify([capture]));
+    // #17631: o filtro consulta Gmail e Kit quando a máquina tem credencial
+    // (a do Google pode vir de `data/`); o filho não enxerga nenhuma.
+    const env = {
+      ...process.env,
+      DIARIA_TEST_CREDENTIALS_PATH: join(dir, "sem-credencial.json"),
+      KIT_API_KEY: "",
+      KIT_CURSOS_API_KEY: "",
+    };
     const rec = spawnSync(process.execPath, ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath,
-      "--record-clarice-drafted", ledgerPath, "--thread-ids", "t-quero"], { encoding: "utf8" });
+      "--record-clarice-drafted", ledgerPath, "--thread-ids", "t-quero"], { encoding: "utf8", env });
     assert.equal(rec.status, 0, rec.stderr);
     assert.ok(existsSync(ledgerPath));
     assert.equal(loadClariceDraftLedger(ledgerPath).length, 1);
     const run = spawnSync(process.execPath, ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath,
-      "--clarice-drafted-ledger", ledgerPath, "--clarice-triage-dir", triageDir], { encoding: "utf8" });
+      "--clarice-drafted-ledger", ledgerPath, "--clarice-triage-dir", triageDir,
+      "--clarice-db", join(dir, "sem-store.db")], { encoding: "utf8", env });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(JSON.parse(run.stdout).clariceDraftReplies.length, 0);
+    assert.match(run.stderr, /envios em lote pelo Gmail não coletados[^\n]*credenciais Google ausentes/);
     const noIds = spawnSync(process.execPath, ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath,
-      "--record-clarice-drafted", ledgerPath], { encoding: "utf8" });
+      "--record-clarice-drafted", ledgerPath], { encoding: "utf8", env });
     assert.equal(noIds.status, 2);
   });
 
