@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 // @ts-expect-error módulo .mjs sem tipos
 import { askedByList, decide, findGitBash, hooksFor, readClaudeHook, secretReason, wrapForGitBash } from "../.agents/hooks/guard.mjs";
@@ -92,4 +93,11 @@ test("caminhos que antes liberavam em silêncio agora negam", () => {
   deny(event("run_command", { Command: "git push --force" }));
   deny(event("manage_task", { Input: "rm x" }));
   assert.equal(decide(sh("x"), { settings, run: ok, bash: undefined, platform: "linux" }).decision, undefined);
+});
+
+test("guard chamado por um caminho com symlink continua decidindo", () => {
+  const link = join(mkdtempSync(join(tmpdir(), "agy-link-")), "repo");
+  symlinkSync(ROOT, link, "junction");
+  const r = spawnSync(process.execPath, [join(link, ".agents/hooks/guard.mjs")], { input: "lixo", encoding: "utf8" });
+  assert.equal(JSON.parse(r.stdout).decision, "deny");
 });

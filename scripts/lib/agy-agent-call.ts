@@ -7,7 +7,7 @@
  * e perderíamos modelo e effort por agente. Embutir também garante a leitura do
  * contexto obrigatório, que no Claude Code depende de um hook.
  */
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./antigravity-env.js";
@@ -124,13 +124,33 @@ export function buildAgentPrompt(opts: { body: string; input: string; files: { p
 
 const imageName = (p: string, n: number) => `img${n + 1}-${basename(p)}`;
 
-export function buildAgyArgs(model: string, timeoutMs: number, hasImages: boolean): string[] {
-  const deny = hasImages ? DENY_RULES.filter((r: string) => r !== "read_file(*)") : DENY_RULES;
+const settingsJson = (deny: readonly string[]) => JSON.stringify({ permissions: { allow: [], deny }, useG1Credits: false });
+
+/**
+ * Regras que negam ler (e gravar) tudo fora de `dir`: o `agy` não tem "só esta
+ * pasta", então nega cada irmão de cada ancestral. Medido no Linux, agy 1.6.4.
+ */
+export function denyAllBut(dir: string, list: (d: string) => string[] = readdirSync): string[] {
+  const rules: string[] = [];
+  for (let cur = dir, up = dirname(cur); up !== cur; cur = up, up = dirname(cur)) {
+    for (const name of list(up)) if (join(up, name) !== cur) rules.push(`read_file(${join(up, name)})`);
+  }
+  return rules;
+}
+
+/** Com imagem o agente precisa de `read_file`, restrito à pasta `dir` que só tem as cópias. */
+export function restrictReadTo(args: readonly string[], dir: string): string[] {
+  const out = [...args];
+  out[out.indexOf("--settings") + 1] = settingsJson([...denyAllBut(dir), ...DENY_RULES.filter((r: string) => r !== "read_file(*)")]);
+  return out;
+}
+
+export function buildAgyArgs(model: string, timeoutMs: number): string[] {
   return [
     "--input-format", "stream-json", "--output-format", "stream-json",
     "--json-schema", JSON.stringify(OUTPUT_SCHEMA),
     "--model", model, "--mode", "auto",
-    "--settings", JSON.stringify({ permissions: { allow: [], deny }, useG1Credits: false }),
+    "--settings", settingsJson(DENY_RULES),
     // `-p` engole a flag seguinte: vai por último e vazio, com o prompt no stdin.
     "--sandbox", "--print-timeout", `${Math.ceil(timeoutMs / 1000)}s`, "-p=",
   ];
@@ -158,7 +178,7 @@ export function parseAgentRun(r: AgyRun): { files: { path: string; content: stri
     const why = [r.error?.message, res?.status, res?.error && (typeof res.error === "string" ? res.error : JSON.stringify(res.error)), r.stderr.trim()].filter(Boolean).join(" | ").slice(0, 600);
     // Só o erro do próprio agy classifica; timeout e login nunca são cota.
     const cause = res?.error ? JSON.stringify(res.error) : r.stderr;
-    const quota = !r.error && !/authentication|log ?in/i.test(why) && QUOTA.test(cause);
+    const quota = !r.error && !/authentication|log ?in/i.test(cause) && QUOTA.test(cause);
     throw new AgyAgentError(`agy falhou (exit ${r.status}): ${why || "sem saída"}`, quota);
   }
   let out = res.structured_output as { files?: unknown; reply?: unknown } | undefined;
@@ -194,13 +214,16 @@ export function matchOutputs(files: { path: string; content: string }[], outs: r
 
 async function realExec(args: string[], input: string, opts: { timeoutMs: number; images: readonly string[] }): Promise<AgyRun> {
   if (isTestSuite()) throw new Error(testSuiteRefusalMessage("agy (agente)"));
-  const cwd = mkdtempSync(join(tmpdir(), "agy-agent-"));
+  const hasImages = opts.images.length > 0;
+  if (hasImages && process.platform !== "linux") throw new AgyAgentError("agente com imagem no agy só roda no Linux: a restrição de leitura não foi medida aqui");
+  // /dev/shm: poucos irmãos em cada nível, e a lista de `denyAllBut` cabe num argumento.
+  const cwd = mkdtempSync(join(hasImages ? "/dev/shm" : tmpdir(), "agy-agent-"));
   const cleanupCwd = trackTempDir(cwd);
   let isolated: ReturnType<typeof createIsolatedHome> | undefined;
   try {
     opts.images.forEach((p, n) => copyFileSync(p, join(cwd, imageName(p, n))));
     isolated = createIsolatedHome(sanitizedEnv(process.env));
-    return await runWithTreeKill("agy", args, {
+    return await runWithTreeKill("agy", hasImages ? restrictReadTo(args, cwd) : args, {
       cwd, input, timeoutMs: opts.timeoutMs + 10_000, env: isolated.env,
       isDone: (out: string) => findAgyResult(out) !== undefined,
     });
@@ -233,7 +256,7 @@ export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): P
   let last: unknown;
   for (const [i, model] of models.entries()) {
     try {
-      const r = parseAgentRun(await exec(buildAgyArgs(model, timeoutMs, images.length > 0), input, { timeoutMs, images }));
+      const r = parseAgentRun(await exec(buildAgyArgs(model, timeoutMs), input, { timeoutMs, images }));
       const matched = matchOutputs(r.files, outs);
       for (const [out, content] of matched) {
         const abs = isAbsolute(out) ? out : join(c.root, out);

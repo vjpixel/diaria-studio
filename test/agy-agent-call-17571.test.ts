@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agyModelsFor, AgyAgentError, buildAgyArgs, callAgyAgent, matchOutputs, resolveReadable, type AgyAgentCall, type AgyExec } from "../scripts/lib/agy-agent-call.ts";
+import { agyModelsFor, AgyAgentError, buildAgyArgs, restrictReadTo, denyAllBut, callAgyAgent, matchOutputs, resolveReadable, type AgyAgentCall, type AgyExec } from "../scripts/lib/agy-agent-call.ts";
 
 const agentMd = "---\nname: writer-destaque\nmodel: claude-opus-5-6\neffort: low\n---\nCORPO DO AGENTE\n";
 const call = (root: string, exec: AgyExec, extra: Partial<AgyAgentCall> = {}) =>
@@ -84,16 +84,12 @@ test("resposta incompleta, extra, vazia ou com JSON inválido falha", () => {
   assert.equal(matchOutputs([f("./d/a.md")], ["d/a.md"]).get("d/a.md"), "x");
 });
 
-test("shell e rede ficam negados; leitura só abre com imagem; -p por último", () => {
-  const deny = (img: boolean) => {
-    const a = buildAgyArgs("m", 1000, img);
-    assert.equal(a.at(-1), "-p=");
-    assert.ok(!a.includes("--dangerously-skip-permissions"));
-    return JSON.parse(a[a.indexOf("--settings") + 1]).permissions.deny as string[];
-  };
-  assert.ok(deny(false).includes("read_file(*)"));
-  assert.ok(!deny(true).includes("read_file(*)"));
-  for (const img of [true, false]) for (const r of ["command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]) assert.ok(deny(img).includes(r));
+test("leitura, shell e rede ficam negados; -p por último", () => {
+  const a = buildAgyArgs("m", 1000);
+  assert.equal(a.at(-1), "-p=");
+  assert.ok(!a.includes("--dangerously-skip-permissions"));
+  const deny: string[] = JSON.parse(a[a.indexOf("--settings") + 1]).permissions.deny;
+  for (const r of ["read_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]) assert.ok(deny.includes(r), r);
 });
 
 test("modelos: só o destaque usa o Claude do agy", () => {
@@ -103,4 +99,14 @@ test("modelos: só o destaque usa o Claude do agy", () => {
 
 test("um arquivo devolvido nunca vai para dois destinos", () => {
   assert.throws(() => matchOutputs([{ path: "x/a.md", content: "1" }, { path: "q/z.md", content: "2" }], ["x/a.md", "y/a.md"]), /y\/a\.md/);
+});
+
+test("com imagem a leitura fica restrita à pasta das cópias", () => {
+  const tree: Record<string, string[]> = { "/": ["home", "dev"], "/dev": ["shm", "null"], "/dev/shm": ["x", "y"] };
+  assert.deepEqual(denyAllBut("/dev/shm/x", (d) => tree[d]), ["read_file(/dev/shm/y)", "read_file(/dev/null)", "read_file(/home)"]);
+  const args = restrictReadTo(buildAgyArgs("m", 1000), "/dev/shm/x");
+  const deny: string[] = JSON.parse(args[args.indexOf("--settings") + 1]).permissions.deny;
+  assert.ok(!deny.includes("read_file(*)"));
+  assert.ok(deny.includes("command(*)"));
+  assert.ok(deny.length > 5);
 });
