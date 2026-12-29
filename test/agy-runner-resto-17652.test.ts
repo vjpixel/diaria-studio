@@ -27,7 +27,7 @@ test("prazo encerra também o neto aberto pelo comando", { skip: process.platfor
   const script = `const c = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
 require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setTimeout(() => {}, 60000);`;
   assert.throws(
-    () => execWithTreeKill()(process.execPath, ["-e", script], { timeout: 3000, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }),
+    () => execWithTreeKill()(process.execPath, ["-e", script], { timeout: 8000, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }),
     /saiu 124: ETIMEDOUT/,
   );
   const pid = Number(readFileSync(pidFile, "utf8"));
