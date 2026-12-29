@@ -119,7 +119,7 @@ import { registerReport } from "./lib/reports-registry.ts";
 import { readProdutoBoxLiveWarning, refreshStaleProdutoBox, refreshStaleSegundoBox, todayIsoBrt } from "./monthly-produto-box.ts"; // #14962
 import { relinkPreviewInUse } from "./monthly-relink-to-diaria.ts"; // #16289
 import type { InvocationSummary } from "./clarice-schedule-group.ts";
-import { CONFLICT_COPY_WARNING_PREFIX, noteSubprocessWarnings } from "./lib/report-warning-lines.ts";
+import { CREATE_REFUSED_MARKER, noteSubprocessWarnings } from "./lib/report-warning-lines.ts";
 import { describeQueroOutcome } from "./lib/clarice-quero-phrase.ts"; // #10179
 import type { ResolveFolderResult } from "./clarice-resolve-folder.ts";
 
@@ -891,7 +891,7 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
     const code = resolveNovosAbortExitCode(abort, selectionPersisted);
     if (code === NOVOS_STRANDED_SELECTION_EXIT_CODE) {
       // #17767: na recusa do --create a campanha existe na cópia; disparar ou liberar agora erraria.
-      const how = abort.message.includes(CONFLICT_COPY_WARNING_PREFIX)
+      const how = abort.message.includes(CREATE_REFUSED_MARKER)
         ? `Siga o "O que fazer" do aviso acima (key ${strandedKey}); não dispare nem libere a seleção antes disso.`
         : strandedKey
         ? `Confira a campanha da key ${strandedKey} na Brevo e dispare com clarice-schedule-group.ts ` +

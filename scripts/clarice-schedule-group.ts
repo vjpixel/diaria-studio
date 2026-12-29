@@ -207,11 +207,12 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import {
   readGroupCampaignsRaw as readGroupCampaignsRawStore,
-  CONFLICT_COPY_WARNING_PREFIX, findKeyOnlyInConflictCopy, groupCampaignsConflictWarnings,
+  findKeyOnlyInConflictCopy, groupCampaignsConflictWarnings,
   readGroupCampaignsTracked,
   withGroupCampaignsLock,
   writeGroupCampaignsMerged,
-} from "./lib/clarice-group-campaigns-store.ts"; // #13098, #13135
+} from "./lib/clarice-group-campaigns-store.ts";
+import { CREATE_REFUSED_MARKER } from "./lib/report-warning-lines.ts"; // #13098, #13135
 export {
   baselineEntriesMissingFromDisk,
   mergeGroupCampaigns,
@@ -1671,11 +1672,12 @@ export async function main(
       const inCopy = findKeyOnlyInConflictCopy(campaignsPath, key);
       if (inCopy && getArg(argv, "update-existing") !== String(inCopy.campaignId)) {
         console.error(
-          `${CONFLICT_COPY_WARNING_PREFIX} --create RECUSADO: a campanha "${key}" (campaignId ${inCopy.campaignId}, ` +
+          `${CREATE_REFUSED_MARKER} a campanha "${key}" (campaignId ${inCopy.campaignId}, ` +
             `status ${inCopy.status}) existe só na cópia de conflito ${inCopy.copyPath}; criar faria uma SEGUNDA ` +
             "campanha para a mesma lista. Nada foi criado. O que fazer: conferir a campanha no painel da Brevo, " +
-            "passar a entrada dela para group-campaigns.json, mover a cópia para _conflitos-AAMMDD/ e rodar de novo " +
-            `(campanha ainda em rascunho: --create --update-existing ${inCopy.campaignId}). Se a seleção desta lista ` +
+            "passar a entrada dela para group-campaigns.json e mover a cópia para _conflitos-AAMMDD/. O orquestrador " +
+            "não reseleciona o lote: quem recupera é o clarice-schedule-group.ts com a mesma key, seguido de " +
+            `--send-now (novos) ou --schedule (ondas); campanha ainda em rascunho aceita antes --create --update-existing ${inCopy.campaignId}. Se a seleção desta lista ` +
             "já está no sent-or-queued.json, os contatos ficam presos até isso: não os libere antes de conferir.",
         );
         process.exit(1);

@@ -233,7 +233,7 @@ export function groupCampaignsConflictWarnings(path: string, io: GroupCampaignsI
         known.add(found.id);
         warnings.push(
           `${CONFLICT_COPY_WARNING_PREFIX} campanha ${found.label} está só na cópia de conflito ${v.path}, não em group-campaigns.json — ` +
-            "a cópia não é usada para decidir nada: conferir a campanha no painel da Brevo e reconciliar o registro.",
+            "conferir a campanha no painel da Brevo e reconciliar o registro.",
         );
       }
     }

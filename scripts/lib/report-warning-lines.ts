@@ -8,6 +8,9 @@ import { SCHEDULE_AT_WARNING_PREFIX } from "./schedule-guard.ts";
 /** Prefixo dos avisos sobre o registro de campanhas e as cópias de conflito dele (#17767). */
 export const CONFLICT_COPY_WARNING_PREFIX = "⚠ GROUP-CAMPAIGNS:";
 
+/** Início da linha de recusa do `--create` (key só na cópia): é o que distingue a recusa de um aviso comum. */
+export const CREATE_REFUSED_MARKER = `${CONFLICT_COPY_WARNING_PREFIX} --create RECUSADO:`;
+
 const PREFIXES = [SCHEDULE_AT_WARNING_PREFIX, CONFLICT_COPY_WARNING_PREFIX];
 const noted = new WeakMap<object, Set<string>>();
 
