@@ -121,13 +121,15 @@ describe("block-worktree-alien-commit.mjs — payload PreToolUse real via stdin 
     assert.equal(exitCode, 0);
   });
 
-  it("payload JSON inválido: fail-open via stdin cru, sem lançar", () => {
+  it("payload JSON inválido: fail-open via stdin cru, sem lançar, com aviso (#17619)", () => {
     const out = execFileSync(process.execPath, [HOOK_PATH], {
       input: "not json",
       encoding: "utf8",
       stdio: ["pipe", "pipe", "pipe"],
     });
-    assert.equal(out, "");
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.hookSpecificOutput, undefined);
+    assert.match(parsed.systemMessage, /#17619/);
   });
 
   it("payload vazio: fail-open, sem lançar", () => {

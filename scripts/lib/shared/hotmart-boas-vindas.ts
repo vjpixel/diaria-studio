@@ -44,6 +44,8 @@
  * comprador sai do payload direto para a Brevo e não vai para log nem KV.
  */
 
+import type { VendaKvReader } from "./hotmart-vendas.ts";
+
 export const TURMA_PRODUTO_ID = 9237893;
 /** Aula em vídeo "Conteúdo Autêntico com IA" (perpétuo). */
 export const CONTEUDO_AUTENTICO_PRODUTO_ID = 8596324;
@@ -278,6 +280,41 @@ export function reservaKey(transacao: string): string {
 
 export function pendenteKey(transacao: string): string {
   return `${BOAS_VINDAS_PENDENTE_PREFIX}${transacao}`;
+}
+
+/** `GET` autenticado com `HOTMART_VENDAS_TOKEN`: compras sem o e-mail (vjpixel/fluxo-criativo#67). */
+export const BOAS_VINDAS_PENDENTES_PATH = "/hotmart/boas-vindas-pendentes";
+
+export interface Pendencia {
+  transacao: string;
+  motivo: string;
+  registrado_em: string;
+}
+
+export function parsePendencia(transacao: unknown, registro: unknown): Pendencia | null {
+  const r = obj(registro);
+  if (typeof transacao !== "string" || !transacao || typeof r?.motivo !== "string" || typeof r.registrado_em !== "string") return null;
+  return { transacao, motivo: r.motivo, registrado_em: r.registrado_em };
+}
+
+/**
+ * Pendências que ainda valem: a que já tem marca de envio é resto de um
+ * `delete` que falhou. Registro ilegível aparece como `registro_invalido`,
+ * para não sumir em silêncio. Erro do KV sobe para o handler.
+ */
+export async function lerPendentes(kv: VendaKvReader): Promise<Pendencia[]> {
+  const pendentes: Pendencia[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await kv.list({ prefix: BOAS_VINDAS_PENDENTE_PREFIX, cursor });
+    for (const { name, metadata } of page.keys) {
+      const transacao = name.slice(BOAS_VINDAS_PENDENTE_PREFIX.length);
+      if ((await kv.get(marcaKey(transacao))) !== null) continue;
+      pendentes.push(parsePendencia(transacao, metadata) ?? { transacao, motivo: "registro_invalido", registrado_em: "" });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return pendentes;
 }
 
 /** Grava a pendência; falha do KV só vai para o log, nunca muda o resultado. */

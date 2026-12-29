@@ -113,7 +113,7 @@ import {
 } from "../../../scripts/lib/shared/hotmart-vendas.ts";
 // vjpixel/fluxo-criativo#46: boas-vindas por e-mail a quem compra a turma
 // Delegue ao Claude (produto 9237893), na compra aprovada.
-import { enviarBoasVindas } from "../../../scripts/lib/shared/hotmart-boas-vindas.ts";
+import { BOAS_VINDAS_PENDENTES_PATH, enviarBoasVindas, lerPendentes } from "../../../scripts/lib/shared/hotmart-boas-vindas.ts";
 import { secretMatches } from "../../../scripts/lib/shared/secret-compare.ts";
 import {
   QUIZ_NIVEL_RESULTADO_PATH,
@@ -450,6 +450,26 @@ async function handleHotmartVendas(request: Request, env: Env, reqUrl: URL): Pro
 }
 
 /**
+ * vjpixel/fluxo-criativo#67: `GET /hotmart/boas-vindas-pendentes` — compras
+ * cujo e-mail de boas-vindas não saiu: `{ ok, pendentes: [{ transacao, motivo,
+ * registrado_em }] }`, sem dado pessoal. Mesmo token da leitura de vendas.
+ */
+async function handleBoasVindasPendentes(request: Request, env: Env): Promise<Response> {
+  if (!env.HOTMART_VENDAS_TOKEN) return jsonResponse({ ok: false, error: "not_configured" }, 503);
+  const bearer = (request.headers.get("Authorization") ?? "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  if (!(await secretMatches(bearer, env.HOTMART_VENDAS_TOKEN))) {
+    return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+  }
+  if (!env.CURSOS_SUBSCRIBERS) return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  try {
+    return jsonResponse({ ok: true, pendentes: await lerPendentes(env.CURSOS_SUBSCRIBERS) });
+  } catch (err) {
+    console.error(`hotmart-boas-vindas: falha ao ler as pendências: ${err instanceof Error ? err.message : String(err)}`);
+    return jsonResponse({ ok: false, error: "storage_error" }, 502);
+  }
+}
+
+/**
  * Quiz "Qual seu nível no uso de chatbots de IA?": `POST /quiz/nivel-ia/resultado` grava
  * um resultado (nível, acertos, total, rodada, sessão aleatória e a marca de
  * teste do editor, origem e id da visita), sem nome nem e-mail, com a data e a hora do servidor.
@@ -777,6 +797,7 @@ export default withSecurityHeaders(withPageUsage("site", {
       if (pathname === HOTMART_WEBHOOK_PATH && request.method === "POST") return handleHotmartWebhook(request, env);
       if (pathname === HOTMART_ABANDONOS_PATH && request.method === "GET") return handleHotmartAbandonos(request, env, hotmartUrl);
       if (pathname === HOTMART_VENDAS_PATH && request.method === "GET") return handleHotmartVendas(request, env, hotmartUrl);
+      if (pathname === BOAS_VINDAS_PENDENTES_PATH && request.method === "GET") return handleBoasVindasPendentes(request, env);
       if (pathname === QUIZ_NIVEL_RESULTADO_PATH && request.method === "POST") return handleQuizNivelResultado(request, env);
       if (pathname === QUIZ_NIVEL_RESULTADOS_PATH && request.method === "GET") return handleQuizNivelResultados(request, env, hotmartUrl);
       if (pathname === QUIZ_NIVEL_CONTAGEM_PATH && request.method === "GET") return handleQuizNivelContagem(env);

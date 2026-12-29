@@ -338,7 +338,9 @@ describe("#14321 review 2: exceção num alvo não pula os outros commits da cad
     assert.equal(out.length, 1);
     assert.equal(JSON.parse(out[0]).hookSpecificOutput.permissionDecisionReason, "negado-em-b");
     assert.equal(warns.length, 1);
-    assert.match(warns[0], /boom/);
+    // #17619: classe e posição do erro, nunca a mensagem.
+    assert.match(warns[0], /Error.*#17619/);
+    assert.doesNotMatch(warns[0], /boom/);
   });
 });
 
