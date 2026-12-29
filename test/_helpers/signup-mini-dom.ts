@@ -5,7 +5,7 @@ const VOID = new Set(["input", "br", "img", "meta", "link", "hr"]);
 
 export class El {
   children: El[] = [];
-  style: { display?: string } = {};
+  style: { display?: string; outline?: string } = {};
   disabled = false;
   checked = true;
   hidden = false;

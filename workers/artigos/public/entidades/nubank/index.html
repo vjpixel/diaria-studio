@@ -317,6 +317,7 @@
             }
             if (status && status.focus) {
               status.setAttribute("tabindex", "-1");
+              status.style.outline = "none";
               status.focus({ preventScroll: true });
               if (document.activeElement === status) status.setAttribute("aria-live", "off");
             }

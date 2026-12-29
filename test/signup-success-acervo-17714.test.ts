@@ -15,11 +15,11 @@ const asset = (name: string) => readFileSync(resolve(PUBLIC, "assets/comum", nam
 
 /** Versão publicada antes da #17714 → versão que as páginas usam agora. */
 const VERSIONS: Array<[string, string]> = [
-  ["ae61ccf04717f4bd.js", "ae1a680a52f05e35.js"],
-  ["bb1b54311f5bf116.js", "416b6466e6455401.js"],
-  ["f845f3fffd2a7653.js", "1dcaa92e5aa268eb.js"],
-  ["c697b02522636ede.js", "4c98ec6624d8bc36.js"],
-  ["d9dd28d23b27784b.js", "ce44bd122c75d8a4.js"],
+  ["ae61ccf04717f4bd.js", "cbde2e5c79922fc6.js"],
+  ["bb1b54311f5bf116.js", "3995ebe8dc4ea766.js"],
+  ["f845f3fffd2a7653.js", "b0e852191d008229.js"],
+  ["c697b02522636ede.js", "1dbbdf657a63d5e7.js"],
+  ["d9dd28d23b27784b.js", "7ca7900ba024ee5f.js"],
 ];
 
 /** Cadastra pelo script dado e devolve o form e tudo o que saiu para fora (POST e dataLayer). */
@@ -77,6 +77,7 @@ describe("cadastro nas páginas /p/ já publicadas (#17714)", () => {
       const visible = form.children.filter((c) => c.style.display !== "none");
       assert.equal(visible.length, 1, `${slug} (${js}): sobrou ${visible.map((c) => c.tag).join(", ")}`);
       assert.equal(El.focused, visible[0], `${slug} (${js}): foco fora da mensagem`);
+      assert.equal(visible[0].style.outline, "none", `${slug} (${js}): mensagem com contorno`);
     }
   });
 

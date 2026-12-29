@@ -43,6 +43,26 @@
           utm_source: val('input[name="utm_source"]'),
           utm_medium: val('input[name="utm_medium"]'),
           utm_campaign: val('input[name="utm_campaign"]'),
+          // #8003: sinal SEPARADO do triplo UTM acima — nunca sobrescreve
+          // source/medium/campaign/utm_* (ver docstring de
+          // clientOriginSignalPayloadFieldsJs, scripts/lib/shared/client-utm-payload.ts).
+          referrer: (document.referrer || "").slice(0, 300),
+          click_id: (function () {
+            var p = new URLSearchParams(window.location.search);
+            if (p.get("gclid")) return "gclid:" + p.get("gclid");
+            if (p.get("fbclid")) return "fbclid:" + p.get("fbclid");
+            if (p.get("msclkid")) return "msclkid:" + p.get("msclkid");
+            return "";
+          })(),
+          // #8978 (fleet review, achado 1 do #8983): este form POSTa
+          // CROSS-ORIGIN pra eia.diar.ia.br — sem credentials:"include"
+          // (decisão de escopo), o servidor NUNCA recebe o cookie
+          // _dia_vid/_fbc/_fbp via header. window.__DIA_VID__ já foi
+          // exposto por renderAnalyticsHead() no <head> (visitorIdBootstrapJs);
+          // _fbc/_fbp são lidos direto do document.cookie desta página.
+          external_id: window.__DIA_VID__ || "",
+          fbc: (function () { try { var m = String(document.cookie || "").match(/(?:^|; )_fbc=([^;]+)/); return m ? m[1] : ""; } catch (e) { return ""; } })(),
+          fbp: (function () { try { var m = String(document.cookie || "").match(/(?:^|; )_fbp=([^;]+)/); return m ? m[1] : ""; } catch (e) { return ""; } })(),
         };
         if (typeof window.fetch !== "function") {
           // Sem fetch: deixa o form nativo submeter normalmente
@@ -84,7 +104,7 @@
             if (r.status === 200 && r.body && r.body.ok) {
               // #7358: evento de conversão pro GTM — só no sucesso REAL do
               // cadastro, com o e-mail já validado acima.
-              try { window.dataLayer = window.dataLayer || []; window.dataLayer.push({ event: "signedUp", eventProps: { email: email } }); } catch (e) {}
+              try { window.dataLayer = window.dataLayer || []; window.dataLayer.push({ event: "signedUp", eventProps: { email: email, event_id: r.body.event_id } }); } catch (e) {}
               form.reset();
               setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
               // #6979 achado 4: mesmo tratamento de sucesso de /assinar —
@@ -97,6 +117,7 @@
             }
             if (status && status.focus) {
               status.setAttribute("tabindex", "-1");
+              status.style.outline = "none";
               status.focus({ preventScroll: true });
               if (document.activeElement === status) status.setAttribute("aria-live", "off");
             }

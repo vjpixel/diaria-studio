@@ -91,6 +91,8 @@ describe("estado de sucesso dos formulários de cadastro (#17707)", () => {
       assert.equal(El.focused, status);
       assert.equal(El.scrolled, status);
       assert.equal(status?.getAttribute("aria-live"), "off");
+      assert.equal(status?.style.outline, "none");
+      assert.equal(form.querySelector('button[type="submit"]')?.style.outline, undefined);
     });
 
     it(`${name}: erro mantém o formulário inteiro`, async () => {
