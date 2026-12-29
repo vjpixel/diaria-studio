@@ -14,6 +14,8 @@ export interface SitemapEntry {
   title?: string;
   description?: string;
   body_excerpt?: string;
+  /** `article:published_time` da página (só depois de `enrichEntry`). */
+  published_time?: string;
 }
 
 const xmlParser = new XMLParser({

@@ -1,6 +1,6 @@
 # Fontes cadastradas — diar.ia.br
 
-**Total:** 65 fontes (17 marcadas Use Melhor). Gerado de `seed/sources.csv` via `npm run sync-sources`.
+**Total:** 66 fontes (17 marcadas Use Melhor). Gerado de `seed/sources.csv` via `npm run sync-sources`.
 
 ## Brasil
 
@@ -112,6 +112,12 @@
 ### Anthropic
 - URL: https://www.anthropic.com/news/
 - Site query: `site:anthropic.com/news`
+- RSS: https://www.anthropic.com/sitemap.xml
+
+### Anthropic Research
+- URL: https://www.anthropic.com/research/
+- Site query: `site:anthropic.com/research`
+- RSS: https://www.anthropic.com/sitemap.xml
 
 ### Claude Code Releases
 - URL: https://code.claude.com/docs/en/changelog
