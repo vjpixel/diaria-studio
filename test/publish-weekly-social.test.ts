@@ -33,7 +33,7 @@
  * credencial antes do spawn (ver comentário no teste).
  */
 
-import { describe, it, before, after, beforeEach, afterEach } from "node:test";
+import { describe, it, before, after, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { resolve, join, dirname } from "node:path";
@@ -621,6 +621,8 @@ describe("main(): dispatch mockado", () => {
   });
 
   beforeEach(() => {
+    // O `--schedule` recusa horário no passado, e os sábados daqui são 25/12/2027 (#17780).
+    mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-29T12:00:00-03:00") });
     mockAgent = new MockAgent();
     mockAgent.disableNetConnect();
     setGlobalDispatcher(mockAgent);
@@ -631,6 +633,7 @@ describe("main(): dispatch mockado", () => {
   });
 
   afterEach(async () => {
+    mock.timers.reset();
     for (const k of Object.keys(process.env)) {
       if (!(k in originalEnv)) delete process.env[k];
     }
