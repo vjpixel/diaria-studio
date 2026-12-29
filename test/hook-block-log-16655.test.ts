@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync,readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -33,10 +33,12 @@ after(() => {
 });
 
 const logOf = (root: string) => join(root, "data", "run-log.jsonl");
+// o pedaço depois do último "\n" é vazio ou uma linha ainda sendo gravada (#17882)
 const events = (root: string) =>
   readFileSync(logOf(root), "utf8")
-    .trim()
     .split("\n")
+    .slice(0, -1)
+    .filter((l) => l.trim() !== "")
     .map((l) => JSON.parse(l))
     .filter((e) => e.message === "hook_block");
 
@@ -79,6 +81,18 @@ describe("hook-block-log (#16655)", () => {
     assert.deepEqual(fixed.details, { hook: "block-x", motivo: "sem motivo cadastrado", codigo: "X_BLOCK_REASON" });
     assert.equal(dynamic.details.codigo, "dinamico");
     assert.doesNotMatch(readFileSync(logOf(root), "utf8"), /FAKE16655|caminho|texto fixo/);
+  });
+
+  it("leitura do log ignora arquivo vazio e linha ainda sem \\n (#17882)", () => {
+    const root = tmp();
+    mkdirSync(join(root, "data"));
+    const line = JSON.stringify({ message: "hook_block", details: { hook: "h" } });
+    for (const content of ["", line.slice(0, 10), line]) {
+      writeFileSync(logOf(root), content);
+      assert.deepEqual(events(root), [], content);
+    }
+    writeFileSync(logOf(root), `${line}\n\n${line.slice(0, 10)}`);
+    assert.equal(events(root).length, 1);
   });
 
   it("sob o test runner, sem raiz explícita, não grava", () => {
