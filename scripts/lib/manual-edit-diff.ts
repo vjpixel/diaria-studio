@@ -601,6 +601,62 @@ export function matchDestaquesByUrl(pipeline: readonly DestaqueEntry[], final: r
   };
 }
 
+export interface DestaqueBlockCascade {
+  /** N de `DESTAQUE N` no lado em que o bloco estava (final se `novo`). */
+  position: number;
+  side: "novo" | "removido";
+  url: string;
+}
+
+/**
+ * Prepara os dois textos pro `diffBySection` casando os destaques por URL
+ * (#17680). Bloco de destaque trocado, cortado ou promovido sai dos dois lados
+ * e é devolvido em `cascades`. Destaque mantido em outra posição tem o
+ * cabeçalho do baseline renumerado, pra comparar com o próprio texto. O bloco
+ * vai do cabeçalho ao 1º `---` ou próximo cabeçalho (depois vem a caixa).
+ * Destaque sem linha de título fica como está. Pura.
+ */
+export function alignDestaqueBlocks(
+  baseline: string,
+  final: string,
+): { baseline: string; final: string; cascades: DestaqueBlockCascade[] } {
+  const before = extractDestaques(baseline);
+  const after = extractDestaques(final);
+  const match = matchDestaquesByUrl(before, after);
+  const finalPositionOf = new Map([...match.pipelineEntryOf].map(([to, entry]) => [entry.position, to]));
+  const cascades: DestaqueBlockCascade[] = [
+    ...before
+      .filter((d) => !finalPositionOf.has(d.position))
+      .map((d) => ({ position: d.position, side: "removido" as const, url: d.url })),
+    ...after
+      .filter((d) => match.statusByFinalPosition.get(d.position) === "new")
+      .map((d) => ({ position: d.position, side: "novo" as const, url: d.url })),
+  ];
+  const rewrite = (md: string, side: DestaqueBlockCascade["side"], renumber: ReadonlyMap<number, number>): string => {
+    const drop = new Set(cascades.filter((c) => c.side === side).map((c) => c.position));
+    const out: string[] = [];
+    let dropping = false;
+    for (const line of md.split("\n")) {
+      const header = sectionHeaderName(line);
+      if (dropping && header === null && line.trim() !== "---") continue;
+      dropping = false;
+      const n = Number(header?.match(/^DESTAQUE (\d+)$/)?.[1] ?? NaN);
+      if (drop.has(n)) {
+        dropping = true;
+        continue;
+      }
+      const to = renumber.get(n);
+      out.push(to === undefined ? line : line.replace(/DESTAQUE \d+/, `DESTAQUE ${to}`));
+    }
+    return out.join("\n");
+  };
+  return {
+    baseline: rewrite(baseline, "removido", finalPositionOf),
+    final: rewrite(final, "novo", new Map()),
+    cascades,
+  };
+}
+
 function isBlockBoundary(line: string): boolean {
   const t = line.trim();
   return t === "" || t === "---" || sectionHeaderName(line) !== null || ITEM_LINE_RE.test(t);
