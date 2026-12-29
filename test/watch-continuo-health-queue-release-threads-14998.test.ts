@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fakeGhEnv, writeFakeGh } from "./_helpers/fake-gh.ts";
+import { realNowMs } from "./_helpers/real-clock.ts";
 
 const SKIP_WIN32 = process.platform === "win32" && "#11243: bash/jq do 300; no Git Bash do Windows não roda";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,7 +38,8 @@ function runBash(script: string, gh: string): string {
   }
 }
 
-const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+/** A idade é calculada pelo python do script, no relógio real. */
+const hoursAgo = (h: number) => new Date(realNowMs() - h * 3600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 describe("#14998 — idade desde a liberação da retenção", { skip: SKIP_WIN32 }, () => {
   function age(gh: string): number {

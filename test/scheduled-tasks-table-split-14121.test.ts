@@ -94,8 +94,8 @@ describe("#14121 — split de SCHEDULED_TASKS", () => {
   it("os nomes das tasks batem com o registrado (task sumida ou nova quebra aqui)", () => {
     // Ao adicionar, renomear ou retirar uma task de propósito, atualize os 2
     // valores abaixo com o que a falha imprime (e a prosa do registro).
-    const EXPECTED_COUNT = 147; // +2 Diaria-Apoio-Semanal-{Pendente,Tag} (#17315); +1 Diaria-Apoio-Semanal (#17315); +1 Diaria-Pr-Queue-Metrics (#16838); +1 Diaria-Github-Settings-Drift-Alarm (#16376); +1 Diaria-Weekly-Cleanup (#16655); +1 Diaria-Studio-Tunnel-Access-Check (#16367); -2 envios de confirmação (#16571); +1 Diaria-Signup-Spike-Alarm (#16560); +1 Diaria-LinkedIn-Page-Token (#16245); -1 Diaria-OneDrive-Sync-Alarm (#12360); +1 Diaria-Clarice-Dashboard-Precompute-Noite (#15350); +2 Diaria-Aula-Inscritos{,-Noite} (#15447); +2 Diaria-Anuncios-Coleta{,-Noite} (#15349)
-    const EXPECTED_SHA256 = "c40c2fbea541f64e93d355a9444d9f05c27944864e832fd1f30122f60cde4c63";
+    const EXPECTED_COUNT = 148; // +1 Diaria-Claude-Semanal-Paginas (#17853); +2 Diaria-Apoio-Semanal-{Pendente,Tag} (#17315); +1 Diaria-Apoio-Semanal (#17315); +1 Diaria-Pr-Queue-Metrics (#16838); +1 Diaria-Github-Settings-Drift-Alarm (#16376); +1 Diaria-Weekly-Cleanup (#16655); +1 Diaria-Studio-Tunnel-Access-Check (#16367); -2 envios de confirmação (#16571); +1 Diaria-Signup-Spike-Alarm (#16560); +1 Diaria-LinkedIn-Page-Token (#16245); -1 Diaria-OneDrive-Sync-Alarm (#12360); +1 Diaria-Clarice-Dashboard-Precompute-Noite (#15350); +2 Diaria-Aula-Inscritos{,-Noite} (#15447); +2 Diaria-Anuncios-Coleta{,-Noite} (#15349)
+    const EXPECTED_SHA256 = "6fca8ef741f52e442b4a9519c6a3e674d1c33f47255ecf026c7c57802eb8323d";
     const names = table.SCHEDULED_TASKS.map((t) => t.name).sort();
     const sha = createHash("sha256").update(names.join("\n")).digest("hex");
     assert.equal(new Set(names).size, names.length, "nome de task duplicado");

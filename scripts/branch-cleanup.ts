@@ -109,6 +109,7 @@ import { isCoordinatorKind } from "./lib/session-registry.ts";
 import {
   activeSessionWorktreePaths,
   listActiveSessionsSafe,
+  requireSessionRegistryRoot,
   normalizeWorktreePath,
   shouldSkipForSharedSession,
 } from "./lib/shared-session-guard.ts";
@@ -260,7 +261,18 @@ async function main(): Promise<void> {
   // desenho conservador de scripts/cleanup-merged-worktrees.ts (#5156 item
   // 9): este script remove o MESMO tipo de recurso no MESMO checkout
   // compartilhado.
-  const activeSessions = listActiveSessionsSafe(cwd, LOG_PREFIX);
+  // #17864: registro do checkout principal; ilegível não é "ninguém".
+  let registryRoot = resolveMainCheckoutRoot(cwd);
+  try {
+    registryRoot = requireSessionRegistryRoot(cwd);
+  } catch (e) {
+    console.warn(`${LOG_PREFIX} ${(e as Error).message}`);
+    if (!confirmShared) {
+      console.warn(`${LOG_PREFIX} pulando a varredura inteira (#17864). --confirm-shared prossegue mesmo assim.`);
+      return;
+    }
+  }
+  const activeSessions = listActiveSessionsSafe(registryRoot, LOG_PREFIX);
   if (shouldSkipForSharedSession(activeSessions, confirmShared)) {
     const live = activeSessions.filter((s) => isCoordinatorKind(s.kind) && !s.stale);
     const who = live.map((s) => `${s.kind}:${s.sessionId}`).join(", ");
@@ -446,7 +458,7 @@ async function main(): Promise<void> {
       // falho com o .git presente não é tocado.
       const finalResult = resolveWorktreeRemoval(removeResult, w.path, {
         getLiveProcesses: () => listProcessesStrict(),
-        rescue: makeOrphanRescuer(cwd),
+        rescue: makeOrphanRescuer(resolveMainCheckoutRoot(cwd)), // #17864
       });
       removalResults.push(finalResult);
       if (finalResult.ok) {

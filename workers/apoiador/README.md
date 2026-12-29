@@ -37,7 +37,7 @@ O convite do WhatsApp mora no KV `ARTICLES`, chave `apoiador:grupo-nucleo`, porq
 
 ## Atualiza AI e Claude em Dia (#16298)
 
-As duas listas vêm do índice `semanal:{produto}:index` no KV `ARTICLES` (só leitura), e não de uma lista no código, porque saem toda semana. Quem grava é `scripts/sync-semanais-apoio.ts --push`, 2º passo da task `Diaria-Artigos-Apoio-Kv-Sync` (diária, 10:17): o Atualiza AI de sábado 12:00 entra no domingo de manhã, e o Claude em Dia de domingo 08:00, no mesmo dia. Índice ausente ou ilegível some com a lista daquele bônus, nunca com a página. As páginas ficam em `retrospectiva.diar.ia.br` (ver o README de lá). Acima de 8 links, os mais antigos abrem em "Edições anteriores".
+As duas listas vêm do índice `semanal:{produto}:index` no KV `ARTICLES` (só leitura), e não de uma lista no código, porque saem toda semana. Quem grava é `scripts/sync-semanais-apoio.ts --push`, 2º passo da task `Diaria-Artigos-Apoio-Kv-Sync` (diária, 10:17) e a task `Diaria-Claude-Semanal-Paginas` (domingo, 18:47): o Atualiza AI de sábado 12:00 entra no domingo de manhã, e o Claude em Dia de domingo 18:00, no mesmo dia. Índice ausente ou ilegível some com a lista daquele bônus, nunca com a página. As páginas ficam em `retrospectiva.diar.ia.br` (ver o README de lá). Acima de 8 links, os mais antigos abrem em "Edições anteriores".
 
 ## Escolha de e-mails
 

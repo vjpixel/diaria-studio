@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { realNowMs } from "./_helpers/real-clock.ts";
 
 /**
  * #14835 (decisão do editor, 06/12/2026): o alarme de fila sem merge do
@@ -31,8 +32,9 @@ type Pr = {
   labels: { name: string }[];
 };
 
+/** A idade é calculada pelo python do script, no relógio real. */
 function hoursAgo(h: number): string {
-  return new Date(Date.now() - h * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  return new Date(realNowMs() - h * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 /** Lista → filtro de escalada → resumo Python: devolve [count, oldestH, oldestPr]. */

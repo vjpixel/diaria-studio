@@ -104,7 +104,7 @@ describe("resolveClaudeSemanalConfig (#14329)", () => {
     assert.match(cfg.kit_claude_semanal.footer_note, /no Conselho ou no Núcleo/);
     assert.doesNotMatch(cfg.kit_claude_semanal.footer_note, /Clube/);
     assert.equal(r.config.sendWeekday, 0);
-    assert.equal(r.config.sendTimeBrt, "08:00");
+    assert.equal(r.config.sendTimeBrt, "18:00");
     assert.equal(r.config.minItems, 8);
     assert.equal(r.config.maxItems, 15);
     assert.ok(r.config.sources.every((s) => isOfficialClaudeUrl(s.url)), "toda fonte configurada é oficial");
