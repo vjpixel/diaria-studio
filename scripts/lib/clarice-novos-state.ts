@@ -134,18 +134,19 @@ export function shouldSendTest(currentHtmlSha256: string, state: NovosState | nu
 }
 
 /**
- * Idempotência de `--key` (#4347): `novos-{AAMMDD}` por padrão; se essa key
- * (ou qualquer sufixo `-N`) já existe em `existingKeys` (lido de
- * `group-campaigns.json` do ciclo Clarice, `--group novos`), retorna o
- * PRÓXIMO sufixo livre (`-2`, `-3`…) — nunca reusa uma key já comprometida
- * com uma campanha criada. Pura/testável.
+ * Idempotência de `--key` (#4347): `novos-{AAMMDD}` se nenhuma key do dia
+ * existe em `existingKeys` (`group-campaigns.json` e cópias de conflito);
+ * senão, o MAIOR sufixo existente mais um. Buraco na sequência não é
+ * preenchido (#17687): a key que falta pode ter sido usada. Pura/testável.
  */
 export function resolveNovosKey(existingKeys: readonly string[], aammdd: string): string {
   const base = `novos-${aammdd}`;
-  if (!existingKeys.includes(base)) return base;
-  let n = 2;
-  while (existingKeys.includes(`${base}-${n}`)) n++;
-  return `${base}-${n}`;
+  const used = existingKeys.flatMap((k) => {
+    if (k === base) return [1];
+    const m = k.startsWith(`${base}-`) ? /^\d+$/.exec(k.slice(base.length + 1)) : null;
+    return m ? [Number(m[0])] : [];
+  });
+  return used.length === 0 ? base : `${base}-${Math.max(...used) + 1}`;
 }
 
 // ---------------------------------------------------------------------------

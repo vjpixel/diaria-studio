@@ -226,13 +226,14 @@ describe("Clarice-Novos com retry de rede (#13017, #13098)", () => {
     assert.equal(subStepFailedByNetwork(UNDICI_EAI_AGAIN), true);
   });
 
-  it("rede cai ao resolver a key (logo depois da seleção): também é presos, mesmo sem key", async () => {
+  it("rede cai ao resolver a key (antes da seleção, #17687): 105, ninguém preso", async () => {
     const root = freshRoot();
     const handlers = preSendHandlers(42);
     handlers["scripts/clarice-novos-resolve-key.ts"] = { code: 1, stdout: "", stderr: GH_OFFLINE };
     const { exec } = fakeExec(handlers);
     const r = await runNovos([], deps(root, exec));
-    assert.equal(r.code, NOVOS_STRANDED_SELECTION_EXIT_CODE);
+    assert.equal(r.code, 105);
+    assert.doesNotMatch(r.reportMarkdown, /PRESOS/);
   });
 
   it("3 rodadas no dia (4 → 105 → vazia) e o envio de outra key não apagam o aviso; a key presa disparada limpa", async () => {

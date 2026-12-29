@@ -89,6 +89,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { getArg, getIntArg, hasFlag, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { conflictChainOriginalName } from "./lib/sync-conflict-copy.ts";
 import {
   listBroadcasts,
   getBroadcastStats,
@@ -211,7 +212,8 @@ export interface KitIngestDeps {
 }
 
 /**
- * Detecta cópias de conflito do OneDrive pro arquivo alvo — mesmo padrão
+ * Detecta cópias de conflito pro arquivo alvo: `.conflictN` do rclone bisync
+ * (#17687) e o padrão do OneDrive,
  * medido em `data/run-log.jsonl` (23 cópias, anterior ao rename da máquina
  * #7682 — os arquivos reais levam o nome antigo: `run-log-Neo{,-2..-10}.jsonl`,
  * `run-log-Zenbook{,-2..-6}.jsonl`, `run-log-predator{,-safeBackup-*}.jsonl`).
@@ -226,7 +228,11 @@ export function detectSiblingConflictFiles(filesInDir: readonly string[], expect
   // Casa "{stem}-QUALQUERCOISA{ext}" (ex: "diaria-subscribers-Neo.db",
   // "captura-log-safeBackup-0001.jsonl") mas nunca o arquivo esperado em si.
   const re = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-.+${ext.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
-  return filesInDir.filter((f) => f !== expectedBasename && re.test(f));
+  return filesInDir.filter((f) => {
+    const original = conflictChainOriginalName(f);
+    if (original !== null) return original === expectedBasename || re.test(original);
+    return f !== expectedBasename && re.test(f);
+  });
 }
 
 /**
@@ -659,8 +665,8 @@ async function ingestIntoOpenWorkDb(ctx: IngestIntoWorkDbCtx, db: DatabaseSync):
         const siblingConflicts = detectSiblingConflictFiles(readdirSync(capturaLogDir), "captura-log.jsonl");
         if (siblingConflicts.length > 0) {
           console.error(
-            `❌ cópias de conflito do OneDrive detectadas em ${capturaLogDir}: ${siblingConflicts.join(", ")} — ` +
-              `abortando a escrita do roster (escritor único, ver docstring de detectSiblingConflictFiles).`,
+            `❌ cópias de conflito de sync detectadas em ${capturaLogDir}: ${siblingConflicts.join(", ")} — ` +
+              `abortando a escrita do roster (escritor único). Conferir as cópias e mover para _conflitos-AAMMDD/.`,
           );
           process.exitCode = 1;
           db.close();

@@ -71,6 +71,9 @@
  *   npx tsx scripts/clarice-novos-run.ts [--since YYYY-MM-DD] [--dry-run] \
  *     [--force] [--subject "Assunto explícito"] [--confirm]
  *
+ * A key da campanha é resolvida (Passo 3a) antes de o Passo 3 gravar a seleção
+ * (#17687): sem key, o segmento só conta e nenhum contato fica preso.
+ *
  * `--dry-run` roda os Passos 0-3 (delta Stripe em modo preview, MV pulado —
  * custo real, nunca gasto sem intenção — e o grupo `novos` construído com
  * `--dry-run`) e PARA — não cria lista, não cria campanha, não envia nada.
@@ -558,6 +561,30 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
     // reserva do cohort jurídico (#4542) deixou de valer e os retidos voltam
     // às seleções. A infra genérica de `--hold` (scripts/lib/clarice-hold.ts)
     // continua disponível, só não é mais aplicada aqui.
+    // #17687: a key sai ANTES de a seleção ser gravada (abortar depois prende o
+    // lote). Sem key, o segmento só conta (--dry-run): havendo contato, exit 1
+    // sem ninguém preso; sem contato, a falha vira aviso.
+    let resolvedKey: string | undefined;
+    let keyFailure: NovosAbort | undefined;
+    if (!opts.dryRun) {
+      report.section("Passo 3a — Key da campanha");
+      try {
+        const keyStep = step<{ key: string }>(
+          deps,
+          report,
+          "clarice-novos-resolve-key",
+          "scripts/clarice-novos-resolve-key.ts",
+          ["--cycle", cicloEnvio, "--date", aammdd],
+        );
+        resolvedKey = keyStep.json?.key;
+        if (!resolvedKey) throw new NovosAbort("❌ clarice-novos-resolve-key não devolveu 'key' no resumo JSON.");
+        report.note(`key resolvida: ${resolvedKey}`);
+      } catch (e) {
+        if (!(e instanceof NovosAbort)) throw e;
+        keyFailure = e;
+      }
+    }
+
     report.section("Passo 3 — Grupo 'novos' (D13)");
     const segmentArgs = [
       "--group",
@@ -566,7 +593,7 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
       since,
       "--cycle",
       cicloEnvio,
-      ...(opts.dryRun ? ["--dry-run"] : []),
+      ...(opts.dryRun || keyFailure ? ["--dry-run"] : []),
       ...(opts.force ? ["--force"] : []),
     ];
     const segment = step<{ selected?: number; deferred_by_cap?: number }>(
@@ -578,6 +605,11 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
     );
     // #13098: exit 0 sem resumo legível pode ter gravado a seleção; tratar
     // como vazia esconderia contatos presos. Aborta como presos.
+    if (keyFailure) {
+      // Só `selected: 0` explícito prova que não há o que enviar.
+      if (segment.json?.selected !== 0) throw keyFailure;
+      report.note(`⚠️  sem contato novo, mas a próxima rodada com contato vai abortar: ${keyFailure.message}`);
+    }
     if (!opts.dryRun && typeof segment.json?.selected !== "number") {
       selectionPersisted = true;
       throw new NovosAbort(
@@ -616,18 +648,9 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
       return { code: 0, reportId, reportMarkdown: report.build() };
     }
 
-    // --- Passo 4: resolver a key + import Brevo ---
-    report.section("Passo 4 — Key da campanha + import Brevo");
-    const keyStep = step<{ key: string }>(
-      deps,
-      report,
-      "clarice-novos-resolve-key",
-      "scripts/clarice-novos-resolve-key.ts",
-      ["--cycle", cicloEnvio, "--date", aammdd],
-    );
-    const key = keyStep.json?.key;
-    if (!key) throw new NovosAbort("❌ clarice-novos-resolve-key não devolveu 'key' no resumo JSON.");
-    report.note(`key resolvida: ${key}`);
+    // --- Passo 4: import Brevo ---
+    report.section("Passo 4 — Import Brevo");
+    const key = resolvedKey!; // definida: sem key, a rodada saiu acima (abort ou vazia)
     strandedKey = key;
 
     const folderStep = step<ResolveFolderResult>(
