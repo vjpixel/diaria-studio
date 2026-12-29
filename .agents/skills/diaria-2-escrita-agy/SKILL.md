@@ -16,5 +16,5 @@ Versão de `diaria-2-escrita` para o Antigravity.
 Onde o playbook e esta lista divergirem, vale a lista:
 
 - Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.
-- `writer-destaque`: um despacho por destaque, em paralelo (`&` e `wait`). É o único que gasta a cota do Claude.
+- `writer-destaque`: um despacho por destaque, em paralelo, guardando o PID de cada um e conferindo com `wait $pid; echo $?` (um `wait` sem argumento esconde a falha). É o único que gasta a cota do Claude.
 - `humanizador-texto`: `--read` e `--out` apontam para o mesmo arquivo.

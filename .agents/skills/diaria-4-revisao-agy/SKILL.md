@@ -16,7 +16,7 @@ Versão de `diaria-4-revisao` para o Antigravity.
 Onde o playbook e esta lista divergirem, vale a lista:
 
 - Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.
-- `fact-checker`: peça no prompt que liste todas as cifras, datas, durações e superlativos de cada destaque, um por um, e que abra a fonte primária de cada um. Sem isso o Gemini cobre menos afirmações.
+- `fact-checker`: peça no prompt que liste todas as cifras, datas, durações e superlativos de cada destaque, um por um. Ele não abre URL: confere pelas fontes salvas e pela busca na web. Sem a lista pedida o Gemini cobre menos afirmações.
 - `fact-checker`: passe cada arquivo de `_internal/fact-check-sources/` com `--read`.
-- Gate: só `ask_question` ou resposta em texto do editor aprova. Falha ao perguntar é parada.
+- Gate: só `ask_question` ou resposta em texto do editor aprova. Falha ao perguntar é parada. `--no-gates` passado pelo editor vale o que o playbook define.
 - Sem navegador: não abra nem feche abas. Mostre ao editor as URLs da prévia. O `serve-preview.ts` roda em `run_command` de segundo plano.

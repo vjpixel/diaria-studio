@@ -16,5 +16,5 @@ Versão de `diaria-1-pesquisa` para o Antigravity.
 Onde o playbook e esta lista divergirem, vale a lista:
 
 - Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.
-- Fase `continue` do Stage 0: passe `--mcp-chrome false --mcp-gmail false`. O check de falhas de CI (Gmail) vira `gh run list --branch master --status failure --limit 10`. Beehiiv: pule.
+- Fase `continue` do Stage 0: passe `--mcp-chrome false --mcp-gmail false`. O check de falhas de CI (Gmail) vira `gh run list --branch master --status failure --limit 10`; em etapa sem supervisão o guard nega `gh`: registre no log que não foi checado e siga. Beehiiv: pule.
 - `source-researcher` e `discovery-searcher` buscam na web pelo próprio despacho; inclua o `site:` no prompt como o playbook manda.

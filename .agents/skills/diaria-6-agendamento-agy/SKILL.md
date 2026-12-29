@@ -16,5 +16,5 @@ Versão de `diaria-6-agendamento` para o Antigravity.
 Onde o playbook e esta lista divergirem, vale a lista:
 
 - Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.
-- Gate: agende só com resposta explícita do editor em `ask_question` ou em texto. Falha ao perguntar é parada, nunca aprovação.
+- Gate: agende só com resposta explícita do editor em `ask_question` ou em texto. Falha ao perguntar é parada, nunca aprovação. `--no-gates` passado pelo editor vale o que o playbook define.
 - Respostas a assinantes (§6b-replies): a troca de Gmail das regras. Só rascunho.

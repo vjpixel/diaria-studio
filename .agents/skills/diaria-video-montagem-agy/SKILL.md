@@ -18,3 +18,5 @@ Onde o playbook e esta lista divergirem, vale a lista:
 - Leia os arquivos de `reference/` um por vez, só quando o passo pedir.
 - `build`, `preview`, `review` e `face`: `run_command` pelo wrapper `video-montagem-job.ts`, esperando com `manage_task`. Não há `Monitor`.
 - O gate 2 exige resposta explícita do editor.
+- Sem conector do Google Docs, o Doc do Gate 2 é o `roteiro.md` copiado para a pasta da edição; as respostas do editor vêm na conversa.
+- `fact-checker`: passe `fact-check-input.json`, `d1.txt` e as fontes extras com `--read`; ele não lê o disco.

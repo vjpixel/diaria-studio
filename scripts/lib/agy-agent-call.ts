@@ -202,20 +202,16 @@ export function denyAllBut(dir: string, list: (d: string) => string[] = readdirS
 /** Com imagem o agente precisa de `read_file`, restrito à pasta `dir` que só tem as cópias. */
 export function restrictReadTo(args: readonly string[], dir: string): string[] {
   const out = [...args];
-  const i = out.indexOf("--settings") + 1;
-  const deny: string[] = JSON.parse(out[i]).permissions.deny;
-  out[i] = settingsJson([...denyAllBut(dir), ...deny.filter((r) => r !== "read_file(*)")]);
+  out[out.indexOf("--settings") + 1] = settingsJson([...denyAllBut(dir), ...DENY_RULES.filter((r: string) => r !== "read_file(*)")]);
   return out;
 }
 
-export function buildAgyArgs(model: string, timeoutMs: number, readsWeb = false): string[] {
-  // Paridade com o Claude Code: só abre URL o agente que declara `WebFetch`. Disco e shell seguem negados.
-  const deny = DENY_RULES.filter((r: string) => !(readsWeb && r === "read_url(*)"));
+export function buildAgyArgs(model: string, timeoutMs: number): string[] {
   return [
     "--input-format", "stream-json", "--output-format", "stream-json",
     "--json-schema", JSON.stringify(OUTPUT_SCHEMA),
     "--model", model, "--mode", "auto",
-    "--settings", settingsJson(deny),
+    "--settings", settingsJson(DENY_RULES),
     // `-p` engole a flag seguinte: vai por último e vazio, com o prompt no stdin.
     "--sandbox", "--print-timeout", `${Math.ceil(timeoutMs / 1000)}s`, "-p=",
   ];

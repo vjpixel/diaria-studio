@@ -92,15 +92,6 @@ test("leitura, shell e rede ficam negados; -p por último", () => {
   for (const r of ["read_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]) assert.ok(deny.includes(r), r);
 });
 
-test("abrir URL só para agente que declara WebFetch", async () => {
-  const root = fakeRoot();
-  const denied: boolean[] = [];
-  const exec: AgyExec = async (a) => { denied.push(a[a.indexOf("--settings") + 1].includes("read_url(*)")); return ok([]); };
-  await call(root, exec, { agentMd: "---\nmodel: claude-opus-5-6\ntools: Read, WebFetch\n---\nx" });
-  await call(root, exec);
-  assert.deepEqual(denied, [false, true]);
-});
-
 test("modelos: só o destaque usa o Claude do agy", () => {
   assert.deepEqual(agyModelsFor("fact-checker", "medium"), ["gemini-4-neon-high"]);
   assert.deepEqual(agyModelsFor("scorer", "medium"), ["gemini-4-neon-medium"]);
