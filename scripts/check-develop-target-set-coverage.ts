@@ -27,8 +27,9 @@
 
 import { existsSync } from "node:fs";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { checkTargetSetCoverage, DEVELOP_NAO_TENTADA_STATUS } from "./lib/develop-target-set-coverage.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-develop-target-set-coverage.ts"); // #17821
 
 if (isMainModule(import.meta.url)) {
   const { values } = parseArgs(process.argv.slice(2));

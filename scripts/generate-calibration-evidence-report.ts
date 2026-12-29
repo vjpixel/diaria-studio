@@ -22,9 +22,10 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { renderCalibrationEvidenceReport, type CalibrationEvidenceInput } from "./lib/calibration-evidence-report.ts";
 import { registerReport } from "./lib/reports-registry.ts";
+refuseDryRunEntrypoint(import.meta.url, "generate-calibration-evidence-report.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

@@ -30,12 +30,13 @@
  */
 
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   resolveVideoBucket,
   type VideoArticleLike,
   type VideoSearchCandidate,
 } from "./lib/video-youtube-resolve.ts";
+refuseDryRunEntrypoint(import.meta.url, "resolve-video-youtube.ts"); // #17821
 
 interface Categorized {
   lancamento?: VideoArticleLike[];

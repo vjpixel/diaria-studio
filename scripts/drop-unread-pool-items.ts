@@ -18,7 +18,7 @@
 
 import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { writeAck } from "./ack-source-not-read.ts";
 import { removePoolItem } from "./remove-pool-item.ts";
 import { logEvent } from "./lib/run-log.ts";
@@ -34,6 +34,7 @@ import {
   type SourceNotReadDropped,
   type UnreadItemInEdition,
 } from "./lib/diaria/source-readability.ts";
+refuseDryRunEntrypoint(import.meta.url, "drop-unread-pool-items.ts"); // #17821
 
 export interface DropUnreadResult {
   halt: boolean;

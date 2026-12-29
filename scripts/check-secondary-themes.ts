@@ -65,7 +65,7 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { runMain } from "./lib/exit-handler.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   tokenizeForJaccard,
   jaccardSimilarity,
@@ -74,6 +74,7 @@ import { isValidEditionDir } from "./lib/edition-utils.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts"; // #2463/#3025: layout flat+nested
 // #2834: CategorizedJson reexportado do reader canônico.
 import type { CategorizedJson } from "./lib/types/categorized-json.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-secondary-themes.ts"); // #17821
 export type { CategorizedJson };
 
 // ---------------------------------------------------------------------------

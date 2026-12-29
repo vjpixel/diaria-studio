@@ -36,7 +36,7 @@ import "dotenv/config";
 import { writeFileSync, readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadBeehiivConfig } from "./lib/beehiiv-config.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { brtDateOf } from "./lib/ads-rolling-window.ts";
 import { BRT_MINUS_UTC_HOURS } from "./lib/shared/brt.ts";
 import {
@@ -49,6 +49,7 @@ import {
   resolveNewsletterSubscriberBackend,
   type NewsletterSubscriberBackend,
 } from "./lib/shared/newsletter-subscriber-source.ts";
+refuseDryRunEntrypoint(import.meta.url, "aquisicao-reconcile.ts"); // #17821
 
 // ---------------------------------------------------------------------------
 // Pure helpers

@@ -19,13 +19,14 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   checkOvernightPlanBriefingFromRoot,
   isSuspiciousMissingBriefing,
   type OvernightPlanRootLike,
 } from "./lib/overnight-plan-briefing.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-overnight-plan-briefing.ts"); // #17821
 
 if (isMainModule(import.meta.url)) {
   const { values } = parseArgs(process.argv.slice(2));

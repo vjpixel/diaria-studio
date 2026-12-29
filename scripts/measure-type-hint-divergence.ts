@@ -25,7 +25,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "measure-type-hint-divergence.ts"); // #17821
 
 const LAUNCH_TYPE_HINT = "lancamento";
 const LAUNCH_BUCKET = "lancamento";

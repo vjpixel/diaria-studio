@@ -31,12 +31,13 @@ import { loadCachedBody } from "./lib/url-body-cache.ts";
 import { normalizeItemTitle } from "./lib/strip-publisher-suffix.ts"; // #2140, #2664, #2672
 import { sanitizeTrailingEllipsis } from "./lib/sanitize-description-ellipsis.ts"; // #2881
 import { sanitizeDescriptionBoilerplate } from "./lib/sanitize-description-boilerplate.ts"; // #3196
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { shouldDiscardSummary } from "./lib/summary-matches-title.ts"; // #8594
 import { logEvent } from "./lib/run-log.ts";
 import { safeDispatcher, validateUrl, readUndiciTextCapped } from "./lib/safe-fetch.ts"; // #16379, #16380
 import { matchElement, matchTagAttr, tagSegments, MAX_META_CHARS } from "./lib/html-linear.ts"; // #16380
 import { isAmbiguousRedirectStubTitle, isRedirectStubTitle } from "./lib/placeholder-title-guard.ts"; // #10843, #10908
+refuseDryRunEntrypoint(import.meta.url, "enrich-inbox-articles.ts"); // #17821
 
 // ---------------------------------------------------------------------------
 // Types

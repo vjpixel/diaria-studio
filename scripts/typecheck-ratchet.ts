@@ -51,7 +51,8 @@ import {
   type TscBaseline,
   type TscErrorKey,
 } from "./lib/tsc-baseline.ts";
-import { isMainModule, hasFlag } from "./lib/cli-args.ts";
+import { isMainModule, hasFlag, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "typecheck-ratchet.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE_PATH = resolve(ROOT, "tsc-baseline.json");

@@ -32,7 +32,7 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DatabaseSync } from "node:sqlite";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { openClariceDb, recomputeDerived, DEFAULT_DB_PATH } from "./lib/clarice-db.ts";
 import { addPriorityOptins } from "./clarice-optin.ts";
 import {
@@ -40,6 +40,7 @@ import {
   type CapturedReply,
   type ClariceNewsReply,
 } from "./filter-subscriber-replies.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-quero-optin.ts"); // #17821
 
 export interface QueroOptinSelection {
   /** Threads pedidas classificadas como `quero`: ganham opt-in. */

@@ -39,7 +39,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 import {
   bestSpeechWindow,
@@ -57,6 +57,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { audioLevelStats, deepFilterBin, DEEP_FILTER_REDUCED_ATTEN_DB, parseDeepFilterVersion, shuffled, type AudioLevelStats } from "./lib/diaria/audio-denoise.ts";
 import { audioCleanFilter, audioCleanParams, parseLoudnormJson, SILENCE_DETECT } from "./lib/diaria/video-montage.ts";
 import { renderDeepFilter } from "./video-montagem.ts";
+refuseDryRunEntrypoint(import.meta.url, "video-audio-denoise-ab.ts"); // #17821
 
 export type AbVariantId = "cru" | "ffmpeg-atual" | "deepfilternet" | "deepfilternet-reduzido" | "adobe";
 

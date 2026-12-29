@@ -34,13 +34,14 @@
  * @see scripts/lib/overnight-prose-track-map.ts (tradução prosa↔ExecTrack, #6204 item 3)
  */
 
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   checkExecTrackCoverageFromPlan,
   EXEC_TRACK_VALUES,
   type PlanWithIssues,
 } from "./lib/develop-exec-track-coverage.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-exec-track-coverage.ts"); // #17821
 
 if (isMainModule(import.meta.url)) {
   const { values } = parseArgs(process.argv.slice(2));

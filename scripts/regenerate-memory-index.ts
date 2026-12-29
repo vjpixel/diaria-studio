@@ -33,7 +33,7 @@
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, join, basename } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   buildMemoryMd,
   findDeadRefs,
@@ -41,6 +41,7 @@ import {
   type MemoryFileEntry,
   type MemoryManifest,
 } from "./lib/memory-index.ts";
+refuseDryRunEntrypoint(import.meta.url, "regenerate-memory-index.ts"); // #17821
 
 function loadMemoryFiles(memoryDir: string, manifestFilename: string): MemoryFileEntry[] {
   const entries: MemoryFileEntry[] = [];

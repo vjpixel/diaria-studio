@@ -66,7 +66,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
 import {
   CLARICE_CORRECTED_REL,
@@ -85,6 +85,7 @@ import {
   type PostStepRun,
   type ResumeOutcome,
 } from "./lib/diaria/clarice-pending.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-pending.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

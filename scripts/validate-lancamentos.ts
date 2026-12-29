@@ -54,12 +54,13 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isOfficialLancamentoUrl } from "./categorize.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { VERSION_SIGNAL_RE } from "./lib/version-signal-detect.ts"; // #4337: extraído (fonte única)
 // #4386: reusa o MESMO dedup intra-bucket já usado no Stage 1 (#4360, nome
 // generalizado pelo #4667) pra checar o radar[] contra o item recém-demovido
 // (ver `demoteNotATool` abaixo).
 import { dedupSecondaryIntraBucket } from "./dedup-intra-edition.ts";
+refuseDryRunEntrypoint(import.meta.url, "validate-lancamentos.ts"); // #17821
 
 /**
  * #1968: allowlist de override pra a verificação positiva de ferramenta. Arquivo

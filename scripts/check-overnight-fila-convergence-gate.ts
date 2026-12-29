@@ -58,7 +58,7 @@
  * @see .claude/skills/diaria-overnight/SKILL.md Fase 1 passo 1
  */
 
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import {
   checkConvergenceScan,
@@ -67,6 +67,7 @@ import {
 } from "./lib/state-changed-tracker.ts";
 import { fetchOpenIssuesForConvergence, scanForeignConvergence } from "./check-state-changed-pending.ts";
 import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-overnight-fila-convergence-gate.ts"); // #17821
 
 if (isMainModule(import.meta.url)) {
   const { values } = parseArgs(process.argv.slice(2));

@@ -24,7 +24,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { expandFileArgs, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { writeFilesVerified, type VerifiedWrite } from "./lib/write-files-verified.ts";
 import { fetchSourceText } from "./fetch-source-text.ts";
 import { urlKey } from "./lib/fact-check-extra-sources.ts";
@@ -40,6 +40,7 @@ import {
   type EditorLink,
 } from "./lib/diaria/editor-links.ts";
 import { readUseMelhorPostState } from "./lib/use-melhor-post.ts";
+refuseDryRunEntrypoint(import.meta.url, "swap-pool-link.ts"); // #17821
 
 type Rec = Record<string, unknown>;
 

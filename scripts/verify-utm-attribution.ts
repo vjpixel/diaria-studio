@@ -45,7 +45,7 @@
  * roteiro em `docs/preflight-utm-cookie-roteiro.md`.
  */
 import "dotenv/config";
-import { getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { getKitSubscriberByEmail, type KitSubscriberSummary } from "./lib/kit-subscribers.ts";
 import {
@@ -53,6 +53,7 @@ import {
   DEFAULT_PREFLIGHT_BASE_EMAIL,
   type PreflightArmPlan,
 } from "./lib/preflight-utm-arms.ts";
+refuseDryRunEntrypoint(import.meta.url, "verify-utm-attribution.ts"); // #17821
 
 export interface ArmVerdict {
   arm: string;

@@ -27,7 +27,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts"; // #926
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts"; // #926
 import { lintIntroCount as sharedLintIntroCount, type IntroCountResult } from "./lib/newsletter-count.ts"; // #1455
 // #1737 item 2: checks extraídos pra módulos por-check (espelha invariant-checks/).
 import {
@@ -872,6 +872,7 @@ import { runCli as run_bannedLexicon } from "./lib/lint-checks/cli/banned-lexico
 import { runCli as run_destaqueCategoryNoticias } from "./lib/lint-checks/cli/destaque-category-noticias.ts";
 import { runCli as run_snippetStaleness } from "./lib/lint-checks/cli/snippet-staleness.ts";
 import { runCli as run_agradecimentoHardcoded } from "./lib/lint-checks/cli/agradecimento-hardcoded.ts";
+refuseDryRunEntrypoint(import.meta.url, "lint-newsletter-md.ts"); // #17821
 
 // Dispatch table (#5895) — cada entrada é o handler CLI extraído pra
 // scripts/lib/lint-checks/cli/{check-name}.ts (motion puro de main(), ver

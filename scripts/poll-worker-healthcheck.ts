@@ -34,9 +34,10 @@
 
 import "dotenv/config";
 
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { dohFetch } from "./lib/doh-fetch.ts";
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #4125 item 8: default alinhado ao resto do repo (#3904) — poll.diaria.workers.dev é domínio legado
+refuseDryRunEntrypoint(import.meta.url, "poll-worker-healthcheck.ts"); // #17821
 
 export const DEFAULT_WORKER_URL = DIARIA_EIA_URL;
 

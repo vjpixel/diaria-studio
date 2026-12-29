@@ -27,7 +27,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 // #1836: fonte única do prefixo de emoji de seção (mandatório + opcional).
 import { SECTION_EMOJI, SECTION_EMOJI_PREFIX } from "./lib/section-naming.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "lint-test-email-structure.ts"); // #17821
 
 export interface StructureIssue {
   // #1721: `section_item_count_mismatch` removido — era declarado mas NUNCA

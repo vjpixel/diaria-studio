@@ -47,7 +47,8 @@ import { resolveEditorEmail, readInboxLinkCountFromMarker, readSubmissionCountFr
 import { countSelectedItems as sharedCountSelectedItems } from "./lib/newsletter-count.ts";
 import { hasCoverageCountOpening } from "./lib/newsletter-parse.ts"; // #15721
 import { pluralPtBr, coverageSelPhrase } from "./lib/coverage-words.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts"; // #2834
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts"; // #2834
+refuseDryRunEntrypoint(import.meta.url, "sync-coverage-line.ts"); // #17821
 
 interface RawArticle {
   url?: string;

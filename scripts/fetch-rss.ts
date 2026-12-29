@@ -24,10 +24,11 @@ import { truncateAtBoundary } from "./lib/truncate-at-boundary.ts";
 // em lib/strip-html.ts como stripHtmlBasic (nome distinto do stripHtml
 // anchor-preserving de capture-newsletter-urls.ts).
 import { stripHtmlBasic as stripHtml } from "./lib/strip-html.ts";
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { describeFeedHttpFailure } from "./lib/anti-bot-challenge.ts";
 import { safeFetch, readFeedText } from "./lib/safe-fetch.ts"; // #16379, #16380
+refuseDryRunEntrypoint(import.meta.url, "fetch-rss.ts"); // #17821
 
 // Re-export pra backward compat (test/fetch-rss.test.ts importa Article daqui).
 export { capArticles, MAX_ARTICLES_PER_SOURCE };

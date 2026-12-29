@@ -49,7 +49,8 @@ import {
   fetchNewsletterPostContent,
   type NormalizedNewsletterPost,
 } from "./lib/shared/newsletter-read-source.ts"; // #6184
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "fetch-monthly-posts.ts"); // #17821
 
 function yyymmToWindow(yymm: string): { start: Date; end: Date } {
   const year = 2000 + parseInt(yymm.slice(0, 2), 10);

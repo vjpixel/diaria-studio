@@ -59,7 +59,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { fetchRss, type FetchResult } from "./fetch-rss.ts";
 import {
@@ -90,6 +90,7 @@ import {
   logClaudeSemanalDedupGaps,
   readClaudeSemanalFeedsFetchedAt,
 } from "./lib/claude-semanal-store.ts";
+refuseDryRunEntrypoint(import.meta.url, "claude-semanal-collect.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[claude-semanal-collect]";

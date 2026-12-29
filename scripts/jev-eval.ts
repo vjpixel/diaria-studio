@@ -30,12 +30,13 @@
 
 import { resolve } from "node:path";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { loadLabeledSample, type LabeledItem } from "./lib/blind-label-core.ts";
 import { getFeature } from "./lib/blind-label-features.ts";
 import { getJevQuestionSpec } from "./lib/jev-questions.ts";
 import { askJevBatch, type JevAnswer, type JevChoiceAnswer } from "./lib/jev.ts";
 import { mcnemarTest } from "./lib/mcnemar.ts";
+refuseDryRunEntrypoint(import.meta.url, "jev-eval.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

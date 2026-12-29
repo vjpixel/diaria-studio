@@ -15,7 +15,8 @@ import {
   fetchConfirmationProbe,
   type ProbeVerdict,
 } from "./lib/confirmation-path-probe.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "confirmation-path-probe.ts"); // #17821
 
 export async function runConfirmationPathProbe(fetchFn: typeof fetch = fetch): Promise<ProbeVerdict[]> {
   return Promise.all(

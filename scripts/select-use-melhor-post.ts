@@ -41,7 +41,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   checkUseMelhorItemInFinal,
   computeStage2UseMelhorPostState,
@@ -68,6 +68,7 @@ import {
   loadDiscontinuationTopics,
   type DiscontinuationTopic,
 } from "./lib/use-melhor-discontinued.ts"; // #9599
+refuseDryRunEntrypoint(import.meta.url, "select-use-melhor-post.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

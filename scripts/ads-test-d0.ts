@@ -30,9 +30,10 @@
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { buildAdsTestRunState, planRunStateWrite, assertValidRunState, type AdsTestRunState } from "./lib/ads-test-run-state.ts";
+refuseDryRunEntrypoint(import.meta.url, "ads-test-d0.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_RUN_STATE_PATH = resolve(ROOT, "data/aquisicao/teste-2608/run-state.json");

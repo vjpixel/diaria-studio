@@ -13,9 +13,10 @@
  */
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { suiteChildEnv } from "./run-tests.ts";
 import { useRunTmpDir } from "./lib/run-tmpdir.ts";
+refuseDryRunEntrypoint(import.meta.url, "run-test-file.ts"); // #17821
 
 const USAGE = "uso: npm run test:file -- [--test-* ...] [--update-snapshots] arquivo.test.ts [...]";
 

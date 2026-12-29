@@ -27,7 +27,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { acquireLock, releaseLock } from "../file-lock.ts";
@@ -58,6 +58,14 @@ export const YT_COMMENT_MAX_LEAD_MS = 30 * 24 * 3_600_000;
 /** Prefixo da pasta de cada job (a limpeza só apaga pasta com ele). */
 export const YT_COMMENT_JOB_PREFIX = "yt-comment-";
 export const YT_COMMENT_JOB_FILE = "job.json";
+/**
+ * #17832: idade a partir da qual o marcador `sent` é conferido na listagem
+ * antes do `already`; abaixo dela a listagem não é consultada (#17825). O
+ * atraso do `commentThreads.list` não está medido: 30 min é PREMISSA, com
+ * folga. Errar para menos só gera um aviso falso (nada é reenviado); errar
+ * para mais deixa um comentário apagado logo após o envio sem aviso.
+ */
+export const YT_COMMENT_LIST_LAG_MARGIN_MS = 30 * 60_000;
 
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
@@ -71,7 +79,10 @@ const PUBLISH_LOCK_FOREIGN_STALE_MS = 10 * 60_000;
  * O que já se sabe do envio deste texto (ou, sem desfecho, de qualquer texto) neste vídeo. `sending` sem desfecho =
  * pode ter saído: nunca reenviar (a listagem do YouTube demora a mostrar).
  */
-export type SentCommentMarker = { state: "sending" } | { state: "sent"; commentId: string };
+export type SentCommentMarker =
+  | { state: "sending" }
+  /** `at` (ISO) = quando o envio foi confirmado; na leitura, marcador sem ele usa o mtime do arquivo. */
+  | { state: "sent"; commentId: string; at?: string };
 
 /** A trava de um vídeo e o marcador de envio, que só se lê e grava com ela. */
 export interface YouTubePublishGuard {
@@ -102,8 +113,11 @@ export function youtubeCommentPublishLock(dir: string = YT_COMMENT_DEFAULT_JOBS_
         throw e;
       }
       try {
-        const m = JSON.parse(raw) as { state?: unknown; commentId?: unknown };
-        if (m.state === "sent" && typeof m.commentId === "string") return { state: "sent", commentId: m.commentId };
+        const m = JSON.parse(raw) as { state?: unknown; commentId?: unknown; at?: unknown };
+        if (m.state === "sent" && typeof m.commentId === "string") {
+          const at = typeof m.at === "string" && !Number.isNaN(Date.parse(m.at)) ? m.at : statSync(file).mtime.toISOString();
+          return { state: "sent", commentId: m.commentId, at };
+        }
       } catch {
         // ilegível conta como `sending`: pode ter saído
       }
@@ -220,9 +234,14 @@ export function lateYouTubeCommentJob(job: YouTubeCommentJob, now: Date): YouTub
 export type CommentAttempt =
   | { kind: "posted"; commentId: string }
   | { kind: "already"; commentId: string }
-  /** `unknown` = um insert pode ter entrado: o comentário nunca é reenviado. */
-  | { kind: "wait"; reason: string; unknown?: true }
-  | { kind: "fatal"; reason: string; unknown?: true };
+  /** #17832: o envio confirmado não está mais na listagem completa. Nunca reenviado. */
+  | { kind: "missing"; commentId: string; reason: string }
+  /**
+   * `unknown` = um insert pode ter entrado: o comentário nunca é reenviado.
+   * `sentId` = o envio foi confirmado antes, mas não deu para conferir se continua lá.
+   */
+  | { kind: "wait"; reason: string; unknown?: true; sentId?: string }
+  | { kind: "fatal"; reason: string; unknown?: true; sentId?: string };
 
 export interface YouTubeCommentDeps {
   fetch: FetchLike;
@@ -303,9 +322,18 @@ export async function attemptYouTubeComment(deps: YouTubeCommentDeps, creds: You
     } catch (e) {
       return { kind: "wait", reason: `marcador de envio ilegível, não publico sem ele: ${(e as Error).message}` };
     }
-    if (marker?.state === "sent") return { kind: "already", commentId: marker.commentId };
-    const a = await checkThenInsert(deps, creds, job, guard, marker !== null);
-    if (a.kind === "already") tryMarker(() => guard?.write(job.text, { state: "sent", commentId: a.commentId }));
+    const sent = marker?.state === "sent" ? marker : null;
+    if (sent && !(deps.now().getTime() - Date.parse(sent.at ?? "") > YT_COMMENT_LIST_LAG_MARGIN_MS)) {
+      return { kind: "already", commentId: sent.commentId };
+    }
+    const a = await checkThenInsert(deps, creds, job, guard, marker !== null, sent?.commentId);
+    // Mesmo id: não regrava, o `at` continua sendo o do envio.
+    if (a.kind === "already" && a.commentId !== sent?.commentId) {
+      tryMarker(() => guard?.write(job.text, { state: "sent", commentId: a.commentId, at: deps.now().toISOString() }));
+    }
+    if (sent && (a.kind === "wait" || a.kind === "fatal")) {
+      return { kind: a.kind, sentId: sent.commentId, reason: `comentário ${sent.commentId} já enviado, não consegui conferir se continua no vídeo: ${a.reason}` };
+    }
     if (marker && (a.kind === "wait" || a.kind === "fatal")) {
       return { ...a, unknown: true, reason: `envio anterior sem confirmação, não reenvio: ${a.reason}` };
     }
@@ -324,7 +352,7 @@ function tryMarker(write: () => void): void {
   }
 }
 
-async function checkThenInsert(deps: YouTubeCommentDeps, creds: YouTubeCredentials, job: YouTubeCommentJob, guard: YouTubePublishGuard | undefined, sentBefore: boolean): Promise<CommentAttempt> {
+async function checkThenInsert(deps: YouTubeCommentDeps, creds: YouTubeCredentials, job: YouTubeCommentJob, guard: YouTubePublishGuard | undefined, sentBefore: boolean, sentId?: string): Promise<CommentAttempt> {
   const up = { fetch: deps.fetch, now: deps.now };
   let token: string;
   try {
@@ -343,7 +371,7 @@ async function checkThenInsert(deps: YouTubeCommentDeps, creds: YouTubeCredentia
   if (status.privacyStatus !== "public") {
     return { kind: "wait", reason: `vídeo ainda não público (privacy ${status.privacyStatus ?? "?"}${status.publishAt ? `, publishAt ${status.publishAt}` : ""}): vídeo privado não aceita comentário` };
   }
-  return listThenInsert(deps, creds, job, token, guard, sentBefore);
+  return listThenInsert(deps, creds, job, token, guard, sentBefore, sentId);
 }
 
 /**
@@ -357,6 +385,7 @@ async function listThenInsert(
   token: string,
   guard: YouTubePublishGuard | undefined,
   sentBefore: boolean,
+  sentId?: string,
 ): Promise<CommentAttempt> {
   const auth = { Authorization: `Bearer ${token}` };
   const listUrl = `${YOUTUBE_API_BASE}/commentThreads?part=snippet&videoId=${encodeURIComponent(job.video_id)}&maxResults=100&order=time`;
@@ -374,7 +403,8 @@ async function listThenInsert(
       const json = await res.json().catch(() => null);
       const items = listedCommentThreads(json);
       if (!items) return { kind: "wait", reason: "commentThreads.list: resposta 200 sem `items` legível" };
-      const own = findOwnComment(items, creds.channelId, job.text);
+      // Pelo id também: texto editado no Studio não é comentário apagado (#17832).
+      const own = items.some((it) => it.id === sentId) ? sentId : findOwnComment(items, creds.channelId, job.text);
       if (own) return { kind: "already", commentId: own };
       pageToken = (json as { nextPageToken?: string }).nextPageToken || undefined;
       if (pageToken) {
@@ -385,6 +415,7 @@ async function listThenInsert(
   } catch (e) {
     return { kind: "wait", reason: `sem rede para listar os comentários: ${(e as Error).message}` };
   }
+  if (sentId) return { kind: "missing", commentId: sentId, reason: `o comentário ${sentId}, já enviado, não aparece na listagem do vídeo (apagado ou oculto)` };
   if (sentBefore) return { kind: "wait", reason: "o comentário não aparece na listagem" };
   try {
     guard?.write(job.text, { state: "sending" });
@@ -407,7 +438,7 @@ async function listThenInsert(
     }
     const json = (await res.json().catch(() => null)) as { id?: string } | null;
     const commentId = json?.id ?? "?";
-    tryMarker(() => guard?.write(job.text, { state: "sent", commentId }));
+    tryMarker(() => guard?.write(job.text, { state: "sent", commentId, at: deps.now().toISOString() }));
     return { kind: "posted", commentId };
   } catch (e) {
     return { kind: "wait", unknown: true, reason: `sem rede no commentThreads.insert (pode ter entrado): ${(e as Error).message}` };
@@ -438,13 +469,33 @@ export interface RunYouTubeCommentJobResult {
   notice: YouTubeCommentNotice;
 }
 
+/** #17832: envio confirmado que não está na listagem (`missing`) ou que não deu para conferir. */
+export interface SentCommentCheck {
+  commentId: string;
+  missing: boolean;
+}
+
 /** Pure: o aviso de cada desfecho. `source` identifica o pedido de fixação (#15549). */
 export function youtubeCommentNotice(
   job: YouTubeCommentJob,
-  r: { outcome: "posted" | "already" | "failed"; commentId?: string; reason?: string; attempts: number; unknown?: boolean },
+  r: { outcome: "posted" | "already" | "failed"; commentId?: string; reason?: string; attempts: number; unknown?: boolean; sent?: SentCommentCheck },
   source = "youtube-post-comment",
 ): YouTubeCommentNotice {
   const url = `https://www.youtube.com/watch?v=${job.video_id}`;
+  if (r.outcome === "failed" && r.sent) {
+    const { commentId, missing } = r.sent;
+    return {
+      channel: "urgente",
+      fingerprint: `${job.video_id}:${missing ? "missing" : "unverified"}:${commentId}`,
+      subject: missing ? `Comentário do YouTube sumiu do vídeo: ${job.video_id}` : `Comentário do YouTube enviado, mas sem conferência: ${job.video_id}`,
+      body:
+        (missing
+          ? `O comentário ${commentId}, já enviado a ${url}, não aparece mais na listagem: apagado ou oculto. Nada é reenviado sozinho.`
+          : `O comentário ${commentId} já foi enviado a ${url}, mas não consegui conferir se continua lá. Isso não quer dizer que foi apagado. Nada é reenviado sozinho.`) +
+        `\n\nMotivo: ${r.reason ?? "?"}\n\nConfira o vídeo ANTES de comentar. Se ele não estiver lá e você quiser o comentário de volta, comente e fixe à mão, ` +
+        `ou apague os arquivos .sent-${job.video_id}-* em ${YT_COMMENT_DEFAULT_JOBS_ROOT} (no 300) e rode youtube-post-comment.ts --run-now. Texto:\n\n${job.text}`,
+    };
+  }
   if (r.outcome === "failed" && r.unknown) {
     return {
       channel: "urgente",
@@ -484,6 +535,7 @@ export async function runYouTubeCommentJob(deps: YouTubeCommentDeps, creds: YouT
   const deadlineMs = Date.parse(job.deadline);
   let attempts = 0;
   let unknown = false;
+  let sentId: string | undefined;
   for (;;) {
     attempts++;
     const a = await attemptYouTubeComment(deps, creds, job);
@@ -492,12 +544,19 @@ export async function runYouTubeCommentJob(deps: YouTubeCommentDeps, creds: YouT
       log(`[ok] ${a.kind === "posted" ? "comentário postado" : "comentário já existia"} em ${job.video_id} (${a.commentId})`);
       return { ...r, notice: youtubeCommentNotice(job, r) };
     }
+    if (a.kind === "missing") {
+      log(`[erro] tentativa ${attempts}: ${a.reason}`);
+      const r = { outcome: "failed", commentId: a.commentId, reason: a.reason, attempts } as const;
+      return { ...r, notice: youtubeCommentNotice(job, { ...r, sent: { commentId: a.commentId, missing: true } }) };
+    }
     if (a.unknown) unknown = true;
+    sentId ??= a.sentId;
     log(`[${a.kind === "fatal" ? "erro" : "aviso"}] tentativa ${attempts}: ${a.reason}`);
     if (a.kind === "fatal" || deps.now().getTime() + YT_COMMENT_RETRY_INTERVAL_MS > deadlineMs) {
       const reason = a.kind === "fatal" ? a.reason : `${a.reason} (janela de ${YT_COMMENT_WINDOW_MS / 60_000} min esgotada)`;
       const r = { outcome: "failed", reason, attempts, unknown } as const;
-      return { ...r, notice: youtubeCommentNotice(job, r) };
+      const sent = sentId ? { commentId: sentId, missing: false } : undefined;
+      return { ...r, notice: youtubeCommentNotice(job, { ...r, sent }) };
     }
     await deps.sleep(YT_COMMENT_RETRY_INTERVAL_MS);
   }

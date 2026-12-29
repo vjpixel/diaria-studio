@@ -75,7 +75,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { isValidWeeklyCycle, weeklyLinkedinRelDir } from "./lib/weekly-linkedin-cycle.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import {
@@ -91,6 +91,7 @@ import { resolveTopEditionVideo, type TopEditionVideo } from "./lib/top-edition-
 import { loadProjectEnv } from "./lib/env-loader.ts"; // #12081: credenciais do YouTube
 import { srtSpokenText, weeklyVideoPitchProblems } from "./lib/weekly-video-pitch.ts"; // #13045
 import { youtubeCaptionFileName } from "./lib/diaria/youtube-captions.ts"; // #13045: legenda do vídeo
+refuseDryRunEntrypoint(import.meta.url, "render-linkedin-weekly.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

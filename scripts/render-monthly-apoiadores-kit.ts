@@ -58,12 +58,13 @@ import {
 } from "./lib/mensal/monthly-apoiadores-kit-render.ts";
 import { parseEiaLegend, captionForGenerator } from "./lib/mensal/monthly-render.ts";
 import { relinkMonthlyEditionHtml, relinkHealthWarning } from "./monthly-relink-to-diaria.ts"; // #4048 (mesmo relink dos demais canais), #16198
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { parseMonthlyCycleArg, cycleToYymm, monthlyDir as resolveMonthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { readPublicImages, missingImageKeys } from "./lib/mensal/monthly-public-images.ts"; // #14049
 import { monthlyDraftIntentionalErrors } from "./lint-monthly-draft.ts"; // #13105 item 3
 import { formatIntentionalErrorAdvisory, formatIntentionalErrorLeaks } from "./lib/intentional-error-scrub.ts";
 import { withApoioPrefFooter } from "./lib/apoio-preferencias-store.ts"; // #14537
+refuseDryRunEntrypoint(import.meta.url, "render-monthly-apoiadores-kit.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

@@ -34,11 +34,12 @@
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 // #9115: mesma função que o renderer usa pra tirar o emoji do label do kicker
 // (headers de seção e categoria do DESTAQUE) — fonte única, nada de regex paralela.
 import { stripKickerEmoji } from "./lib/newsletter-render-html.ts";
 import { ALL_SECTION_NAMES_PATTERN } from "./lib/section-naming.ts";
+refuseDryRunEntrypoint(import.meta.url, "lint-test-email-encoding.ts"); // #17821
 
 export interface EncodingIssue {
   type: "char_dropped" | "char_substituted";

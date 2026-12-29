@@ -24,10 +24,11 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { highlightSourceUrls } from "./run-fact-checker.ts";
 import { addEditorExtraSource } from "./lib/fact-check-extra-sources.ts";
+refuseDryRunEntrypoint(import.meta.url, "add-destaque-source.ts"); // #17821
 
 async function main(): Promise<number | void> {
   const { values: args } = parseArgs(expandFileArgs(process.argv.slice(2), ["url"]));

@@ -51,7 +51,7 @@
 
 import { gFetch } from "./google-auth.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getStringArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { brevoGetCampaign } from "./lib/brevo-client.ts";
 import {
   queryDomainStatsV2,
@@ -69,6 +69,7 @@ import {
   type ParsedFeedbackLoopId,
 } from "./lib/postmaster-campaign-spam.ts";
 import { buildWindowRange, parseWindowDaysArg, CAMPAIGN_DISCOVERY_WINDOW_DAYS } from "./postmaster-spam-sync.ts";
+refuseDryRunEntrypoint(import.meta.url, "postmaster-campaign-spam-report.ts"); // #17821
 
 loadProjectEnv();
 

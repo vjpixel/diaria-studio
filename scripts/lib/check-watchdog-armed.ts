@@ -118,9 +118,10 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { detectExecMode, detectTaskScheduler, type ExecMode, type TaskSchedulerKind } from "./exec-mode.ts";
-import { isMainModule } from "./cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./cli-args.ts";
 import { unitBaseName } from "./systemd-units.ts";
 import { buildWatchdogOnCalendar } from "./watchdog-systemd-units.ts";
+refuseDryRunEntrypoint(import.meta.url, "lib/check-watchdog-armed.ts"); // #17821
 
 /** Nome exato da scheduled task (Task Scheduler no Windows; base do unit systemd no Linux). */
 export const WATCHDOG_TASK_NAME = "Diaria-Overnight-Watchdog";

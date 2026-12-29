@@ -38,8 +38,9 @@
  */
 
 import { appendSocialPosts, keepManualFlag, keepSentCarouselFormat, PostEntry } from "./lib/social-published-store.ts";
-import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { SOCIAL_CAROUSEL_FORMATS } from "./lib/narrative-carousel.ts"; // #16582
+refuseDryRunEntrypoint(import.meta.url, "append-twitter-published.ts"); // #17821
 
 const VALID_STATUSES = new Set(["published", "scheduled", "draft", "failed", "send_unknown"]);
 

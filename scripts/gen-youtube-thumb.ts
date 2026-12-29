@@ -120,7 +120,7 @@ import { spawnSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
@@ -183,6 +183,7 @@ import {
   type MirroredOrigin,
   type ThumbFramesMeta,
 } from "./lib/diaria/youtube-thumb-frames.ts";
+refuseDryRunEntrypoint(import.meta.url, "gen-youtube-thumb.ts"); // #17821
 
 const USAGE =
   "uso: gen-youtube-thumb.ts AAMMDD [--hook \"IA ladra?\" (2 linhas: \"Confiou no chatbot|e morreu\"); sem ele, porVideo.horizontal.capa do roteiro] --portrait PNG [--background IMG] [--layout bottom|top|right] [--bg-crop x,y,w,h] [--enhance-portrait] [--hook-style serif|grande] [--logo PNG] [--out PATH] [--edition-dir DIR]\n" +

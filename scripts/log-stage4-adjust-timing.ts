@@ -35,6 +35,8 @@
 
 import { computeAdjustTimingMetrics } from "./lib/stage4-adjust-timing.ts";
 import { logEvent } from "./lib/run-log.ts";
+import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "log-stage4-adjust-timing.ts"); // #17821
 
 function parseArgs(argv: string[]): Record<string, string> {
   const out: Record<string, string> = {};

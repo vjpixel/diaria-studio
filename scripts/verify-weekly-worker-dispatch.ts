@@ -35,7 +35,6 @@
  *
  * Uso:
  *   npx tsx scripts/verify-weekly-worker-dispatch.ts --saturday 260912
- *   npx tsx scripts/verify-weekly-worker-dispatch.ts --saturday 260912 --dry-run
  *
  * Requer: DIARIA_LINKEDIN_CRON_URL + DIARIA_LINKEDIN_CRON_TOKEN no env (ou
  * `publishing.social.linkedin.cloudflare_worker_url` em platform.config.json
@@ -53,7 +52,8 @@ import { resolveLinkedinWorkerUrl } from "./verify-social-worker-dispatch.ts";
 import { resolveSocialWorkerToken } from "./lib/worker-queue-client.ts"; // #14062
 import { resolveWeeklyPublishedPath, verifyWeeklyWorkerDispatch } from "./lib/weekly-worker-dispatch.ts";
 import { notifyWeeklyDlqAlarm, evaluateWeeklyWorkerDlqAlarm } from "./lib/weekly-worker-dlq-alarm.ts";
-import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseArgsLib, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "verify-weekly-worker-dispatch.ts"); // #17821
 
 loadProjectEnv();
 

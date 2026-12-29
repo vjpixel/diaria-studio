@@ -20,7 +20,8 @@
  */
 
 import { fetchSitemapEntries } from "./lib/fetch-sitemap.ts";
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "fetch-sitemap.ts"); // #17821
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);

@@ -9,7 +9,8 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "monthly-save-chosen-subject.ts"); // #17821
 
 export function extractChosenSubject(draft: string): string | null {
   const m = draft.match(/^\**ASSUNTO[^\n]*\n+\s*(?:\d+\.\s+)?(.+)/m);
