@@ -165,14 +165,29 @@ export async function enrichEntry(
   }
 }
 
+/** Sites em que todo post declara `article:published_time` (conferido em 29/12/2026: 180 de 180 páginas). */
+const PAGE_DATE_HOSTS = new Set(["www.anthropic.com"]);
+const MAX_UNREAD_PAGES = 3;
+
 /**
- * #17675: num site cujos posts declaram a data de publicação, página lida sem
- * data é índice ou página de equipe (`/research/team/economics`), não post.
- * Sem `title` a leitura da página falhou: essa fica, com o `lastmod`.
+ * #17675: reaplica a janela com a data lida da página. Compara por dia, porque
+ * a página traz só o dia (meia-noite UTC) e o corte em milissegundos perderia o
+ * dia-limite inteiro. Em `PAGE_DATE_HOSTS`, página lida sem data é índice ou
+ * página de equipe, não post. Página que não abriu (sem `title`) fica com o
+ * `lastmod`, salvo se forem muitas: aí seriam posts antigos reeditados em massa.
  */
-export function dropUndatedIndexPages(entries: SitemapEntry[]): SitemapEntry[] {
-  if (!entries.some((e) => e.published_time)) return entries;
-  return entries.filter((e) => e.published_time || !e.title || dateFromPath(e.loc));
+export function filterByPageDate(entries: SitemapEntry[], days: number, now: Date, sourceName: string): SitemapEntry[] {
+  const firstDay = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const strict = (e: SitemapEntry) => PAGE_DATE_HOSTS.has(new URL(e.loc).host) && !e.published_time;
+  const unread = entries.filter((e) => strict(e) && !e.title).length;
+  if (unread > 0) {
+    const fate = unread > MAX_UNREAD_PAGES ? "descartadas" : "mantidas com o lastmod";
+    console.error(`[fetch-sitemap] ${sourceName}: ${unread} página(s) não abriram, ${fate}`);
+  }
+  return entries.filter((e) => {
+    if (strict(e) && (e.title || unread > MAX_UNREAD_PAGES)) return false;
+    return new Date(effectiveDate(e)!).toISOString().slice(0, 10) >= firstDay;
+  });
 }
 
 function entryToArticle(entry: SitemapEntry): Article {
@@ -277,7 +292,7 @@ export async function fetchSitemapEntries(opts: {
     inWindow.map((e) => enrichEntry(e, { timeoutMs })),
   );
   // #17675: reedição sobe o `lastmod` de página antiga; com a data da página, ela sai da janela.
-  const articles = filterByWindow(dropUndatedIndexPages(enriched), days, now).map(entryToArticle);
+  const articles = filterByPageDate(enriched, days, now, opts.sourceName).map(entryToArticle);
   // #891: cap por source — sitemap pode ter centenas de URLs. Mesmo cap
   // que fetch-rss pra consistência. Articles já vêm filtrados por janela.
   const { capped, truncated } = capArticles(articles);

@@ -1,16 +1,18 @@
 /**
  * #17675: a Anthropic não tem RSS e o Stage 1 passou a ler o sitemap oficial.
  * Datas e `lastmod` abaixo são os do sitemap e das páginas reais, lidos em
- * 29/12/2026 (https://www.anthropic.com/sitemap.xml).
+ * 29/12/2026 (https://www.anthropic.com/sitemap.xml). `fora-do-ar` é inventada.
  */
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Papa from "papaparse";
 import { effectiveDate, fetchSitemapEntries } from "../scripts/lib/fetch-sitemap.ts";
+import { DEFAULT_WINDOW_DAYS } from "../scripts/lib/research-window.ts";
 import { sitemapPathPrefix } from "../scripts/fetch-rss-batch.ts";
 
-const PAGES: Record<string, { lastmod: string; published?: string; title: string; status?: number }> = {
+type Pages = Record<string, { lastmod: string; published?: string; title: string; status?: number }>;
+const PAGES: Pages = {
   "/research/acceleration-in-ai-capabilities": { lastmod: "2026-12-16T11:39:59.860Z", published: "2026-12-10T00:00:00.000Z", title: "Understanding the acceleration in AI capabilities" },
   "/research/contextual-retrieval": { lastmod: "2026-12-22T19:16:50.574Z", published: "2024-09-19T00:00:00.000Z", title: "Contextual Retrieval" },
   "/research/team/economics": { lastmod: "2026-12-14T21:26:47.998Z", title: "Economics" },
@@ -23,14 +25,14 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-function stub(): void {
+function stub(pages: Pages = PAGES): void {
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
     if (url.endsWith("sitemap.xml")) {
-      const urls = Object.entries(PAGES).map(([p, v]) => `<url><loc>${HOST}${p}</loc><lastmod>${v.lastmod}</lastmod></url>`);
+      const urls = Object.entries(pages).map(([p, v]) => `<url><loc>${HOST}${p}</loc><lastmod>${v.lastmod}</lastmod></url>`);
       return new Response(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>`);
     }
-    const page = PAGES[new URL(url).pathname];
+    const page = pages[new URL(url).pathname];
     const date = page.published ? `<meta property="article:published_time" content="${page.published}"/>` : "";
     return new Response(`<html><head><title>${page.title}</title>${date}</head></html>`, { status: page.status ?? 200 });
   }) as typeof fetch;
@@ -42,7 +44,7 @@ describe("sitemap com data de publicação na página (#17675)", () => {
     const r = await fetchSitemapEntries({
       url: `${HOST}/sitemap.xml`,
       sourceName: "Anthropic Research",
-      days: 5,
+      days: DEFAULT_WINDOW_DAYS,
       now: new Date("2026-12-14T17:36:00Z"),
       pathPrefix: "/research",
     });
@@ -54,6 +56,21 @@ describe("sitemap com data de publicação na página (#17675)", () => {
         ["/research/fora-do-ar", "2026-12-14T10:00:00.000Z"],
       ],
     );
+  });
+
+  const fetchAll = (pages: Pages) => {
+    stub(pages);
+    return fetchSitemapEntries({ url: `${HOST}/sitemap.xml`, sourceName: "t", days: DEFAULT_WINDOW_DAYS, now: new Date("2026-12-14T17:36:00Z"), pathPrefix: "/research" });
+  };
+
+  it("página de equipe sozinha na janela também fica fora", async () => {
+    const r = await fetchAll({ "/research/team/economics": PAGES["/research/team/economics"] });
+    assert.deepEqual(r.articles, []);
+  });
+
+  it("muitas páginas que não abriram ficam fora: podem ser antigas reeditadas em massa", async () => {
+    const down = Object.fromEntries([1, 2, 3, 4].map((n) => [`/research/p${n}`, PAGES["/research/fora-do-ar"]]));
+    assert.deepEqual((await fetchAll(down)).articles, []);
   });
 
   it("data no caminho continua valendo mais que a da página", () => {
