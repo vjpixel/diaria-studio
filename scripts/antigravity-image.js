@@ -141,6 +141,64 @@ function generatedAt(file, stat) {
   return stamp ? Number(stamp[1]) : stat.mtimeMs;
 }
 
+/** Caminhos de um `ImagePaths` registrado; `undefined` se o formato não for reconhecido. */
+function recordedImagePaths(args) {
+  if (!args || typeof args !== 'object' || typeof args.Prompt !== 'string') return undefined;
+  let value = args.ImagePaths ?? [];
+  // `transcript.jsonl` grava cada argumento como JSON dentro de string; o `_full` grava o valor.
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { return undefined; }
+  }
+  value ??= [];
+  return Array.isArray(value) && value.every((p) => typeof p === 'string') ? value : undefined;
+}
+
+/** `ImagePaths` de cada `generate_image` de um transcript; lança se não der para ler. */
+function transcriptCalls(file) {
+  return fs.readFileSync(file, 'utf8').split('\n').filter((line) => line.trim())
+    .flatMap((line) => JSON.parse(line).tool_calls ?? [])
+    .filter((call) => call?.name === 'generate_image')
+    .map((call) => {
+      const paths = recordedImagePaths(call.args);
+      if (!paths) throw new Error('argumentos de generate_image em formato desconhecido');
+      return paths;
+    });
+}
+
+/**
+ * #17741: compara o que o `agy` passou no `ImagePaths` com o que foi enviado. A
+ * chamada costuma estar no transcript do subagente, por isso varre todo o `brain/`.
+ * O formato não é documentado: o que não der para ler vira `problems`, nunca falha.
+ */
+export function checkAgyImagePaths(home, sent) {
+  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const wanted = new Set(sent.map(norm));
+  const extra = new Set();
+  const missing = new Set();
+  const problems = [];
+  let calls = 0;
+  let dirs = [];
+  try { dirs = fs.readdirSync(brain); } catch (e) { problems.push(e.code ?? e.message); }
+  for (const dir of dirs) {
+    const logs = path.join(brain, dir, '.system_generated', 'logs');
+    const file = ['transcript_full.jsonl', 'transcript.jsonl'].map((n) => path.join(logs, n)).find((f) => fs.existsSync(f));
+    if (!file) continue;
+    try {
+      for (const paths of transcriptCalls(file)) {
+        calls += 1;
+        const got = new Set(paths.map(norm));
+        for (const p of paths) if (!wanted.has(norm(p))) extra.add(p);
+        for (const p of sent) if (!got.has(norm(p))) missing.add(p);
+      }
+    } catch (e) {
+      problems.push(e.message.slice(0, 120));
+    }
+  }
+  if (!calls && !problems.length) problems.push('nenhuma chamada de generate_image registrada');
+  return { extra: [...extra], missing: [...missing], problems };
+}
+
 export function parseAntigravityResult(stdout) {
   let result;
   try { result = JSON.parse(String(stdout)); }
@@ -188,7 +246,8 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
   try {
     // #16382: o agy não recebe o HOME real, só a própria credencial.
     isolated = createIsolatedHome(sanitizedEnv(process.env), cleanupOptions);
-    const prompt = buildAntigravityPrompt(sd, await stageReferences(refs, tmp));
+    const staged = await stageReferences(refs, tmp);
+    const prompt = buildAntigravityPrompt(sd, staged);
     const r = await run(buildAntigravityArgs(cfg, prompt), tmp, cfg.timeout_seconds * 1000 + KILL_GRACE_MS, isolated.env);
     if (r.error?.code === 'ETIMEDOUT') throw new Error(`ANTIGRAVITY_TIMEOUT após ${cfg.timeout_seconds}s`);
     if (r.error) throw new Error(`ANTIGRAVITY_SPAWN_FAILED: ${r.error.message}`);
@@ -209,6 +268,14 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
         new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar imagem${others ? ` [brain/: ${others}]` : ''}: ${excerpt(result.response)}`),
         { agyFailure: classifyAgyFailure(String(result.response ?? '')) },
       );
+    }
+    // #17741: antes de o HOME (e o registro) ser apagado.
+    const sent = checkAgyImagePaths(isolated.home, staged);
+    if (sent.extra.length || sent.missing.length) {
+      throw new Error(`ANTIGRAVITY_REFERENCE_MISMATCH: ImagePaths diferente do enviado; a mais: ${JSON.stringify(sent.extra).slice(0, 150)}; a menos: ${JSON.stringify(sent.missing.map((p) => path.basename(p)))}`);
+    }
+    if (sent.problems.length) {
+      console.error(`[aviso] ANTIGRAVITY_IMAGEPATHS_UNCHECKED: ImagePaths não conferido: ${sent.problems.join('; ').slice(0, 200)}`);
     }
     // Todas as candidatas passam pela checagem antes de qualquer escolha.
     const candidates = found.map((file) => {
