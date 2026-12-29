@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 170 invariants.
+**Total**: 171 invariants.
 
 ## Static (estrutura do repo)
 
@@ -109,6 +109,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `destaque-repeated-past-edition` | destaque aprovado cuja URL já saiu nos últimos ~30 dias, com edição e seção de origem: ⚠️ upgrade do #12193 (pede fato novo) ou 🚨 repetição sem o marcador do dedup (#13883, warning-only) | #13883 |
 | `edition-sync-conflicts` | pasta da edição sem cópia .conflictN do sync e com os arquivos obrigatórios presentes (#13545) | #13545 |
 | `editor-destaque-request` | link enviado pelo editor com pedido explícito de destaque (inbox) que ficou fora dos destaques ou em outra posição, com o motivo (#12193, warning-only) | #12193 |
+| `editor-link-fate` | lista no gate o destino de cada link enviado pelo editor: entrou, trocado por qual, ou cortado e por quê (warning, #17580) | #17580 |
 | `eia-credit-synced` | crédito do bloco É IA? em 02-reviewed.md bate com 01-eia.md, a fonte real do render (#3825) | #3825 |
 | `fact-recurrence` | Possível mesmo fato em todas as seções (heurístico, warning-only) | #11083 |
 | `has-negative-impact-highlight` | ≥1 destaque tagueado negative_impact:true — repetido no gate consolidado (#3916, #3918, warning-only) | #3916 |
