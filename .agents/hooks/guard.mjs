@@ -72,6 +72,15 @@ export function toClaude(tool, args) {
   }
 }
 
+/** Prefixos que não mudam o que roda: palavra do shell, embrulho (`timeout 5`) e atribuição. */
+const PREFIX = /^(?:[({!]|(?:then|do|else|elif|if|while|until|nohup|time|nice|env|exec|command)\s|timeout\s+(?:-\S+\s+)*\d+\w?\s|\w+=(?:"[^"]*"|'[^']*'|\S*)\s)\s*/;
+
+function bare(part) {
+  let s = part.replace(/\s+/g, " ").trim();
+  while (PREFIX.test(s)) s = s.replace(PREFIX, "");
+  return s;
+}
+
 const SEPARATOR = /&&|\|\||(?<![>&])&(?![&>])|[;|\n]/;
 /** Corta também em aspas, crase e parênteses: alcança `bash -c '…'`, `$(…)` e crases. */
 const OPENING_SEPARATOR = /&&|\|\||(?<![>&])&(?![&>])|[;|\n'"`()]/;
@@ -87,20 +96,25 @@ export function commandParts(command) {
     // Separador dentro de aspas, crase ou `$(...)` não encerra o comando.
     const masked = c.replace(/"(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\$\([^()]*\)/g, (q) => q.replace(/[;|&\n]/g, "_"));
     return [masked, c].flatMap((s) => s.split(SEPARATOR)).concat(c.split(OPENING_SEPARATOR));
-  }).map((c) => c.replace(/^[\s({]+/, "").trim());
+  }).map(bare);
+}
+
+/** Primeira regra `Bash(...)` do Claude Code que casa algum pedaço do comando. */
+export function matchBashRule(entries, command) {
+  const parts = commandParts(command);
+  return (entries ?? []).find((entry) => {
+    const glob = /^Bash\((.*)\)$/.exec(entry)?.[1]?.replace(/:\*$/, "*");
+    if (!glob) return false;
+    const re = new RegExp(`^${glob.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s");
+    return parts.some((c) => re.test(c));
+  });
 }
 
 /** `permissions.ask` do Claude Code (só as entradas de Bash): o `agy` não lê essa lista. */
 export function askedByList(settings, command) {
   // Só os pedaços: no comando inteiro o `*` atravessa `&&` e um push inofensivo pediria confirmação.
-  const parts = commandParts(command);
-  for (const entry of settings.permissions?.ask ?? []) {
-    const glob = /^Bash\((.*)\)$/.exec(entry)?.[1]?.replace(/:\*$/, "*");
-    if (!glob) continue;
-    const re = new RegExp(`^${glob.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s");
-    if (parts.some((c) => re.test(c))) return `comando na lista de confirmação do projeto: ${entry}`;
-  }
-  return undefined;
+  const entry = matchBashRule(settings.permissions?.ask, command);
+  return entry && `comando na lista de confirmação do projeto: ${entry}`;
 }
 
 export function hooksFor(settings, claudeTool) {
@@ -152,12 +166,27 @@ function runHook(hook, payload, timeoutMs) {
   });
 }
 
-export function decide(event, { settings, run = runHook, now = Date.now, bash = findGitBash(), platform = process.platform } = {}) {
+/**
+ * O comando do `agy` não enxerga o id da conversa; os scripts do repo leem a
+ * sessão de `CLAUDE_CODE_SESSION_ID` (sentinela, fronteira de publicação) e o
+ * backend de `DIARIA_EDITION_BACKEND`. Vale o id dado pelo runner, se houver.
+ */
+export function exportPrefix(sessionId) {
+  const id = /^[\w-]+$/.test(sessionId ?? "") ? ` CLAUDE_CODE_SESSION_ID=${sessionId}` : "";
+  return `export DIARIA_EDITION_BACKEND=agy${id}; `;
+}
+
+export function decide(event, { settings, run = runHook, now = Date.now, bash = findGitBash(), env = process.env, platform = process.platform } = {}) {
   const tool = event?.toolCall?.name;
   const args = event?.toolCall?.args ?? {};
   if (typeof tool !== "string") return { decision: "deny", reason: "guard do agy: chamada sem nome de ferramenta" };
   const secret = secretReason(tool, args);
   if (secret) return { decision: "deny", reason: secret };
+  if (tool === "run_command" && env.DIARIA_AGY_DENY) {
+    // JSON inválido lança e `main` nega: lista ilegível nunca vira lista vazia.
+    const rule = matchBashRule(JSON.parse(env.DIARIA_AGY_DENY), String(args.CommandLine ?? ""));
+    if (rule) return { decision: "deny", reason: `negado na etapa sem supervisão: ${rule}` };
+  }
   const text = (v) => typeof v === "string" && v !== "";
   if (tool === "run_command" && !text(args.CommandLine)) return { decision: "deny", reason: "guard do agy: run_command sem CommandLine" };
   if ((tool === "write_file" || tool === "edit_file") && !text(args.Path)) return { decision: "deny", reason: `guard do agy: ${tool} sem Path` };
@@ -166,9 +195,10 @@ export function decide(event, { settings, run = runHook, now = Date.now, bash = 
   if (!claude) return {};
   if (!settings?.hooks?.PreToolUse) return { decision: "deny", reason: "guard do agy: settings sem hooks.PreToolUse" };
   const deadline = now() + BUDGET_MS;
+  const sessionId = env.DIARIA_AGY_SESSION_ID || event.rootConversationId || event.conversationId;
   const payload = {
     hook_event_name: "PreToolUse", tool_name: claude.name, tool_input: claude.input, tool_use_id: event.toolCall.id,
-    session_id: event.rootConversationId || event.conversationId, transcript_path: event.transcriptPath,
+    session_id: sessionId, transcript_path: event.transcriptPath,
     cwd: args.Cwd || event.cwd || ROOT,
   };
   let ask = claude.name === "Bash" ? askedByList(settings, args.CommandLine) : undefined;
@@ -185,7 +215,11 @@ export function decide(event, { settings, run = runHook, now = Date.now, bash = 
     }
   }
   if (claude.name === "Bash" && !bash && platform === "win32") return { decision: "deny", reason: "guard do agy: Git Bash não encontrado" };
-  if (claude.name === "Bash" && bash) command = wrapForGitBash(command ?? args.CommandLine ?? "", bash);
+  // Sem Git Bash no Windows o shell é PowerShell, onde `export` quebraria o comando.
+  if (claude.name === "Bash" && (bash || platform !== "win32")) {
+    command = exportPrefix(sessionId) + (command ?? args.CommandLine ?? "");
+    if (bash) command = wrapForGitBash(command, bash);
+  }
   return {
     ...(ask ? { decision: "force_ask", reason: ask } : {}),
     ...(command !== undefined && command !== args.CommandLine ? { overwrite: { CommandLine: command } } : {}),
