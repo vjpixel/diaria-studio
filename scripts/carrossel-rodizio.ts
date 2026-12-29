@@ -29,7 +29,6 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, openSync, readFile
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import sharp from "sharp";
 import { cleanFramesDir, collectSlides, collectVideo, renderTextBase, slideRecordPath, textBottom } from "./carrossel-narrativo.ts";
 import {
   FULL_ROTATION_EDITIONS,
@@ -330,7 +329,7 @@ export async function produce(ed: string, id: string): Promise<number> {
       step(`roteiros das cenas ${pending.join(", ")} (rodada ${round})`);
       paint("roteiro", "--dir", dir, "--cenas", pending.join(","));
       const spec = parseNarrativeSpec(readJson(specFile));
-      for (const n of pending) await sharp(join(dir, `roteiro-${n}.jpg`)).resize(1600).jpeg({ quality: 85 }).toFile(join(dir, `revisao-${n}.jpg`));
+      narrativo("revisao", "--dir", dir, "--cenas", pending.join(","));
       const zones = new Map<number, number>();
       for (const n of pending) zones.set(n, await textZonePct(spec.cenas[n - 1], n, item.formato));
       const review = () => parseReview(

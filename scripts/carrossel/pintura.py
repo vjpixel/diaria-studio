@@ -7,6 +7,8 @@ quatro últimas pinturas, da mesma pose, se alternam para a tinta continuar viva
 Uso:
     python -P scripts/carrossel/pintura.py guias ROTEIRO.jpg PREFIXO
       ROTEIRO: folha 4x4 com as 16 poses. Grava PREFIXO-0.jpg a PREFIXO-3.jpg (2x2).
+    python -P scripts/carrossel/pintura.py revisao ROTEIRO.jpg SAIDA.jpg
+      A folha 4x4 já com o recorte do quadro pronto, para o carrossel-revisor.
     python -P scripts/carrossel/pintura.py montar ROTEIRO.jpg PREFIXO BASE.png SAIDA.mp4 FINAL.jpg PROVA.jpg
       PREFIXO-0.jpg a PREFIXO-3.jpg são as folhas 2x2 já pintadas; BASE é a camada de texto
       (PNG transparente de 1080x1350). Com CARROSSEL_LIMPA (pasta), as 16 pinturas sem texto
@@ -28,6 +30,7 @@ JX, JY, JW, JH = 5.4, 6.75, 637.2, 796.5  # janela de 1,35 dentro do alinhamento
 ACAO = [(i, 3) for i in range(16)]  # 8 pinturas por segundo
 FINAL = [(i, 6) for i in (14, 13, 15, 12, 14, 13, 15, 12, 14, 15)]  # 4 por segundo
 ZOOM, ZOOM_MAX = 1.07, 1.15  # recorte do quadro pronto: o normal, e o teto quando falta pintura
+PE_FOLGA = 0.03  # pé que o quadro pronto ainda pode perder, quando falta pintura embaixo (#17653)
 PENA = 14  # px de mistura entre a pintura e a pose, na borda que a pintura não cobre
 FIOS = min(4, os.cpu_count() or 1)  # pinturas tratadas ao mesmo tempo: o OpenCV solta o GIL
 
@@ -226,9 +229,10 @@ def estabilizar(ps, n=4):
     w, h = x1 - x0, y1 - y0
     if min(w / ps[0].shape[1], h / ps[0].shape[0]) < 0.8:
         raise SystemExit("o enquadramento do roteiro muda demais entre as linhas: refazer o roteiro")
-    # Mesmo formato da arte, sem esticar; a sobra sai por igual dos dois lados.
+    # Mesmo formato da arte, sem esticar. De lado a sobra sai por igual; na altura, só do topo, que é o fundo
+    # reservado ao texto: no pé ficam as mãos e o objeto da ação (#17653).
     lw, lh = min(w, round(h * ARTE[0] / ARTE[1])), min(h, round(w * ARTE[1] / ARTE[0]))
-    x0, y0 = x0 + (w - lw) // 2, y0 + (h - lh) // 2
+    x0, y0 = x0 + (w - lw) // 2, y0 + (h - lh)
     return [p[y0 + dy : y0 + dy + lh, x0 + dx : x0 + dx + lw] for i, p in enumerate(ps) for dx, dy in [des[i // n]]]
 
 
@@ -409,6 +413,12 @@ def guias(roteiro, prefixo):
         gravar(f"{prefixo}-{k}.jpg", grade(r[4 * k : 4 * k + 4], 2, (640, 800)))
 
 
+def revisao(roteiro, saida):
+    """A folha como o `montar` a enquadra, sem o pé que ele ainda pode cortar: é esta que o revisor aprova."""
+    pe = round(H * (1 - PE_FOLGA))
+    gravar(saida, grade([p[:pe] for p in poses(roteiro)], 4, (400, round(500 * pe / H))), 85)
+
+
 def gravar_limpas(base, pinturas):
     """As pinturas sem texto, para o vídeo único bater o texto por cima. Só o vídeo pede: ~70 MB por cena."""
     pasta = os.environ.get("CARROSSEL_LIMPA")
@@ -461,6 +471,8 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) == 3 and a[0] == "guias":
         guias(*a[1:])
+    elif len(a) == 3 and a[0] == "revisao":
+        revisao(*a[1:])
     elif len(a) == 7 and a[0] == "montar":
         montar(*a[1:])
     else:

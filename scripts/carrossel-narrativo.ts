@@ -6,6 +6,7 @@
  * Uso, um passo por vez (cada um pula o que já está pronto):
  *   npx tsx scripts/carrossel-narrativo.ts personagens --dir DIR [--refazer]   (gera a `referencia` da spec)
  *   npx tsx scripts/carrossel-narrativo.ts roteiro --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4]
+ *   npx tsx scripts/carrossel-narrativo.ts revisao --dir DIR [--cenas …]   (grava `revisao-N.jpg`, o que o revisor vê)
  *   npx tsx scripts/carrossel-narrativo.ts pintar  --dir DIR [--cenas …] [--refazer] [--paralelo 4]
  *   npx tsx scripts/carrossel-narrativo.ts montar  --dir DIR [--cenas …] [--cta CTA.jpg] [--python EXE]
  *   npx tsx scripts/carrossel-narrativo.ts juntar  --dir DIR   (só `"formato": "video"`: os slides viram um vídeo)
@@ -383,8 +384,8 @@ async function main(): Promise<number> {
   }
   const { positional, values, flags } = parseArgs(process.argv.slice(2));
   const step = positional[0];
-  if (!values.dir || !["personagens", "roteiro", "pintar", "montar", "juntar", "subir"].includes(step ?? "")) {
-    console.error("Uso: carrossel-narrativo.ts personagens|roteiro|pintar|montar|juntar|subir --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4] [--cta F] [--edition-dir E] [--aceitar-avisos]");
+  if (!values.dir || !["personagens", "roteiro", "revisao", "pintar", "montar", "juntar", "subir"].includes(step ?? "")) {
+    console.error("Uso: carrossel-narrativo.ts personagens|roteiro|revisao|pintar|montar|juntar|subir --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4] [--cta F] [--edition-dir E] [--aceitar-avisos]");
     return 2;
   }
   const dir = resolve(values.dir);
@@ -440,6 +441,21 @@ async function main(): Promise<number> {
 
   const paintedFrom = (n: number) => join(wip, `tinta-${n}.sha`);
   const storyboardHash = (n: number) => sha(readFileSync(at(`roteiro-${n}.jpg`)));
+
+  if (step === "revisao") {
+    for (const n of scenes) {
+      const sheet = at(`roteiro-${n}.jpg`);
+      const out = at(`revisao-${n}.jpg`);
+      // `desenho` é uma pintura parada: vai como está.
+      const cropped = !still && (await runPython(python(), ["revisao", sheet, out]).then(() => true, (e: Error) => {
+        // Folha que o recorte recusa: o revisor vê a crua, e o `pintar` acusa o mesmo erro.
+        console.warn(`cena ${n}: ${e.message}`);
+        return false;
+      }));
+      if (!cropped) await sharp(sheet).resize(1600).jpeg({ quality: 85 }).toFile(out);
+    }
+    return 0;
+  }
 
   if (step === "pintar" && still) {
     console.log("formato desenho: o roteiro já é a pintura final, nada a pintar");
