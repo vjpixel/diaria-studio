@@ -95,7 +95,7 @@ const REFUSAL_BLOCK =
  * coleção e a carga de env, que não têm efeito fora do processo.
  */
 const BEFORE_REFUSAL =
-  /^(?:(?:await |void )?(?:main|runCli|run|launch)\(|(?:if \(|try \{|for \(|while \(|await )|(?!(?:loadProjectEnv|refuseDryRunEntrypoint)\()[A-Za-z_$][\w$.]*\(|(?:export )?(?:const|let|var) [^=\n]+= *(?:await |(?!(?:resolve|join|dirname|basename|fileURLToPath)\(|new (?:URL|Set|Map|RegExp)\b)(?:new )?[A-Za-z_$][\w$.]*(?:<[^>\n]*>)?\())/m;
+  /^(?:(?:await |void )?(?:main|runCli|run|launch)\(|(?:if \(|try \{|for \(|while \(|await )|(?!(?:loadProjectEnv|refuseDryRunEntrypoint)\()[A-Za-z_$][\w$.]*\(|(?:export )?(?:const|let|var) [^=\n]+= *(?:await |(?!(?:resolve|join|dirname|basename|fileURLToPath|Boolean)\(|new (?:URL|Set|Map|RegExp)\b)(?:new )?[A-Za-z_$][\w$.]*(?:<[^>\n]*>)?\())/m;
 
 /** `null` se a recusa está no lugar; senão, o que está errado. */
 function misplaced(rel: string, source: string): string | null {
