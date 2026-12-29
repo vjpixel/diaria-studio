@@ -13,6 +13,14 @@
  * - `snippet.topLevelComment` é um `comment` (`snippet.textOriginal`, `snippet.authorChannelId.value`):
  *   https://developers.google.com/youtube/v3/docs/commentThreads
  *   https://developers.google.com/youtube/v3/docs/comments
+ * - `channels.list` (`items[].id`):
+ *   https://developers.google.com/youtube/v3/docs/channels/list
+ *   https://developers.google.com/youtube/v3/docs/channels
+ * - `videos.list` (`items[].id`, `items[].status.privacyStatus`):
+ *   https://developers.google.com/youtube/v3/docs/videos/list
+ *   https://developers.google.com/youtube/v3/docs/videos
+ * A documentação não especifica se `items` vem na listagem de um vídeo sem
+ * comentário, e não há captura real desse caso.
  */
 
 import { describe, it } from "node:test";
@@ -320,16 +328,25 @@ describe("#17802: rodar", () => {
     }
   });
 
-  it("listagem 200 ilegível espera e confere de novo; nunca posta em cima dela", async () => {
-    for (const body of ["<html>", "{}"]) {
+  it("listagem 200: vazia publica; ilegível ou incompleta espera e nunca posta em cima", async () => {
+    const KIND = "youtube#commentThreadListResponse";
+    const cases: Array<[string, number]> = [
+      [JSON.stringify({ kind: KIND, pageInfo: { totalResults: 0 } }), 1],
+      [JSON.stringify({ kind: KIND, items: [] }), 1],
+      [JSON.stringify({ kind: KIND, pageInfo: { totalResults: 3 } }), 0],
+      [JSON.stringify({ kind: KIND, items: "x" }), 0],
+      ["{}", 0],
+      ["<html>", 0],
+    ];
+    for (const [body, inserts] of cases) {
       await withHarness(async (h) => {
         await arm(h);
         const real = h.deps.fetch;
         h.deps.fetch = (async (url: string, init?: RequestInit) =>
           String(url).includes("/commentThreads") && !init?.method ? new Response(body, { status: 200 }) : real(url, init as never)) as YouTubeCommentCliDeps["fetch"];
         h.clock.now = AT_MS;
-        assert.equal(await run(h), 1);
-        assert.equal(h.inserts, 0);
+        assert.equal(await run(h), inserts ? 0 : 1, body);
+        assert.equal(h.inserts, inserts, body);
       });
     }
   });

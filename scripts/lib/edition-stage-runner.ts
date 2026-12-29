@@ -459,6 +459,8 @@ export interface StageOutcome {
   durationMs: number;
   /** Só preenchido em `failed`, e truncado. */
   failureTail?: string;
+  /** `failed` por autenticação do CLI. Decidido no texto cru: a tarja engole `refresh token: invalid_grant`. */
+  authFailure?: boolean;
 }
 
 export interface RunEditionStagesResult {
@@ -1006,6 +1008,21 @@ export function isCliNoiseLine(line: string): boolean {
   return CLI_NOISE_LINE.test(line);
 }
 
+/** Últimas `FAILURE_TAIL_LINES` linhas com sinal, SEM tarja: não gravar. */
+function failureSignal(raw: string): string {
+  const nonEmpty = raw
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+  const signal = nonEmpty.filter((l) => !isCliNoiseLine(l));
+  return (signal.length > 0 ? signal : nonEmpty)
+    .slice(-FAILURE_TAIL_LINES)
+    .join(" | ");
+}
+
+/** Assinatura de falha de autenticação na saída de um stage. */
+export const AUTH_FAILURE_RE = /Failed to authenticate|OAuth (session|token)[^|]*expired|authentication_error|invalid[_ ]grant/i;
+
 /**
  * Últimas `FAILURE_TAIL_LINES` linhas não-vazias, achatadas em uma linha.
  * Ruído conhecido do CLI (`isCliNoiseLine`) sai do tail — a menos que seja
@@ -1013,14 +1030,7 @@ export function isCliNoiseLine(line: string): boolean {
  */
 export function summarizeFailure(raw: string): string {
   // #17809: ponto único de tarja da saída crua (`response`, stderr, mensagem) que vai para o disco.
-  const nonEmpty = redactDenialSecrets(raw)
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l !== "");
-  const signal = nonEmpty.filter((l) => !isCliNoiseLine(l));
-  const flattened = (signal.length > 0 ? signal : nonEmpty)
-    .slice(-FAILURE_TAIL_LINES)
-    .join(" | ");
+  const flattened = failureSignal(redactDenialSecrets(raw));
   // Um traço nu no resumo ("FALHOU exit=1 — ") é pior que verboso: o leitor
   // não sabe se não houve saída ou se ela se perdeu no caminho.
   return flattened === "" ? "(sem stdout/stderr/message capturados — checar o log do processo claude)" : flattened;
@@ -1276,6 +1286,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
           status: "failed",
           exitCode: 1,
           durationMs: nowMs() - startedAt,
+          authFailure: AUTH_FAILURE_RE.test(failureSignal(diagnosticText)),
           failureTail: `stage ${stage} saiu com código 0 mas não completou — ${detail}${runMeta ? ` | ${runMeta}` : ""}${denials ? ` | ${denials}` : ""}${pollingPart} | últimas linhas de stdout: ${tail}`,
         };
         break;
@@ -1324,6 +1335,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
         status: "failed",
         exitCode,
         durationMs: nowMs() - startedAt,
+        authFailure: AUTH_FAILURE_RE.test(failureSignal(combined)),
         failureTail: `${runMeta ? `${runMeta} | ` : ""}${denials ? `${denials} | ` : ""}${summarizeFailure(combined)}`,
       };
       break;

@@ -184,6 +184,19 @@ async function snippet(res: Response): Promise<string> {
   }
 }
 
+/**
+ * Pure: os comentários de um 200 do `commentThreads.list`; `null` = ilegível.
+ * A documentação não diz se `items` vem em vídeo sem comentário: resposta do
+ * tipo certo, sem `items` e sem total positivo, conta como vazia (senão o
+ * comentário nunca sairia).
+ */
+function listedCommentThreads(json: unknown): CommentThreadItem[] | null {
+  const d = json as { kind?: unknown; items?: unknown; pageInfo?: { totalResults?: number } } | null;
+  if (Array.isArray(d?.items)) return d.items as CommentThreadItem[];
+  const empty = d?.kind === "youtube#commentThreadListResponse" && d.items === undefined && !((d.pageInfo?.totalResults ?? 0) > 0);
+  return empty ? [] : null;
+}
+
 /** Erro da API que não melhora tentando de novo (escopo, comentários desligados, vídeo inexistente). */
 function isFatalStatus(status: number, body: string): boolean {
   return status >= 400 && !isTransientYouTubeHttpError(status, body);
@@ -231,9 +244,9 @@ export async function attemptYouTubeComment(deps: YouTubeCommentDeps, creds: You
       return isFatalStatus(res.status, body) ? { kind: "fatal", reason } : { kind: "wait", reason };
     }
     // 200 ilegível não é "nenhum comentário": postar em cima disso duplicaria.
-    const json = (await res.json().catch(() => null)) as { items?: CommentThreadItem[] } | null;
-    if (!Array.isArray(json?.items)) return { kind: "wait", reason: "commentThreads.list: resposta 200 sem `items` legível" };
-    const own = findOwnComment(json.items, creds.channelId, job.text);
+    const items = listedCommentThreads(await res.json().catch(() => null));
+    if (!items) return { kind: "wait", reason: "commentThreads.list: resposta 200 sem `items` legível" };
+    const own = findOwnComment(items, creds.channelId, job.text);
     if (own) return { kind: "already", commentId: own };
   } catch (e) {
     return { kind: "wait", reason: `sem rede para listar os comentários: ${(e as Error).message}` };

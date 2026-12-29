@@ -3,9 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createAgyStageExec, execWithTreeKill, toClaudeEnvelope } from "../scripts/lib/agy-stage-exec.ts";
 import { parseAgentRun } from "../scripts/lib/agy-agent-call.ts";
-import { summarizeFailure } from "../scripts/lib/edition-stage-runner.ts";
+import { runEditionStages, summarizeFailure } from "../scripts/lib/edition-stage-runner.ts";
+import { authFailureHint } from "../scripts/run-edition-stages.ts";
 import { applyCliAction, resolveCliAction } from "../scripts/lib/cli-args.ts";
 
 const SECRET = "valorFalsoDeTeste17809";
@@ -66,4 +70,32 @@ test("erro da chamada de agente único também sai tarjado", () => {
     () => parseAgentRun({ status: 1, stdout: stream({ status: "ERROR", error: COMMAND }), stderr: COMMAND }),
     (e: Error) => !e.message.includes(SECRET),
   );
+});
+
+test("dica de login é decidida no texto cru; o resumo gravado segue tarjado", () => {
+  const raw = "Error: refresh token: invalid_grant";
+  const root = mkdtempSync(join(tmpdir(), "auth-hint-17809-"));
+  const before = process.env.DIARIA_RUN_LOG_PATH;
+  process.env.DIARIA_RUN_LOG_PATH = join(root, "run-log.jsonl");
+  try {
+    const { outcomes } = runEditionStages({
+      aammdd: "261231",
+      editionDir: join(root, "data", "editions", "261231"),
+      repoRootAbs: root,
+      plan: [{ stage: 1, skill: "diaria-1-pesquisa", prompt: "/diaria-1-pesquisa 261231" }],
+      resolveClaudeBin: () => "claude",
+      env: {},
+      syncedPlugins: [],
+      assertSentinelFn: () => ({ ok: false, reason: "missing" }) as never,
+      execFn: (() => {
+        throw Object.assign(new Error("x"), { status: 1, stdout: "", stderr: raw });
+      }) as unknown as typeof execFileSync,
+    });
+    assert.ok(!outcomes[0].failureTail?.includes("invalid_grant"), outcomes[0].failureTail);
+    assert.match(authFailureHint(outcomes, "claude") ?? "", /login/);
+  } finally {
+    if (before === undefined) delete process.env.DIARIA_RUN_LOG_PATH;
+    else process.env.DIARIA_RUN_LOG_PATH = before;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
