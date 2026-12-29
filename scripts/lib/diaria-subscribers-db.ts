@@ -943,16 +943,14 @@ export function markForgottenSubscriber(db: DatabaseSync, subscriberId: number):
  */
 function findKitCanonicalSubscriber(db: DatabaseSync, email: string): number | null {
   const canonical = canonicalizeGmail(email);
-  // Só o Gmail tem variantes além de caixa/espaço, já normalizados acima.
-  if (!canonical.endsWith("@gmail.com") || canonical.startsWith("@")) return null;
+  // Sem filtro de domínio: fora do Gmail a forma canônica é o próprio
+  // endereço (minúsculo), que a consulta seguinte já descarta.
+  if (canonical.startsWith("@")) return null;
   if (db.prepare("SELECT 1 FROM identity_alias WHERE platform = 'kit' AND email = ? LIMIT 1").get(email)) return null;
-  // Pré-filtro pela 1ª letra (igual em todas as variantes); quem decide é o
-  // `canonicalizeGmail` abaixo.
+  // Pré-filtro pela 1ª letra (igual em todas as grafias); quem decide é o
+  // `canonicalizeGmail` abaixo, inclusive o domínio.
   const rows = db
-    .prepare(
-      `SELECT subscriber_id, email FROM identity_alias
-        WHERE platform = 'kit' AND email LIKE ? AND (email LIKE '%@gmail.com' OR email LIKE '%@googlemail.com')`,
-    )
+    .prepare("SELECT subscriber_id, email FROM identity_alias WHERE platform = 'kit' AND email LIKE ?")
     .all(`${canonical[0]}%`) as Array<{ subscriber_id: number; email: string }>;
   const ids = new Set(rows.filter((r) => canonicalizeGmail(r.email) === canonical).map((r) => r.subscriber_id));
   return ids.size === 1 ? [...ids][0] : null;
@@ -990,9 +988,10 @@ function findKitCanonicalSubscriber(db: DatabaseSync, email: string): number | n
  *
  * ## Endereço equivalente na forma canônica, só Kit (#17829)
  *
- * O Kit trata `a.b@gmail.com` e `ab@gmail.com` (idem `+tag`) como assinantes distintos, com
- * ids próprios; o resolver e o detector (`canonicalizeGmail`) tratam como a
- * mesma caixa. Sem casar aqui, cada variante nova no roster reabria o alarme.
+ * No Kit, duas grafias da mesma caixa Gmail (pontos, sufixo `+tag`) são
+ * assinantes distintos, com ids próprios; o resolver e o detector
+ * (`canonicalizeGmail`) tratam como uma pessoa só. Sem casar aqui, cada
+ * grafia nova no roster reabria o alarme.
  * Vale só para endereço NUNCA visto na plataforma (mesmo endereço com 2 ids
  * segue separado, como acima) e só com exatamente 1 `subscriber_id` candidato.
  * Como 1 subscriber passa a ter vários ids do Kit, quem grava `subscription`
