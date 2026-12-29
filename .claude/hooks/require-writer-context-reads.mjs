@@ -45,6 +45,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appendHookRunLog } from "./lib/hook-run-log.mjs";
 import { logHookBlock } from "./lib/hook-block-log.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /** Arquivos que cada agent precisa ter lido antes do 1º Write (relativos à raiz do repo). */
 export const REQUIRED_READS = Object.freeze({
@@ -225,7 +226,9 @@ export function handlePayload(payload, { dir = defaultRegistryDir(), root = DEFA
       return { action: "deny", missing, reason: denyReason(missing, root) };
     }
     return { action: "skip" };
-  } catch {
+  } catch (err) {
+    // Fail-open com aviso (#17625): é aqui que o guard desliga, não no entrypoint.
+    warnHookFailure("require-writer-context-reads", err);
     return { action: "skip" };
   }
 }
@@ -248,8 +251,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         }),
       );
       logHookBlock("require-writer-context-reads", result.reason);
-    } catch {
-      // Fail-open.
+    } catch (err) {
+      // Fail-open com aviso (#17625).
+      warnHookFailure("require-writer-context-reads", err);
     }
   });
 }

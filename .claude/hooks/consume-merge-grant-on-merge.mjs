@@ -139,6 +139,7 @@ import {
   recordMergeGrantConsumption,
   sessionFileIsLocal,
 } from "./lib/merge-grant-ledger.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /** Duplicado de `MERGE_GRANT_TTL_MS` — ver session-registry.ts e
  * block-gh-pr-merge-subagent.mjs pro racional (10min: cobre a janela da
@@ -848,8 +849,9 @@ if (
       }
       await markConsumedGrantsInD1(repoRoot, sessionId, consumedGrants);
       // Nunca emitir saída — PostToolUse aqui é side-effect puro, nunca decisão.
-    } catch {
-      // Fail-open total — ver "FAIL-OPEN TOTAL" no topo do arquivo.
+    } catch (err) {
+      // Fail-open total — ver "FAIL-OPEN TOTAL" no topo do arquivo. Avisa (#17625).
+      warnHookFailure("consume-merge-grant-on-merge", err, { effect: "a concessão de merge não foi consumida" });
     }
   });
 }

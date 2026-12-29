@@ -26,6 +26,7 @@ import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 
 import { dirname, isAbsolute, relative, resolve as resolvePath, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ansiCQuoteEnd } from "./lib/shell-quote-strip.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /**
  * Remove o CORPO de heredocs (`<<EOF ... EOF`, `<<'EOF' ... EOF`, `<<-EOF ...
@@ -497,8 +498,9 @@ export function runHook(data, write = (s) => process.stdout.write(s)) {
           },
         }),
       );
-    } catch {
-      // Fail-open, sempre: um hook quebrado não pode travar Bash legítimo.
+    } catch (err) {
+      // Fail-open, sempre: um hook quebrado não pode travar Bash legítimo. Avisa (#17625).
+      warnHookFailure("block-npm-install-node-modules-symlink", err, { write });
     }
 }
 

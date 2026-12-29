@@ -22,6 +22,7 @@
 
 import { pathToFileURL } from "node:url";
 import { ASSIGNMENT_RE, RESERVED_PREFIX, SHELLS, WRAPPERS, parseShellCommands, shellDashCScript } from "./lib/gh-pr-merge-command.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 const MENTION_RE = /rembg|birefnet|onnxruntime/i;
 const PYTHON_RE = /^(?:python(?:\d+(?:\.\d+)?)?|py)(?:\.exe)?$/i;
@@ -285,10 +286,6 @@ export function runHook(data, write = (s) => process.stdout.write(s), platform =
     );
   } catch (err) {
     // Fail-open (um hook quebrado não pode travar Bash legítimo), mas visível.
-    write(
-      JSON.stringify({
-        systemMessage: `block-heavy-model-outside-run-heavy (#16803) lançou (${err?.message ?? err}); guard sem decisão nesta chamada.`,
-      }),
-    );
+    warnHookFailure("block-heavy-model-outside-run-heavy", err, { write });
   }
 }
