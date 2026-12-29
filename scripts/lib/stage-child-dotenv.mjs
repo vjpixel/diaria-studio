@@ -14,6 +14,13 @@ import { config } from "dotenv";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
+/**
+ * #17771: infraestrutura de `scripts/` que não usa chave e fica sem o `.env`.
+ * O supervisor repassa o próprio `process.env` ao `agy`: carregar aqui
+ * entregaria todas as chaves ao modelo. Relativo a `scripts/`, em minúsculas.
+ */
+const NO_DOTENV = new Set(["lib/tree-kill-exec.mjs", "agent-cost-hook.mjs"]);
+
 export function loadDotenvForScript(entry, { root = ROOT, env = process.env } = {}) {
   if (!entry || env.DIARIA_TEST_SUITE || env.NODE_TEST_CONTEXT) return false;
   // Caminho real dos dois lados: `import.meta.url` já vem resolvido e `argv[1]` não.
@@ -28,6 +35,7 @@ export function loadDotenvForScript(entry, { root = ROOT, env = process.env } = 
   };
   const scripts = join(norm(root), "scripts");
   if (!norm(entry).startsWith(scripts + sep)) return false;
+  if (NO_DOTENV.has(relative(scripts, norm(entry)).replaceAll("\\", "/").toLowerCase())) return false;
   const envFile = join(root, ".env");
   const result = config({ path: envFile, override: false, processEnv: env, quiet: true });
   // Só stderr (o stdout dos scripts é JSON) e só o código do erro, nunca valores.
@@ -36,6 +44,7 @@ export function loadDotenvForScript(entry, { root = ROOT, env = process.env } = 
     recordFailure(env, result.error.code ?? "erro", relative(scripts, norm(entry)));
   } else if (Object.keys(result.parsed ?? {}).length === 0) {
     // Arquivo vazio não é erro para o dotenv, mas o script fica sem chave do mesmo jeito.
+    process.stderr.write(`[stage-child-dotenv] .env não carregado (VAZIO): ${envFile}\n`);
     recordFailure(env, "VAZIO", relative(scripts, norm(entry)));
   }
   return !result.error;

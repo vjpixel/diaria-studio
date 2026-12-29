@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findAgyResult, type AgyUsage } from "./agy-agent-call.ts";
+import { restrictedChildEnv } from "./stage-child-env.ts";
 import { NOT_FOUND, TIMED_OUT } from "./tree-kill-exec.mjs";
 
 /** Coordena a etapa. Gemini: a cota do Claude no `agy` só cobre os destaques (#17570). */
@@ -111,11 +112,11 @@ const LOW_QUOTA: Record<string, number> = { "gemini-5h": 0.15, "gemini-weekly": 
 
 interface Bucket { id?: string; remaining_fraction?: number; reset_time?: string }
 
-/** Login e cota num comando só, sem gastar token. Mesma forma de `claudeAuthPreflight`. */
+/** Login e cota num comando só, sem gastar token. Mesma forma de `claudeAuthPreflight`. Sem chaves no ambiente (#17771). */
 export function agyPreflight(execFn: Exec, env: NodeJS.ProcessEnv): { error: string | null; warning: string | null } {
   let buckets: Bucket[];
   try {
-    const raw = String(execFn("agy", ["usage", "--json"], { encoding: "utf8", env, timeout: 60_000, windowsHide: true }));
+    const raw = String(execFn("agy", ["usage", "--json"], { encoding: "utf8", env: restrictedChildEnv(env), timeout: 60_000, windowsHide: true }));
     const r = JSON.parse(raw) as { status?: string; command?: { data?: { groups?: { buckets?: Bucket[] }[] } } };
     if (r.status !== "SUCCESS") return { error: `\`agy usage\` não devolveu a cota (status ${r.status ?? "ausente"}) — rode \`agy\` e confira o login.`, warning: null };
     buckets = (r.command?.data?.groups ?? []).flatMap((g) => g.buckets ?? []);

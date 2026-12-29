@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { createAgyStageExec } from "../scripts/lib/agy-stage-exec.ts";
 import { formatStagesSummary, runEditionStages } from "../scripts/lib/edition-stage-runner.ts";
 import { loadDotenvForScript } from "../scripts/lib/stage-child-dotenv.mjs";
-import { DOTENV_FAILURE_FILE_ENV, stageChildEnv } from "../scripts/lib/stage-child-env.ts";
+import { DOTENV_FAILURE_FILE_ENV, finishDotenvCapture, stageChildEnv, startDotenvCapture } from "../scripts/lib/stage-child-env.ts";
 import { main as runScheduled } from "../scripts/edicao-agendada/run-scheduled-edicao.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -198,5 +198,69 @@ describe("runner: aviso no fim do stage (#17769)", () => {
       if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = previous;
     }
+  });
+});
+
+describe("aviso em etapa que falha e em retry; limpeza do registro (#17771)", () => {
+  /** Cada spawn grava uma falha e termina como `outcome` mandar. */
+  const failing = (outcome: () => string) => {
+    const spawnEnvFailure = fakeStage(false, []) as unknown as (b: string, a: string[], o: object) => string;
+    return ((b: string, a: string[], o: object) => {
+      spawnEnvFailure(b, a, o);
+      return outcome();
+    }) as never;
+  };
+  const runWith = (execFn: never, onProgress: (m: string) => void = () => {}) => {
+    const dir = tmpRoot();
+    mkdirSync(join(dir, "data"), { recursive: true });
+    const result = runEditionStages({
+      aammdd: "260101",
+      editionDir: dir,
+      repoRootAbs: dir,
+      resolveClaudeBin: () => "claude",
+      env: {},
+      syncedPlugins: [],
+      plan: [{ stage: 1, skill: "diaria-1-pesquisa" }],
+      execFn,
+      assertSentinelFn: (() => ({ ok: false, reason: "sentinel_missing" })) as never,
+      onProgress,
+    });
+    const runLog = join(dir, "data", "run-log.jsonl");
+    return { result, runLog: existsSync(runLog) ? readFileSync(runLog, "utf8") : "" };
+  };
+
+  it("etapa que falha leva o aviso", () => {
+    const { result, runLog } = runWith(failing(() => { throw new Error("quebrou"); }));
+    assert.equal(result.outcomes[0].status, "failed");
+    assert.match(result.dotenvWarnings.join(), /em 1 execução\(ões\)/);
+    assert.match(runLog, /\.env não carregado/);
+  });
+
+  it("retry soma as duas tentativas", () => {
+    let spawns = 0;
+    const { result } = runWith(failing(() => {
+      spawns++;
+      return JSON.stringify({ result: "Waiting for this to complete." });
+    }));
+    assert.equal(spawns, 2);
+    assert.match(result.dotenvWarnings.join(), /em 2 execução\(ões\)/);
+  });
+
+  it("onProgress que lança não tira o aviso do run-log", () => {
+    const { runLog } = runWith(failing(() => ""), (m) => {
+      if (m.includes(".env não carregado")) throw new Error("EPIPE");
+    });
+    assert.match(runLog, /\.env não carregado/);
+  });
+
+  it("finishDotenvCapture só apaga pasta criada por startDotenvCapture", () => {
+    const dir = tmpRoot();
+    const file = join(dir, "falhas.jsonl");
+    writeFileSync(file, `${JSON.stringify({ code: "ENOENT", script: "a.ts" })}\n`);
+    assert.equal(finishDotenvCapture(file).length, 1);
+    assert.equal(existsSync(file), true);
+    const own = startDotenvCapture()!;
+    finishDotenvCapture(own);
+    assert.equal(existsSync(dirname(own)), false);
   });
 });

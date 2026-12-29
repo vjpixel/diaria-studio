@@ -1386,11 +1386,16 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
     if (dotenvFailures.length > 0) {
       const message = formatDotenvWarning(stage, dotenvFailures);
       dotenvWarnings.push(message);
+      // Um `try` por destino: o aviso nunca derruba a etapa nem impede o run-log.
       try {
         onProgress(`⚠ ${message}`);
+      } catch {
+        // segue para o run-log
+      }
+      try {
         logEvent({ edition: aammdd, stage, agent: "edition-stage-runner", level: "warn", message }, repoRootAbs);
       } catch {
-        // aviso nunca derruba a etapa
+        // o resumo final ainda leva o aviso
       }
     }
     if (preGate && (assertSentinelFn(editionDir, 4).ok || existsSync(join(editionDir, "_internal", ".step-4-done.json")))) {
