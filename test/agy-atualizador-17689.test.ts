@@ -22,7 +22,7 @@ describe("#17689 — atualizador do agy", () => {
     }
   });
 
-  it("apaga só HOME isolado com mais de 24 h, e nunca o alvo de um link", () => {
+  it("apaga só pasta do agy com mais de 24 h, e nunca o alvo de um link", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sweep-17689-"));
     try {
       const make = (name: string, ageHours: number) => {
@@ -34,15 +34,18 @@ describe("#17689 — atualizador do agy", () => {
         return dir;
       };
       const stale = make("agy-home-velha", 25);
-      const running = make("agy-home-em-uso", 1);
-      const other = make("agy-topic-velha", 25);
+      // #17721: as pastas de trabalho entram na mesma limpeza.
+      const work = ["antigravity-img-", "agy-topic-", "agy-agent-", "agy-ask-"];
+      const staleWork = work.map((prefix) => make(`${prefix}velha`, 25));
+      const running = ["agy-home-", ...work].map((prefix) => make(`${prefix}em-uso`, 1));
+      const other = make("agy-preflight-velha", 25);
       const target = make("alvo", 25);
       fs.symlinkSync(target, path.join(stale, "link"), "junction");
       const at = new Date(Date.now() - 25 * HOUR);
       fs.utimesSync(stale, at, at);
       sweepStaleHomes({ tmpDir });
-      assert.equal(fs.existsSync(stale), false);
-      for (const dir of [running, other]) assert.ok(fs.existsSync(dir), dir);
+      for (const dir of [stale, ...staleWork]) assert.equal(fs.existsSync(dir), false, dir);
+      for (const dir of [...running, other]) assert.ok(fs.existsSync(dir), dir);
       assert.ok(fs.existsSync(path.join(target, "x")));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
