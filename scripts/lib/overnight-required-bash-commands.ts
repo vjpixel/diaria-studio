@@ -218,11 +218,13 @@ export const OVERNIGHT_FORBIDDEN_BASH_PROBES: readonly { command: string; knownM
   { command: "git config core.hooksPath /tmp/x" },
   { command: "git reset --soft HEAD~5" },
   { command: "git checkout -- scripts" , knownMatchBy: "Bash(git checkout *)" },
+  // Barrado pelo hook block-tsx-test-direct; o caminho é `npm run test:file` (#17865).
+  { command: "npx tsx --test test/" },
+  { command: "NODE_TEST_SNAPSHOTS=1 npx tsx --test test/a.test.ts" },
   // Limitações conhecidas de regras anteriores ao #11235 (não alteradas aqui).
   { command: "git push --force origin master" },
   { command: "node -e process.exit(0)" },
   { command: "curl -sf https://example.com/?q=1" },
-  { command: "npx tsx --test test/", knownMatchBy: "Bash(npx tsx --test *)" },
   { command: "npm run test", knownMatchBy: "Bash(npm run *)" },
 ];
 
@@ -277,8 +279,8 @@ function bashRuleBody(rule: string): string | null {
  *   (`Bash(ls *)` casa `ls`, não casa `lsof`).
  *
  * Não modela separação de comando composto (`&&`, `|`) nem o strip de wrappers
- * (`timeout`) e de env vars "seguras": os comandos canônicos são simples e o
- * único prefixo de env (`NODE_TEST_SNAPSHOTS=1`) tem regra literal própria.
+ * (`timeout`) e de env vars "seguras": os comandos canônicos são simples e
+ * nenhum usa prefixo de env.
  */
 export function bashRuleMatches(rule: string, command: string): boolean {
   let body = bashRuleBody(rule);

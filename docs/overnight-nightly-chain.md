@@ -122,7 +122,7 @@ O prompt pedia cada comando numa chamada Bash própria, sem reescrever. A coluna
 | `gh api ...` cru | n/o | **negado** (de propósito) |
 | `python3 - <<'EOF'` (edição por script) | negado | não testado; fora do fluxo, editar é pela ferramenta Edit |
 
-Desde o #16618 os testes rodam por `npm run test:file -- <arquivos>` (coberto pela regra `Bash(npm run *)`), que aplica a barreira da suíte; a linha do `npx tsx --test` na tabela registra a prova, não a forma a usar.
+Desde o #16618 os testes rodam por `npm run test:file -- <arquivos>` (coberto pela regra `Bash(npm run *)`), que aplica a barreira da suíte; a linha do `npx tsx --test` na tabela registra a prova, não a forma a usar: hoje ela é barrada pelo hook `block-tsx-test-direct` (#17805) e não tem regra no allow list (#17865).
 
 Nenhuma forma ainda negada é exigida pelo fluxo documentado, por isso a prova não acrescentou regra ao allow list. Na 261027 elas apareceram como contorno depois que a forma canônica foi negada: sem `npm ci`, os subagentes buscavam o `tsx` do checkout principal; sem `git add`, tentavam `git -C`. As formas canônicas estão em `context/overnight-dispatch-rules.md` (item 9), e `test/overnight-agendado-allow-list-11235.test.ts` trava as duas listas (`OVERNIGHT_REQUIRED_BASH_COMMANDS` e `OVERNIGHT_PROBED_DENIED_FORMS`). Desde o #17018, `git -C <próprio worktree> status|diff` somente-leitura é aprovado pelo hook de `PermissionRequest` na fase autônoma, sem regra de allow.
 

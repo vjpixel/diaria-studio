@@ -10,8 +10,10 @@ resolvido em `7cee237525def7f6cae93465563384ec06cbe91f`:
 
 ```sh
 npx tsx scripts/run-agent-eval-for-pr.ts --pr 14532 --live --check-timeout-sec 1
-node --import tsx --test test/check-agent-eval-required.test.ts test/stitch-newsletter.test.ts
+npm run test:file -- test/check-agent-eval-required.test.ts test/stitch-newsletter.test.ts
 ```
+
+(2º comando atualizado no #17865; na época rodou por `node --import tsx --test`.)
 
 Os 141 testes passaram. O replay executou três repetições por lado nas
 edições 261127, 261130 e 261201; o relatório abaixo foi registrado em
