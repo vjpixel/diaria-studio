@@ -142,7 +142,7 @@ interface PlatformConfig {
   newsletter_monthly?: string;
   brevo_monthly?: BrevoConfig;
   image_generator?: string; // #2018: "gemini" | "comfyui" | "cloudflare" | etc.
-  image_generator_by_use?: Partial<Record<string, string>>; // #16125: gerador por uso (eia | 2x1 | 4x5)
+  image_generator_by_use?: Partial<Record<string, string>>; // #16125: gerador por uso (eia | 2x1 | 4x5 | carrossel | video)
 }
 
 interface MonthlyPublished {

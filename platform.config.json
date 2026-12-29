@@ -316,7 +316,10 @@
     "note": "#7957 — rollout reversível do portão scripts/lib/editor-notify.ts. 'legacy' (default): todo script já migrado pra notifyEditor manda e-mail em qualquer achado 'acao'/'urgente' tratado com sucesso (preserva o comportamento pré-#7957 de sempre e-mailar). 'urgent_only': só 'urgente' com issue RECÉM-CRIADA manda e-mail — o regime alvo da #7957. Trocar pra 'urgent_only' quando a migração dos ~44 scripts (item 3) estiver completa e o silêncio novo tiver sido validado."
   },
   "image_generator": "antigravity",
-  "image_generator_note": "#17651 + #17649 (decisão do editor, 28/12/2026): agy principal e Codex de reserva em todas as imagens (É IA?, 2:1 e 4:5), para gastar menos cota do Codex; o agy entrega 1K (1344x756 no 2:1, 864x1152 no 4:5) e o sharp amplia. A API do Google (gemini.model) é só o último recurso (image_generator_last_resort), depois da falha dos dois, a partir da edição image_generator_last_resort_from; carrossel e vídeo: Codex e API. openai e cloudflare são recusados, gemini fora do último recurso também; à mão, --allow-paid-api. Sem teto próprio: vale o limite do projeto no AI Studio. Desligar: apagar image_generator_last_resort. image_generator_by_use escolhe outro gerador por uso (eia | 2x1 | 4x5). Ver docs/antigravity-image.md.",
+  "image_generator_note": "#17651 + #17649 (decisão do editor, 28/12/2026): agy principal e Codex de reserva em todas as imagens (É IA?, 2:1, 4:5 e, desde 29/12/2026, o carrossel ilustrado do Instagram, #17645), para gastar menos cota do Codex; o agy entrega 1K (1344x756 no 2:1, 864x1152 no 4:5) e o sharp amplia. A API do Google (gemini.model) é só o último recurso (image_generator_last_resort), depois da falha dos dois, a partir da edição image_generator_last_resort_from; vídeo único do Instagram: Codex e API, porque o agy não faz 4:5 e o corte desalinha a folha de quadros (#17645). openai e cloudflare são recusados, gemini fora do último recurso também; à mão, --allow-paid-api. Sem teto próprio: vale o limite do projeto no AI Studio. Desligar: apagar image_generator_last_resort. image_generator_by_use escolhe outro gerador por uso (eia | 2x1 | 4x5 | carrossel | video). Ver docs/antigravity-image.md.",
+  "image_generator_by_use": {
+    "video": "codex"
+  },
   "image_generator_last_resort": "gemini",
   "image_generator_last_resort_from": "261230",
   "antigravity": {
