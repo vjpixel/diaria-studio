@@ -46,6 +46,8 @@ const EFFORTS = ["low", "medium", "high"];
 /** Modelos em ordem de tentativa; o seguinte só entra se a cota do anterior acabar. */
 export function agyModelsFor(agent: string, effort?: string): string[] {
   const e = effort === undefined ? "medium" : EFFORTS.includes(effort) ? effort : "high";
+  // #17577: no Gemini o fact-checker listou 21 afirmações contra 31 no Claude Code.
+  if (agent === "fact-checker") return [`${GEMINI}-high`];
   return CLAUDE_AGENTS.has(agent) ? [`${CLAUDE}-${e}`, `${GEMINI}-${e}`] : [`${GEMINI}-${e}`];
 }
 
@@ -200,16 +202,20 @@ export function denyAllBut(dir: string, list: (d: string) => string[] = readdirS
 /** Com imagem o agente precisa de `read_file`, restrito à pasta `dir` que só tem as cópias. */
 export function restrictReadTo(args: readonly string[], dir: string): string[] {
   const out = [...args];
-  out[out.indexOf("--settings") + 1] = settingsJson([...denyAllBut(dir), ...DENY_RULES.filter((r: string) => r !== "read_file(*)")]);
+  const i = out.indexOf("--settings") + 1;
+  const deny: string[] = JSON.parse(out[i]).permissions.deny;
+  out[i] = settingsJson([...denyAllBut(dir), ...deny.filter((r) => r !== "read_file(*)")]);
   return out;
 }
 
-export function buildAgyArgs(model: string, timeoutMs: number): string[] {
+export function buildAgyArgs(model: string, timeoutMs: number, readsWeb = false): string[] {
+  // Paridade com o Claude Code: só abre URL o agente que declara `WebFetch`. Disco e shell seguem negados.
+  const deny = DENY_RULES.filter((r: string) => !(readsWeb && r === "read_url(*)"));
   return [
     "--input-format", "stream-json", "--output-format", "stream-json",
     "--json-schema", JSON.stringify(OUTPUT_SCHEMA),
     "--model", model, "--mode", "auto",
-    "--settings", settingsJson(DENY_RULES),
+    "--settings", settingsJson(deny),
     // `-p` engole a flag seguinte: vai por último e vazio, com o prompt no stdin.
     "--sandbox", "--print-timeout", `${Math.ceil(timeoutMs / 1000)}s`, "-p=",
   ];

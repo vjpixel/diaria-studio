@@ -18,6 +18,15 @@ sandbox do terminal: lá não há rede e o Git Bash nem inicia (código
 -1073741502). Fora do sandbox, quem protege credenciais e aplica os hooks do
 projeto é o guard, então confira com `/hooks` que `diaria-guard` está ativo.
 
+## Passos do editor
+
+- **Buffer (X e TikTok, Etapa 5):** `agy mcp add buffer https://mcp.buffer.com/mcp`
+  e autorizar pelo login da Buffer (servidor oficial, OAuth).
+- **Navegador:** o `agy` não tem. Os passos de Claude in Chrome viram lista para o
+  editor no fim de cada skill.
+- **Permissões:** a sessão interativa pede aprovação de cada comando que as
+  regras do `agy` não liberam, inclusive os de publicação.
+
 ## Guard
 
 O filtro de segredo olha o texto do comando: `printenv` ou `grep -r` amplo passam.

@@ -2,12 +2,22 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { descriptionOf, renderAgySkill, staleAgySkills } from "../scripts/generate-agy-skills.ts";
+import { AGY_SKILLS, descriptionOf, renderAgySkill, staleAgySkills } from "../scripts/generate-agy-skills.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
 test("skills -agy versionadas estão em dia com as originais", () => {
   assert.deepEqual(staleAgySkills(ROOT), [], "rode: npx tsx scripts/generate-agy-skills.ts");
+});
+
+test("toda skill do escopo do épico #17569 tem versão -agy, e a referência a outra skill portada existe", () => {
+  for (const n of ["edicao", "1-pesquisa", "2-escrita", "3-imagens", "4-revisao", "5-publicacao", "6-agendamento", "publica", "video-roteiro", "video-montagem"]) {
+    assert.ok(AGY_SKILLS[`diaria-${n}`], n);
+  }
+  assert.ok(AGY_SKILLS.humanizador);
+  for (const [name, skill] of Object.entries(AGY_SKILLS)) {
+    for (const [, ref] of skill.notes.join(" ").matchAll(/(diaria-[a-z0-9-]+)-agy/g)) assert.ok(AGY_SKILLS[ref], `${name} cita ${ref}-agy`);
+  }
 });
 
 test("nome ganha o sufixo e a description sobrevive a dois-pontos e aspas", () => {

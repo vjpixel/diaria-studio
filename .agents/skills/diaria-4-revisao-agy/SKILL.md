@@ -1,0 +1,21 @@
+---
+name: diaria-4-revisao-agy
+description: "Roda a Etapa 4 (revisão editorial assistida — pré-render HTML + resumo consolidado + gate humano pré-publicação). Uso — `/diaria-4-revisao-agy AAMMDD`."
+---
+
+<!-- Gerado por scripts/generate-agy-skills.ts. Não editar à mão. -->
+
+# diaria-4-revisao-agy
+
+Versão de `diaria-4-revisao` para o Antigravity.
+
+1. Leia `.agents/rules/diaria.md` e aplique as trocas de ferramenta dele em tudo o que segue.
+2. Leia `.claude/skills/diaria-4-revisao/SKILL.md` inteiro e execute-o com os argumentos recebidos. `$1`, `$2` e `$ARGUMENTS` são esses argumentos, na ordem.
+3. Leia os outros arquivos só quando o playbook mandar.
+
+Onde o playbook e esta lista divergirem, vale a lista:
+
+- Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.
+- `fact-checker`: peça no prompt que liste todas as cifras, datas, durações e superlativos de cada destaque, um por um, e que abra a fonte primária de cada um. Sem isso o Gemini cobre menos afirmações.
+- Gate: só `ask_question` ou resposta em texto do editor aprova. Falha ao perguntar é parada.
+- Sem navegador: não abra nem feche abas. Mostre ao editor as URLs da prévia. O `serve-preview.ts` roda em `run_command` de segundo plano.

@@ -8,6 +8,82 @@
         "O playbook mora no perfil do usuário (`~` é a pasta dele). Se o arquivo não existir, pare e peça ao editor para seguir o passo do humanizador em `docs/setup.md`.",
         "Trabalhe no texto que o editor passar e siga todos os passos do playbook, sem resumir o processo."
       ]
+    },
+    "diaria-edicao": {
+      "notes": [
+        "Passo 2: rode o mesmo `run-edition-stages.ts` com `--backend agy`, em `run_command`, e espere terminar com `manage_task` (`status`). Ele leva mais de uma hora e roda cada etapa na skill `-agy`. O preflight avisa se faltar cota: repasse o aviso ao editor antes de seguir.",
+        "Passo 1b (respostas a assinantes): siga `.claude/agents/orchestrator-stage-0-replies.md` com a troca de Gmail das regras. Só rascunho, nunca `--send`.",
+        "Passo 2b: o gate da Etapa 4 é nesta sessão. Aplique também a lista de `.agents/skills/diaria-4-revisao-agy/SKILL.md`.",
+        "Depois do gate aprovado, pare e informe a sequência `/diaria-video-roteiro-agy` → `/diaria-video-montagem-agy` → `/diaria-publica-agy`, cada uma numa sessão nova."
+      ]
+    },
+    "diaria-1-pesquisa": {
+      "notes": [
+        "Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.",
+        "Fase `continue` do Stage 0: passe `--mcp-chrome false --mcp-gmail false`. O check de falhas de CI (Gmail) vira `gh run list --branch master --status failure --limit 10`. Beehiiv: pule.",
+        "`source-researcher` e `discovery-searcher` buscam na web pelo próprio despacho; inclua o `site:` no prompt como o playbook manda."
+      ]
+    },
+    "diaria-2-escrita": {
+      "notes": [
+        "Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.",
+        "`writer-destaque`: um despacho por destaque, em paralelo (`&` e `wait`). É o único que gasta a cota do Claude.",
+        "`humanizador-texto`: `--read` e `--out` apontam para o mesmo arquivo."
+      ]
+    },
+    "diaria-3-imagens": {
+      "notes": [
+        "Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.",
+        "`image-crop-reviewer`: passe cada imagem dos pares com `--image`.",
+        "`stage-3-run.ts` passa de 10 minutos: rode em `run_command` e espere com `manage_task`."
+      ]
+    },
+    "diaria-4-revisao": {
+      "notes": [
+        "Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.",
+        "`fact-checker`: peça no prompt que liste todas as cifras, datas, durações e superlativos de cada destaque, um por um, e que abra a fonte primária de cada um. Sem isso o Gemini cobre menos afirmações.",
+        "Gate: só `ask_question` ou resposta em texto do editor aprova. Falha ao perguntar é parada.",
+        "Sem navegador: não abra nem feche abas. Mostre ao editor as URLs da prévia. O `serve-preview.ts` roda em `run_command` de segundo plano."
+      ]
+    },
+    "diaria-5-publicacao": {
+      "notes": [
+        "Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.",
+        "O e-mail de teste sai por `publish-newsletter-kit.ts --send-test` (não há UI do Kit). Busque-o com `fetch-test-email.ts` e siga você mesmo `.claude/agents/review-test-email.md` com o `email_file`, sem despachar o agente.",
+        "X e TikTok: use o servidor MCP `buffer` por `call_mcp_tool`, com os mesmos nomes de ferramenta. Sem ele, grave cada post como `failed` com o motivo e liste para o editor o texto, as imagens e o horário.",
+        "A Etapa 5 encadeia a 6: siga `.agents/skills/diaria-6-agendamento-agy/SKILL.md` na mesma sessão.",
+        "Se `check-publish-session-boundary.ts` recusar a sessão, abra uma conversa nova; nunca contorne."
+      ]
+    },
+    "diaria-6-agendamento": {
+      "notes": [
+        "Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.",
+        "Gate: agende só com resposta explícita do editor em `ask_question` ou em texto. Falha ao perguntar é parada, nunca aprovação.",
+        "Respostas a assinantes (§6b-replies): a troca de Gmail das regras. Só rascunho."
+      ]
+    },
+    "diaria-publica": {
+      "notes": [
+        "Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.",
+        "Leia o playbook e os arquivos de `reference/` por partes, só quando chegar no passo.",
+        "Não há navegador: todo passo de Claude in Chrome vira passo do editor. Junte no fim uma lista curta com o link, o arquivo e o texto prontos de cada um. Nunca diga que foi feito.",
+        "Task agendada one-shot (`by: agent-scheduled-task`): a ferramenta `schedule` morre com a sessão. No `300`, use `systemd-run --user --on-calendar=... --working-directory=<checkout> <comando>`, depois do `check-task` com exit 0; o comentário fixado já tem isso em `youtube-post-comment.ts`. Fora do `300`, informe o comando e o horário ao editor.",
+        "Etapas 5 e 6: siga `.agents/skills/diaria-5-publicacao-agy/SKILL.md` e `.agents/skills/diaria-6-agendamento-agy/SKILL.md`.",
+        "`run_in_background`: `run_command` e `manage_task`."
+      ]
+    },
+    "diaria-video-roteiro": {
+      "notes": [
+        "Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.",
+        "`fact-checker` e `revisor-roteiro-video`: passe o roteiro e as fontes com `--read`. O revisor não grava nada."
+      ]
+    },
+    "diaria-video-montagem": {
+      "notes": [
+        "Leia os arquivos de `reference/` um por vez, só quando o passo pedir.",
+        "`build`, `preview`, `review` e `face`: `run_command` pelo wrapper `video-montagem-job.ts`, esperando com `manage_task`. Não há `Monitor`.",
+        "O gate 2 exige resposta explícita do editor."
+      ]
     }
   }
 }
