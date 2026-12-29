@@ -139,10 +139,12 @@ const KNOWN_IMAGE_ARGS = ['AspectRatio', 'ImageName', 'ImagePaths', 'Prompt'];
  * `agy` grava no HOME descartável, inclusive o dos subagentes. O `deny` não barra
  * essa leitura. `complete: false` = nada a conferir ou conferência parcial: registro
  * ausente, ilegível, com linha cortada, ou argumento que não conhecemos.
+ * `calls` (#17741) separa os caminhos por chamada, só das que dá para conferir.
  */
 export function readGeneratorImagePaths(home) {
   const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
   const used = [];
+  const calls = [];
   let sawCall = false;
   let complete = true;
   let dirs = [];
@@ -166,11 +168,14 @@ export function readGeneratorImagePaths(home) {
         const args = call.args;
         if (!args || typeof args !== 'object' || Array.isArray(args)) { complete = false; continue; }
         if (Object.keys(args).some((k) => !KNOWN_IMAGE_ARGS.includes(k))) complete = false;
-        used.push(...[args.ImagePaths ?? []].flat().filter((file) => file !== ''));
+        const paths = [args.ImagePaths ?? []].flat().filter((file) => file !== '');
+        used.push(...paths);
+        // Sem `ImagePaths`, só é "nenhum arquivo" se o resto for conhecido: pode ser o campo renomeado.
+        if ('ImagePaths' in args || (typeof args.Prompt === 'string' && Object.keys(args).every((k) => KNOWN_IMAGE_ARGS.includes(k)))) calls.push(paths);
       }
     }
   }
-  return { used, complete: complete && sawCall };
+  return { used, calls, complete: complete && sawCall };
 }
 
 /** Forma literal e forma resolvida: `/var` é link no macOS, e `TEMP` pode vir em nome 8.3 no Windows. */
@@ -180,11 +185,13 @@ function pathForms(file) {
   return forms;
 }
 
+function localPath(file) {
+  if (typeof file !== 'string' || !/^file:/i.test(file)) return file;
+  try { return fileURLToPath(file); } catch { return undefined; }
+}
+
 function isInside(file, dirs) {
-  let abs = file;
-  if (typeof abs === 'string' && /^file:/i.test(abs)) {
-    try { abs = fileURLToPath(abs); } catch { return false; }
-  }
+  const abs = localPath(file);
   // `~`, `%USERPROFILE%` e relativo: o prompt só entrega caminho absoluto.
   if (typeof abs !== 'string' || !path.isAbsolute(abs)) return false;
   const roots = dirs.flatMap(pathForms);
@@ -195,14 +202,24 @@ function isInside(file, dirs) {
   }));
 }
 
-/** Só valem as referências que nós copiamos e imagens desta mesma execução. */
-function assertOnlyOwnImages(home, tmp) {
-  const { used, complete } = readGeneratorImagePaths(home);
-  const dirs = [tmp, path.join(home, '.gemini', 'antigravity-cli', 'brain')];
+/**
+ * Só valem as referências que nós copiamos e imagens desta mesma execução, e
+ * (#17741) toda referência pedida tem de ter ido ao gerador. Chamada com imagem
+ * do `brain/` é refinamento (#17590): não precisa repetir as referências.
+ */
+function assertImagePaths(home, tmp, refPaths) {
+  const { used, calls, complete } = readGeneratorImagePaths(home);
+  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  const dirs = [tmp, brain];
   const foreign = used.filter((file) => !isInside(file, dirs));
   if (foreign.length) {
     const names = foreign.map((f) => (typeof f === 'string' ? path.basename(f) : typeof f));
     throw new Error(`ANTIGRAVITY_FOREIGN_IMAGE: o gerador recebeu em ImagePaths arquivo de fora desta execução: ${names.join(', ').slice(0, 120)}`);
+  }
+  const missing = refPaths.filter((ref) => calls.some((paths) => !paths.some((p) => isInside(p, [brain]))
+    && !paths.some((p) => pathForms(localPath(p)).some((got) => pathForms(ref).some((want) => path.relative(got, want) === '')))));
+  if (missing.length) {
+    throw new Error(`ANTIGRAVITY_MISSING_REFERENCE: o gerador não recebeu em ImagePaths: ${missing.map((f) => path.basename(f)).join(', ').slice(0, 120)}`);
   }
   if (!complete) {
     console.error('ANTIGRAVITY_IMAGE_PATHS_UNVERIFIED: registro do agy ausente, ilegível ou em formato novo; ImagePaths não conferido por inteiro (#16501)');
@@ -275,7 +292,8 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
   try {
     // #16382: o agy não recebe o HOME real, só a própria credencial.
     isolated = createIsolatedHome(sanitizedEnv(process.env), cleanupOptions);
-    const prompt = buildAntigravityPrompt(sd, await stageReferences(refs, tmp));
+    const staged = await stageReferences(refs, tmp);
+    const prompt = buildAntigravityPrompt(sd, staged);
     const r = await run(buildAntigravityArgs(cfg, prompt), tmp, cfg.timeout_seconds * 1000 + KILL_GRACE_MS, isolated.env);
     if (r.error?.code === 'ETIMEDOUT') throw new Error(`ANTIGRAVITY_TIMEOUT após ${cfg.timeout_seconds}s`);
     if (r.error) throw new Error(`ANTIGRAVITY_SPAWN_FAILED: ${r.error.message}`);
@@ -297,7 +315,7 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
         { agyFailure: classifyAgyFailure(String(result.response ?? '')) },
       );
     }
-    assertOnlyOwnImages(isolated.home, tmp);
+    assertImagePaths(isolated.home, tmp, staged);
     // Todas as candidatas passam pela checagem antes de qualquer escolha.
     const candidates = found.map((file) => {
       const stat = fs.lstatSync(file);
