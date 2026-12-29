@@ -34,10 +34,11 @@ import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isInlineLinkLine } from "./lib/inline-link.ts"; // #599
 import { readEiaAnswer } from "./lib/eia-answer.ts"; // #927
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { dailyCardTitleFits } from "./lib/card-title-wrap.ts";
 import { MAX_SUBJECT_LENGTH } from "./lib/lint-checks/title-limits.ts";
 import { graphemeLength } from "./lib/lint-checks/title-length.ts";
+refuseDryRunEntrypoint(import.meta.url, "normalize-newsletter.ts"); // #17821
 
 export interface NormalizeReport {
   highlight_headers_split: number;

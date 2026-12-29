@@ -43,8 +43,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, resolve, relative } from "node:path";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #4278: layout flat+nested
+refuseDryRunEntrypoint(import.meta.url, "log-stage-1-payload-sizes.ts"); // #17821
 
 interface FileSize {
   path: string;          // relative to repo root

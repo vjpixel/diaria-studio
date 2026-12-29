@@ -69,8 +69,9 @@ import {
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hashFromApprovedFile } from "./lib/social-source-hash.ts";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { detectToolCallArtifactsAnywhere } from "./lib/lint-checks/no-xml-artifacts.ts";
+refuseDryRunEntrypoint(import.meta.url, "merge-social-md.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

@@ -36,10 +36,11 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { extractContent } from "./lib/newsletter-parse.ts";
 import { buildKitHtml } from "./publish-newsletter-kit.ts";
 import type { PublicImagesFile } from "./substitute-image-urls.ts";
+refuseDryRunEntrypoint(import.meta.url, "render-kit-html-preview.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

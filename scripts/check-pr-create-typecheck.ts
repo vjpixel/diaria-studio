@@ -15,9 +15,10 @@
  * durante a conferência). Saída 0 nunca vem sem comprovante.
  */
 import { spawnSync } from "node:child_process";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { writeReceipt, type ReceiptInput } from "./lib/pr-preflight-receipt.mjs";
 import { typecheckReceiptInput } from "./lib/pr-typecheck-receipt.mjs";
+refuseDryRunEntrypoint(import.meta.url, "check-pr-create-typecheck.ts"); // #17821
 
 export interface TypecheckDeps {
   /** Raiz do checkout: a chave do comprovante é a que o hook usa. */

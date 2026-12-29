@@ -45,7 +45,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
@@ -84,6 +84,7 @@ import {
   type InstagramCutLookup,
 } from "./shorts-instagram-timer.ts";
 import { defaultFetchDriveVideoDeps, readYouTubeDriveConfig, runFetchDriveVideo } from "./fetch-drive-video.ts";
+refuseDryRunEntrypoint(import.meta.url, "prepare-instagram-guided.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

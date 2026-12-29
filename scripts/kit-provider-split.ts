@@ -64,7 +64,7 @@
 import { readFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getIntArg, getStringArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { kitFetch, getBroadcastStats, type KitBroadcastStats } from "./lib/kit-client.ts";
 import type { Retry429 } from "./lib/kit-rate-limit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -80,6 +80,7 @@ import {
   type IntegridadeAviso,
   type RampaVeredito,
 } from "./lib/provider-split.ts";
+refuseDryRunEntrypoint(import.meta.url, "kit-provider-split.ts"); // #17821
 
 /** Raiz do repo — `editionDir()` devolve path RELATIVO; `--edition` precisa
  *  absolutizar contra a raiz, não o CWD do processo (que pode não ser a raiz

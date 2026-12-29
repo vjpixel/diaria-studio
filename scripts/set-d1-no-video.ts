@@ -20,11 +20,12 @@
 
 import { existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import { clearNoVideo, markNoVideo } from "./lib/diaria/d1-no-video.ts";
 import { D1_PLAY_HERO_FILE, D1_PLAY_STAMP_FILE } from "./lib/diaria/d1-video-hero.ts";
+refuseDryRunEntrypoint(import.meta.url, "set-d1-no-video.ts"); // #17821
 
 export function main(argv: string[] = process.argv.slice(2)): number {
   const { flags, values, positional } = parseArgs(argv);

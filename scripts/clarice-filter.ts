@@ -32,7 +32,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { readFactCheckProtection } from "./lib/fact-check-protection.ts";
 import { filterClariceSuggestions } from "./lib/diaria/clarice-suggestion-guard.ts";
 import { buildClariceSourceSidecar, clariceSourceSidecarPath } from "./lib/clarice-source-binding.ts";
@@ -42,6 +42,7 @@ import {
   clariceProbeSwitch,
   judgeMcpProbe,
 } from "./lib/diaria/clarice-correct-engine.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-filter.ts"); // #17821
 
 /**
  * #15042: veredito da sonda MCP para o filtro. `ok` = a Clarice apontou erro

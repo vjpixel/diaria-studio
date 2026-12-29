@@ -118,7 +118,7 @@ export const APOIO_EMAIL_KIND_INFO: Readonly<Record<ApoioEmailKind, ApoioEmailKi
   semanal: {
     label: "Resumo semanal",
     descricao:
-      "No sábado, o resumo da semana: os destaques mais clicados, o Use Melhor e o Radar. Só chega se você marcar. Para receber só o resumo, desmarque a edição diária.",
+      "No domingo, o resumo da semana: os destaques mais clicados, o Use Melhor e o Radar. Só chega se você marcar. Para receber só o resumo, desmarque a edição diária.",
     syncScript: "scripts/sync-apoio-semanal-tag-kit.ts",
   },
   // #15389: a diária não sai por tag de audiência, sai para o segmento
@@ -168,7 +168,7 @@ export interface ApoioPreferenciasConfig {
    *  opt-out no Passo 3f do `brevo-diaria-run.ts`; só faz sentido com o
    *  segmento da diária já excluindo `optoutTag` (editado no painel do Kit). */
   diaria: { enabled: boolean; optoutTag: string };
-  /** #17315: o resumo semanal de sábado (opt-in). `enabled` é a ÚNICA chave do
+  /** #17315: o resumo semanal de domingo (opt-in). `enabled` é a ÚNICA chave do
    *  recurso: mostra a caixa na página, liga o sync da tag `tag`, o envio e a
    *  retirada de quem não quer a diária da semanal de segunda dos frios. */
   semanal: { enabled: boolean; tag: string };

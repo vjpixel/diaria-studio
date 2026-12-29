@@ -28,12 +28,13 @@
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { normalizeIssues } from "./lib/plan-issues-normalize.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
 import { aggregateWaveRounds, renderWavesReportMarkdown } from "./lib/overnight-waves-report.ts";
 import type { OvernightWaveRecord } from "./lib/overnight-waves.ts";
 import type { PlanIssue } from "./render-overnight-timeline.ts";
+refuseDryRunEntrypoint(import.meta.url, "report-overnight-waves.ts"); // #17821
 
 /** Casa `AAMMDD` ou `AAMMDDx` (sufixo de rodada suplementar, ex: 260920b). */
 const OVERNIGHT_DIR_RE = /^\d{6}[a-z]?$/;

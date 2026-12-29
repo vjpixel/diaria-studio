@@ -33,7 +33,8 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL_INVARIANT_RULES, type InvariantRule } from "./lib/invariant-checks/index.ts";
 import { STATIC_RULES } from "./check-invariants.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "list-invariants.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

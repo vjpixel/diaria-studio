@@ -27,8 +27,15 @@ const ENTRYPOINT = /isMainModule\(|import\.meta\.(url|main)|^(await )?main\(/m;
 const REFUSES =
   /\b(applyCliAction|resolveCliAction|findUnknownFlags)\(|from ["']node:util["'][\s\S]*\bparseArgs\(|(flag|argumento|op[çc][ãa]o)(\(s\)|\(ões\)|s)? desconhecid|unknown (flag|arg|argument|option)/i;
 
-/** Sem comentários de linha inteira: citar o helper não é usá-lo. */
-const code = (src: string) => src.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, "").replace(/^[ \t]*\/\/.*$/gm, "");
+/**
+ * Sem comentários de linha inteira: citar o helper não é usá-lo. A recusa de
+ * --dry-run (#17821) também sai: cita `import.meta.url` sem ser o entrypoint.
+ */
+const code = (src: string) =>
+  src
+    .replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, "")
+    .replace(/^[ \t]*\/\/.*$/gm, "")
+    .replace(/^.*\brefuseDryRunEntrypoint\(.*$/gm, "");
 
 export function isOffender(path: string, src: string): boolean {
   const body = code(src);

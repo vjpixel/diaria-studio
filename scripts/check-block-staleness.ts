@@ -80,7 +80,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   findStaleBlocks,
   findingKey,
@@ -105,6 +105,7 @@ import {
 } from "./lib/issue-key.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
 import { deriveOpenPrCiState, type OpenPrCheckRunLike, type OpenPrCiState } from "./lib/issue-open-pr-check.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-block-staleness.ts"); // #17821
 
 /** `-R owner/repo` para um repo que não é o diaria-studio; `[]` para o
  * studio (a chamada de sempre, que resolve pelo cwd). */

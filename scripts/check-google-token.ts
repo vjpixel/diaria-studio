@@ -16,7 +16,8 @@
  */
 
 import { checkTokenHealth, renderTokenHealthBanner } from "./google-auth.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-google-token.ts"); // #17821
 
 async function main(): Promise<number> {
   const health = await checkTokenHealth();

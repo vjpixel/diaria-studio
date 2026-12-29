@@ -30,10 +30,11 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { checkHubProsePr, type GhExec } from "./lib/hub-prose-gate.ts";
 import { evaluatePrMergeBlock } from "./lib/pr-retido-para-editor.ts";
 import { ISSUE_REPOS_CONFIG_ROOT, prLabelInRepo, resolvePrTargetRepo } from "./lib/issue-repos.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-pr-retido-gate.ts"); // #17821
 
 const ghExec: GhExec = (args) => {
   const r = spawnSync("gh", args, { encoding: "utf8", timeout: 30_000 });

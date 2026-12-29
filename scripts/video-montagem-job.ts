@@ -23,7 +23,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { lockHostId, withFileLock } from "./lib/file-lock.ts";
 import { isPidAlive } from "./lib/brevo-stage5-background.ts";
@@ -45,6 +45,7 @@ import {
   type JobRecord,
   type LivenessContext,
 } from "./lib/diaria/video-montagem-job.ts";
+refuseDryRunEntrypoint(import.meta.url, "video-montagem-job.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MONTAGEM_SCRIPT = resolve(ROOT, "scripts", "video-montagem.ts");

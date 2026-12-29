@@ -30,10 +30,11 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { SHORT_VERTICAL_COVER_HOWTO, youtubeShortAutoFrameUrl, youtubeShortFeedThumbUrl } from "./lib/diaria/short-cover.ts";
 import { assessFeedCover } from "./lib/diaria/short-feed-cover-check.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-short-feed-cover.ts"); // #17821
 
 const USAGE =
   "uso: check-short-feed-cover.ts --id VIDEO_ID --cover JPG [--image sardefault|oar2]\n" +

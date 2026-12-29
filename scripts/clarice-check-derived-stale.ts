@@ -15,8 +15,9 @@
  *   # imprime "stale" ou "fresh" em stdout (exit 0 sempre — mesmo padrão de
  *   # exec-mode.ts/clarice-envio-enabled.ts: o CALLER decide o que fazer)
  */
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { openClariceDb, isDerivedStale, DEFAULT_DB_PATH } from "./lib/clarice-db.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-check-derived-stale.ts"); // #17821
 
 export function checkDerivedStale(dbPath: string = DEFAULT_DB_PATH): "stale" | "fresh" {
   const db = openClariceDb(dbPath);

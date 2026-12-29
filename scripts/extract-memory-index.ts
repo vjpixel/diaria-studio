@@ -26,8 +26,9 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { extractManifest, stripGeneratedHeaderFromTitle } from "./lib/memory-index.ts";
+refuseDryRunEntrypoint(import.meta.url, "extract-memory-index.ts"); // #17821
 
 export function resolveMemoryDir(values: Record<string, string>): string | undefined {
   return values["memory-dir"] ?? process.env.MEMORY_DIR;

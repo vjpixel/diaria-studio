@@ -33,8 +33,9 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, rmSync, existsSync, readFileSync, writeFileSync as fsWriteFile } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgsSimple } from "./lib/cli-args.ts";
+import { isMainModule, parseArgsSimple, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { editionDir } from "./lib/edition-paths.ts";
+refuseDryRunEntrypoint(import.meta.url, "benchmark.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

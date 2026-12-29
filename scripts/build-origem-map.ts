@@ -65,7 +65,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, getStringArg } from "./lib/cli-args.ts";
+import { isMainModule, getStringArg, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   listSnapshotDates,
   readSnapshotSubscribers,
@@ -76,6 +76,7 @@ import {
   BREVO_DIARIA_PROMOCAO_SCORE_UTM,
 } from "./lib/shared/utm-registry.ts";
 import { ORIGEM_ORIGINAL_FIELD_NAME } from "./lib/shared/beehiiv-origem-original.ts";
+refuseDryRunEntrypoint(import.meta.url, "build-origem-map.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_BACKUP_ROOT = resolve(ROOT, "data/beehiiv-backup");

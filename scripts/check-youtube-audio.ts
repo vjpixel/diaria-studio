@@ -38,7 +38,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -61,6 +61,7 @@ import {
   refreshYouTubeAccessToken,
   type YouTubeUploadDeps,
 } from "./lib/diaria/youtube-upload.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-youtube-audio.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const USAGE =

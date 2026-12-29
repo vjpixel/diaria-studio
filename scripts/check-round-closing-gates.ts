@@ -31,8 +31,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-round-closing-gates.ts"); // #17821
 
 export type RoundKind = "overnight" | "develop";
 export type GateStatus = "ok" | "falta" | "aviso" | "não verificado";

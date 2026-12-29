@@ -33,7 +33,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadAnunciosConfig } from "../lib/anuncios-produtos-config.ts";
-import { isMainModule } from "../lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "../lib/cli-args.ts";
 import { loadProjectEnv } from "../lib/env-loader.ts";
 import { comTurma, turmaAtualDoRepo } from "../lib/aula-inscritos-atualizacao.ts";
 import { loadKitCursosConfig, resolveKitCursosApiKey, turmaDoInscrito } from "../lib/kit-cursos-utm.ts";
@@ -53,6 +53,7 @@ import {
   verificarColetaKit,
 } from "../lib/aula-delegue.ts";
 import { graphList } from "./meta-graph.ts";
+refuseDryRunEntrypoint(import.meta.url, "aula-delegue/ads-coleta.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 

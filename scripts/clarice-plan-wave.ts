@@ -74,7 +74,7 @@ import {
 } from "./lib/brevo-client.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { dashboardRequestInit } from "./lib/clarice-dashboard-auth.ts"; // #16360
-import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { requireCycleArg, CLARICE_BASE, REPO_ROOT, clariceSegmentsDir } from "./lib/clarice-paths.ts";
 import { readClariceHourTestState } from "./lib/clarice-hour-test.ts";
 import { readClariceEnvioBaseAck, readClariceEnvioCreditCaps } from "./lib/clarice-envio-halt.ts";
@@ -111,6 +111,7 @@ import {
 } from "./clarice-schedule-ramp.ts";
 import { extractPlanCredits } from "./lib/shared/brevo-plan-credits.ts"; // #13994
 import type { BrevoCampaign } from "./lib/shared/brevo-dashboard-types.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-plan-wave.ts"); // #17821
 
 loadProjectEnv();
 

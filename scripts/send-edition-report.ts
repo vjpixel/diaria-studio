@@ -38,7 +38,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runMain } from "./lib/exit-handler.ts";
 import { resolveReadPath } from "./lib/edition-paths.ts";
 import {
@@ -65,6 +65,7 @@ import {
   type GateName,
   type SeriesSummary,
 } from "./edition-manual-edits.ts"; // #9357, #9641
+refuseDryRunEntrypoint(import.meta.url, "send-edition-report.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

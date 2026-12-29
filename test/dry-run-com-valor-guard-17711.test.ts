@@ -134,9 +134,6 @@ const EFFECT_EXCEPTIONS: Record<string, string> = {
   "cohort-retention.ts": "--live escolhe a fonte (API, só leitura, em vez do snapshot); não é flag de efeito",
   "aula-delegue/orcamento.ts": "parseOrcamentoArgs recusa flag desconhecida (checkFlags em lib/aula-delegue.ts)",
   "aula-delegue/pausar.ts": "parsePausarArgs recusa flag desconhecida (checkFlags em lib/aula-delegue.ts)",
-  "gmail-reply.ts": "parser próprio: qualquer flag fora da lista, --dry-run incluído, sai 2 antes de tocar no Gmail",
-  "meta-publicos-remove-cancelados.ts": "parser próprio: só aceita --write e --reenviar; qualquer outro argumento é recusado",
-  "video-medicoes.ts": "--record é o caminho do registro LIDO como entrada, não uma flag de efeito",
   "lib/diaria/publica-phases.ts": "`upload` aqui é nome de parte de fase comparado em dado, não flag do argv",
   "lib/metrics/acquisition-class.ts": "`import` aqui é valor de origem de cadastro comparado em dado, não flag do argv",
   "publish-shorts/corte.ts": "módulo de publish-shorts.ts, que recusa --dry-run com as flags de efeito no entrypoint",
@@ -163,9 +160,13 @@ const REFUSAL =
 /** Chamada do entrypoint no nível do módulo (ou dentro do bloco `isMainModule`). */
 const ENTRY = /^ {0,2}(?:(?:else )?if \(isMainModule\([^\n]*?\)\) )?(?:else |void |await )*(?:process\.exit\(|process\.exitCode = )?(?:await )?(?:main|runCli)\(/m;
 
+const ENTRYPOINT_REFUSAL = /^(?: {2}\(await import\("\.\/lib\/cli-args\.ts"\)\)\.)?refuseDryRunEntrypoint\(import\.meta\.url, "[^"\n]+"[^\n]*\);/m;
+
 /** `undefined` = não recusa de fato; `null` = recusa sempre (sem lista). */
 function refusedEffects(source: string): string[] | null | undefined {
   const src = code(source);
+  // #17821: recusa sem lista, logo depois dos imports (posição conferida no guard abaixo).
+  if (ENTRYPOINT_REFUSAL.test(src)) return null;
   const call = src.match(REFUSAL);
   if (!call) return undefined;
   const entry = src.search(ENTRY);
@@ -290,17 +291,7 @@ const EXTERNAL_WRITE: RegExp[] = [
   /(?<!function )\b(?:wranglerKv(?:Put|Delete)|sendPushNotification|sendGmail\w*|addPr(?:Labels)?\w*Rest|postToWorkerQueue|(?:create|update|delete|schedule|publish|send|upload|push|submit)(?=[A-Z])\w*(?:Broadcast|Campaign|Subscriber|Draft|Images|Sitemap|Thumbnail|File)\w*)\s*\(/,
 ];
 
-const EXTERNAL_EXCEPTIONS: Record<string, string> = {
-  "build-cursos-page.ts": "o POST é do JavaScript da página gerada; o script só grava arquivo local",
-  "build-livros-page.ts": "o POST é do JavaScript da página gerada; o script só grava arquivo local",
-  "clarice-healthcheck.ts": "POST é o ping de saúde da API de correção; não grava nada",
-  "cloudflare-plan.ts": "POST é consulta GraphQL de leitura",
-  "kit-provider-split.ts": "POST é o filtro de inscritos do Kit, leitura",
-  "run-image-crop-reviewer.ts": "updateEstiloRegenStateFile grava estado local",
-  "seo-index-check.ts": "POST é consulta à API de inspeção; grava só em data/",
-  "seo-pull.ts": "POST é consulta de relatório; grava só em data/",
-  "verify-twitter-posts.ts": "POST é consulta GraphQL; grava só o status local",
-};
+const EXTERNAL_EXCEPTIONS: Record<string, string> = {};
 
 /** Agem sem flag nenhuma: a recusa é sem lista de flags. */
 const ACT_BY_DEFAULT = [

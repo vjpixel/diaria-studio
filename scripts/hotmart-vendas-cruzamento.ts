@@ -34,7 +34,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import {
   DEFAULT_DB_PATH,
@@ -52,6 +52,7 @@ import {
   type ConferenciaReembolso,
   type RelatorioCruzamento,
 } from "./lib/hotmart-vendas-cruzamento.ts";
+refuseDryRunEntrypoint(import.meta.url, "hotmart-vendas-cruzamento.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;

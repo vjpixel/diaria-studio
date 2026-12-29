@@ -41,9 +41,10 @@
  */
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { assertCampaignQuotaHeadroom, exitAfterCampaignQuotaKvFlush, fetchCampaignsByStatus, refreshCampaignQuotaStateFromKv } from "./lib/brevo-client.ts"; // #12870
 import { findOverlappingListCampaigns, type ListOverlap } from "./lib/clarice-overlap.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-audit-overlap.ts"); // #17821
 
 loadProjectEnv();
 

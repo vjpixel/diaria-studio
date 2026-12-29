@@ -29,11 +29,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { aggregateFaceCompare, type FaceCompareReport } from "./lib/diaria/video-face-compare.ts";
 import { resolveVideoPython } from "./lib/diaria/video-montage-env.ts";
 import { aggregateVadVote, measureVadVote, type VadProbs, type VadVoteReport } from "./lib/diaria/video-vad-vote.ts";
 import type { EditionRecord } from "./lib/diaria/video-xml-vs-final.ts";
+refuseDryRunEntrypoint(import.meta.url, "video-medicoes.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const VAD_PY = join(ROOT, "scripts", "video", "vad_probs.py");

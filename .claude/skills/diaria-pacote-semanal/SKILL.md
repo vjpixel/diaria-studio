@@ -1,16 +1,17 @@
 ---
 name: diaria-pacote-semanal
-description: Pacote semanal numa sessão só (#13022) — retro (carrosséis de sábado e domingo), newsletter semanal do LinkedIn, post da Stack e e-mail semanal do Claude (Claude em Dia), com seleção por clique compartilhada e UM gate consolidado; depois do sim agenda a retro, aprova a Stack e agenda o Claude em Dia. Uso — `/diaria-pacote-semanal [AAMMDD-do-sabado] [--no-gates]`.
+description: Pacote semanal numa sessão só (#13022) — retro (carrosséis de sábado e domingo), newsletter semanal do LinkedIn, post da Stack, e-mail semanal do Claude (Claude em Dia) e resumo semanal dos apoiadores, com seleção por clique compartilhada e UM gate consolidado; depois do sim agenda a retro, aprova a Stack e agenda os dois e-mails. Uso — `/diaria-pacote-semanal [AAMMDD-do-sabado] [--no-gates]`.
 disable-model-invocation: true
 ---
 
 # /diaria-pacote-semanal
 
-Produz numa invocação os quatro conteúdos semanais que saem de quatro skills
+Produz numa invocação os cinco conteúdos semanais, quatro deles de skills
 separadas, cortando o tempo do editor: em vez de revisar 4 a 5 prévias com
 um gate cada, ele revisa UM Artifact com uma seção por produto e aprova uma
 vez (decisões do editor de 13/11/2026 na #13022; o Claude em Dia entrou em
-12/12/2026, #15394).
+12/12/2026, #15394). O quinto produto, o **resumo semanal dos apoiadores**
+(#17315, 29/12/2026), não tem skill própria: os comandos dele vivem aqui.
 
 **Orquestra, não funde (#4456 segue de pé).** `/diaria-retro-semanal`,
 `/diaria-linkedin-semanal`, `/diaria-stack` e `/diaria-claude-semanal`
@@ -77,13 +78,15 @@ lido apontar outra seção da mesma skill, `--list` mostra as âncoras.
   (#13022, #15394: ele nunca sai sem o editor). O resumo final lista os três
   como pendentes; o Claude em Dia fica com o rascunho e a prévia prontos, e
   `/diaria-claude-semanal {D}` recomeça pela coleta (reaproveitando o
-  `02-draft.json` existente) até chegar ao gate dele.
+  `02-draft.json` existente) até chegar ao gate dele. O resumo dos
+  apoiadores também não é agendado sem o editor (#17315): fica com a prévia
+  pronta, na mesma lista de pendentes.
 
 ## Âncoras (derivadas uma vez, no Passo 0)
 
 | Âncora | Valor | Quem usa |
 |---|---|---|
-| `{S}` | o sábado | retro (`--saturday`), highlights publica no próprio sábado |
+| `{S}` | o sábado | retro (`--saturday`), highlights publica no próprio sábado; resumo dos apoiadores (`--saturday`, envio em `{D}` 09:00 BRT) |
 | `{D}` | `{S}` + 1 | dia do carrossel clicked e semana do Claude em Dia (`--week {D}`, envio 18:00 BRT) |
 | `{M}` | `{S}` + 2 (segunda) | LinkedIn (`--publish-monday`) e Stack (`--publish-monday`) |
 | `{cycle}` | `{YY}w{WW}` da semana de conteúdo | `data/weekly/{cycle}/` (LinkedIn, Stack, seleção compartilhada) |
@@ -111,6 +114,11 @@ O `{cycle}` sai impresso pelo Passo 1 (`weekly-shared-selection.ts`).
   pula semana, então o gate não tem opção de tirá-lo do pacote. Clarice fora
   aqui NÃO é halt: segue com o texto humanizado e avisa no gate (exit 6 do
   Passo 4 de `/diaria-claude-semanal`).
+- **Resumo dos apoiadores (#17315):** o `--send` só depois do sim do editor no
+  gate consolidado, nunca com `--no-gates` e nunca dentro de
+  `/diaria-overnight`, `/diaria-develop` ou `/diaria-continuo`. O texto é o já
+  publicado nas edições: sem humanizador nem Clarice, salvo trecho novo
+  escrito a pedido do editor.
 - **Humanizador + Clarice (com `clarice-filter.ts`, #11798) só em texto
   NOVO:** resumos da retro, abertura/notas/descrição de vídeo da Stack, post
   de feed do LinkedIn, intro/assunto/itens do Claude em Dia. Manchetes do LinkedIn (#8818) e destaques da Stack
@@ -179,7 +187,10 @@ O `{cycle}` sai impresso pelo Passo 1 (`weekly-shared-selection.ts`).
      com `status: "sent"` (broadcast agendado ou enviado) = concluído. Outro
      status (`pending`, `cancel-failed`) ou arquivo ilegível é ambíguo: não
      produzir de novo, seguir a tabela do Passo 7 de `/diaria-claude-semanal`
-     e listar como exceção no Passo 8.
+     e listar como exceção no Passo 8;
+   - resumo dos apoiadores: `data/apoio-semanal/{S}/published.json` com
+     `status: "sent"` = concluído. Outro status é ambíguo: conferir Broadcasts
+     no Kit e listar como exceção no Passo 8.
    Texto já escrito e já passado pelo humanizador/Clarice também é
    reaproveitado: os trilhos de cada produto (`06-summaries.json` com
    `summary_clarice`, `circle-stack-copy.json` aplicado na seleção,
@@ -366,6 +377,15 @@ Na mesma leva:
   `data/claude-semanal/{D}/_internal/claude-semanal-preview.html`. Blast
   radius bloqueado no sync da tag ou exit 2 de tag vazia: parar este produto
   e levar ao gate, sem segurar os outros.
+- Resumo dos apoiadores (#17315):
+  `npx tsx scripts/publish-apoio-semanal-kit.ts --saturday {S} --rebuild`
+  (monta o rascunho com os cliques de agora, por cima do que a task de sábado
+  07:30 deixou; não toca o Kit). A prévia sai em
+  `data/apoio-semanal/{S}/preview.html`; guardar o `sha` e o `sendAt` do JSON.
+  Recusa por rascunho já ajustado (retomada): rodar sem `--rebuild`. Outro
+  exit 2: produto parado, sem segurar os outros; levar o motivo ao gate e
+  **não** mostrar a `preview.html` antiga. Os `AVISO:` do stderr vão ao bloco
+  de avisos.
 
 **Paste antecipado (#13037):** assim que o render do LinkedIn terminar,
 enquanto os outros renders rodam, se `chromeAvailable: true` e sem
@@ -419,7 +439,11 @@ Antes de publicar, nas páginas montadas à mão (doctype e charset, #13055):
      apoio, embutida e linkada): assunto e as 3 opções, itens por seção com
      o "como usar", audiência (`tag`, `audienceMemberCount` membros) e o
      horário (`sendAt` em BRT), como o gate do Passo 6 de
-     `/diaria-claude-semanal`.
+     `/diaria-claude-semanal`;
+   - resumo dos apoiadores (o `preview.html` como página de apoio, embutida e
+     linkada): assunto, itens por seção e o horário (`sendAt` em BRT:
+     `{D}` 09:00, ou daqui a 5 min se já passou). A seleção dele é própria:
+     troca no ranking compartilhado não o altera.
 3. **O ranking compartilhado** (título, edição, taxa, onde cada item entrou)
    para o editor trocar um item sem abrir arquivo.
 4. **Status do paste do LinkedIn:** rascunho colado e auditoria aceita,
@@ -466,7 +490,15 @@ mesmo endereço:
   editor (assunto livre, item reescrito); escolher uma das 3 opções de
   assunto só grava o subject e refaz o item 2 do Passo 5 dele, como na skill
   isolada. Depois, a prévia (`--check-audience`) é refeita. Não existe ajuste
-  "pular a semana".
+  "pular a semana";
+- resumo dos apoiadores: assunto e texto de prévia em
+  `data/apoio-semanal/{S}/draft.json`, corpo em `draft.html` (edição
+  cirúrgica: tirar item, trocar frase). Depois, rodar
+  `publish-apoio-semanal-kit.ts --saturday {S}`, sem `--rebuild`, que refaz só
+  a prévia e dá um `sha` novo (o anterior deixa de valer). O editor pode deixar
+  o resumo fora da semana: rodar
+  `publish-apoio-semanal-kit.ts --saturday {S} --pular` (silencia o aviso de
+  pendência), não agendar e listar no Passo 8.
 
 **Invalidar o rascunho após ajustes:** depois de `--swap` ou `--pick` (ou `--order`),
 reexecutar a seleção e o render dos produtos afetados. Se o HTML ou título
@@ -532,7 +564,17 @@ Com o "aprovar":
      exige decisão do editor. A seleção compartilhada não toca este
      produto: o `--send` não roda se o item 1 sair com exit ≠ 0 (aí tudo
      volta ao gate); o exit do próprio `--send` segue só a tabela do Passo 7
-     de `/diaria-claude-semanal`.
+     de `/diaria-claude-semanal`;
+   - resumo dos apoiadores:
+     `npx tsx scripts/publish-apoio-semanal-kit.ts --saturday {S} --send --sha {sha}`,
+     com o `sha` da prévia mostrada no gate. **Só roda se o Passo 5 dele
+     terminou limpo**; parado ali, é exceção pendente no Passo 8. O script
+     recusa se o rascunho mudou depois da prévia: refazê-la e voltar ao gate.
+     Sincroniza a tag, agenda o rascunho revisado para `{D}` 09:00 BRT (ou para
+     daqui a 5 min, se já passou) e relê no Kit. `sem-destinatarios` = ninguém
+     marcou o resumo: nada criado, e não é erro. Exit 2 = recusa antes de
+     criar; exit 1 = incidente: mostrar a mensagem ao editor e não reexecutar
+     antes de conferir Broadcasts no Kit.
 3. Se `chromeAvailable: false`, não tentar o paste: marcar LinkedIn como
    pendente e gerar o handoff no Passo 8, sem nova pergunta.
    Se `chromeAvailable: true`, reaproveitar o paste e a auditoria do Passo 5.
@@ -548,7 +590,8 @@ Com o "aprovar":
 Com `--no-gates`: sem o item 1 (ninguém aprovou nada); só a retro do item
 2, com `--allow-suggested-ties` no `--schedule` (o único lugar onde essa
 flag é usada). Stack não é aprovada, o LinkedIn não é colado e o Claude em
-Dia não é agendado (fica pendente com a prévia pronta, #15394).
+Dia não é agendado (fica pendente com a prévia pronta, #15394). O resumo dos
+apoiadores também não (#17315).
 
 ## Passo 8 — Lista única ao editor (Passo 9 do LinkedIn)
 
@@ -559,7 +602,8 @@ A skill termina aqui, com uma lista só:
   apoiadores Clube+ agendado (horário BRT e broadcast; ou o motivo de não
   estar, #15391), Claude em Dia agendado
   (broadcast id, horário BRT, membros da tag, volume; ou `ja-enviado` da
-  retomada), artigo do LinkedIn colado e
+  retomada), resumo dos apoiadores agendado (broadcast, horário BRT, membros;
+  ou `sem-destinatarios`), artigo do LinkedIn colado e
   auditado no rascunho **somente se executado com auditoria aceita**, link do Artifact.
 - **Falta à mão (#8031):** somente capa e agendamento do LinkedIn no fluxo
   com rascunho auditado. Entregar a capa (`data/weekly/{cycle}/04-d1-2x1.jpg`
@@ -590,7 +634,10 @@ A skill termina aqui, com uma lista só:
   `/diaria-claude-semanal {D}` no gate dele); Claude em Dia pendente por
   "abortar" no gate ou por Passo 5 parado (blast radius, tag vazia), também
   com `/diaria-claude-semanal {D}`; Claude em Dia com registro
-  ambíguo ou `--send` com exit 1/3. Listar somente as exceções que de fato ocorreram.
+  ambíguo ou `--send` com exit 1/3; resumo dos apoiadores não agendado, com o
+  motivo (para sair até domingo: refazer a prévia sem `--rebuild`, mostrar ao
+  editor e, com o sim, rodar o `--send` do Passo 7 com o `sha` dela; a
+  task `Diaria-Apoio-Semanal-Pendente` avisa por e-mail no sábado 18:00). Listar somente as exceções que de fato ocorreram.
 
 ### Handoff automático para o Neo sem Chrome (#13053)
 

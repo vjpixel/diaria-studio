@@ -22,10 +22,11 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import type { KeywordIdea, SeedContamination } from "./lib/google-keyword-planner.ts";
 import { buildPautaTopics, mergeIdeaSources, renderPautaReport } from "./lib/video-pauta.ts";
+refuseDryRunEntrypoint(import.meta.url, "video-pauta-report.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

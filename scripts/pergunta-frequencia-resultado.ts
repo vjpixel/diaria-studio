@@ -36,7 +36,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
   getBroadcast,
@@ -58,6 +58,7 @@ import {
 import { findTagIdByName, KIT_TEST_SEND_TAG_NAME } from "./lib/kit-broadcasts.ts";
 import { fetchTagMembers } from "./lib/kit-apoio-tag-sync.ts";
 import { apurarFrequencia, formatarResultado, type BroadcastVotos } from "./lib/pergunta-frequencia-resultado.ts";
+refuseDryRunEntrypoint(import.meta.url, "pergunta-frequencia-resultado.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const KIT_MIN_INTERVAL_MS = 600;

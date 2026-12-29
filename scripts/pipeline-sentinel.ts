@@ -69,7 +69,7 @@ import { checkEditionSyncConflicts } from "./lib/invariant-checks/stage-4.ts";
 import { recordFactCheckWarning, stage6FactCheckWarning } from "./lib/fact-check-presence.ts";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveEditionDir as resolveFindEditionDir } from "./lib/find-current-edition.ts";
 import { getRulesForStage } from "./lib/invariant-checks/index.ts";
 import type { InvariantViolation } from "./lib/invariant-checks/types.ts";
@@ -102,6 +102,7 @@ import {
   saveDoc,
   STAGES,
 } from "./update-stage-status.ts";
+refuseDryRunEntrypoint(import.meta.url, "pipeline-sentinel.ts"); // #17821
 
 /**
  * #1563: when a stage sentinel is written, auto-update stage-status to mark

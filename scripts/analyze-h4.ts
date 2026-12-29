@@ -33,7 +33,8 @@ import Papa from "papaparse";
 import { canonicalize } from "./lib/url-utils.ts";
 import { dateToEdition, type CtrRow, recordToCtrRow } from "./analyze-scorer-impact.ts";
 import { isAprofundeAnchor, isNonEditorialHost } from "./lib/ctr-utils.ts";
-import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts"; // #2834
+import { parseArgsWithTrueDefault as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts"; // #2834
+refuseDryRunEntrypoint(import.meta.url, "analyze-h4.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

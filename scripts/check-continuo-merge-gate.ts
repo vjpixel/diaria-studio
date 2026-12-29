@@ -67,7 +67,7 @@
 import { checkContinuoPrSessionClaims } from "./lib/pr-session-claim-gate.ts";
 import { resolveRepoRoot } from "./lib/session-registry.ts";
 import { spawnSync } from "node:child_process";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { evaluatePrChecksGate } from "./lib/pr-checks-gate.ts";
 import { classifyChangedPaths } from "./lib/sensitive-path-guard.ts";
 import { isTrustedItemAuthor, itemAuthorFromRest } from "./lib/trusted-item-author.ts";
@@ -81,6 +81,7 @@ import { evaluateContinuoMergeGate, parseOpenThreadAuthors, type ContinuoMergeGa
 import { checkHubProsePr } from "./lib/hub-prose-gate.ts";
 import { evaluatePrRetido } from "./lib/pr-retido-para-editor.ts";
 import { normalizeMergeable, rereadMergeableWhileUnknown, sleepSync } from "./lib/mergeable-reread.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-continuo-merge-gate.ts"); // #17821
 
 /**
  * #6926: reusa o MESMO valor do limiar de tamanho de diff que já decide

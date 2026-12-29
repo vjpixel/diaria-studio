@@ -31,7 +31,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getIntArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
 import {
   DEFAULT_ORPHAN_THRESHOLD_MS,
@@ -40,6 +40,7 @@ import {
   type OrphanRevertPr,
   type RevertPrCandidate,
 } from "./lib/revert-calibration-orphan.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-revert-calibration-prs.ts"); // #17821
 
 interface GhPrListItem {
   number: number;

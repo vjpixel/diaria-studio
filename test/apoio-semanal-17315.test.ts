@@ -6,7 +6,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +30,7 @@ import { runKitFrioSync, type KitFrioDeps } from "../scripts/sync-kit-frio.ts";
 import { handlePreferenciasPost } from "../workers/artigos/src/preferencias.ts";
 import { computePrefToken, prefTokenKvKey } from "../scripts/lib/shared/apoio-preferencias.ts";
 import { apoioSemanalWindow, renderApoioSemanalEmail, selectApoioSemanal } from "../scripts/lib/apoio-semanal.ts";
-import { defaultSaturday, runApoioSemanal, type ApoioSemanalDeps } from "../scripts/publish-apoio-semanal-kit.ts";
+import { avisarPendente, defaultSaturday, main, pularSemana, runApoioSemanal, type ApoioSemanalDeps } from "../scripts/publish-apoio-semanal-kit.ts";
 import { handleGet, handlePost, type Env } from "../workers/apoiador/src/index.ts";
 import { apoiadorTokenKvKey, type ApoiadorToken } from "../scripts/lib/shared/apoiador-token.ts";
 import { apoioLevelKvKey } from "../scripts/lib/shared/apoio-level-verify.ts";
@@ -444,10 +444,15 @@ describe("#17315 — envio", () => {
       deleteBroadcast: async () => {},
       ...override,
     });
-    const run = async (send: boolean, now = NOW) =>
-      runApoioSemanal({ rootDir: root, saturday: "270102", send, log: silent, now: () => now, deps: await deps() });
+    const semRascunho = async (send: boolean, now = NOW, rebuild = false, sha?: string) =>
+      runApoioSemanal({ rootDir: root, saturday: "270102", send, rebuild, sha, log: silent, now: () => now, deps: await deps() });
+    // O envio exige rascunho: a revisão do editor vem antes.
+    const run = async (send: boolean, now = NOW) => {
+      const previa = await semRascunho(false, now);
+      return send && previa.kind === "dry-run" ? semRascunho(true, now, false, previa.sha) : previa;
+    };
     const record = () => join(root, "data/apoio-semanal/270102/published.json");
-    return { root, kit, created, run, record };
+    return { root, kit, created, run, semRascunho, record };
   }
 
   it("chave desligada: --send não toca o Kit", async () => {
@@ -464,14 +469,147 @@ describe("#17315 — envio", () => {
     assert.equal(created.length + kit.calls.created, 0);
   });
 
-  it("agenda sábado 08:00 BRT, privado, só na tag, e não repete a semana", async () => {
+  it("agenda domingo 09:00 BRT, privado, só na tag, e não repete a semana", async () => {
     const { run, created } = setup(ON);
     const r = await run(true);
-    assert.deepEqual(r, { kind: "agendado", broadcastId: 99, sendAt: "2027-01-02T11:00:00.000Z", members: 2 });
+    assert.deepEqual(r, { kind: "agendado", broadcastId: 99, sendAt: "2027-01-03T12:00:00.000Z", members: 2 });
     assert.equal(created[0].public, false);
     assert.deepEqual(created[0].subscriber_filter, [{ all: [{ type: "tag", ids: [7] }] }]);
     assert.equal((await run(true)).kind, "ja-enviado");
     assert.equal(created.length, 1);
+  });
+
+  it("sem rascunho revisado, --send recusa e nada é criado", async () => {
+    const { semRascunho, created, kit } = setup(ON);
+    await assert.rejects(() => semRascunho(true), /sem rascunho revisado/);
+    assert.equal(created.length + kit.calls.created, 0);
+  });
+
+  it("o envio usa o rascunho ajustado, e --rebuild não o descarta", async () => {
+    const { root, semRascunho, created } = setup(ON);
+    await semRascunho(false);
+    const dir = join(root, "data/apoio-semanal/270102");
+    const meta = JSON.parse(readFileSync(join(dir, "draft.json"), "utf8"));
+    writeFileSync(join(dir, "draft.json"), JSON.stringify({ ...meta, subject: "Assunto do editor" }));
+    writeFileSync(join(dir, "draft.html"), readFileSync(join(dir, "draft.html"), "utf8").replace("O que saiu", "Texto do editor"));
+
+    const previa = await semRascunho(false);
+    assert.equal(previa.kind === "dry-run" && previa.subject, "Assunto do editor");
+    assert.ok(readFileSync(join(dir, "preview.html"), "utf8").includes("Texto do editor"));
+    await semRascunho(true, NOW, false, previa.kind === "dry-run" ? previa.sha : "");
+    assert.equal(created[0].subject, "Assunto do editor");
+    assert.ok(String(created[0].content).includes("Texto do editor"));
+
+    await assert.rejects(() => semRascunho(false, NOW, true), /já tem registro de envio/);
+    rmSync(join(dir, "published.json"));
+    await assert.rejects(() => semRascunho(false, NOW, true), /foi ajustado/);
+  });
+
+  it("--send recusa sem o sha da prévia aprovada, ou com rascunho mudado depois dela", async () => {
+    const { root, semRascunho, created, kit } = setup(ON);
+    const previa = await semRascunho(false);
+    const sha = previa.kind === "dry-run" ? previa.sha : "";
+    await assert.rejects(() => semRascunho(true), /não é o que o editor aprovou/);
+    const html = join(root, "data/apoio-semanal/270102/draft.html");
+    writeFileSync(html, readFileSync(html, "utf8") + " ");
+    await assert.rejects(() => semRascunho(true, NOW, false, sha), /não é o que o editor aprovou/);
+    assert.equal(created.length + kit.calls.created, 0);
+  });
+
+  it("erro intencional recolocado no ajuste recusa a prévia, sem dar sha", async () => {
+    const { root, semRascunho } = setup(ON);
+    await semRascunho(false);
+    const interno = join(root, "data/editions/2612/261228/_internal");
+    mkdirSync(interno, { recursive: true });
+    writeFileSync(join(interno, "intentional-error.json"), JSON.stringify({ category: "ortografico", wrong_value: "D'Amodeix", correct_value: "D'Amodei" }));
+    const html = join(root, "data/apoio-semanal/270102/draft.html");
+    writeFileSync(html, readFileSync(html, "utf8") + "<p>Dario D&#39;Amodeix falou.</p>");
+    await assert.rejects(() => semRascunho(false), /erro intencional/);
+  });
+
+  it("--pular recusa semana já registrada", async () => {
+    const { root, run } = setup(ON);
+    await run(true);
+    assert.throws(() => pularSemana(root, "270102"), /cancele o broadcast/);
+  });
+
+  it("a prévia informa o horário real, também no domingo atrasado", async () => {
+    const { semRascunho } = setup(ON);
+    const quando = async (iso: string) => {
+      const r = await semRascunho(false, new Date(iso));
+      return r.kind === "dry-run" && r.sendAt;
+    };
+    assert.equal(await quando("2027-01-02T15:00:00Z"), "2027-01-03T12:00:00.000Z");
+    assert.equal(await quando("2027-01-03T15:00:00Z"), "2027-01-03T15:05:00.000Z");
+  });
+
+  it("horário dos dois passos em volta do envio", () => {
+    const task = (n: string) => SCHEDULED_TASKS.find((t) => t.name === n)!;
+    const aviso = task("Diaria-Apoio-Semanal-Pendente");
+    assert.deepEqual(aviso.schedule, { kind: "weekly", dayOfWeek: "Saturday", hour: 18, minute: 0 });
+    assert.deepEqual(aviso.steps[0].args, ["--avisar-pendente"]);
+    const tag = task("Diaria-Apoio-Semanal-Tag");
+    assert.deepEqual(tag.schedule, { kind: "weekly", dayOfWeek: "Sunday", hour: 8, minute: 20 });
+    assert.deepEqual(tag.steps[0].args, ["--push"]);
+  });
+
+  it("uma flag de modo por vez", async () => {
+    assert.equal(await main(rootWith(PILOTO), ["--send", "--rebuild"]), 2);
+  });
+
+  it("sync da tag recusa perder mais da metade, salvo --force-blast-radius", async () => {
+    const root = rootWith(ON);
+    const naTag = [SO_SEMANAL, AS_DUAS, "c@example.com", "dd@example.com", "eee@example.com", "ffff@example.com"];
+    const kit = fakeKit([SO_SEMANAL], naTag);
+    const sync = async (forceBlastRadius: boolean) =>
+      syncApoioSemanalTag({ rootDir: root, push: true, forceBlastRadius, log: silent, deps: kit.deps, prefDeps: await store(ESCOLHAS) });
+    await assert.rejects(() => sync(false), /tiraria 5 de 6/);
+    assert.deepEqual(kit.calls.removed, []);
+    await sync(true);
+    assert.equal(kit.calls.removed.length, 5);
+  });
+
+  it("rascunho pela metade recusa", async () => {
+    const { root, semRascunho, created } = setup(ON);
+    await semRascunho(false);
+    writeFileSync(join(root, "data/apoio-semanal/270102/draft.html"), "");
+    await assert.rejects(() => semRascunho(true), /rascunho incompleto/);
+    assert.equal(created.length, 0);
+  });
+
+  it("nenhuma task envia: só o gate do editor chama --send", () => {
+    for (const task of SCHEDULED_TASKS) {
+      for (const step of task.steps.filter((s) => s.script === "scripts/publish-apoio-semanal-kit.ts")) {
+        assert.ok(!(step.args ?? []).includes("--send"), task.name);
+      }
+    }
+  });
+
+  it("avisa o editor só enquanto a semana não está resolvida", async () => {
+    const avisar = async (root: string, ok = true) => {
+      const enviados: string[] = [];
+      const sendPush = async (m: { body: string }) => (enviados.push(m.body), ok ? { ok } : { ok, error: "sem rede" });
+      const avisou = await avisarPendente({ rootDir: root, saturday: "270102", log: silent, sendPush });
+      assert.equal(enviados.length, avisou ? 1 : 0);
+      return avisou ? enviados[0] : null;
+    };
+    const { root, run, record } = setup(ON);
+    await run(false);
+    assert.match((await avisar(root)) ?? "", /ainda não foi aprovado/);
+    await assert.rejects(() => avisar(root, false), /não enviado: sem rede/);
+    await run(true);
+    assert.equal(await avisar(root), null);
+    writeFileSync(record(), JSON.stringify({ status: "pending" }));
+    assert.match((await avisar(root)) ?? "", /status pending/);
+
+    const vazia = setup(ON, [NAO_ESCOLHEU]);
+    await vazia.run(true);
+    assert.equal(await avisar(vazia.root), null);
+    assert.equal(await avisar(setup(PILOTO).root), null);
+    const pulada = setup(ON).root;
+    pularSemana(pulada, "270102");
+    assert.equal(await avisar(pulada), null);
+    await assert.rejects(() => avisarPendente({ rootDir: pulada, saturday: "270103", log: silent }), /não é um sábado/);
   });
 
   it("audiência não confirmada: apaga o broadcast e não grava sent", async () => {
@@ -479,7 +617,7 @@ describe("#17315 — envio", () => {
     const { run, record } = setup(ON, APOIAM, {
       getBroadcast: async () => {
         if (gone) throw new KitApiError("não existe", 404, "");
-        return { subscriber_filter: [], status: "scheduled", send_at: "2027-01-02T11:00:00Z", public: false };
+        return { subscriber_filter: [], status: "scheduled", send_at: "2027-01-03T12:00:00Z", public: false };
       },
       deleteBroadcast: async () => void (gone = true),
     });
@@ -491,7 +629,7 @@ describe("#17315 — envio", () => {
   // #17592 — releitura sem `status` (opcional na doc do Kit) não apaga o agendado.
   const reread = (created: Record<string, unknown>[], extra: Record<string, unknown>) => ({
     subscriber_filter: created[0]?.subscriber_filter,
-    send_at: "2027-01-02T11:00:00Z",
+    send_at: "2027-01-03T12:00:00Z",
     public: false,
     ...extra,
   });
@@ -515,7 +653,7 @@ describe("#17315 — envio", () => {
   for (const [nome, extra, motivo] of [
     ["status draft", { status: "draft" }, /não ficou agendado/],
     ["send_at nulo", { send_at: null }, /não ficou agendado/],
-    ["send_at divergente", { send_at: "2027-01-03T11:00:00Z" }, /send_at divergente/],
+    ["send_at divergente", { send_at: "2027-01-04T11:00:00Z" }, /send_at divergente/],
     ["filtro divergente sem status", { subscriber_filter: [] }, /audiência não confirmada/],
   ] as const) {
     it(`#17592: ${nome} cancela o broadcast`, async () => {

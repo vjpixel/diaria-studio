@@ -64,7 +64,7 @@ loadProjectEnv();
 import { existsSync, readFileSync, readdirSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveWeeklyEditionDirs } from "./lib/select-weekly-d1.ts";
 import { readReviewedMdScrubbed } from "./lib/intentional-error-scrub.ts";
 import {
@@ -84,6 +84,7 @@ import { resolveWeeklyImageUrls, computeWeeklyScheduledAt, DEFAULT_WEEKLY_TIME, 
 import { formatTwitterWeekly, TWITTER_WEEKLY_MAX_ITEMS, type WeeklyInstagramMode } from "./lib/format-weekly-social.ts";
 import { readSocialPublished, RESUME_SKIP_STATUSES } from "./lib/social-published-store.ts";
 import { parseEditionDate } from "./compute-social-schedule.ts";
+refuseDryRunEntrypoint(import.meta.url, "prep-weekly-twitter.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

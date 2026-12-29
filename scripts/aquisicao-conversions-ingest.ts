@@ -60,7 +60,7 @@
 import "dotenv/config";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { brtDateOf, shiftDate } from "./lib/ads-rolling-window.ts";
 import type { PanelInput } from "./aquisicao-reconcile.ts";
@@ -78,6 +78,7 @@ import {
   type GaqlConversionsApiRow,
   type DailyConversionCount,
 } from "./lib/google-ads-ingest.ts";
+refuseDryRunEntrypoint(import.meta.url, "aquisicao-conversions-ingest.ts"); // #17821
 
 /** Dia BRT a processar por default: o dia ANTERIOR ao instante de execução
  *  — mesma convenção de `aquisicao-reconcile-daily.ts` (roda de manhã sobre

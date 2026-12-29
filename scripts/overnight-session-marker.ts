@@ -109,8 +109,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { autonomousRefusal } from "./lib/overnight-model-probe-record.ts";
+refuseDryRunEntrypoint(import.meta.url, "overnight-session-marker.ts"); // #17821
 
 /** Fases da rodada (#4450) — ver docblock do topo do arquivo. */
 export type OvernightPhase = "briefing" | "autonomous";

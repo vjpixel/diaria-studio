@@ -55,7 +55,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { loadUnifiedEditionCache, type UnifiedCachedPost } from "./lib/shared/edition-cache-reader.ts";
 import { convertBeehiivHtmlToMarkdown } from "./lib/shared/edition-html-convert.ts";
@@ -104,6 +104,7 @@ import {
   formatJevAuthWarning,
   type JevBrazilSummary,
 } from "./collect-monthly.ts";
+refuseDryRunEntrypoint(import.meta.url, "collect-annual.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_TOP_K = 10;

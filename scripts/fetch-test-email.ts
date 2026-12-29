@@ -64,11 +64,12 @@
 
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { expandFileArgs, isMainModule, parseArgsSimple } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule, parseArgsSimple, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import type { GmailMessagePart } from "./lib/schemas/gmail.ts";
 import { parseGmailThread, type GmailThread } from "./lib/schemas/gmail.ts";
 import { evaluateDeliveredSize, type DeliveredSizeResult } from "./lint-test-email-size.ts";
 import { KIT_TEST_SUBJECT_PREFIX } from "./lib/shared/kit-test-broadcast.ts";
+refuseDryRunEntrypoint(import.meta.url, "fetch-test-email.ts"); // #17821
 
 const GMAIL_API = "https://www.googleapis.com/gmail/v1/users/me";
 

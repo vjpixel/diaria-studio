@@ -38,7 +38,7 @@ import { fileURLToPath } from "node:url";
 import { braveSearch, freshnessForWindow, type BraveWebResult, type BraveSearchResponse } from "./lib/brave-search.ts";
 import { isAggregator } from "./lib/aggregator-blocklist.ts";
 import { containsAITerms } from "./lib/ai-relevance.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { isNonEditorialForSource } from "./lib/non-editorial-paths.ts"; // #1559 A, #11338
 import { fetchOgMetadata } from "./lib/extract-og.ts"; // #1559 B
 import { decodeTextEntities } from "./lib/decode-text-entities.ts"; // #14680
@@ -46,6 +46,7 @@ import { recordBraveCredit } from "./lib/brave-credits.ts"; // #1558
 import { getHowToDiscoveryQueries } from "./lib/use-melhor-curation.ts"; // #2278
 import { getNegativeImpactDiscoveryQueries } from "./lib/negative-impact-curation.ts"; // #3916, #3918
 import { loadSearchDemandIdeas, pickSearchDemandDiscoveryQueries } from "./lib/search-demand-curation.ts"; // #8370 Peça 1
+refuseDryRunEntrypoint(import.meta.url, "fetch-websearch-batch.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

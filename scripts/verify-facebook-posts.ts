@@ -46,7 +46,7 @@ import { fileURLToPath } from "node:url";
 // Re-exports mantidos pra compat com callers (#650 backward compat).
 import type { PostEntry, SocialPublished } from "./lib/social-published-store.ts";
 import { rewriteSocialPosts } from "./lib/social-published-store.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadResolvedFacebookPages, resolveFacebookPageForEntry } from "./lib/facebook-pages.ts"; // #10458
 import { editionDir as editionDirPath } from "./lib/edition-paths.ts";
@@ -54,6 +54,7 @@ import { discoverExtraSocialStores, lookbackEditions } from "./lib/social-reconc
 export type { PostEntry, SocialPublished };
 import { facebookGraphIdForEntry, resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
 import { facebookScheduledMs } from "./publish-shorts/facebook.ts"; // #16582
+refuseDryRunEntrypoint(import.meta.url, "verify-facebook-posts.ts"); // #17821
 export { resolveGraphPostId };
 
 /**

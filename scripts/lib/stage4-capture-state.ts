@@ -30,8 +30,9 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { expandFileArgs, isMainModule, parseArgs } from "./cli-args.ts";
+import { expandFileArgs, isMainModule, parseArgs, refuseDryRunEntrypoint } from "./cli-args.ts";
 import { acquireLock, releaseLock } from "./file-lock.ts";
+refuseDryRunEntrypoint(import.meta.url, "lib/stage4-capture-state.ts"); // #17821
 
 export interface Stage4CaptureState {
   /** URL prevista do bloco WhatsApp do D1 (`buildWhatsappEditionUrl`, #4570).

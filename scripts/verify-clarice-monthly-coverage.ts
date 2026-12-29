@@ -34,7 +34,7 @@
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
 
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   fetchCampaignsListPage,
   mapLimit,
@@ -57,6 +57,7 @@ import {
   type CoverageCampaign,
 } from "./lib/clarice-monthly-coverage.ts";
 import { STATS_CACHE_KV_NAMESPACE_ID, CAMPAIGNS_FETCH_RESERVE } from "./clarice-backfill-campaigns.ts";
+refuseDryRunEntrypoint(import.meta.url, "verify-clarice-monthly-coverage.ts"); // #17821
 
 const LOG_PREFIX = "[verify-clarice-monthly-coverage]";
 const PAGE_SIZE = 100;

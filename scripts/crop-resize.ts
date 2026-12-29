@@ -19,6 +19,8 @@
 
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import sharp from "sharp";
+import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "crop-resize.ts"); // #17821
 
 const args = process.argv.slice(2);
 const positional: string[] = [];

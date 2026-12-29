@@ -3,7 +3,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { loadUseMelhorPostConfigState } from "./lib/use-melhor-post.ts";
 import { runSelectionWithSteps } from "./select-use-melhor-post.ts";
 import { useMelhorUmShapeInstruction } from "./lib/use-melhor-isca.ts";
@@ -15,6 +15,7 @@ import {
   describeEnsureCoverTitlePt,
   ensureUseMelhorCoverTitlePt,
 } from "./lib/use-melhor-cover-title-pt.ts"; // #14720
+refuseDryRunEntrypoint(import.meta.url, "swap-use-melhor-post.ts"); // #17821
 
 export async function swapUseMelhorPost(editionDir: string, url: string) {
   const config = loadUseMelhorPostConfigState(resolve(import.meta.dirname, ".."), basename(resolve(editionDir)));

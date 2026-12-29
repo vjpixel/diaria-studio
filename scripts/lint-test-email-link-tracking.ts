@@ -88,9 +88,10 @@
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { ForbiddenUrlError, RedirectLimitError, safeFetch } from "./lib/safe-fetch.ts";
+refuseDryRunEntrypoint(import.meta.url, "lint-test-email-link-tracking.ts"); // #17821
 
 export interface LinkIssue {
   type: "link_dead" | "link_timeout" | "link_unchecked" | "link_redirect_chain_long";

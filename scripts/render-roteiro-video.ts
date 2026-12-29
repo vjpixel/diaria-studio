@@ -41,12 +41,13 @@
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 import { artifactUrlDe, artifactUrlSegura, renderRoteiroPagina, renderTopicosPagina } from "./lib/diaria/roteiro-pagina.ts";
 import { avisosTomConversacional, avisosDuracao, avisosTela, avisosGanchoETitulo, parseRoteiroFalas, propostaBlocosDoRoteiro, ROTEIRO_FALAS_FILE } from "./lib/diaria/roteiro-videos.ts";
 import { avisosRoteiroReact, EXIT_CAPA_FORA_DA_REGRA, lerDuracaoConfig } from "./video-roteiro-blocos.ts";
 import { errosCapaDoRoteiro } from "./lib/diaria/youtube-thumb-roteiro.ts";
+refuseDryRunEntrypoint(import.meta.url, "render-roteiro-video.ts"); // #17821
 
 export const ROTEIRO_PAGINA_FILE = "_internal/roteiro-d1.html";
 export const TOPICOS_PAGINA_FILE = "_internal/topicos-gravacao.html";

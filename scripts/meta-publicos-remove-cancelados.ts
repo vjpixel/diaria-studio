@@ -39,7 +39,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { DEFAULT_DB_PATH, openDiariaSubscribersDb } from "./lib/diaria-subscribers-db.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { listAllKitSubscribers, type KitSubscriberSummary } from "./lib/kit-subscribers.ts";
@@ -58,6 +58,7 @@ import {
   resolveListAudiences,
   type MetaPublicosConfig,
 } from "./lib/meta-publicos.ts";
+refuseDryRunEntrypoint(import.meta.url, "meta-publicos-remove-cancelados.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_STATE_PATH = resolve(ROOT, "data", META_REMOVED_STATE);

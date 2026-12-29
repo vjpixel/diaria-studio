@@ -12,9 +12,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { buildArchiveIndexFeed } from "./lib/site-archive-index.ts";
 import { buildSiteFeedXml, SITE_FEED_LIMIT } from "./lib/site-feed.ts";
+refuseDryRunEntrypoint(import.meta.url, "gen-feed.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

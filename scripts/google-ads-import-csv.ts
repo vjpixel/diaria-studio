@@ -38,7 +38,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, getStringArg, hasFlag } from "./lib/cli-args.ts";
+import { isMainModule, getStringArg, hasFlag, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { readSpendCsv, formatSpendCsv, type SpendRow } from "./lib/aquisicao-spend.ts";
 import { mergeSpendRows } from "./lib/spend-ingest.ts";
 import {
@@ -49,6 +49,7 @@ import {
   zeroImpressionKeywords,
   termsWithCost,
 } from "./lib/google-ads-csv.ts";
+refuseDryRunEntrypoint(import.meta.url, "google-ads-import-csv.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_CSV_DIR = resolve(ROOT, "data", "aquisicao", "google-ads");

@@ -25,7 +25,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { normalizeIssues, type IssuesBearing } from "./lib/plan-issues-normalize.ts";
 import { groupPlanEntriesByRepo, labelInRepo } from "./lib/plan-issue-ref.ts";
 import { ISSUE_REPOS_CONFIG_ROOT, loadIssueRepos } from "./lib/issue-repos.ts";
@@ -38,6 +38,7 @@ import { buildGateEvaluations, type GatePlanIssue } from "./lib/decision-label-d
 import { trustedCommentBodies } from "./lib/trusted-comment-author.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
 import { GH_SPAWN_MAX_BUFFER } from "./lib/shared/gh-run.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-decision-label-drift-gate.ts"); // #17821
 
 interface GhIssueListItem {
   number: number;
