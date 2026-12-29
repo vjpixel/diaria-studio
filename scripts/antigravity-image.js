@@ -46,9 +46,8 @@ function gcd(a, b) {
 }
 
 /**
- * #17596: "exactly once" não bastava. O `agy` delega a um subagente, que refazia a
- * imagem para comparar: 3 chamadas por geração com o texto antigo, 1 com este
- * (2 cenas da 261229, os dois textos em cada uma, 29/12/2026). Cada chamada gasta cota.
+ * #17596: "exactly once" não basta: o `agy` delega a um subagente, que refaz a
+ * imagem para comparar, e cada chamada gasta cota.
  */
 const SINGLE_CALL_RULE = 'Make a single generate_image call in this whole task. Accept its result as final, whatever it looks like: never call the tool again to retry, refine, compare or offer alternatives.\n';
 
@@ -137,6 +136,8 @@ export function findBrainImages(home) {
  * essa leitura. `complete: false` = nada a conferir ou conferência parcial: registro
  * ausente, ilegível, com linha cortada, ou argumento que não conhecemos.
  */
+/** Pasta de conversa no `brain/`; toda conversa vista tinha registro próprio. */
+const CONVERSATION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const KNOWN_IMAGE_ARGS = ['AspectRatio', 'ImageName', 'ImagePaths', 'Prompt'];
 
 export function readGeneratorImagePaths(home) {
@@ -148,7 +149,10 @@ export function readGeneratorImagePaths(home) {
   try { dirs = fs.readdirSync(brain); } catch { complete = false; }
   for (const dir of dirs) {
     const logs = path.join(brain, dir, '.system_generated', 'logs');
-    if (!fs.existsSync(logs)) continue;
+    if (!fs.existsSync(logs)) {
+      if (CONVERSATION_ID.test(dir)) complete = false;
+      continue;
+    }
     let text;
     try { text = fs.readFileSync(path.join(logs, 'transcript_full.jsonl'), 'utf8'); } catch { complete = false; continue; }
     for (const line of text.split('\n')) {
@@ -159,9 +163,10 @@ export function readGeneratorImagePaths(home) {
       for (const call of entry.tool_calls) {
         if (call?.name !== 'generate_image') continue;
         sawCall = true;
-        const args = call.args ?? {};
+        const args = call.args;
+        if (!args || typeof args !== 'object' || Array.isArray(args)) { complete = false; continue; }
         if (Object.keys(args).some((k) => !KNOWN_IMAGE_ARGS.includes(k))) complete = false;
-        used.push(...[args.ImagePaths ?? []].flat());
+        used.push(...[args.ImagePaths ?? []].flat().filter((file) => file !== ''));
       }
     }
   }

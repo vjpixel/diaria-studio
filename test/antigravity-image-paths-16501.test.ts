@@ -13,13 +13,16 @@ import {
 const sd = { positive: 'a lighthouse', negative: 'spirals', final_width: 160, final_height: 90 };
 const brainOf = (home: string) => path.join(home, '.gemini', 'antigravity-cli', 'brain');
 
-/** Registro no formato visto no agy em 29/12/2026: a chamada fica na conversa do subagente. */
-function writeTranscript(home: string, args: Record<string, unknown>) {
+/**
+ * Registro no formato de 13 chamadas reais (Zen, 29/12/2026, medição na #16501):
+ * a chamada fica na conversa do subagente, em `tool_calls[].name` e `.args`.
+ */
+function writeTranscript(home: string, args: Record<string, unknown>, call: Record<string, unknown> = { args: { Prompt: 'x', ...args } }) {
   const logs = path.join(brainOf(home), 'sub-1', '.system_generated', 'logs');
   fs.mkdirSync(logs, { recursive: true });
   fs.writeFileSync(path.join(logs, 'transcript_full.jsonl'), [
     JSON.stringify({ step_index: 0, type: 'SYSTEM_MESSAGE' }),
-    JSON.stringify({ type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'generate_image', args: { Prompt: 'x', ...args } }] }),
+    JSON.stringify({ type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'generate_image', ...call }] }),
   ].join('\n'));
 }
 
@@ -77,6 +80,7 @@ describe('#16501: ImagePaths do gerador', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     assert.ok(await generate((home) => ({ ImagePaths: [path.join(brainOf(home), 'conv-1', 'farol_v2.jpg')] })));
     assert.ok(await generate(() => ({})));
+    assert.ok(await generate(() => ({ ImagePaths: [''] })));
     assert.equal(warn.mock.callCount(), 0);
   });
 
@@ -91,6 +95,25 @@ describe('#16501: ImagePaths do gerador', () => {
       assert.equal(warn.mock.callCount(), i + 1);
       assert.match(String(warn.mock.calls[i].arguments[0]), /ANTIGRAVITY_IMAGE_PATHS_UNVERIFIED/);
     }
+  });
+
+  it('readGeneratorImagePaths: chamada sem `args` legível, ou conversa sem registro, é conferência parcial', () => {
+    const calls = [{ arguments: { ImagePaths: ['/a.png'] } }, { args: null }, { args: '{"ImagePaths":["/a.png"]}' }, { args: ['/a.png'] }];
+    for (const call of calls) {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-log-'));
+      try {
+        writeTranscript(home, {}, call);
+        assert.deepEqual(readGeneratorImagePaths(home), { used: [], complete: false }, JSON.stringify(call));
+      } finally { fs.rmSync(home, { recursive: true, force: true }); }
+    }
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-log-'));
+    try {
+      writeTranscript(home, {});
+      fs.mkdirSync(path.join(brainOf(home), 'pasta-que-nao-e-conversa'));
+      assert.equal(readGeneratorImagePaths(home).complete, true);
+      fs.mkdirSync(path.join(brainOf(home), '660d1588-fa65-4ad2-9447-582bb2cc3ae5'));
+      assert.equal(readGeneratorImagePaths(home).complete, false);
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
   });
 
   it('readGeneratorImagePaths: linha cortada deixa a conferência parcial, sem perder os caminhos lidos', () => {
