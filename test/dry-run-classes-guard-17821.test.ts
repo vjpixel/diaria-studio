@@ -136,16 +136,17 @@ describe("#17821 guard: script com efeito não ignora --dry-run", () => {
 
   it("refuseDryRunEntrypoint: entrypoint sai 2 antes do que vem depois; importado não faz nada", () => {
     const lib = JSON.stringify(pathToFileURL(join(SCRIPTS, "lib", "cli-args.ts")).href);
-    // argv[1] é forjado para o módulo sintético se ver como entrypoint.
+    // argv[1] é forjado para o módulo sintético se ver como entrypoint. Caminho
+    // derivado do repo: `file:///tmp/...` não é absoluto no Windows.
+    const fake = join(ROOT, "x-17821.ts");
     const run = (argv: string[], entry: boolean, sep = false) =>
       spawnSync(
         process.execPath,
         [
           "--import", "tsx", "--input-type=module", "-e",
           `const { refuseDryRunEntrypoint } = await import(${lib});
-           const self = new URL("file:///tmp/x-17821.ts").href;
-           process.argv = [process.argv[0], ${entry} ? "/tmp/x-17821.ts" : "/tmp/outro.ts", ...${JSON.stringify(argv)}];
-           refuseDryRunEntrypoint(self, "x.ts", { beforeSeparator: ${sep} });
+           process.argv = [process.argv[0], ${JSON.stringify(entry ? fake : `${fake}.outro`)}, ...${JSON.stringify(argv)}];
+           refuseDryRunEntrypoint(${JSON.stringify(pathToFileURL(fake).href)}, "x.ts", { beforeSeparator: ${sep} });
            console.log("seguiu");`,
         ],
         { cwd: ROOT, encoding: "utf8" },
