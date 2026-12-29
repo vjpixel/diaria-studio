@@ -8,7 +8,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,7 @@ import {
   parseCodexLockArgs,
   runCodexLocked,
   withCodexSlot,
+  withCodexSolo,
   withCodexSoloRetry,
 } from "../scripts/lib/codex-solo-lock.ts";
 import { lockHostId } from "../scripts/lib/file-lock.ts";
@@ -244,5 +245,34 @@ describe("#17783: dono morto, repetição e ligações", () => {
     assert.equal(eiaSoloWaitS(10, 300), 180);
     assert.equal(eiaSoloWaitS(200, 300), 70);
     assert.equal(eiaSoloWaitS(400, 300), 15);
+  });
+});
+
+describe("#17783: quem chama o Codex pede a trava", () => {
+  it("carrossel sem último recurso pega vaga: espera a repetição solo de outro", async () => {
+    const dir = tmp();
+    const solo = await hold((fn) => withCodexSolo(fn, { dir }));
+    const ed = join(tmp(), "261230", "_internal", "carrossel", "d1-desenho");
+    mkdirSync(ed, { recursive: true });
+    let calls = 0;
+    const carousel = generateCarouselImage("p", join(ed, "a.jpg"), [], [1728, 2160], ed, {
+      config: { image_generator: "codex" },
+      lock: { dir, pollMs: 5, waitMs: 20_000 },
+      codex: async () => { calls++; },
+    });
+    await sleep(60);
+    assert.equal(calls, 0);
+    await solo.release();
+    await carousel;
+    assert.equal(calls, 1);
+  });
+
+  // Rodar esses dois de ponta a ponta chamaria o gerador principal de verdade.
+  it("image-generate e eia-compose passam as flags de trava ao gerador", () => {
+    const source = (f: string) => readFileSync(join(ROOT, "scripts", f), "utf8");
+    assert.match(source("image-generate.ts"), /codexLockArgs\(script, lastResort \? "solo" : undefined\)[\s\S]*\.\.\.lockArgs/);
+    const eia = source("eia-compose.ts");
+    assert.match(eia, /codexLockArgs\(script, lastResort \? "retry-solo" : undefined/);
+    assert.equal(eia.match(/\.\.\.lockArgs\(/g)?.length, 2);
   });
 });
