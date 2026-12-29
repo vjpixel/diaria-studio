@@ -104,7 +104,12 @@ for a in "$@"; do
     --dry-run|-n) DRY_RUN=1 ;;
     # Mesma recusa do gdrive-bisync.sh, aqui antes de ler o env e de carimbar
     # erro de configuração (#17730).
-    --dry-run=*|-[!-]*n*|-n?*)
+    --dry-run=*|-n=*)
+      echo "gdrive-data-bisync: $a recusado — para simular passe só --dry-run ou -n. Nada foi feito (#17730)" >&2
+      exit 2
+      ;;
+    -*[!A-Za-z0-9]*) ;;
+    -[!-]*n*|-n?*)
       echo "gdrive-data-bisync: $a recusado — para simular passe só --dry-run ou -n. Nada foi feito (#17730)" >&2
       exit 2
       ;;

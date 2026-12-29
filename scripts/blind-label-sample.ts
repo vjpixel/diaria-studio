@@ -156,7 +156,7 @@ function main() {
   }
 }
 
-if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "blind-label-sample.ts", ["record"])) process.exit(2); // #17730
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "blind-label-sample.ts", ["record", "generate"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

@@ -306,5 +306,5 @@ function main(): void {
   if (pending.length === 0) console.error("[editorial-domain-cuts] nada a aplicar.");
 }
 
-if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "editorial-domain-cuts.ts", ["record", "apply-to-code", "open-apply-issue"])) process.exit(2); // #17730
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "editorial-domain-cuts.ts", ["report", "questions", "record", "apply-to-code", "open-apply-issue"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) main();

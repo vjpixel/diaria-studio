@@ -97,7 +97,13 @@ WORKDIR="${GDRIVE_WORKDIR:-}"
 for a in "$@"; do
   case "$a" in
     -n) ;;
-    --dry-run=*|-[!-]*n*|-n?*)
+    --dry-run=*|-n=*)
+      echo "gdrive-bisync: $a recusado — para simular passe só --dry-run ou -n. Nada foi feito (#17730)" >&2
+      exit 2
+      ;;
+    # Valor de outra flag (`--filter "- *.json"`) começa com `-` e não é grupo.
+    -*[!A-Za-z0-9]*) ;;
+    -[!-]*n*|-n?*)
       echo "gdrive-bisync: $a recusado — para simular passe só --dry-run ou -n. Nada foi feito (#17730)" >&2
       exit 2
       ;;

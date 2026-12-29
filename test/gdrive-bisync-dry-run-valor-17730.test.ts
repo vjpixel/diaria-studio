@@ -55,6 +55,15 @@ describe("#17730 gdrive-bisync: dry-run com valor é recusado", { skip: process.
     }
   }
 
+  it("valor de filtro que começa com `-` e tem n não é lido como grupo curto", () => {
+    for (const script of ["gdrive-bisync.sh", "gdrive-data-bisync.sh"]) {
+      const r = run(script, ["--filter", "- *.json"]);
+      assert.notEqual(r.status, 2, `${script}: ${r.stderr}`);
+      assert.doesNotMatch(r.stderr, /#17730/);
+    }
+    assert.equal(run("gdrive-bisync.sh", ["--filter", "- *.json"]).rclone, true);
+  });
+
   it("--dry-run e -n sozinhos continuam chegando ao rclone", () => {
     for (const flag of ["--dry-run", "-n"]) {
       const r = run("gdrive-bisync.sh", [flag]);

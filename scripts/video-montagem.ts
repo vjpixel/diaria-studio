@@ -8271,7 +8271,7 @@ export async function cliMain(argv = process.argv.slice(2), deps?: MontageDriveD
   return withGpuLock(lockable ? cmd : undefined, edition, () => main(argv, deps), { ...gpuLock, flags });
 }
 
-if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "video-montagem.ts", ["write"])) process.exit(2); // #17730
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "video-montagem.ts")) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   runCli(() => cliMain(), { onError: (e) => console.error("video-montagem:", e instanceof Error ? e.message : e) });
 }

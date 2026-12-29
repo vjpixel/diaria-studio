@@ -117,7 +117,7 @@ function main(): void {
   usage();
 }
 
-if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "check-pending-research.ts", ["write"])) process.exit(2); // #17730
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "check-pending-research.ts", ["write", "resolve"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

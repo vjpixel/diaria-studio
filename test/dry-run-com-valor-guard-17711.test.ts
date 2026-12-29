@@ -9,8 +9,10 @@
  * #17730: o inverso também. Script que age com flag de efeito (`--push`,
  * `--send`, `--apply`…) e nem lê `--dry-run` precisa recusar a combinação
  * (`refuseDryRun`), ter CLI estrita ou estar em `EFFECT_EXCEPTIONS`. Limite:
- * só as flags de `EFFECT_NAMES`, e quem LÊ `--dry-run` não tem a precedência
- * conferida aqui.
+ * só as flags de `EFFECT_NAMES` e os objetos de `HOLDERS`; quem LÊ `--dry-run`
+ * não tem a precedência conferida; `findUnknownFlags` conta pela presença, sem
+ * olhar a lista nem onde o resultado é usado; subcomando posicional não é flag;
+ * e é texto, não AST (flag montada em runtime passa).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -104,22 +106,36 @@ describe("#17711 guard: script com --dry-run recusa --dry-run com valor", () => 
 });
 
 const EFFECT_NAMES =
-  "push|send|apply|execute|write|write-kv|confirm|publish|arm|disarm|send-now|send-test|schedule|reschedule|create|import|live|record|fix|aplicar|approve|revoke|upload|update-html|run-now|apply-to-code|open-apply-issue|apply-post-schedule-edit|clear-sending";
+  "push|send|apply|execute|write|write-kv|confirm|publish|arm|disarm|send-now|send-test|schedule|reschedule|create|import|live|record|fix|aplicar|approve|revoke|upload|update-html|run-now|apply-to-code|open-apply-issue|apply-post-schedule-edit|clear-sending|" +
+  "build-audience|unschedule|init-snippets|close|mark-invalid|reseal-surgical|record-run|record-clarice-pending|" +
+  "generate|cancel|delete|mark-sent";
+/** Nomes usuais do objeto de flags já parseado. */
+const HOLDERS = "args|argv|opts|options|parsed|flags|values|cli";
 const FLAG = `["'\`](?:--)?(?:${EFFECT_NAMES})["'\`]`;
 
 const EFFECT_PATTERNS: RegExp[] = [
-  new RegExp(`\\b(?:has|hasFlag|includes|indexOf)\\s*\\((?:[^()\\n]|\\([^()\\n]*\\))*?${FLAG}`, "g"),
+  // `[^()]` atravessa quebra de linha: a chamada pode vir em várias.
+  new RegExp(`\\b(?:has|hasFlag|includes|indexOf|startsWith)\\s*\\((?:[^()]|\\([^()]*\\))*?${FLAG}`, "g"),
+  new RegExp(`\\bstartsWith\\s*\\(\\s*["'\`]--(?:${EFFECT_NAMES})=`, "g"),
   new RegExp(`[=!]==?\\s*["'\`]--(?:${EFFECT_NAMES})["'\`]`, "g"),
   new RegExp(`["'\`]--(?:${EFFECT_NAMES})["'\`]\\s*[=!]==?`, "g"),
+  // constante: `const PUSH = "--push"`.
+  new RegExp(`\\bconst\\s+\\w+\\s*=\\s*["'\`]--(?:${EFFECT_NAMES})["'\`]`, "g"),
   new RegExp(`\\[\\s*["'](?:${EFFECT_NAMES})["']\\s*\\](?!\\s*=[^=])`, "g"),
   new RegExp(`\\bcase\\s+["']--(?:${EFFECT_NAMES})["']`, "g"),
   new RegExp(`["'](?:${EFFECT_NAMES})["']\\s*:\\s*\\{\\s*type`, "g"),
-  // `.push(`/`.write(` é método, não a flag.
-  new RegExp(`\\b(?:values|flags)\\.(?:${EFFECT_NAMES})\\b(?!\\s*\\(|-)`, "g"),
 ];
+// `.push(`/`.set(` é método, não a flag.
+const HELD = new RegExp(`\\b(?:${HOLDERS})\\??\\.(?:${EFFECT_NAMES})\\b(?!\\s*\\(|-)`, "g");
+/** `const { push } = parsed.values`. */
+const DESTRUCTURED = new RegExp(`\\b(?:const|let)\\s*\\{([^}]*)\\}\\s*=\\s*(?:\\w+\\.)?(?:${HOLDERS})\\b`, "g");
 
 const EFFECT_EXCEPTIONS: Record<string, string> = {
   "cohort-retention.ts": "--live escolhe a fonte (API, só leitura, em vez do snapshot); não é flag de efeito",
+  "render-halt-banner.ts": "`push` é a notificação ligada por padrão (`--no-push` desliga), não flag de efeito",
+  "send-monthly-apoiadores.ts": "age por padrão (grava estado sem flag nenhuma): fora do #17730, sem ensaio a proteger",
+  "aula-delegue/orcamento.ts": "parseOrcamentoArgs recusa flag desconhecida (checkFlags em lib/aula-delegue.ts)",
+  "aula-delegue/pausar.ts": "parsePausarArgs recusa flag desconhecida (checkFlags em lib/aula-delegue.ts)",
   "gmail-reply.ts": "parser próprio: qualquer flag fora da lista, --dry-run incluído, sai 2 antes de tocar no Gmail",
   "meta-publicos-remove-cancelados.ts": "parser próprio: só aceita --write e --reenviar; qualquer outro argumento é recusado",
   "video-medicoes.ts": "--record é o caminho do registro LIDO como entrada, não uma flag de efeito",
@@ -134,14 +150,28 @@ const EFFECT_EXCEPTIONS: Record<string, string> = {
 function effectFlagsRead(source: string): string[] {
   const src = code(source);
   const name = new RegExp(`(?:["'\`](?:--)?|\\.)(${EFFECT_NAMES})(?![\\w-])`);
-  const found = EFFECT_PATTERNS.flatMap((re) => [...src.matchAll(re)].map((m) => m[0].match(name)?.[1]));
+  // Propriedade de objeto (`opts.push`) só conta em quem lê o argv: em `lib/` é opção de função.
+  const cli = /\bprocess\.argv\b/.test(src);
+  const patterns = cli ? [...EFFECT_PATTERNS, HELD] : EFFECT_PATTERNS;
+  const found = patterns.flatMap((re) => [...src.matchAll(re)].map((m) => m[0].match(name)?.[1]));
+  const names = new RegExp(`^(?:${EFFECT_NAMES})$`);
+  for (const m of cli ? src.matchAll(DESTRUCTURED) : []) found.push(...m[1].split(",").map((p) => p.split(/[:=]/)[0].trim()).filter((p) => names.test(p)));
   return [...new Set(found.filter((f): f is string => f !== undefined))].sort();
 }
 
-/** `undefined` = o script não chama `refuseDryRun`; `null` = chama sem lista (recusa sempre). */
+/** `if (… refuseDryRun(…)) <sai>`: chamada solta, ou retorno ignorado, não recusa nada. */
+const REFUSAL =
+  /\bif\s*\([^\n]*?\brefuseDryRun\(\s*[^;\n]*?,\s*["'][^"'\n]+["']\s*(?:,\s*\[([^\]]*)\])?\s*\)\s*\)\s*\{?\s*(?:process\.exit(?:Code)?\b|return\b)/;
+/** Chamada do entrypoint no nível do módulo (ou dentro do bloco `isMainModule`). */
+const ENTRY = /^ {0,2}(?:(?:else )?if \(isMainModule\([^\n]*?\)\) )?(?:else |void |await )*(?:process\.exit\(|process\.exitCode = )?(?:await )?(?:main|runCli)\(/m;
+
+/** `undefined` = não recusa de fato; `null` = recusa sempre (sem lista). */
 function refusedEffects(source: string): string[] | null | undefined {
-  const call = code(source).match(/\brefuseDryRun\(\s*[^;]*?,\s*["'][^"']+["']\s*(?:,\s*\[([^\]]*)\])?\s*\)/);
+  const src = code(source);
+  const call = src.match(REFUSAL);
   if (!call) return undefined;
+  const entry = src.search(ENTRY);
+  if (entry !== -1 && entry < (call.index ?? 0)) return undefined;
   return call[1] === undefined ? null : [...call[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
 }
 
@@ -201,6 +231,48 @@ describe("#17730 guard: flag de efeito junto de --dry-run é recusada", () => {
     assert.deepEqual(uncovered(novo), ["push"]);
     assert.deepEqual(uncovered(`${novo}\nif (refuseDryRun(argv, "x.ts", ["push"])) process.exit(2);`), []);
     assert.deepEqual(uncovered(`${novo}\nif (refuseDryRun(argv, "x.ts", ["send"])) process.exit(2);`), ["push"]);
-    assert.deepEqual(uncovered(`out.push(x); flags.push(y); process.stdout.write(z);`), []);
+    assert.deepEqual(uncovered(`out.push(x); flags.push(y); process.stdout.write(z); args.set(k, v);`), []);
+  });
+
+  it("o detector pega chamada em várias linhas, outros nomes de objeto e formas indiretas", () => {
+    for (const src of [
+      `const push = hasFlag(\n  argv,\n  "push",\n);`,
+      `if (args.push) go();`,
+      `if (opts.push) go();`,
+      `if (parsed.push) go();`,
+      `const { push } = parsed.values;`,
+      `const { dir, push: doPush } = values;`,
+      `argv.some((a) => a.startsWith("--push="))`,
+      `const PUSH_FLAG = "--push";`,
+    ]) {
+      assert.deepEqual(uncovered(`const argv = process.argv.slice(2);\n${src}`), ["push"], src);
+    }
+  });
+
+  it("recusa depois do main() ou com o retorno ignorado não conta", () => {
+    const novo = `const push = hasFlag(argv, "push");`;
+    const refusal = `refuseDryRun(argv, "x.ts", ["push"])`;
+    assert.deepEqual(uncovered(`${novo}\n${refusal};\nmain();`), ["push"]);
+    assert.deepEqual(uncovered(`${novo}\nconst r = ${refusal};\nmain();`), ["push"]);
+    assert.deepEqual(uncovered(`${novo}\nmain();\nif (${refusal}) process.exit(2);`), ["push"]);
+    assert.deepEqual(uncovered(`${novo}\nif (isMainModule(import.meta.url)) {\n  main();\n}\nif (${refusal}) process.exit(2);`), ["push"]);
+    assert.deepEqual(uncovered(`${novo}\nif (isMainModule(import.meta.url)) {\n  if (${refusal}) process.exitCode = 1;\n  else runCli(main);\n}`), []);
+  });
+
+  it("purge-leaderboard recusa antes do código de topo que grava o estado", () => {
+    const source = code(readFileSync(join(SCRIPTS, "purge-leaderboard.ts"), "utf8"));
+    const refusal = source.indexOf("refuseDryRun(process.argv");
+    const write = source.search(/^(?:if \(checkAuthOnly\) |else )record(?:CheckAuth|EmailResult)\(/m);
+    assert.ok(refusal > 0 && write > 0 && refusal < write);
+  });
+
+  it("flags que gravam fora da lista óbvia são recusadas", () => {
+    const listed = (rel: string) => refusedEffects(readFileSync(join(SCRIPTS, rel), "utf8"));
+    assert.ok(listed("check-pending-research.ts")?.includes("resolve"));
+    assert.ok(listed("blind-label-sample.ts")?.includes("generate"));
+    assert.ok(listed("editorial-domain-cuts.ts")?.includes("report"));
+    assert.ok(listed("editorial-domain-cuts.ts")?.includes("questions"));
+    // `upload` e outros subcomandos gravam sem flag e não há ensaio.
+    assert.equal(listed("video-montagem.ts"), null);
   });
 });
