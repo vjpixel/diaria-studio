@@ -1,0 +1,67 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+// @ts-expect-error módulo .mjs sem tipos
+import { decide, findGitBash, hooksFor, readClaudeHook, secretReason, wrapForGitBash } from "../.agents/hooks/guard.mjs";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const settings = { hooks: { PreToolUse: [{ matcher: "Bash|Write", hooks: [{ command: "node", args: ["x"] }] }] } };
+const event = (name: string, args: object) => ({ toolCall: { id: "1", name, args }, conversationId: "sub", rootConversationId: "raiz", cwd: ROOT });
+const sh = (CommandLine: string) => event("run_command", { CommandLine });
+
+test("segredo é negado por leitura, escrita e shell; exemplo e texto comum passam", () => {
+  for (const p of [".env", "C:\\p\\.env.local", "data/.credentials.json", "data/.fb-credentials.json", "~/.config/diaria/x"]) {
+    assert.ok(secretReason("read_file", { Path: p }), p);
+    assert.ok(secretReason("write_file", { Path: p }), p);
+    assert.ok(secretReason("run_command", { CommandLine: `cat "${p}"` }), p);
+  }
+  assert.ok(secretReason("run_command", { CommandLine: "cat < .env|head" }));
+  assert.ok(secretReason("generate_image", { Prompt: "x", ImagePaths: ["a.png", "/p/.env"] }));
+  assert.ok(secretReason("ferramenta_nova", { AbsolutePath: "/p/.env" }));
+  assert.equal(secretReason("write_file", { Path: "docs/a.md", Content: "o .env fica fora do git" }), undefined);
+  for (const c of ["node -e 'process.env.HOME'", "cat .env.example", "npm test", "ls environment", "rm -r x; ls -f"]) assert.equal(secretReason("run_command", { CommandLine: c }), undefined, c);
+  assert.ok(secretReason("run_command", { CommandLine: "rm -rf x" }));
+  assert.ok(secretReason("run_command", { CommandLine: "rm -r -f x" }));
+});
+
+test("bloqueio do hook do Claude Code vira deny, com a sessão raiz no payload", () => {
+  let seen: { session_id?: string; tool_name?: string } = {};
+  const run = (_h: unknown, p: typeof seen) => { seen = p; return { status: 2, stderr: "não pode" }; };
+  assert.deepEqual(decide(sh("git push"), { settings, run, bash: null }), { decision: "deny", reason: "não pode" });
+  assert.equal(seen.session_id, "raiz");
+  assert.equal(seen.tool_name, "Bash");
+});
+
+test("comando reescrito pelo hook chega ao shell", () => {
+  const run = () => ({ status: 0, stdout: JSON.stringify({ hookSpecificOutput: { updatedInput: { command: "x --session-id raiz" } } }) });
+  assert.deepEqual(decide(sh("x"), { settings, run, bash: null }), { overwrite: { CommandLine: "x --session-id raiz" } });
+});
+
+test("hook que não termina, prazo estourado e chamada malformada negam", () => {
+  assert.equal(decide(sh("x"), { settings, run: () => ({ status: null, signal: "SIGTERM" }) }).decision, "deny");
+  let t = 0;
+  assert.equal(decide(sh("x"), { settings, run: () => ({ status: 0 }), now: () => (t += 200_000) }).decision, "deny");
+  assert.equal(decide({}, { settings }).decision, "deny");
+  assert.ok(readClaudeHook({ status: 0, stdout: '{"decision":"block","reason":"r"}' }).deny);
+});
+
+test("processo do guard sempre sai 0 com deny quando a entrada é lixo", () => {
+  const r = spawnSync(process.execPath, [join(ROOT, ".agents/hooks/guard.mjs")], { input: "lixo", encoding: "utf8" });
+  assert.equal(r.status, 0);
+  assert.equal(JSON.parse(r.stdout).decision, "deny");
+});
+
+test("os hooks reais do projeto são selecionados por ferramenta", async () => {
+  const real = JSON.parse((await import("node:fs")).readFileSync(join(ROOT, ".claude/settings.json"), "utf8"));
+  const names = (t: string) => hooksFor(real, t).map((h: { args: string[] }) => h.args.at(-1)).join();
+  assert.match(names("Bash"), /pretooluse-bash-dispatch/);
+  assert.match(names("Write"), /block-writer-destaque-write-path/);
+});
+
+test("comando bash atravessa o PowerShell sem perder aspas", { skip: !findGitBash(process.platform, existsSync) }, () => {
+  const cmd = `X=$(node -p 1+1); echo "valor $X" 'a  b' "c\\"d" && printf '%s\\n' "it's"`;
+  const r = spawnSync("powershell.exe", ["-NoProfile", "-Command", "-"], { input: wrapForGitBash(cmd, findGitBash()) + "\n", encoding: "utf8" });
+  assert.equal(r.stdout.replace(/\r/g, ""), `valor 2 a  b c"d\nit's\n`);
+});
