@@ -61,6 +61,7 @@ import { isForeignRepoGhCommand as defaultIsForeignRepoGhCommand } from "./lib/g
 import { isStudioCheckout as defaultIsStudioCheckout, studioLogRoot } from "./lib/studio-checkout.mjs";
 import { resolveCommandWords, tokenizeShell } from "../../scripts/lib/protected-path-bash-write.mjs";
 import { readReceipt as defaultReadReceipt } from "../../scripts/lib/pr-preflight-receipt.mjs";
+import { hookFailureReason, warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 export { normalizeMsysPath };
 
@@ -746,8 +747,8 @@ if (
     try {
       payload = JSON.parse(data || "{}");
     } catch (e) {
-      // Sem payload não há comando a conferir; o despachante já avisa (#14045).
-      process.stderr.write(`block-pr-create-preflight (#14216): stdin não é JSON (${e?.message ?? e})\n`);
+      // Sem payload não há comando a conferir.
+      warnHookFailure("block-pr-create-preflight", e);
       return;
     }
     try {
@@ -755,8 +756,8 @@ if (
       if (output) process.stdout.write(JSON.stringify(output));
     } catch (e) {
       // Deixa a PR passar, mas nunca em silêncio.
-      process.stderr.write(`block-pr-create-preflight (#14216): ${e?.stack ?? e}\n`);
-      process.stdout.write(JSON.stringify(warnOutput(buildInfraMessage(`o hook falhou (${e?.message ?? e})`, { sessionId: payloadSessionId(payload), base: payloadBaseRef(payload) }))));
+      process.stderr.write(`block-pr-create-preflight (#14216): o hook falhou (fail-open): ${hookFailureReason(e)}\n`);
+      process.stdout.write(JSON.stringify(warnOutput(buildInfraMessage(`o hook falhou (${hookFailureReason(e)})`, { sessionId: payloadSessionId(payload), base: payloadBaseRef(payload) }))));
     }
   });
 }

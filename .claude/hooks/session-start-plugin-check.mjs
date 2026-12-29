@@ -4,6 +4,7 @@ import { readFileSync, existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hookFailureReason } from "./lib/hook-failure-warning.mjs";
 
 const projectDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -84,7 +85,7 @@ try {
 } catch (error) {
   // Fail-soft (exit 0), mas sem parecer "tudo instalado". stderr com exit 0 só vai ao log de debug.
   try {
-    process.stderr.write(`session-start-plugin-check: conferência não feita: ${error?.message}\n`);
-    emit(`Não foi possível conferir os plugins habilitados: ${error?.message}. O editor pode conferir com \`claude plugin list\` (docs/setup.md 3b/3c). A sessão pode continuar.`);
+    process.stderr.write(`session-start-plugin-check: conferência não feita: ${hookFailureReason(error)}\n`);
+    emit(`Não foi possível conferir os plugins habilitados: ${hookFailureReason(error)}.O editor pode conferir com \`claude plugin list\` (docs/setup.md 3b/3c). A sessão pode continuar.`);
   } catch { /* a emissão do aviso nunca bloqueia a sessão */ }
 }

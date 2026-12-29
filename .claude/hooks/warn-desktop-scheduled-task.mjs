@@ -9,6 +9,7 @@
 // Payload ilegível sai calado: o hook nunca pode impedir a ferramenta.
 
 import { pathToFileURL } from "node:url";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 const TOOL_NAME = "mcp__scheduled-tasks__create_scheduled_task";
 
@@ -46,7 +47,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   process.stdin.on("data", (chunk) => (data += chunk));
   process.stdin.on("end", () => {
     try {
-      const text = scheduledTaskWarning(JSON.parse(data));
+      const text = scheduledTaskWarning(JSON.parse(data || "{}"));
       if (!text) return;
       process.stdout.write(
         JSON.stringify({
@@ -54,8 +55,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: text },
         }),
       );
-    } catch {
-      // Fail-open: aviso perdido é melhor que ferramenta travada.
+    } catch (err) {
+      // Fail-open: aviso perdido é melhor que ferramenta travada, mas não calado (#17625).
+      warnHookFailure("warn-desktop-scheduled-task", err, { effect: "o agendamento não foi conferido" });
     }
   });
 }

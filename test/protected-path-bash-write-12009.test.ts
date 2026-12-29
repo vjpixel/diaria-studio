@@ -862,7 +862,7 @@ describe("shouldBlockProtectedPathWrite / hook (#12009)", () => {
     assert.equal(read.stdout, "");
     const bad = spawnSync("node", [HOOK], { input: "not json", encoding: "utf8" });
     assert.equal(bad.status, 0);
-    assert.equal(bad.stdout, "");
+    assert.deepEqual(Object.keys(JSON.parse(bad.stdout)), ["systemMessage"]);
   });
   it("armado no .claude/settings.json (PreToolUse/Bash, exec form, via despachante #14045)", () => {
     const settings = JSON.parse(readFileSync(join(ROOT, ".claude", "settings.json"), "utf8"));

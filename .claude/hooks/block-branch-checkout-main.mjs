@@ -124,6 +124,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir, hostname } from "node:os";
 import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
 import { isEndedSessionRecord } from "./lib/session-ended.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /** Duplicado de `MAX_SESSION_AGE_MS` em `block-gh-pr-merge-subagent.mjs`/
  * `session-registry.ts` — uma rodada abandonada/crashada não deve manter
@@ -1171,8 +1172,9 @@ export function runHook(data, write = (s) => process.stdout.write(s)) {
         );
       }
       // Sem bloqueio: não emitir nada — cai no fluxo normal de permissão.
-    } catch {
+    } catch (err) {
       // Fail-open, sempre: um hook quebrado não pode travar `git checkout`
-      // legítimo de uma sessão coordenadora ou interativa comum.
+      // legítimo de uma sessão coordenadora ou interativa comum. Avisa (#17625).
+      warnHookFailure("block-branch-checkout-main", err, { write });
     }
 }

@@ -65,6 +65,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, appendFi
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 const REPO_DIR = process.env.CLAUDE_CONFIG_DIR || join(homedir(), "claude-config");
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_HOME_DIR || join(homedir(), ".claude");
@@ -224,8 +225,9 @@ if (!process.env.CLAUDE_CONFIG_AUTOSYNC_CHILD) {
       windowsHide: true,
       env: { ...process.env, CLAUDE_CONFIG_AUTOSYNC_CHILD: "1" },
     }).unref();
-  } catch {
-    /* se nem spawn funcionar, desistir em silêncio — nunca atrapalhar a sessão */
+  } catch (err) {
+    // Nunca atrapalhar a sessão; o pai ainda tem stdout para avisar (#17625).
+    warnHookFailure("session-start-claude-config-sync", err, { effect: "o sync do claude-config não rodou" });
   }
   process.exit(0);
 }

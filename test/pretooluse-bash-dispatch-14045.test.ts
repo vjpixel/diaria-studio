@@ -636,7 +636,8 @@ describe("despachante (#14045): equivalência com os 16 scripts rodados um a um"
   it("JSON inválido no stdin: sem decisão, exit 0, com aviso visível (P2 do review)", () => {
     const root = makeRoot(false);
     const out = JSON.parse(runScript(DISPATCHER, root, "não é json"));
-    assert.equal(out.hookSpecificOutput, undefined);
+    // #17625: o `additionalContext` avisa que o `--session-id` não foi injetado.
+    assert.equal(out.hookSpecificOutput?.permissionDecision, undefined);
     assert.match(out.systemMessage, /stdin não é JSON/);
   });
 });

@@ -19,3 +19,27 @@ export function hookFailureReason(err) {
     return "erro ilegível";
   }
 }
+
+/**
+ * Caminho comum do aviso de fail-open (#17625): stderr + `systemMessage`, campo
+ * aceito na saída de qualquer evento de hook. Não decide nada e nunca lança.
+ * `contextEvent` leva o aviso também ao modelo, no `additionalContext`.
+ */
+export function warnHookFailure(
+  hook,
+  err,
+  { write = (s) => process.stdout.write(s), effect = "a chamada foi liberada sem conferir", contextEvent } = {},
+) {
+  const message = `${hook}: o hook falhou e ${effect} (fail-open): ${hookFailureReason(err)} (#17625).`;
+  try {
+    process.stderr.write(`${message}\n`);
+  } catch {
+    // stderr fechado: o systemMessage abaixo ainda sai
+  }
+  try {
+    const context = contextEvent ? { hookSpecificOutput: { hookEventName: contextEvent, additionalContext: message } } : {};
+    write(JSON.stringify({ systemMessage: message, ...context }));
+  } catch {
+    // stdout fechado: nada a fazer, e o hook continua sem bloquear
+  }
+}

@@ -65,6 +65,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /** Mesma janela de `session-registry.ts` (`MAX_SESSION_AGE_MS`) — sessão sem heartbeat há mais que isso é tratada como abandonada, não notifica. */
 const MAX_SESSION_AGE_MS = 24 * 60 * 60 * 1000;
@@ -381,9 +382,10 @@ if (
       if (!session) return; // não é uma sessão continuo ativa — nada a notificar
       const questionSummary = summarizePendingQuestion(payload.tool_input);
       await sendNotification(buildNotifyMessage(payload.session_id, questionSummary), repoRoot);
-    } catch {
+    } catch (err) {
       // Fail-soft total — nunca deve afetar o fluxo normal do AskUserQuestion
       // (este hook nunca emite hookSpecificOutput, em nenhum caminho).
+      warnHookFailure("notify-continuo-askuserquestion", err, { effect: "a notificação da pergunta não saiu" });
     }
   });
 }

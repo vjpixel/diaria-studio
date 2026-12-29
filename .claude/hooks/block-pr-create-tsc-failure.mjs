@@ -104,6 +104,7 @@ import { resolveCommandWords, tokenizeShell } from "../../scripts/lib/protected-
 import { readReceipt as defaultReadReceipt } from "../../scripts/lib/pr-preflight-receipt.mjs";
 import { typecheckReceiptInput } from "../../scripts/lib/pr-typecheck-receipt.mjs";
 import { isStudioCheckout as defaultIsStudioCheckout, studioLogRoot } from "./lib/studio-checkout.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /** Var de ambiente do escape hatch — nome único pra não colidir com nenhum
  * outro guard/flag do repo. */
@@ -880,9 +881,10 @@ if (
         hookDir: dirname(fileURLToPath(import.meta.url)),
       });
       if (output) process.stdout.write(JSON.stringify(output));
-    } catch {
+    } catch (err) {
       // Fail-open, sempre: um hook quebrado não pode travar `gh pr create`
-      // legítimo.
+      // legítimo. Avisa (#17625).
+      warnHookFailure("block-pr-create-tsc-failure", err);
     }
   });
 }
