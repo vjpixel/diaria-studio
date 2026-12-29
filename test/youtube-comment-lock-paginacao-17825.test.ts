@@ -6,16 +6,18 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   attemptYouTubeComment,
   buildYouTubeCommentJob,
+  runYouTubeCommentJob,
   youtubeCommentPublishLock,
   type YouTubeCommentDeps,
 } from "../scripts/lib/diaria/youtube-comment.ts";
 import { main, type YouTubeCommentCliDeps } from "../scripts/youtube-post-comment.ts";
+import { nextCorteYoutubeCommentState } from "../scripts/lib/diaria/corte-youtube-comment.ts";
 
 const VIDEO = "v1AC7xEk8CY";
 const CHANNEL = "UCcanal";
@@ -80,14 +82,14 @@ describe("#17825 trava de publicação", () => {
     const dir = tmpRoot();
     try {
       const lock = youtubeCommentPublishLock(dir, 0);
-      const release = lock(VIDEO);
+      const held = lock(VIDEO);
       const { deps, state } = fake([page(0)]);
       deps.lockPublish = lock;
       assert.equal((await attemptYouTubeComment(deps, CREDS, job)).kind, "wait");
       assert.deepEqual([state.listed.length, state.inserts], [0, 0]);
-      release();
+      held.release();
       assert.equal((await attemptYouTubeComment(deps, CREDS, job)).kind, "posted");
-      lock(VIDEO)(); // a tentativa soltou a trava
+      lock(VIDEO).release(); // a tentativa soltou a trava
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -101,7 +103,7 @@ describe("#17825 trava de publicação", () => {
       const { deps: api, state } = fake([page(0)]);
       let t = NOW.getTime();
       const logs: string[] = [];
-      const release = youtubeCommentPublishLock(join(dir, "jobs"))(VIDEO);
+      const held = youtubeCommentPublishLock(join(dir, "jobs"))(VIDEO);
       const deps = {
         root: dir,
         jobsRoot: join(dir, "jobs"),
@@ -126,7 +128,7 @@ describe("#17825 trava de publicação", () => {
         assert.equal(await main(["--video", VIDEO, "--text-file", textFile, "--run-now"], deps), 1);
       } finally {
         console.log = log;
-        release();
+        held.release();
       }
       assert.equal(state.inserts, 0, logs.join("\n"));
       assert.equal(state.listed.length, 0);
@@ -134,4 +136,101 @@ describe("#17825 trava de publicação", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("#17825 marcador de envio (listagem atrasada)", () => {
+  const withDir = async (fn: (dir: string) => Promise<void>) => {
+    const dir = mkdtempSync(join(tmpdir(), "diaria-ytc-sent-"));
+    try {
+      await fn(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  /** A listagem nunca mostra o comentário; `insert` decide o que o POST faz. */
+  const lagging = (dir: string, insert: () => Response = () => json({ id: "Ugx-novo" })) => {
+    const state = { inserts: 0, lists: 0 };
+    const fetch = (async (url: string, init?: { method?: string }) => {
+      const u = String(url);
+      if (u.includes("oauth2")) return json({ access_token: "t" });
+      if (u.includes("/channels")) return json({ items: [{ id: CHANNEL }] });
+      if (u.includes("/videos")) return json({ items: [{ id: VIDEO, status: { privacyStatus: "public" } }] });
+      if (init?.method === "POST") {
+        state.inserts++;
+        return insert();
+      }
+      state.lists++;
+      return json({ items: [] });
+    }) as YouTubeCommentDeps["fetch"];
+    let t = NOW.getTime();
+    const deps: YouTubeCommentDeps = { fetch, now: () => new Date(t), sleep: async (ms) => void (t += ms), lockPublish: youtubeCommentPublishLock(dir, 0) };
+    return { deps, state };
+  };
+
+  it("--run-now logo após o timer, com a listagem sem o comentário, não publica de novo", () =>
+    withDir(async (dir) => {
+      const timer = lagging(dir);
+      assert.deepEqual(await attemptYouTubeComment(timer.deps, CREDS, job), { kind: "posted", commentId: "Ugx-novo" });
+      const runNow = lagging(dir);
+      assert.deepEqual(await attemptYouTubeComment(runNow.deps, CREDS, job), { kind: "already", commentId: "Ugx-novo" });
+      assert.equal(runNow.state.inserts, 0);
+    }));
+
+  it("queda no meio do insert vira desconhecido, avisa e nunca reenvia", () =>
+    withDir(async (dir) => {
+      for (const crash of [
+        () => {
+          throw new Error("conexão caiu");
+        },
+        () => json({ error: "x" }, 503),
+      ]) {
+        const sub = mkdtempSync(join(dir, "c-"));
+        const first = lagging(sub, crash);
+        const r = await runYouTubeCommentJob(first.deps, CREDS, job);
+        assert.equal(r.outcome, "failed");
+        assert.equal(first.state.inserts, 1);
+        assert.match(r.notice.subject, /pode ter saído/);
+        const next = lagging(sub);
+        assert.equal((await runYouTubeCommentJob(next.deps, CREDS, job)).outcome, "failed");
+        assert.equal(next.state.inserts, 0);
+      }
+    }));
+
+  it("marca `sending` de execução morta: não publica", () =>
+    withDir(async (dir) => {
+      const guard = youtubeCommentPublishLock(dir)(VIDEO);
+      guard.write(TEXT, { state: "sending" });
+      guard.release();
+      const { deps, state } = lagging(dir);
+      const r = await attemptYouTubeComment(deps, CREDS, job);
+      assert.equal(r.kind, "wait");
+      assert.ok(r.kind === "wait" && r.unknown);
+      assert.equal(state.inserts, 0);
+    }));
+
+  it("recusa da API (nada saiu) libera a próxima tentativa", () =>
+    withDir(async (dir) => {
+      const quota = lagging(dir, () => json({ error: { errors: [{ reason: "quotaExceeded" }] } }, 403));
+      await attemptYouTubeComment(quota.deps, CREDS, job);
+      const next = lagging(dir);
+      assert.equal((await attemptYouTubeComment(next.deps, CREDS, job)).kind, "posted");
+    }));
+
+  it("timer do corte guarda o desconhecido no estado e no aviso", () => {
+    const first = nextCorteYoutubeCommentState(null, job, { kind: "wait", unknown: true, reason: "x" }, NOW);
+    assert.equal(first.state.unknown, true);
+    const last = nextCorteYoutubeCommentState(first.state, job, { kind: "wait", reason: "trava" }, new Date(Date.parse(job.deadline)));
+    assert.equal(last.state.outcome, "failed");
+    assert.match(last.notice!.subject, /pode ter saído/);
+  });
+
+  it("dono vivo desta máquina não perde a trava por idade", () =>
+    withDir(async (dir) => {
+      const lock = youtubeCommentPublishLock(dir, 0);
+      const held = lock(VIDEO);
+      const old = new Date(Date.now() - 3_600_000);
+      utimesSync(join(dir, `.publish-${VIDEO}.lock`), old, old);
+      assert.throws(() => lock(VIDEO));
+      held.release();
+    }));
 });

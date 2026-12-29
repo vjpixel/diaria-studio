@@ -26,10 +26,12 @@
  * são montadas e armadas pelo script.
  */
 
-import { mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { acquireLock, releaseLock } from "../file-lock.ts";
+import { writeFileAtomic } from "../atomic-write.ts";
 import {
   YOUTUBE_API_BASE,
   assertExpectedChannel,
@@ -62,20 +64,56 @@ const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 /** Pasta dos jobs (e das travas de publicação) do comentário. */
 export const YT_COMMENT_DEFAULT_JOBS_ROOT = join(homedir(), ".local", "state", "diaria", "yt-comment-jobs");
 
-/** Seção crítica = listar e inserir: trava mais velha que isto é de processo morto. */
-const PUBLISH_LOCK_MAX_AGE_MS = 10 * 60_000;
+/** Só para dono que não dá para conferir (outra máquina ou outro namespace de PID). */
+const PUBLISH_LOCK_FOREIGN_STALE_MS = 10 * 60_000;
+
+/**
+ * O que já se sabe do envio deste texto neste vídeo. `sending` sem desfecho =
+ * pode ter saído: nunca reenviar (a listagem do YouTube demora a mostrar).
+ */
+export type SentCommentMarker = { state: "sending" } | { state: "sent"; commentId: string };
+
+/** A trava de um vídeo e o marcador de envio, que só se lê e grava com ela. */
+export interface YouTubePublishGuard {
+  read: (text: string) => SentCommentMarker | null;
+  write: (text: string, marker: SentCommentMarker) => void;
+  /** Só quando a API recusou o insert (nada saiu). */
+  clear: (text: string) => void;
+  release: () => void;
+}
 
 /**
  * #17825: trava por vídeo que o timer, o `--run-now` e o timer do corte
- * disputam antes de listar+publicar. Lança se outra execução a segura.
- * `maxAgeMs` cobre dono morto em outro namespace de PID (sandbox do Claude Code).
+ * disputam antes de listar+publicar. Lança se outra execução a segura; dono
+ * vivo nesta máquina nunca é roubado. O marcador (`.sent-*`) fica na pasta.
  */
-export function youtubeCommentPublishLock(dir: string = YT_COMMENT_DEFAULT_JOBS_ROOT, timeoutMs = 1_000): (videoId: string) => () => void {
+export function youtubeCommentPublishLock(dir: string = YT_COMMENT_DEFAULT_JOBS_ROOT, timeoutMs = 1_000): (videoId: string) => YouTubePublishGuard {
   return (videoId) => {
     mkdirSync(dir, { recursive: true });
     const path = join(dir, `.publish-${videoId}.lock`);
-    acquireLock(path, timeoutMs, { maxAgeMs: PUBLISH_LOCK_MAX_AGE_MS });
-    return () => releaseLock(path);
+    acquireLock(path, timeoutMs, { foreignHostStaleMs: PUBLISH_LOCK_FOREIGN_STALE_MS });
+    const markerPath = (text: string) => join(dir, `.sent-${videoId}-${createHash("sha256").update(text.replace(/\r\n/g, "\n").trim()).digest("hex").slice(0, 16)}.json`);
+    return {
+      read: (text) => {
+        let raw: string;
+        try {
+          raw = readFileSync(markerPath(text), "utf8");
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+          throw e;
+        }
+        try {
+          const m = JSON.parse(raw) as { state?: unknown; commentId?: unknown };
+          if (m.state === "sent" && typeof m.commentId === "string") return { state: "sent", commentId: m.commentId };
+        } catch {
+          // ilegível conta como `sending`: pode ter saído
+        }
+        return { state: "sending" };
+      },
+      write: (text, marker) => writeFileAtomic(markerPath(text), JSON.stringify(marker) + "\n"),
+      clear: (text) => rmSync(markerPath(text), { force: true }),
+      release: () => releaseLock(path),
+    };
   };
 }
 
@@ -174,15 +212,16 @@ export function lateYouTubeCommentJob(job: YouTubeCommentJob, now: Date): YouTub
 export type CommentAttempt =
   | { kind: "posted"; commentId: string }
   | { kind: "already"; commentId: string }
-  | { kind: "wait"; reason: string }
-  | { kind: "fatal"; reason: string };
+  /** `unknown` = um insert pode ter entrado: o comentário nunca é reenviado. */
+  | { kind: "wait"; reason: string; unknown?: true }
+  | { kind: "fatal"; reason: string; unknown?: true };
 
 export interface YouTubeCommentDeps {
   fetch: FetchLike;
   now: () => Date;
   sleep: (ms: number) => Promise<void>;
   /** `youtubeCommentPublishLock` (#17825); toda execução real passa. */
-  lockPublish?: (videoId: string) => () => void;
+  lockPublish?: (videoId: string) => YouTubePublishGuard;
 }
 
 interface CommentThreadItem {
@@ -239,10 +278,45 @@ export function classifyTokenOrChannelError(e: unknown): CommentAttempt {
 }
 
 /**
- * Uma tentativa: token → canal → vídeo público → já comentado? → insert.
+ * Uma tentativa: trava → marcador → token → canal → vídeo público → já comentado? → insert.
  * Nunca lança: erro de rede/5xx é `wait`, erro que não melhora é `fatal`.
  */
 export async function attemptYouTubeComment(deps: YouTubeCommentDeps, creds: YouTubeCredentials, job: YouTubeCommentJob): Promise<CommentAttempt> {
+  let guard: YouTubePublishGuard | undefined;
+  try {
+    guard = deps.lockPublish?.(job.video_id);
+  } catch (e) {
+    return { kind: "wait", reason: `outra execução pode estar comentando este vídeo (trava): ${(e as Error).message}` };
+  }
+  try {
+    let marker: SentCommentMarker | null;
+    try {
+      marker = guard?.read(job.text) ?? null;
+    } catch (e) {
+      return { kind: "wait", reason: `marcador de envio ilegível, não publico sem ele: ${(e as Error).message}` };
+    }
+    if (marker?.state === "sent") return { kind: "already", commentId: marker.commentId };
+    const a = await checkThenInsert(deps, creds, job, guard, marker !== null);
+    if (a.kind === "already") tryMarker(() => guard?.write(job.text, { state: "sent", commentId: a.commentId }));
+    if (marker && (a.kind === "wait" || a.kind === "fatal")) {
+      return { ...a, unknown: true, reason: `envio anterior sem confirmação, não reenvio: ${a.reason}` };
+    }
+    return a;
+  } finally {
+    guard?.release();
+  }
+}
+
+/** Falha ao atualizar o marcador deixa o `sending`, que é o lado seguro. */
+function tryMarker(write: () => void): void {
+  try {
+    write();
+  } catch (e) {
+    console.error(`[aviso] marcador do comentário não atualizado: ${(e as Error).message}`);
+  }
+}
+
+async function checkThenInsert(deps: YouTubeCommentDeps, creds: YouTubeCredentials, job: YouTubeCommentJob, guard: YouTubePublishGuard | undefined, sentBefore: boolean): Promise<CommentAttempt> {
   const up = { fetch: deps.fetch, now: deps.now };
   let token: string;
   try {
@@ -261,24 +335,21 @@ export async function attemptYouTubeComment(deps: YouTubeCommentDeps, creds: You
   if (status.privacyStatus !== "public") {
     return { kind: "wait", reason: `vídeo ainda não público (privacy ${status.privacyStatus ?? "?"}${status.publishAt ? `, publishAt ${status.publishAt}` : ""}): vídeo privado não aceita comentário` };
   }
-  let release: (() => void) | undefined;
-  try {
-    release = deps.lockPublish?.(job.video_id);
-  } catch (e) {
-    return { kind: "wait", reason: `outra execução pode estar comentando este vídeo (trava): ${(e as Error).message}` };
-  }
-  try {
-    return await listThenInsert(deps, creds, job, token);
-  } finally {
-    release?.();
-  }
+  return listThenInsert(deps, creds, job, token, guard, sentBefore);
 }
 
 /**
  * Procura o nosso comentário em TODAS as páginas (#17825) e só publica se a
  * listagem acabou sem ele. Falha em qualquer página nunca vale como "não existe".
  */
-async function listThenInsert(deps: YouTubeCommentDeps, creds: YouTubeCredentials, job: YouTubeCommentJob, token: string): Promise<CommentAttempt> {
+async function listThenInsert(
+  deps: YouTubeCommentDeps,
+  creds: YouTubeCredentials,
+  job: YouTubeCommentJob,
+  token: string,
+  guard: YouTubePublishGuard | undefined,
+  sentBefore: boolean,
+): Promise<CommentAttempt> {
   const auth = { Authorization: `Bearer ${token}` };
   const listUrl = `${YOUTUBE_API_BASE}/commentThreads?part=snippet&videoId=${encodeURIComponent(job.video_id)}&maxResults=100&order=time`;
   try {
@@ -306,6 +377,12 @@ async function listThenInsert(deps: YouTubeCommentDeps, creds: YouTubeCredential
   } catch (e) {
     return { kind: "wait", reason: `sem rede para listar os comentários: ${(e as Error).message}` };
   }
+  if (sentBefore) return { kind: "wait", reason: "o comentário não aparece na listagem" };
+  try {
+    guard?.write(job.text, { state: "sending" });
+  } catch (e) {
+    return { kind: "wait", reason: `marcador de envio não gravado, não publico sem ele: ${(e as Error).message}` };
+  }
   try {
     const res = await deps.fetch(`${YOUTUBE_API_BASE}/commentThreads?part=snippet`, {
       method: "POST",
@@ -315,13 +392,17 @@ async function listThenInsert(deps: YouTubeCommentDeps, creds: YouTubeCredential
     if (!res.ok) {
       const body = await snippet(res);
       const reason = `commentThreads.insert: ${explainYouTubeUploadError(res.status, body, "comment")}`;
+      // 408 e 5xx não dizem se o comentário entrou.
+      if (res.status === 408 || res.status >= 500) return { kind: "wait", unknown: true, reason };
+      tryMarker(() => guard?.clear(job.text));
       return isFatalStatus(res.status, body) ? { kind: "fatal", reason } : { kind: "wait", reason };
     }
     const json = (await res.json().catch(() => null)) as { id?: string } | null;
-    return { kind: "posted", commentId: json?.id ?? "?" };
+    const commentId = json?.id ?? "?";
+    tryMarker(() => guard?.write(job.text, { state: "sent", commentId }));
+    return { kind: "posted", commentId };
   } catch (e) {
-    // Pode ter sido aceito: a próxima tentativa lista antes e não duplica.
-    return { kind: "wait", reason: `sem rede no commentThreads.insert (a próxima tentativa confere se entrou): ${(e as Error).message}` };
+    return { kind: "wait", unknown: true, reason: `sem rede no commentThreads.insert (pode ter entrado): ${(e as Error).message}` };
   }
 }
 
@@ -352,10 +433,20 @@ export interface RunYouTubeCommentJobResult {
 /** Pure: o aviso de cada desfecho. `source` identifica o pedido de fixação (#15549). */
 export function youtubeCommentNotice(
   job: YouTubeCommentJob,
-  r: { outcome: "posted" | "already" | "failed"; commentId?: string; reason?: string; attempts: number },
+  r: { outcome: "posted" | "already" | "failed"; commentId?: string; reason?: string; attempts: number; unknown?: boolean },
   source = "youtube-post-comment",
 ): YouTubeCommentNotice {
   const url = `https://www.youtube.com/watch?v=${job.video_id}`;
+  if (r.outcome === "failed" && r.unknown) {
+    return {
+      channel: "urgente",
+      fingerprint: `${job.video_id}:unknown`,
+      subject: `Comentário do YouTube sem confirmação (pode ter saído): ${job.video_id}`,
+      body:
+        `O insert do comentário em ${url} ficou sem desfecho, e o comentário não apareceu na listagem. Nada é reenviado sozinho.\n\n` +
+        `Motivo: ${r.reason ?? "?"}\n\nConfira o vídeo ANTES de comentar: se o comentário estiver lá, só fixe; se não estiver, comente e fixe à mão. Texto:\n\n${job.text}`,
+    };
+  }
   if (r.outcome === "failed") {
     return {
       channel: "urgente",
@@ -384,6 +475,7 @@ export function youtubeCommentNotice(
 export async function runYouTubeCommentJob(deps: YouTubeCommentDeps, creds: YouTubeCredentials, job: YouTubeCommentJob, log: (l: string) => void = () => {}): Promise<RunYouTubeCommentJobResult> {
   const deadlineMs = Date.parse(job.deadline);
   let attempts = 0;
+  let unknown = false;
   for (;;) {
     attempts++;
     const a = await attemptYouTubeComment(deps, creds, job);
@@ -392,10 +484,11 @@ export async function runYouTubeCommentJob(deps: YouTubeCommentDeps, creds: YouT
       log(`[ok] ${a.kind === "posted" ? "comentário postado" : "comentário já existia"} em ${job.video_id} (${a.commentId})`);
       return { ...r, notice: youtubeCommentNotice(job, r) };
     }
+    if (a.unknown) unknown = true;
     log(`[${a.kind === "fatal" ? "erro" : "aviso"}] tentativa ${attempts}: ${a.reason}`);
     if (a.kind === "fatal" || deps.now().getTime() + YT_COMMENT_RETRY_INTERVAL_MS > deadlineMs) {
       const reason = a.kind === "fatal" ? a.reason : `${a.reason} (janela de ${YT_COMMENT_WINDOW_MS / 60_000} min esgotada)`;
-      const r = { outcome: "failed", reason, attempts } as const;
+      const r = { outcome: "failed", reason, attempts, unknown } as const;
       return { ...r, notice: youtubeCommentNotice(job, r) };
     }
     await deps.sleep(YT_COMMENT_RETRY_INTERVAL_MS);

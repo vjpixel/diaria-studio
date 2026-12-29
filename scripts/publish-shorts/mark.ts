@@ -80,6 +80,10 @@ export function runMark(input: {
     console.error((e as Error).message);
     return 2;
   }
+  if (mark.destination.startsWith("facebook:") && !published.entries.some((e) => e.destination === mark.destination && e.status === "send_unknown")) {
+    console.error(`publish-shorts: --mark ${mark.destination} só resolve um envio sem confirmação (send_unknown) já no registro; a Página é publicada pelo script`);
+    return 2;
+  }
   const markScopeErr =
     linkedinTimerScopeError({ linkedinTimer, only: null, markDestination: mark.destination }) ??
     instagramTimerScopeError({ instagramTimer, backend: configuredInstagramBackend(), linkedinTimer, only: null, markDestination: mark.destination }) ??

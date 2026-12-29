@@ -11,7 +11,9 @@ import { dirname, join } from "node:path";
 import { concurrentExitCode, planChannels, runConcurrent } from "../scripts/publish-social-concurrent.ts";
 import { main as phaseMain, type PhaseCliDeps } from "../scripts/publica-phase.ts";
 import { SHORTS_PUBLISHED_FILE } from "../scripts/lib/diaria/short-video.ts";
-import { unconfirmedShortDestinations } from "../scripts/lib/diaria/shorts-published-store.ts";
+import { persistShortEntry, readShortsRegistry, unconfirmedShortDestinations } from "../scripts/lib/diaria/shorts-published-store.ts";
+import { CORTE_SPEC_FILE } from "../scripts/lib/diaria/short-corte.ts";
+import { runMark } from "../scripts/publish-shorts/mark.ts";
 
 const ED = "261229";
 const entry = (destination: string, status: "published" | "send_unknown", extra: object = {}) => ({ destination, status, id: `${destination}-1`, scheduled_at: null, at: "2026-12-29T12:00:00Z", ...extra });
@@ -92,5 +94,78 @@ describe("#17820 send_unknown do vertical", () => {
     }
     const broken = await join_("{nao json");
     assert.ok(broken.json.problems.some((p) => /registro do vertical ilegível/.test(p)));
+  });
+});
+
+describe("#17820 send_unknown dos cortes e --mark do Facebook", () => {
+  const spec = (slug: string, date: string) => ({ slug, date, hhmm: "12:00", title: "t", hook: "h", video: "v.mp4" });
+  const registry = (date: string, destination: string) => JSON.stringify({ aammdd: date, entries: [entry(destination, "send_unknown")] });
+  const put = (dir: string, file: string, content: string) => {
+    const path = join(dir, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+  };
+
+  it("o join mostra os cortes da edição (inclusive vertical extra de outro dia) e só eles", async () => {
+    const root = mkdtempSync(join(tmpdir(), "diaria-join-cortes-"));
+    try {
+      const cortes = join(root, "cortes");
+      for (const [slug, date] of [["aula", ED], [`extra-${ED}`, "261231"], ["antigo", "261201"]]) {
+        put(join(cortes, slug), CORTE_SPEC_FILE, JSON.stringify(spec(slug, date)));
+        put(join(cortes, slug), SHORTS_PUBLISHED_FILE, registry(date, "facebook:diaria"));
+      }
+      let out = "";
+      const deps: PhaseCliDeps = {
+        log: (l) => void (out += l),
+        err: () => {},
+        now: () => new Date("2026-12-29T14:00:00Z"),
+        env: {},
+        host: "h",
+        pid: 1,
+        isPidAlive: () => false,
+        runLog: () => {},
+        videoGate: () => ({ status: "link-ready" }) as never,
+        spawnCommand: async () => ({ code: 0, signal: null }),
+        cortesDir: cortes,
+      };
+      mkdirSync(join(root, "ed"));
+      assert.equal(await phaseMain(["join", ED, "--edition-dir", join(root, "ed")], deps), 1);
+      assert.deepEqual((JSON.parse(out) as { send_unknown: string[] }).send_unknown, ["aula facebook:diaria", `extra-${ED} facebook:diaria`]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("--mark facebook:{página} resolve o send_unknown, e só ele", () => {
+    const dir = mkdtempSync(join(tmpdir(), "diaria-mark-fb-"));
+    try {
+      put(dir, SHORTS_PUBLISHED_FILE, registry(ED, "facebook:diaria"));
+      const mark = (markArg: string) =>
+        runMark({
+          dir,
+          aammdd: ED,
+          markArg,
+          values: {},
+          corte: null,
+          linkedinTimer: false,
+          instagramTimer: false,
+          threadsTimer: false,
+          published: readShortsRegistry(dir, ED),
+          persist: (e) => persistShortEntry(dir, ED, "main", e),
+          cleanup: () => {},
+        });
+      const { log, error } = console;
+      console.log = console.error = () => {};
+      try {
+        assert.equal(mark("facebook:outra=https://www.facebook.com/reel/1"), 2);
+        assert.equal(mark("facebook:diaria=https://www.facebook.com/reel/1"), 0);
+      } finally {
+        console.log = log;
+        console.error = error;
+      }
+      assert.deepEqual(unconfirmedShortDestinations(readShortsRegistry(dir, ED)), []);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
