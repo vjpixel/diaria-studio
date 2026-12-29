@@ -7,8 +7,10 @@
  * `cli-args.ts`.
  *
  * Limites: é texto, não AST; a escrita de um script `read_only` feita por função
- * de `lib/` ou por processo filho não é vista; CLI em `scripts/lib/` só conta
- * com sinal de entrypoint.
+ * de `lib/` ou por processo filho não é vista (de `git push` por filho só a forma
+ * literal `"git", [... "push"` é pega; por helper, não). De SQL só `INSERT INTO`,
+ * `DELETE FROM` e `UPDATE tabela SET` numa linha, em maiúsculas. CLI em
+ * `scripts/lib/` só conta com sinal de entrypoint.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -16,6 +18,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { REHEARSAL_HINTS } from "../scripts/lib/cli-args.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const SCRIPTS = join(ROOT, "scripts");
@@ -69,7 +72,7 @@ const HANDLES: RegExp[] = [
 const handles = (source: string): boolean => HANDLES.some((re) => re.test(code(source)));
 
 /** Primitivas de escrita escritas no próprio arquivo. */
-const WRITE_CODE = /(?<![\w.])(?:writeFileSync|appendFileSync|writeFile|appendFile|mkdirSync|rmSync|unlinkSync|renameSync|copyFileSync|cpSync|createWriteStream)\s*\(|\bmethod\s*:\s*["'`](?:PUT|PATCH|DELETE)\b|\b(?:INSERT INTO|DELETE FROM)\b/;
+const WRITE_CODE = /\b(?:writeFileSync|appendFileSync|writeFile|appendFile|mkdirSync|rmSync|unlinkSync|renameSync|copyFileSync|cpSync|createWriteStream)\s*\(|\b(?:fs|fsp|fs\.promises)\.(?:rm|rmdir|unlink|rename|mkdir|cp)\s*\(|\bmethod\s*:\s*["'`](?:PUT|PATCH|DELETE)\b|\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b|["'`]git["'`]\s*,\s*\[[^\]]*["'`]push["'`]/;
 
 const files = (function walk(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -80,7 +83,29 @@ const files = (function walk(dir: string): string[] {
 })(SCRIPTS).map((path) => ({ rel: relative(SCRIPTS, path).replaceAll("\\", "/"), source: readFileSync(path, "utf8") }));
 const byRel = new Map(files.map((f) => [f.rel, f.source]));
 
-const REFUSAL_LINE = /^(?: {2}\(await import\("\.\/lib\/cli-args\.ts"\)\)\.)?refuseDryRunEntrypoint\(import\.meta\.url, "([^"\n]+)"/m;
+/** Forma normal: instrução do topo do módulo (coluna 0). */
+const REFUSAL_TOP = /^refuseDryRunEntrypoint\(import\.meta\.url, "([^"\n]+)"/m;
+/** Import dinâmico: só como 1ª instrução do bloco do entrypoint. */
+const REFUSAL_BLOCK =
+  /^if \([^\n]*(?:isMain|process\.argv\[1\])[^\n]*\) \{\n {2}\(await import\("\.\/lib\/cli-args\.ts"\)\)\.refuseDryRunEntrypoint\(import\.meta\.url, "([^"\n]+)"/m;
+
+/**
+ * O que não pode vir antes da recusa: main(), bloco, await, chamada solta ou
+ * constante iniciada por chamada. Fica de fora a montagem de caminho e de
+ * coleção e a carga de env, que não têm efeito fora do processo.
+ */
+const BEFORE_REFUSAL =
+  /^(?:(?:await |void )?(?:main|runCli|run|launch)\(|(?:if \(|try \{|for \(|while \(|await )|(?!(?:loadProjectEnv|refuseDryRunEntrypoint)\()[A-Za-z_$][\w$.]*\(|(?:export )?(?:const|let|var) [^=\n]+= *(?:await |(?!(?:resolve|join|dirname|basename|fileURLToPath)\(|new (?:URL|Set|Map|RegExp)\b)(?:new )?[A-Za-z_$][\w$.]*(?:<[^>\n]*>)?\())/m;
+
+/** `null` se a recusa está no lugar; senão, o que está errado. */
+function misplaced(rel: string, source: string): string | null {
+  const src = code(source);
+  const m = src.match(REFUSAL_TOP) ?? src.match(REFUSAL_BLOCK);
+  if (!m) return "a chamada não está no topo do módulo nem abre o bloco do entrypoint";
+  if (m[1] !== rel) return `cita ${m[1]}`;
+  const bad = src.slice(0, m.index).match(BEFORE_REFUSAL);
+  return bad ? `antes da recusa: ${bad[0]}` : null;
+}
 
 describe("#17821 guard: script com efeito não ignora --dry-run", () => {
   it("todo CLI lê ou recusa --dry-run, ou está classificado como só leitura", () => {
@@ -111,20 +136,28 @@ describe("#17821 guard: script com efeito não ignora --dry-run", () => {
     assert.deepEqual(classes.read_only.filter((rel) => WRITE_CODE.test(code(byRel.get(rel) ?? ""))), []);
   });
 
-  it("a recusa vem logo depois dos imports e cita o próprio arquivo", () => {
-    let checked = 0;
-    for (const f of files) {
-      const src = code(f.source);
-      const m = src.match(REFUSAL_LINE);
-      if (!m || f.rel === "lib/cli-args.ts") continue;
-      checked++;
-      assert.equal(m[1], f.rel);
-      if (m[0].startsWith(" ")) continue; // import dinâmico, dentro do bloco do entrypoint
-      // Antes da chamada só declarações, constantes e carga de env: nada de main().
-      const before = src.slice(0, m.index);
-      assert.doesNotMatch(before, /^(?:await |void )?(?:main|runCli|run|launch)\(|^(?:if \(|try \{|for \(|await )/m, f.rel);
+  it("a recusa vem antes de qualquer trabalho e cita o próprio arquivo", () => {
+    const callers = files.filter((f) => f.rel !== "lib/cli-args.ts" && /\brefuseDryRunEntrypoint\(/.test(code(f.source)));
+    assert.ok(callers.length > 300, `só ${callers.length} scripts conferidos`);
+    assert.deepEqual(callers.flatMap((f) => { const why = misplaced(f.rel, f.source); return why ? [`${f.rel}: ${why}`] : []; }), []);
+  });
+
+  it("o teste de posição reprova a recusa fora do lugar", () => {
+    const call = `refuseDryRunEntrypoint(import.meta.url, "n.ts");`;
+    const imp = `import { x } from "./x.ts";\n`;
+    assert.equal(misplaced("n.ts", `${imp}const ROOT = resolve(import.meta.dirname, "..");\nloadProjectEnv();\n${call}`), null);
+    for (const antes of ["const x = chamada();", "const db = new Database(p);", "const y = await ler();", "apagar();", "main();"]) {
+      assert.notEqual(misplaced("n.ts", `${imp}${antes}\n${call}`), null, antes);
     }
-    assert.ok(checked > 300, `só ${checked} scripts conferidos`);
+    assert.notEqual(misplaced("n.ts", `${imp}function main() {\n  ${call}\n}`), null);
+    const dyn = `  (await import("./lib/cli-args.ts")).${call}`;
+    assert.equal(misplaced("n.ts", `if (isMainModule) {\n${dyn}\n}`), null);
+    assert.notEqual(misplaced("n.ts", `if (isMainModule) {\n  main();\n${dyn}\n}`), null);
+  });
+
+  it("toda dica de ensaio aponta um script que recusa", () => {
+    const orphans = Object.keys(REHEARSAL_HINTS).filter((rel) => !handles(byRel.get(rel) ?? ""));
+    assert.deepEqual(orphans, []);
   });
 
   it("o detector reprova um script novo que grava e ignora --dry-run", () => {
@@ -132,6 +165,18 @@ describe("#17821 guard: script com efeito não ignora --dry-run", () => {
     assert.ok(isCli("novo.ts", novo) && !handles(novo) && WRITE_CODE.test(novo));
     assert.ok(handles(`refuseDryRunEntrypoint(import.meta.url, "novo.ts");\n${novo}`));
     assert.ok(!handles(`${novo}\nconsole.log("rode com --dry-run");`));
+  });
+
+  it("o detector de escrita pega a primitiva qualificada", () => {
+    for (const src of [
+      "fs.writeFileSync(p, x)",
+      "fs.rmSync(p)",
+      "await fs.promises.writeFile(p, x)",
+      "await fs.promises.rm(p)",
+      "db.prepare(`UPDATE contatos SET x = 1`)",
+      `execFileSync("git", ["push", "origin"])`,
+    ]) assert.ok(WRITE_CODE.test(src), src);
+    assert.ok(!WRITE_CODE.test(`readFileSync(p); console.error("git push falhou")`));
   });
 
   it("refuseDryRunEntrypoint: entrypoint sai 2 antes do que vem depois; importado não faz nada", () => {
