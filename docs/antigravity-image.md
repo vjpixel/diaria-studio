@@ -108,7 +108,7 @@ A limpeza nunca derruba a geração nem o preflight: se a pasta estiver em uso, 
 script tenta por cerca de 2 s, avisa no stderr e tenta mais uma vez, por 200 ms,
 na saída do processo. Um sinal recebido durante trecho síncrono (o `agy usage`
 do preflight) só é atendido quando o event loop volta a girar. Término forçado (`taskkill /F`, `SIGKILL`) não limpa nada,
-e a pasta `agy-home-*` pode ficar no temporário. No Linux, o sinal não mata o
+e a pasta `agy-home-*` fica no temporário até uma execução depois de 24 h apagá-la. No Linux, o sinal não mata o
 `agy` filho, que pode seguir vivo depois do script. Se o `agy usage` do preflight passar a falhar numa máquina
 logada, conferir onde o `agy` gravou o token. A falha cai no Codex.
 
@@ -174,6 +174,9 @@ Limites:
   confirmação.
 - Cada regra foi medida com poucas execuções e depende do CLI: repetir depois
   de atualizar o `agy`.
+- As chamadas com HOME isolado não atualizam o `agy` (`AGY_CLI_DISABLE_AUTO_UPDATE`,
+  #17689): no Windows o atualizador segurava a pasta com o HOME isolado. A
+  atualização vem do uso interativo ou de `agy update`.
 
 Regras: https://antigravity.google/docs/cli/permissions.
 
