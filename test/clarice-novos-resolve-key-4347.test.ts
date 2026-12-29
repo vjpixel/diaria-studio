@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { main } from "../scripts/clarice-novos-resolve-key.ts";
+import { main, readExistingNovosKeys } from "../scripts/clarice-novos-resolve-key.ts";
 import { clariceSegmentsDir } from "../scripts/lib/clarice-paths.ts";
 
 function captureLog(fn: () => void): string[] {
@@ -94,3 +94,43 @@ for (const [rotulo, name, content] of [
     assert.ok(r.stderr.includes(name), "a mensagem aponta o arquivo");
   });
 }
+
+test("main: -safeBackup- de outra extensão não entra (#17687)", () => {
+  const dir = segFixture({
+    "group-campaigns.json": entries("novos-260730"),
+    "group-campaigns-300-safeBackup-0001.csv": "email",
+    "group-campaigns-300-safeBackup-0001.json.tmp": "[{",
+  });
+  assert.equal(JSON.parse(run(dir).stdout).key, "novos-260730-2");
+});
+
+test("main: a mensagem só manda mover quando o arquivo ruim é cópia (#17687)", () => {
+  const original = run(segFixture({ "group-campaigns.json": "[{" })).stderr;
+  assert.match(original, /não mova nem apague/);
+  assert.doesNotMatch(original, /_conflitos-/);
+  const copy = run(segFixture({ "group-campaigns.json.conflict1": "[{" })).stderr;
+  assert.match(copy, /mova-a para _conflitos-/);
+});
+
+test("readExistingNovosKeys: arquivo que some entre listar e ler relista 1 vez (#17687)", () => {
+  const gone = () => Object.assign(new Error("sumiu"), { code: "ENOENT" });
+  let listings = 0;
+  const keys = readExistingNovosKeys("/seg/group-campaigns.json", {
+    readdir: () => (listings++ === 0 ? ["group-campaigns.json.conflict1"] : ["group-campaigns.json"]),
+    readFile: (p) => {
+      if (p.endsWith(".conflict1")) throw gone();
+      return entries("novos-260730");
+    },
+  });
+  assert.deepEqual(keys, ["novos-260730"]);
+  assert.throws(
+    () =>
+      readExistingNovosKeys("/seg/group-campaigns.json", {
+        readdir: () => ["group-campaigns.json"],
+        readFile: () => {
+          throw gone();
+        },
+      }),
+    /ilegível/,
+  );
+});

@@ -20,19 +20,28 @@ import { clariceSegmentsDir } from "./lib/clarice-paths.ts";
 import { resolveNovosKey } from "./lib/clarice-novos-state.ts";
 import { conflictChainOriginalName, conflictCopyBelongsToStem } from "./lib/sync-conflict-copy.ts";
 
+/** Leitura do disco, injetável nos testes. */
+export interface NovosKeysIo {
+  readdir(dir: string): string[];
+  readFile(path: string): string;
+}
+
+const NODE_IO: NovosKeysIo = { readdir: (d) => readdirSync(d), readFile: (p) => readFileSync(p, "utf8") };
+
 /**
  * Keys de `campaignsPath` mais as das cópias de conflito dele. O bisync pode
  * renomear as DUAS versões (#13404), então as cópias contam mesmo sem o
- * original. `_conflitos-*` não é lido. Lança se algo não puder ser lido.
+ * original. `_conflitos-*` não é lido. Lança se algo não puder ser lido; um
+ * arquivo que some entre listar e ler (bisync em curso) relista a pasta 1 vez.
  */
-export function readExistingNovosKeys(campaignsPath: string): string[] {
+export function readExistingNovosKeys(campaignsPath: string, io: NovosKeysIo = NODE_IO, relist = true): string[] {
   const dir = dirname(campaignsPath);
   const base = basename(campaignsPath);
   const ext = extname(base);
   const stem = base.slice(0, base.length - ext.length);
   let names: string[];
   try {
-    names = readdirSync(dir);
+    names = io.readdir(dir);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw new Error(`não consegui listar ${dir}: ${String(e)}`);
@@ -40,15 +49,21 @@ export function readExistingNovosKeys(campaignsPath: string): string[] {
   const keys: string[] = [];
   for (const name of names) {
     const original = conflictChainOriginalName(name) ?? name;
-    if (original !== base && !conflictCopyBelongsToStem(original, stem, ext)) continue;
+    // A extensão é conferida aqui: o helper aceita `-safeBackup-` de qualquer uma (.csv, .json.tmp).
+    if (original !== base && !(original.endsWith(ext) && conflictCopyBelongsToStem(original, stem, ext))) continue;
     const path = join(dir, name);
+    const remedy =
+      name === base
+        ? "é o registro das ondas: restaure ou corrija o arquivo, não mova nem apague"
+        : "cópia de conflito: confira as keys que só existam nela e corrija-a ou mova-a para _conflitos-AAMMDD/";
     let parsed: unknown;
     try {
-      parsed = JSON.parse(readFileSync(path, "utf8"));
+      parsed = JSON.parse(io.readFile(path));
     } catch (e) {
-      throw new Error(`${path} ilegível ou com JSON inválido: ${String(e)}`);
+      if (relist && (e as NodeJS.ErrnoException).code === "ENOENT") return readExistingNovosKeys(campaignsPath, io, false);
+      throw new Error(`${path} ilegível ou com JSON inválido (${remedy}): ${String(e)}`);
     }
-    if (!Array.isArray(parsed)) throw new Error(`${path} não é uma lista de campanhas.`);
+    if (!Array.isArray(parsed)) throw new Error(`${path} não é uma lista de campanhas (${remedy}).`);
     for (const c of parsed as Array<{ key?: string } | null>) if (c?.key) keys.push(c.key);
   }
   return keys;
@@ -67,10 +82,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   try {
     existingKeys = readExistingNovosKeys(campaignsPath);
   } catch (e) {
-    console.error(
-      `❌ key não resolvida (nada de reusar key às cegas, #17687): ${(e as Error).message} — ` +
-        `confira o arquivo (keys que só existam nele), corrija-o ou mova-o para _conflitos-AAMMDD/ e rode de novo.`,
-    );
+    console.error(`❌ key não resolvida (nada de reusar key às cegas, #17687): ${(e as Error).message}`);
     process.exitCode = 1;
     return;
   }

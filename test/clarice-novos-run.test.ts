@@ -355,8 +355,8 @@ describe("clarice-novos-run (#4941)", () => {
         "scripts/clarice-build-db.ts",
         "scripts/verify-emails-mv.ts",
         "scripts/clarice-build-db.ts",
-        "scripts/clarice-build-segment.ts",
         "scripts/clarice-novos-resolve-key.ts",
+        "scripts/clarice-build-segment.ts",
         "scripts/clarice-resolve-folder.ts",
         "scripts/clarice-import-waves.ts",
         "scripts/clarice-novos-resolve-cycle.ts",
@@ -510,11 +510,38 @@ describe("clarice-novos-run (#4941)", () => {
       assert.equal(result.code, 0);
       assert.match(result.reportMarkdown, /0 contato/);
       const scripts = calls.map((c) => c.script);
-      assert.ok(!scripts.includes("scripts/clarice-novos-resolve-key.ts"), "não deveria resolver key numa rodada vazia");
       assert.ok(!scripts.includes("scripts/clarice-import-waves.ts"));
       assert.ok(!scripts.includes("scripts/clarice-schedule-group.ts"));
       rmSync(root, { recursive: true, force: true });
     });
+  });
+
+  // ── key antes da seleção (#17687) ──────────────────────────────────────
+
+  describe("key não resolvida (#17687)", () => {
+    for (const [selected, code] of [[42, 1], [0, 0]] as const) {
+      it(`${selected} contato(s): nenhuma seleção gravada, exit ${code}`, async () => {
+        root = freshRoot();
+        const handlers = goldenHandlers();
+        handlers["scripts/clarice-novos-resolve-key.ts"] = {
+          code: 1,
+          stdout: "",
+          stderr: "❌ key não resolvida: group-campaigns.json.conflict1 ilegível",
+        };
+        handlers["scripts/clarice-build-segment.ts"] = jsonResult({ selected });
+        const { exec, calls } = makeFakeExec(handlers);
+        const result = await runNovos([], baseDeps(root, { exec }));
+        assert.equal(result.code, code, result.reportMarkdown);
+        const segments = calls.filter((c) => c.script === "scripts/clarice-build-segment.ts");
+        assert.equal(segments.length, 1);
+        assert.ok(segments[0].args.includes("--dry-run"), "sem key, o segmento só pode contar");
+        assert.ok(!calls.some((c) => c.script === "scripts/clarice-import-waves.ts"));
+        assert.match(result.reportMarkdown, /key não resolvida/);
+        assert.doesNotMatch(result.reportMarkdown, /PRESOS/);
+        assert.equal(readNovosRunStatus(resolve(root, "data", "clarice-subscribers"))?.stranded, undefined);
+        rmSync(root, { recursive: true, force: true });
+      });
+    }
   });
 
   // ── dry-run ────────────────────────────────────────────────────────────
@@ -578,7 +605,7 @@ describe("clarice-novos-run (#4941)", () => {
       const deps = baseDeps(root, { exec });
       const result = await runNovos([], deps);
       assert.equal(result.code, 1);
-      assert.ok(!calls.some((c) => c.script === "scripts/clarice-novos-resolve-key.ts"));
+      assert.ok(!calls.some((c) => c.script === "scripts/clarice-import-waves.ts"));
       rmSync(root, { recursive: true, force: true });
     });
 
