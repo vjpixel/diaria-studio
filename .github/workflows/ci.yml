@@ -175,6 +175,8 @@ jobs:
       - name: Typecheck
         if: matrix.shard == 1
         run: npm run typecheck
+      # #17620: não é redundante com a catraca de pr-checks.yml: só este passo
+      # está no check obrigatório (`test`) e roda no push ao master.
       - name: Typecheck brevo-dashboard worker (#3164)
         if: matrix.shard == 1
         working-directory: workers/brevo-dashboard
