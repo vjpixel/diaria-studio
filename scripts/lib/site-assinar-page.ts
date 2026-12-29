@@ -32,6 +32,7 @@
 import { escHtml } from "./html-escape.ts";
 import { WORDMARK_DISPLAY_SEGMENTS } from "./shared/brand-wordmark.ts";
 import { SIGNUP_FORM_FETCH_TIMEOUT_MS } from "./site-home-page.ts"; // #6981: reusa o mesmo timeout do form da home (#6979) — dois números diferentes sem motivo seria dívida
+import { signupSuccessCollapseJs } from "./shared/signup-success-js.ts";
 import { renderAnalyticsHead, pushSignupConversionEventJs } from "./shared/seo-meta.ts"; // #7358: /assinar não tinha GTM nenhum — cadastro feito aqui nunca disparava qualquer conversão
 import { fbCookieValueFromDocumentCookieJs } from "./shared/meta-fbc-bootstrap.ts"; // #8978: fbc/fbp no corpo do POST cross-origin (achado 1 do fleet review, #8983)
 import { renderSiteSocialFooter } from "./shared/site-social.ts"; // #13321: rodapé social global
@@ -275,8 +276,7 @@ ${renderAnalyticsHead()}
           ${pushSignupConversionEventJs("email", "r.body.event_id")}
           form.reset();
           setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
-          var fields = form.querySelectorAll("input, button");
-          for (var i = 0; i < fields.length; i++) { fields[i].disabled = true; fields[i].style.display = "none"; }
+          ${signupSuccessCollapseJs()}
         } else if (r.status === 429) {
           setStatus("Muitas tentativas. Tente de novo mais tarde.", false);
           if (btn) btn.disabled = false;
