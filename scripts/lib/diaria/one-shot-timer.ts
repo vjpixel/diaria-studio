@@ -1,0 +1,296 @@
+/**
+ * scripts/lib/diaria/one-shot-timer.ts (#17717)
+ *
+ * Timer one-shot que roda um `npx tsx scripts/...` do checkout num horário
+ * marcado, com alarme de falha e sobrevivendo a reboot. CLI em
+ * `scripts/one-shot-timer.ts`.
+ *
+ * Armadilhas que o desenho cobre:
+ * - `systemd-run` cria unidade transitória em `$XDG_RUNTIME_DIR/systemd/transient`
+ *   (tmpfs): some no reboot, mesmo com `Persistent=true`. Por isso as unidades
+ *   vão para o disco e são apagadas no fim.
+ * - `OnStartupSec=` faz o job rodar também depois de cada boot, para o horário
+ *   perdido ou a execução interrompida virarem alarme (antes da hora, não faz nada).
+ * - Comando que PODE ter rodado nunca é repetido: publicação que falha depois de
+ *   postar não dá para distinguir da que falhou antes. Só há retry quando o
+ *   processo nem chegou a nascer.
+ */
+
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join, sep } from "node:path";
+import { writeFileAtomic } from "../atomic-write.ts";
+import { YT_COMMENT_RETRY_INTERVAL_MS, YT_COMMENT_WINDOW_MS, scheduledAtError, systemdOnCalendarUtc, utcStamp } from "./youtube-comment.ts";
+
+export const ONE_SHOT_RETRY_INTERVAL_MS = YT_COMMENT_RETRY_INTERVAL_MS;
+/** Atraso máximo tolerado (reboot): depois disso o comando não roda mais. */
+export const ONE_SHOT_WINDOW_MS = YT_COMMENT_WINDOW_MS;
+export const ONE_SHOT_PREFIX = "diaria-oneshot-";
+export const ONE_SHOT_JOB_FILE = "job.json";
+/** Criado antes da execução: se existe, o comando pode ter rodado. */
+export const ONE_SHOT_CLAIM_FILE = "claimed";
+/** Desfecho já entregue (sucesso ou alarme): o job não faz mais nada. */
+export const ONE_SHOT_CLOSED_FILE = "closed";
+
+const UNIT_RE = /^diaria-oneshot-[a-z0-9][a-z0-9_-]{0,59}-\d{8}-\d{6}Z$/;
+const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,59}$/;
+
+export interface OneShotJob {
+  version: 1;
+  unit: string;
+  /** `["scripts/x.ts", ...args]`, sempre em lista (nunca passa por shell). */
+  command: string[];
+  at: string;
+  deadline: string;
+  created_at: string;
+}
+
+/** Valida `npx tsx scripts/x.ts args...` contra o checkout. Devolve o comando sem o `npx tsx`. */
+export function parseOneShotCommand(argv: readonly string[], root: string): { ok: true; command: string[] } | { ok: false; error: string } {
+  const [npx, tsx, ...rest] = argv;
+  if (npx !== "npx" || tsx !== "tsx" || rest.length === 0) {
+    return { ok: false, error: "o comando depois de `--` precisa ser `npx tsx scripts/....ts [args]`" };
+  }
+  return checkScriptCommand(rest, root);
+}
+
+function checkScriptCommand(command: string[], root: string): { ok: true; command: string[] } | { ok: false; error: string } {
+  const [script, ...args] = command;
+  if (!/^scripts\/[A-Za-z0-9_./-]+\.ts$/.test(script ?? "") || script.split("/").includes("..")) {
+    return { ok: false, error: `só script de scripts/ do checkout, recebeu ${JSON.stringify(script)}` };
+  }
+  if (script === "scripts/one-shot-timer.ts") return { ok: false, error: "o timer não agenda a si mesmo" };
+  let real: string;
+  try {
+    real = realpathSync(join(root, script));
+  } catch {
+    return { ok: false, error: `${script} não existe neste checkout` };
+  }
+  if (!real.startsWith(realpathSync(join(root, "scripts")) + sep)) return { ok: false, error: `${script} aponta para fora de scripts/` };
+  // O comando vai para o job.json e para o corpo do alarme (issue pública).
+  const secret = args.find((a) => /^--?[\w-]*(token|secret|password|api-?key)([-_=]|$)/i.test(a));
+  if (secret) return { ok: false, error: `credencial não entra em argumento (${secret.split("=")[0]}): o script lê do .env` };
+  return { ok: true, command };
+}
+
+export function buildOneShotJob(input: { name: string; at: string; command: string[]; now: Date }): { ok: true; job: OneShotJob } | { ok: false; error: string } {
+  if (!NAME_RE.test(input.name)) return { ok: false, error: `--name espera [a-z0-9_-] (até 60), recebeu ${JSON.stringify(input.name)}` };
+  const atError = scheduledAtError(input.at, input.now, "rode o comando agora, sem timer");
+  if (atError) return { ok: false, error: atError };
+  const atMs = Date.parse(input.at);
+  const at = new Date(atMs).toISOString();
+  return {
+    ok: true,
+    job: {
+      version: 1,
+      unit: `${ONE_SHOT_PREFIX}${input.name}-${utcStamp(at)}`,
+      command: input.command,
+      at,
+      deadline: new Date(atMs + ONE_SHOT_WINDOW_MS).toISOString(),
+      created_at: input.now.toISOString(),
+    },
+  };
+}
+
+export function parseOneShotJob(raw: string, root: string): OneShotJob {
+  const d = JSON.parse(raw) as Partial<OneShotJob>;
+  const iso = (v: unknown) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+  if (d?.version !== 1 || !UNIT_RE.test(d.unit ?? "") || !iso(d.at) || !iso(d.deadline) || !Array.isArray(d.command) || d.command.some((a) => typeof a !== "string")) {
+    throw new Error("job.json com campos inválidos");
+  }
+  const c = checkScriptCommand(d.command, root);
+  if (!c.ok) throw new Error(c.error);
+  return d as OneShotJob;
+}
+
+/** Aspas de `ExecStart=`/`Environment=`: escapa `\`, `"`, `%` (especificador) e, no Exec, `$`. */
+function unitQuote(value: string, exec: boolean): string {
+  if (/[\n\r]/.test(value)) throw new Error("quebra de linha não entra em arquivo de unidade");
+  const v = value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%");
+  return `"${exec ? v.replaceAll("$", "$$$$") : v}"`;
+}
+
+/** Pure: as duas unidades. O comando agendado fica só no job.json, nunca aqui. */
+export function buildOneShotUnits(input: { job: OneShotJob; jobDir: string; root: string; nodePath: string; path?: string }): { service: string; timer: string } {
+  const { job } = input;
+  const exec = [input.nodePath, "--import", "tsx", `${input.root}/scripts/one-shot-timer.ts`, "--run", "--job", input.jobDir];
+  const description = `diar.ia.br: one-shot ${job.unit.slice(ONE_SHOT_PREFIX.length)} (#17717)`;
+  const path = input.path?.trim();
+  return {
+    service: [
+      "[Unit]",
+      `Description=${description}`,
+      "",
+      "[Service]",
+      "Type=oneshot",
+      `WorkingDirectory=${input.root.replaceAll("%", "%%")}`,
+      // O gerenciador `--user` sobe com PATH mínimo e o alarme chama o `gh` (#15246).
+      ...(path ? [`Environment=${unitQuote(`PATH=${path}`, false)}`] : []),
+      `ExecStart=${exec.map((a) => unitQuote(a, true)).join(" ")}`,
+      "",
+    ].join("\n"),
+    timer: [
+      "[Unit]",
+      `Description=${description} (timer)`,
+      "",
+      "[Timer]",
+      `OnCalendar=${systemdOnCalendarUtc(job.at)}`,
+      "OnStartupSec=2min",
+      "AccuracySec=30s",
+      "Persistent=true",
+      "",
+      "[Install]",
+      "WantedBy=timers.target",
+      "",
+    ].join("\n"),
+  };
+}
+
+export interface SystemctlResult {
+  ok: boolean;
+  error?: string;
+}
+
+export interface OneShotUnitDeps {
+  unitsDir: string;
+  /** `~/.local/share/systemd/timers`: onde o `Persistent=true` deixa o carimbo. */
+  stampDir: string;
+  systemctl: (args: string[]) => SystemctlResult;
+  log: (line: string) => void;
+}
+
+/** Desarma e apaga as unidades. Fail-soft: sobra é barrada pelo `closed`/`claimed` do job. */
+export function disarmOneShot(unit: string, deps: OneShotUnitDeps): void {
+  if (!UNIT_RE.test(unit)) return;
+  const off = deps.systemctl(["disable", "--now", `${unit}.timer`]);
+  if (!off.ok) deps.log(`[aviso] não desativei ${unit}.timer: ${off.error ?? "?"}`);
+  for (const f of [join(deps.unitsDir, `${unit}.timer`), join(deps.unitsDir, `${unit}.service`), join(deps.stampDir, `stamp-${unit}.timer`)]) {
+    try {
+      rmSync(f, { force: true });
+    } catch (e) {
+      deps.log(`[aviso] não apaguei ${f}: ${(e as Error).message}`);
+    }
+  }
+  const reload = deps.systemctl(["daemon-reload"]);
+  if (!reload.ok) deps.log(`[aviso] daemon-reload falhou: ${reload.error ?? "?"}`);
+}
+
+/** Grava job e unidades e ativa o timer. Em falha, desfaz tudo. */
+export function armOneShot(
+  input: { job: OneShotJob; jobDir: string; units: { service: string; timer: string } },
+  deps: OneShotUnitDeps,
+): { ok: true } | { ok: false; error: string } {
+  const { job, jobDir, units } = input;
+  if (existsSync(jobDir)) return { ok: false, error: `já há job com este nome e horário em ${jobDir} (nada armado)` };
+  try {
+    mkdirSync(jobDir, { recursive: true });
+    mkdirSync(deps.unitsDir, { recursive: true });
+    // O job vem antes: `OnStartupSec` dispara o serviço já na ativação.
+    writeFileAtomic(join(jobDir, ONE_SHOT_JOB_FILE), JSON.stringify(job, null, 2) + "\n");
+    writeFileAtomic(join(deps.unitsDir, `${job.unit}.service`), units.service);
+    writeFileAtomic(join(deps.unitsDir, `${job.unit}.timer`), units.timer);
+    for (const args of [["daemon-reload"], ["enable", "--now", `${job.unit}.timer`]]) {
+      const r = deps.systemctl(args);
+      if (!r.ok) throw new Error(`systemctl --user ${args.join(" ")}: ${r.error ?? "falhou"}`);
+    }
+    return { ok: true };
+  } catch (e) {
+    disarmOneShot(job.unit, deps);
+    rmSync(jobDir, { recursive: true, force: true });
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/** `started: false` = o processo nem nasceu (nada pode ter saído). */
+export interface ChildResult {
+  started: boolean;
+  code: number | null;
+  error?: string;
+}
+
+export interface RunOneShotDeps extends OneShotUnitDeps {
+  root: string;
+  now: () => Date;
+  sleep: (ms: number) => Promise<void>;
+  run: (command: string[]) => ChildResult;
+  /** Entrega o alarme ao editor; `false` = não chegou por canal nenhum. */
+  alarm: (a: { fingerprint: string; subject: string; body: string }) => Promise<boolean>;
+}
+
+export function displayCommand(command: readonly string[]): string {
+  return ["npx", "tsx", ...command].map((a) => (/^[A-Za-z0-9_./:=,+-]+$/.test(a) ? a : `'${a.replaceAll("'", `'\\''`)}'`)).join(" ");
+}
+
+async function fail(jobDir: string, job: Pick<OneShotJob, "unit">, motivo: string, detail: string, deps: RunOneShotDeps): Promise<number> {
+  const delivered = await deps.alarm({
+    fingerprint: `${job.unit}:${motivo}`,
+    subject: `Timer one-shot precisa de você: ${job.unit}`,
+    body: `${detail}\n\nUnidade: ${job.unit}. Log: journalctl --user -u ${job.unit}.service`,
+  });
+  deps.log(`[erro] ${detail}`);
+  // Sem entrega, as unidades ficam: o próximo boot tenta avisar de novo (sem re-executar).
+  if (!delivered) {
+    deps.log("[erro] o alarme não chegou ao editor por canal nenhum");
+    return 1;
+  }
+  writeFileSync(join(jobDir, ONE_SHOT_CLOSED_FILE), `${motivo}\n`);
+  disarmOneShot(job.unit, deps);
+  return 1;
+}
+
+/** O que o timer roda. Devolve o exit code do serviço. */
+export async function runOneShotJob(jobDir: string, deps: RunOneShotDeps): Promise<number> {
+  const unit = basename(jobDir);
+  if (!UNIT_RE.test(unit)) {
+    deps.log(`[erro] ${jobDir} não é pasta de job`);
+    return 2;
+  }
+  const jobPath = join(jobDir, ONE_SHOT_JOB_FILE);
+  if (!existsSync(jobPath)) {
+    deps.log(`[aviso] ${jobPath} não existe (job concluído ou cancelado); desarmando`);
+    disarmOneShot(unit, deps);
+    return 0;
+  }
+  if (existsSync(join(jobDir, ONE_SHOT_CLOSED_FILE))) {
+    disarmOneShot(unit, deps);
+    return 0;
+  }
+  let job: OneShotJob;
+  try {
+    job = parseOneShotJob(readFileSync(jobPath, "utf8"), deps.root);
+    if (job.unit !== unit) throw new Error("job.json de outra unidade");
+  } catch (e) {
+    return fail(jobDir, { unit }, "job-invalido", `O job ${jobPath} não pôde ser lido (${(e as Error).message}); nada foi executado.`, deps);
+  }
+  const cmd = displayCommand(job.command);
+  if (deps.now().getTime() < Date.parse(job.at)) return 0;
+  const unknown = () =>
+    fail(jobDir, job, "desfecho-desconhecido", `Uma execução anterior deste comando começou e não registrou sucesso (reboot ou queda no meio). NÃO foi repetido: confira o que saiu antes de rodar de novo.\n\nComando: ${cmd}`, deps);
+  if (existsSync(join(jobDir, ONE_SHOT_CLAIM_FILE))) return unknown();
+  if (deps.now().getTime() > Date.parse(job.deadline)) {
+    return fail(jobDir, job, "horario-perdido", `O horário ${job.at} passou há mais de ${ONE_SHOT_WINDOW_MS / 60_000} min (máquina desligada?); o comando NÃO foi executado. Se ainda fizer sentido, rode à mão.\n\nComando: ${cmd}`, deps);
+  }
+  try {
+    writeFileSync(join(jobDir, ONE_SHOT_CLAIM_FILE), deps.now().toISOString(), { flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return unknown();
+    return fail(jobDir, job, "nao-iniciou", `Não gravei a marca de execução (${(e as Error).message}); o comando NÃO foi executado.\n\nComando: ${cmd}`, deps);
+  }
+  for (;;) {
+    const r = deps.run(job.command);
+    if (r.started && r.code === 0) {
+      writeFileSync(join(jobDir, ONE_SHOT_CLOSED_FILE), "ok\n");
+      disarmOneShot(unit, deps);
+      rmSync(jobDir, { recursive: true, force: true });
+      deps.log(`[ok] ${cmd}`);
+      return 0;
+    }
+    if (r.started) {
+      return fail(jobDir, job, "falhou", `O comando terminou com ${r.code === null ? "um sinal" : `exit ${r.code}`}. NÃO foi repetido, porque pode ter publicado antes de falhar: confira o que saiu antes de rodar de novo.\n\nComando: ${cmd}`, deps);
+    }
+    if (deps.now().getTime() + ONE_SHOT_RETRY_INTERVAL_MS > Date.parse(job.deadline)) {
+      return fail(jobDir, job, "nao-iniciou", `O processo não chegou a iniciar (${r.error ?? "?"}) e a janela acabou; nada foi executado.\n\nComando: ${cmd}`, deps);
+    }
+    deps.log(`[aviso] o processo não iniciou (${r.error ?? "?"}); nova tentativa em ${ONE_SHOT_RETRY_INTERVAL_MS / 60_000} min`);
+    await deps.sleep(ONE_SHOT_RETRY_INTERVAL_MS);
+  }
+}
