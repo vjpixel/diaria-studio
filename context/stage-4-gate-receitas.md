@@ -69,8 +69,8 @@ Receita B, sem cascata. Exceção: LEAD/ângulo reescrito cascateia o social
 npx tsx scripts/swap-destaque-link.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --destaque d{N} --url-file {ARG}-link-url.txt
 ```
 
-Nunca editar só o link em `02-reviewed.md`. O `fact-check.json` fica
-defasado: refazer (receita L).
+Nunca editar só o link em `02-reviewed.md`; o `fact-check.json` fica
+defasado (receita L). Item do pool: `swap-pool-link.ts` (§4d.1 passo 2).
 
 ## E. Trocar o TÍTULO de um destaque ou reescrever o lead (§4d.1 passo 3, §4d.1a)
 
@@ -108,7 +108,7 @@ npx tsx scripts/remove-pool-item.ts --edition-dir {EDITION_DIR} --url-file {ARG}
 npx tsx scripts/move-pool-item.ts --edition-dir {EDITION_DIR} --url-file {ARG}-move-url.txt --to {lancamento|radar|use_melhor|video}
 ```
 
-Nunca `Edit` à mão no `02-reviewed.md` para isso; o script tira o "(N min)"
+Nunca `Edit` à mão no `02-reviewed.md`; o script tira o "(N min)"
 do USE MELHOR (#14718). Seguir o `next_steps` do JSON. Depois, receita B a partir do passo 3.
 
 Item que ENTROU no pool (pesquisa nova, refresh tardio, destaque rebaixado,
@@ -134,7 +134,7 @@ escolhido que saiu da edição: `refresh-use-melhor-post.ts --edition-dir
 npx tsx scripts/reorder-destaques.ts --edition {AAMMDD} --new-order {permutação} [--dry-run]
 ```
 
-Único caminho: nunca renomear `04-d{N}-*` à mão em `data/` (#8679). Edição
+Nunca renomear `04-d{N}-*` à mão em `data/` (#8679). Edição
 antiga com `## post_pixel` em `03-social.md`:
 `npx tsx scripts/lint-social-md.ts --check post_pixel-matches-d1 --md {EDITION_DIR}/03-social.md`
 e reescrita manual do bloco até exit 0. Destaque que mudou de slot D1 precisa
@@ -198,7 +198,7 @@ Correção pequena do editor ou do pipeline (nunca texto de LLM): tentar antes
 --reason '{motivo}'` (§4d.1 passo 6.0). Exit 0 = lints do 6.7 e `--check`;
 exit 1 = composto abaixo.
 
-Composto em 3 chamadas (#14116), cada uma devolve uma linha JSON:
+3 chamadas (#14116), 1 linha JSON cada:
 
 ```bash
 npx tsx scripts/stage4-social-reseal.ts prepare --edition-dir {EDITION_DIR}/   # flow scoped|full-file + changed_sections; grava o snapshot pré
@@ -252,7 +252,7 @@ npx tsx scripts/render-kit-html-preview.ts {EDITION_DIR}/
 npx tsx scripts/embed-images-base64.ts --require-all-embedded --html {EDITION_DIR}/_internal/newsletter-final.html --images {EDITION_DIR}/06-public-images.json --edition-dir {EDITION_DIR}/ --out {EDITION_DIR}/_internal/newsletter-final-embedded.html
 ```
 
-Social (gen e upload só regeram o que mudou; upload adia peça pending da receita E, #15570):
+Social (só regera o que mudou; upload adia peça pending da receita E, #15570):
 ```bash
 npx tsx scripts/gen-carousel-cards.ts --edition-dir {EDITION_DIR}/
 npx tsx scripts/upload-images-public.ts --edition-dir {EDITION_DIR}/ --mode social --respect-cascade
