@@ -662,7 +662,15 @@ export async function rescheduleScheduledVideo(
   // após o PUT ainda devolve o publishAt antigo; só acusa após as tentativas.
   const sleep = deps.sleep ?? (async () => {});
   for (let tentativa = 1; ; tentativa++) {
-    const after = await read();
+    let after: Record<string, unknown>;
+    try {
+      after = await read();
+    } catch (e) {
+      // O PUT já foi aceito: uma leitura que falha também não prova que não aplicou.
+      if (tentativa >= RESCHEDULE_REREAD_ATTEMPTS) throw e;
+      await sleep(RESCHEDULE_REREAD_WAIT_MS);
+      continue;
+    }
     const afterAt = typeof after.publishAt === "string" ? after.publishAt : null;
     const sameInstant = publishAt === null ? afterAt === null : afterAt !== null && Date.parse(afterAt) === Date.parse(publishAt);
     if (after.privacyStatus === "private" && sameInstant) return { previousPublishAt: previous, publishAt: afterAt };

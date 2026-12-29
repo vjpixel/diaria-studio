@@ -133,6 +133,12 @@ describe("#17668 releitura do reagendamento", () => {
     assert.equal(f.seen.sleeps.length, 1);
   });
 
+  it("releitura que falha depois do PUT é repetida", async () => {
+    const f = fake([before, undefined as never, after]);
+    assert.equal((await f.run()).publishAt, after.publishAt);
+    assert.equal(f.seen.sleeps.length, 1);
+  });
+
   it("sempre defasada: falha depois das tentativas", async () => {
     const f = fake([before]);
     await assert.rejects(f.run(), /releitura/);
