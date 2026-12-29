@@ -2,7 +2,7 @@
 /**
  * scripts/sync-apoio-semanal-tag-kit.ts (#17315)
  *
- * Audiência do resumo semanal de sábado: a tag
+ * Audiência do resumo semanal de domingo: a tag
  * `apoio_preferencias.semanal.tag` reúne quem está num nível do apoio E marcou
  * o resumo na página do apoiador (opt-in). Quem deixa de apoiar, desmarca ou
  * nunca escolheu fica fora. A volta à diária é do
@@ -40,12 +40,17 @@ import {
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[sync-apoio-semanal-tag-kit]";
 
+/** Abaixo disso, perder metade da tag é variação normal. */
+const MIN_TAG_PARA_GUARD = 4;
+
 export interface ApoioSemanalSyncOptions {
   rootDir: string;
   push: boolean;
   log: (msg: string) => void;
   config?: KitConfig;
   deps?: KitApoioTagSyncDeps;
+  /** Aceita uma remoção que passe de metade da tag. */
+  forceBlastRadius?: boolean;
   prefDeps?: PrefStoreDeps;
 }
 
@@ -70,25 +75,38 @@ export async function syncApoioSemanalTag(opts: ApoioSemanalSyncOptions): Promis
       );
     }
   }
-  return runKitApoioTagSync({
+  const rodar = (push: boolean, log: (msg: string) => void) => runKitApoioTagSync({
     tagName: config.semanal.tag,
     niveis: config.pilotoNiveis,
-    push: opts.push,
+    push,
     forceBlastRadius: false,
     config: opts.config,
-    log: opts.log,
+    log,
     deps: opts.deps,
     optOut: optIn,
     // "only": a tag reúne só os hashes dados (aqui, quem marcou).
     optOutMode: "only",
   });
+  // O modo "only" pula o guard de blast radius do sync comum. Leitura parcial
+  // de `apoio_nivel` no Kit esvaziaria a tag em silêncio, com o envio já agendado.
+  if (opts.push && !opts.forceBlastRadius) {
+    const { diff } = await rodar(false, () => {});
+    const atuais = diff.toRemove.length + diff.unchanged.length;
+    if (atuais >= MIN_TAG_PARA_GUARD && diff.toRemove.length * 2 > atuais) {
+      throw new ApoioPreferenciasError(
+        `o sync tiraria ${diff.toRemove.length} de ${atuais} pessoas da tag "${config.semanal.tag}". Recusando: ` +
+          "confira apoio_nivel no Kit; se for isso mesmo, rode com --push --force-blast-radius.",
+      );
+    }
+  }
+  return rodar(opts.push, opts.log);
 }
 
 export const CLI_SPEC: CliSpec = {
   script: "scripts/sync-apoio-semanal-tag-kit.ts",
-  booleans: ["push", "dry-run", "show-emails"],
+  booleans: ["push", "force-blast-radius", "dry-run", "show-emails"],
   usage: [
-    "uso: npx tsx scripts/sync-apoio-semanal-tag-kit.ts [--push] [--show-emails] [--help | -h]",
+    "uso: npx tsx scripts/sync-apoio-semanal-tag-kit.ts [--push [--force-blast-radius]] [--show-emails] [--help | -h]",
     "",
     "Sem --push é dry-run. Flag desconhecida sai 2 sem rodar nada.",
   ].join("\n"),
@@ -108,7 +126,13 @@ export async function main(rootDir: string = ROOT, argv: string[] = process.argv
     }
     kitConfig = kit.config;
   }
-  const result = await syncApoioSemanalTag({ rootDir, push: hasFlag(argv, "push"), log, config: kitConfig });
+  const result = await syncApoioSemanalTag({
+    rootDir,
+    push: hasFlag(argv, "push"),
+    forceBlastRadius: hasFlag(argv, "force-blast-radius"),
+    log,
+    config: kitConfig,
+  });
   return result && (result.failed > 0 || result.aborted || result.blastRadiusBlocked) ? 1 : 0;
 }
 

@@ -3990,17 +3990,45 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     name: "Diaria-Apoio-Semanal",
     failover: "skip",
     description:
-      "resumo semanal aos apoiadores que marcaram a opcao (Kit, public: false), sabado 08:00 BRT, #17315",
+      "rascunho e previa do resumo semanal dos apoiadores para o editor revisar; nunca envia, #17315",
     steps: [
       { key: "kit-sync", script: "scripts/kit-sync.ts" },
-      { key: "send", script: "scripts/publish-apoio-semanal-kit.ts", args: ["--send"] },
+      { key: "draft", script: "scripts/publish-apoio-semanal-kit.ts" },
     ],
     logPath: "apoio-semanal/.publish.log",
-    // Sabado 07:30 BRT: o broadcast sai agendado para as 08:00.
+    // Sabado 07:30 BRT. O envio (domingo 09:00) so e agendado pelo gate do /diaria-pacote-semanal.
     schedule: { kind: "weekly", dayOfWeek: "Saturday", hour: 7, minute: 30 },
     guard: {
       requiredFile: "editions",
-      abortMessage: "data/editions ausente (junction data/ nao montada?) -- resumo semanal nao enviado.",
+      abortMessage: "data/editions ausente (junction data/ nao montada?) -- rascunho do resumo semanal nao montado.",
+    },
+    issue: "#17315",
+  },
+  {
+    name: "Diaria-Apoio-Semanal-Pendente",
+    failover: "skip",
+    description: "e-mail ao editor se o resumo semanal dos apoiadores ainda nao foi aprovado, #17315",
+    steps: [{ key: "alarm", script: "scripts/publish-apoio-semanal-kit.ts", args: ["--avisar-pendente"] }],
+    logPath: "apoio-semanal/.pendente.log",
+    // Sabado 18:00 BRT: sobra a noite e a manha de domingo ate as 09:00.
+    schedule: { kind: "weekly", dayOfWeek: "Saturday", hour: 18, minute: 0 },
+    guard: {
+      requiredFile: "editions",
+      abortMessage: "data/editions ausente (junction data/ nao montada?) -- pendencia do resumo semanal nao conferida.",
+    },
+    issue: "#17315",
+  },
+  {
+    name: "Diaria-Apoio-Semanal-Tag",
+    failover: "skip",
+    description: "refaz a tag do resumo semanal antes do envio: a escolha pode mudar depois da aprovacao, #17315",
+    steps: [{ key: "sync", script: "scripts/sync-apoio-semanal-tag-kit.ts", args: ["--push"] }],
+    logPath: "apoio-semanal/.tag-sync.log",
+    // Domingo 08:20 BRT: supoe que o Kit resolve a tag no envio (09:00), nao na criacao; a conferir no 1o envio (#17315).
+    schedule: { kind: "weekly", dayOfWeek: "Sunday", hour: 8, minute: 20 },
+    guard: {
+      requiredFile: "editions",
+      abortMessage: "data/editions ausente (junction data/ nao montada?) -- tag do resumo semanal nao atualizada.",
     },
     issue: "#17315",
   },

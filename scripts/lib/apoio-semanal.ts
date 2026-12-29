@@ -3,7 +3,8 @@
  *
  * Conteúdo do resumo semanal dos apoiadores: seleção e HTML, sem I/O.
  *
- * A semana é SEMPRE a de segunda a sexta anterior ao sábado do envio. Com
+ * A semana é SEMPRE a de segunda a sexta anterior ao sábado que a nomeia (o
+ * envio é no domingo seguinte). Com
  * clique em mais da metade das edições encontradas, os destaques são os três
  * mais clicados (o mesmo recorte do LinkedIn semanal, com a sugestão
  * editorial decidindo empate). Sem isso a janela não muda: entram os D1 das
@@ -21,7 +22,7 @@ export const APOIO_SEMANAL_DESTAQUES = 3;
 export const APOIO_SEMANAL_USE_MELHOR = 3;
 export const APOIO_SEMANAL_RADAR = 5;
 
-/** A semana de um sábado de envio: segunda a sexta anteriores. */
+/** A semana de um sábado: segunda a sexta anteriores. */
 export function apoioSemanalWindow(saturday: string): string[] {
   const d = parseAAMMDD(saturday);
   if (!d || d.getDay() !== 6) throw new Error(`"${saturday}" não é um sábado (AAMMDD).`);
@@ -29,9 +30,9 @@ export function apoioSemanalWindow(saturday: string): string[] {
   return resolveWeeklyLinkedinCycle(monday)!.contentWindow;
 }
 
-/** Sábado 08:00 BRT (UTC-3, sem horário de verão). */
+/** Domingo 09:00 BRT (UTC-3, sem horário de verão), o dia seguinte ao sábado que nomeia a semana. */
 export function apoioSemanalSendAt(saturday: string): string {
-  return `20${saturday.slice(0, 2)}-${saturday.slice(2, 4)}-${saturday.slice(4, 6)}T11:00:00.000Z`;
+  return new Date(Date.UTC(2000 + +saturday.slice(0, 2), +saturday.slice(2, 4) - 1, +saturday.slice(4, 6) + 1, 12)).toISOString();
 }
 
 export interface ApoioSemanalSelection {
