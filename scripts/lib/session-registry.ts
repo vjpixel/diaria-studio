@@ -241,6 +241,7 @@ import { reportD1Failure } from "./d1-locks.ts";
 import { DEFAULT_ISSUE_REPO, loadIssueRepos, parseIssueRef } from "./issue-repos.ts";
 import {
   type ActiveSessionRecord,
+  hasMergeAuthorityKind,
   isCoordinatorKind,
   MERGE_GRANT_TTL_MS,
   type MergeGrant,
@@ -315,6 +316,7 @@ import {
   selfAuthorizeMerge,
 } from "./sessions/merge-grant.ts";
 import { recordMergeGrantConsumption } from "./sessions/merge-grant-ledger.ts";
+import { checkMergeRequests, createMergeRequest, decideMergeRequests } from "./sessions/merge-request.ts"; // #17816
 import {
   optionalPrFlag,
   requireClaimIssue,
@@ -1457,6 +1459,21 @@ async function main(): Promise<void> {
           ...(grantRepo !== DEFAULT_ISSUE_REPO ? { repo: grantRepo } : {}),
           ...(force ? { force } : {}),
         });
+        // #17816: a concessão responde o pedido pendente da beneficiária. Falha
+        // aqui não desfaz a concessão.
+        if (result.reason === "granted" && pr !== undefined) {
+          try {
+            decideMergeRequests(repoRoot, {
+              pr,
+              repo: grantRepo,
+              requestedBy: grantedTo,
+              status: "granted",
+              decidedBy: sessionId,
+            });
+          } catch (e) {
+            process.stderr.write(`session-registry: aviso — pedido de merge não marcado (${(e as Error).message})\n`);
+          }
+        }
         switch (result.reason) {
           case "granted":
             process.stdout.write(
@@ -1543,6 +1560,49 @@ async function main(): Promise<void> {
             process.exitCode = 1;
             break;
         }
+        break;
+      }
+      // #17816 — canal do pedido de merge. Não usam `requireSessionId`: o hook
+      // que injeta a flag não os conhece, então o id vem do env do harness.
+      // O pedido não autoriza nada; o guard do #5716 só lê `merge_grant`.
+      case "request-merge": {
+        const sessionId = values["session-id"] || process.env.CLAUDE_CODE_SESSION_ID;
+        if (!sessionId) throw new Error("--session-id ausente (e CLAUDE_CODE_SESSION_ID não definido)");
+        const request = createMergeRequest(repoRoot, {
+          pr: Number(values.pr),
+          sha: values.sha ?? "",
+          sessionId,
+          repo: requireRepoFlag(values, flags),
+        });
+        process.stdout.write(
+          `session-registry: request-merge ok — PR #${request.pr} (${request.repo}) em ${request.sha.slice(0, 9)}, ` +
+            "aguardando a coordenadora. Consulte com merge-requests.\n",
+        );
+        break;
+      }
+      case "merge-requests": {
+        process.stdout.write(`${JSON.stringify(checkMergeRequests(repoRoot), null, 2)}\n`);
+        break;
+      }
+      case "refuse-merge-request": {
+        const sessionId = values["session-id"] || process.env.CLAUDE_CODE_SESSION_ID;
+        if (!sessionId) throw new Error("--session-id ausente (e CLAUDE_CODE_SESSION_ID não definido)");
+        const coordinator = listActiveSessions(repoRoot).some(
+          (s) => s.sessionId === sessionId && hasMergeAuthorityKind(s.kind),
+        );
+        if (!coordinator) throw new Error("só a coordenadora (overnight/develop registrada) recusa pedido de merge");
+        const reason = (values.reason ?? "").trim();
+        if (!reason) throw new Error('--reason "motivo" é obrigatório');
+        const refused = decideMergeRequests(repoRoot, {
+          pr: Number(values.pr),
+          repo: requireRepoFlag(values, flags),
+          ...(values.from ? { requestedBy: values.from } : {}),
+          status: "refused",
+          reason,
+          decidedBy: sessionId,
+        });
+        process.stdout.write(`session-registry: refuse-merge-request — ${refused.length} pedido(s) recusado(s)\n`);
+        if (refused.length === 0) process.exitCode = 1;
         break;
       }
       case "check-merge-grant": {
@@ -1827,6 +1887,7 @@ async function main(): Promise<void> {
         process.stderr.write(
           "uso: npx tsx scripts/lib/session-registry.ts <register|heartbeat|end|claim-issue|unclaim-issue|is-claimed|" +
             "claim-worktree|unclaim-worktree|list-active|active-of-kind|conflicts|grant-merge|check-merge-grant|consume-merge-grant|self-authorize-merge|" +
+            "request-merge|merge-requests|refuse-merge-request|" +
             "merge-lock-acquire|merge-lock-release|merge-lock-renew|gc> [--kind overnight|develop|continuo|interactive|continuo-review] [--session-id X] [--tag MAQUINA] ...\n" +
             "  claim-worktree [--path WT] [--branch B] [--renew|--rebind]: reivindica o worktree (default: o do cwd, " +
             "com a branch do HEAD) para o hook block-worktree-alien-commit.mjs (#14214). Rodar depois do checkout da " +
@@ -1856,6 +1917,9 @@ async function main(): Promise<void> {
             "Ordem correta: grant-merge (coordenadora) -> check-merge-grant -> merge-lock-acquire --pr N -> " +
             "gh pr merge N -> merge-lock-release --pr N. --pr nao e opcional na pratica (#7169/#7223) — " +
             "sem ele, gh pr merge foi bloqueado repetidamente pelo guard #5716 mesmo com lock adquirido.\n" +
+            "  request-merge --pr N --sha SHA40 [--repo o/n] (#17816): pede a concessão à coordenadora sem SendMessage; " +
+            "não autoriza nada. merge-requests: lista os pedidos conferindo o HEAD atual (SHA diferente invalida). " +
+            "refuse-merge-request --pr N --reason \"...\" [--from SESSAO]: recusa, só coordenadora.\n" +
             "  self-authorize-merge --reason \"...\" [--pr N] (#7303): escape hatch pra quando gh pr merge está " +
             "bloqueado e a ÚNICA coordenadora ativa é continuo (cron, não conversa — grant-merge normal é " +
             "estruturalmente inalcançável). Recusa se houver coordenadora overnight/develop ativa (peça " +
