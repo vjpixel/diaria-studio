@@ -14,7 +14,13 @@ import { basename, dirname, join } from "node:path";
 const SECRET_NAME = /(^|_)(KEY|KEYS|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PAT|CREDENTIAL|CREDENTIALS|WEBHOOK|AUTH|COOKIE|JSON)(_|$)/i;
 
 /** Login da assinatura claude.ai (#5608) e o socket do agente SSH (git). */
-const BASE_ALLOWED = [/^CLAUDE_CODE_OAUTH_/i, /^SSH_AUTH_SOCK$/i];
+const BASE_ALLOWED = [
+  /^CLAUDE_CODE_OAUTH_/i,
+  /^SSH_AUTH_SOCK$/i,
+  // Nome de opção do git, não credencial: tirar só ele e deixar `GIT_CONFIG_COUNT`
+  // faz todo `git` sair 128 (mesma exceção de `isCredentialEnvName`, #17776).
+  /^GIT_CONFIG_KEY_\d+$/,
+];
 
 /** O que os stages da edição usam fora de script: o header do MCP clarice (`.mcp.json`). */
 export const STAGE_ALLOWED_SECRETS = ["CLARICE_API_KEY"] as const;

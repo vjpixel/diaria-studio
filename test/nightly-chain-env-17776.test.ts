@@ -181,23 +181,26 @@ describe("falta de variável aparece no exit code (#17776)", () => {
     assert.equal(chain({ dotenvFails: true, overnightStatus: 1 }).code, EXIT_OVERNIGHT_FAILED);
   });
 
-  it("gh auth token: status e ENOENT viram missing, prazo vira unknown, saída nunca capturada", () => {
-    const fake = (r: object) =>
+  it("gh auth token: missing só com exit != 0 ou ENOENT, e após 2ª tentativa; saída nunca capturada", () => {
+    const fake = (...results: object[]) =>
       ((_c: string, a: string[], o: { stdio: string }) => {
         assert.deepEqual(a, ["auth", "token"]);
         assert.equal(o.stdio, "ignore");
-        return r;
+        return results.length > 1 ? results.shift() : results[0];
       }) as unknown as typeof spawnSync;
+    const failed = (code: string) => ({ status: null, error: Object.assign(new Error(), { code }) });
     assert.equal(defaultCheckGhAuth({}, fake({ status: 0 })), "ok");
     assert.equal(defaultCheckGhAuth({}, fake({ status: 1 })), "missing");
-    assert.equal(defaultCheckGhAuth({}, fake({ status: null, error: Object.assign(new Error(), { code: "ENOENT" }) })), "missing");
-    assert.equal(defaultCheckGhAuth({}, fake({ status: null, error: Object.assign(new Error(), { code: "ETIMEDOUT" }) })), "unknown");
+    assert.equal(defaultCheckGhAuth({}, fake(failed("ENOENT"))), "missing");
+    for (const code of ["ETIMEDOUT", "EAGAIN", "ENOMEM"]) assert.equal(defaultCheckGhAuth({}, fake(failed(code))), "unknown", code);
+    assert.equal(defaultCheckGhAuth({}, fake({ status: null, signal: "SIGKILL" })), "unknown");
+    assert.equal(defaultCheckGhAuth({}, fake({ status: 1 }, { status: 0 })), "ok");
   });
 });
 
 describe("sessões de review: review_unset_secrets (#17776)", () => {
   it("tira os mesmos nomes que restrictedChildEnv", { skip: process.platform === "win32" }, () => {
-    const names = [...Object.keys(UNIT_ENV), "CLARICE_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "SSH_AUTH_SOCK", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "app_token", "X_PAT", "X_PATH", "MY_COOKIE"];
+    const names = [...Object.keys(UNIT_ENV), "CLARICE_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "SSH_AUTH_SOCK", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "app_token", "X_PAT", "X_PATH", "MY_COOKIE", "GIT_CONFIG_KEY_0"];
     const env = Object.fromEntries(names.map((n) => [n, "v"]));
     const lib = join(ROOT, "hermes", "scripts", "lib", "review-session.sh");
     const out = execFileSync("bash", ["-c", 'set -euo pipefail; source "$1"; review_unset_secrets; compgen -e', "bash", lib], {
@@ -207,10 +210,69 @@ describe("sessões de review: review_unset_secrets (#17776)", () => {
     assert.deepEqual(names.filter((n) => out.includes(n)).sort(), Object.keys(restrictedChildEnv(env)).sort());
   });
 
+  it("variável readonly: devolve erro nomeado e o claude não abre", { skip: process.platform === "win32" }, () => {
+    const lib = join(ROOT, "hermes", "scripts", "lib", "review-session.sh");
+    const r = spawnSync("bash", ["-c", 'set -euo pipefail; source "$1"; readonly APP_TOKEN; (review_unset_secrets && echo ABRIU)', "bash", lib], {
+      env: { APP_TOKEN: "v", PATH: "/usr/bin:/bin" },
+      encoding: "utf8",
+    });
+    assert.notEqual(r.status, 0);
+    assert.doesNotMatch(r.stdout, /ABRIU/);
+    assert.match(r.stderr, /não foi possível tirar APP_TOKEN/);
+  });
+
   it("os dois scripts chamam antes do claude -p", () => {
     for (const script of ["opus-daily-diff-review.sh", "continuo-pr-review.sh"]) {
       const source = readFileSync(join(ROOT, "hermes", "scripts", script), "utf8");
       assert.match(source, /cd "\$REVIEW_WORK_TREE" && review_unset_secrets && echo "\$PROMPT" \| env /, script);
     }
+  });
+});
+
+describe("preload nunca derruba o processo (#17776)", () => {
+  /** Árvore com o preload e SEM `node_modules`: o checkout principal com instalação incompleta. */
+  function bareTree() {
+    const root = tempDir("nightly-env-nodeps-");
+    mkdirSync(join(root, "scripts", "lib"), { recursive: true });
+    mkdirSync(join(root, "hooks"));
+    cpSync(join(ROOT, "scripts", "lib", "stage-child-dotenv.mjs"), join(root, "scripts", "lib", "stage-child-dotenv.mjs"));
+    writeFileSync(join(root, ".env"), "KIT_API_KEY=arquivo-kit\n");
+    writeFileSync(join(root, "hooks", "guard.mjs"), "process.exit(2);\n");
+    writeFileSync(join(root, "scripts", "a.mjs"), "process.stdout.write('rodou');\n");
+    return root;
+  }
+  // A barreira da suíte repõe as marcas de teste no filho; um `--import` anterior as tira.
+  const UNMARK = "data:text/javascript,delete process.env.DIARIA_TEST_SUITE;delete process.env.NODE_TEST_CONTEXT";
+  const run = (root: string, args: string[], extra: NodeJS.ProcessEnv = {}) => {
+    const preload = pathToFileURL(join(root, "scripts", "lib", "stage-child-dotenv.mjs")).href;
+    return spawnSync(process.execPath, ["--import", UNMARK, "--import", preload, ...args], {
+      cwd: root,
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...extra },
+      encoding: "utf8",
+    });
+  };
+
+  it("node -e e hook fora de scripts/ seguem saindo 2", () => {
+    const root = bareTree();
+    for (const args of [["-e", "process.exit(2)"], [join(root, "hooks", "guard.mjs")]]) {
+      const r = run(root, args);
+      assert.equal(r.status, 2, r.stderr);
+    }
+  });
+
+  it("script de scripts/ roda, avisa e registra DOTENV_AUSENTE", () => {
+    const root = bareTree();
+    const file = join(root, "falhas.jsonl");
+    const r = run(root, [join(root, "scripts", "a.mjs")], { [DOTENV_FAILURE_FILE_ENV]: file });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "rodou");
+    assert.match(r.stderr, /dotenv ausente ou quebrado/);
+    assert.equal(JSON.parse(readFileSync(file, "utf8").trim()).code, "DOTENV_AUSENTE");
+  });
+
+  it("run-heavy.ts não recebe o .env", () => {
+    const root = tempDir("nightly-env-heavy-");
+    writeFileSync(join(root, ".env"), "KIT_API_KEY=arquivo-kit\n");
+    assert.equal(loadDotenvForScript(join(root, "scripts", "run-heavy.ts"), { root, env: {} }), false);
   });
 });

@@ -869,11 +869,21 @@ function reportFirstTurnContext(repoRootAbs: string, stdout: string, sessionFail
   return findings.some((f) => exitFingerprints.includes(f.fingerprint));
 }
 
-/** `gh auth token` só lê a credencial local. A saída é o token: nunca capturada. */
+/**
+ * `gh auth token` só lê a credencial local. A saída é o token: nunca capturada.
+ * `missing` pula a rodada, então só vale para `gh` ausente ou exit diferente de
+ * 0, e só na 2ª tentativa; falta de recurso, prazo e sinal são `unknown`.
+ */
 export function defaultCheckGhAuth(env: NodeJS.ProcessEnv, spawn: typeof spawnSync = spawnSync): GhAuthStatus {
-  const r = spawn("gh", ["auth", "token"], { env, stdio: "ignore", timeout: 30_000 });
-  if ((r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") return "unknown";
-  return !r.error && r.status === 0 ? "ok" : "missing";
+  const attempt = (): GhAuthStatus => {
+    const r = spawn("gh", ["auth", "token"], { env, stdio: "ignore", timeout: 30_000 });
+    const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") return "missing";
+    if (r.error || typeof r.status !== "number") return "unknown";
+    return r.status === 0 ? "ok" : "missing";
+  };
+  const first = attempt();
+  return first === "ok" ? first : attempt();
 }
 
 export const DEFAULT_DEPS: NightlyChainDeps = {

@@ -9,21 +9,28 @@
  *
  * #17776: com `DIARIA_DOTENV_WORKTREES=1` (a cadeia noturna), script em
  * `.claude/worktrees/<nome>/scripts/` também lê o `.env` deste checkout,
- * porque o worktree não tem `.env` próprio.
+ * porque o worktree não tem `.env` próprio. Clone fora dali e worktree dentro
+ * de worktree não são atendidos.
+ *
+ * NUNCA lançar: este módulo entra em todo processo Node da sessão (`npm`, o
+ * wrapper do `gh`, os hooks). Só builtins no topo; o `dotenv` é carregado só
+ * quando há `.env` a ler, e um `node_modules` incompleto vira aviso.
  */
 import { appendFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { config } from "dotenv";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /**
  * #17771: infraestrutura de `scripts/` que não usa chave e fica sem o `.env`.
  * O supervisor repassa o próprio `process.env` ao `agy`: carregar aqui
- * entregaria todas as chaves ao modelo. Relativo a `scripts/`, em minúsculas.
+ * entregaria todas as chaves ao modelo. `run-heavy.ts` (#17776) repassa o dele
+ * ao comando que abre, que pode ser qualquer um. Relativo a `scripts/`, em
+ * minúsculas.
  */
-const NO_DOTENV = new Set(["lib/tree-kill-exec.mjs", "agent-cost-hook.mjs"]);
+const NO_DOTENV = new Set(["lib/tree-kill-exec.mjs", "agent-cost-hook.mjs", "run-heavy.ts"]);
 
 /**
  * #17774: com código no argv, `argv[1]` é o primeiro argumento, não o script de
@@ -56,6 +63,14 @@ export function loadDotenvForScript(entry, { root = ROOT, env = process.env, exe
   if (inScripts === null) return false;
   if (NO_DOTENV.has(inScripts.toLowerCase())) return false;
   const envFile = join(root, ".env");
+  let config;
+  try {
+    ({ config } = createRequire(import.meta.url)("dotenv"));
+  } catch (e) {
+    process.stderr.write(`[stage-child-dotenv] .env não carregado: dotenv ausente ou quebrado (${e?.code ?? "erro"})\n`);
+    recordFailure(env, "DOTENV_AUSENTE", inScripts);
+    return false;
+  }
   const result = config({ path: envFile, override: false, processEnv: env, quiet: true });
   // Só stderr (o stdout dos scripts é JSON) e só o código do erro, nunca valores.
   if (result.error) {
@@ -84,4 +99,13 @@ function recordFailure(env, code, script) {
   }
 }
 
-loadDotenvForScript(process.argv[1]);
+try {
+  loadDotenvForScript(process.argv[1]);
+} catch (e) {
+  try {
+    process.stderr.write(`[stage-child-dotenv] preload falhou, o processo segue sem o .env (${e?.code ?? "erro"})\n`);
+    recordFailure(process.env, "PRELOAD", "?");
+  } catch {
+    // nem o aviso pode derrubar o processo
+  }
+}
