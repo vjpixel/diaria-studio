@@ -73,6 +73,7 @@ import {
   isValidRoundSessionKind,
   VALID_ROUND_SESSION_KINDS,
 } from "./lib/round-diff-stats.ts";
+import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 
 const LOG_PREFIX = "[measure-round-diff-stats]";
 const REMOTE_HEAD = "origin/master";
@@ -256,7 +257,8 @@ async function main(): Promise<number | void> {
     return;
   }
 
-  logEvent(buildRoundDiffStatsRunLogEvent(record, edition));
+  // #17819: o git mede o checkout do cwd; o evento vai pro run-log do principal.
+  logEvent(buildRoundDiffStatsRunLogEvent(record, edition), resolveMainCheckoutRoot(cwd));
   console.log(`${LOG_PREFIX} evento round_diff_stats persistido em data/run-log.jsonl.`);
 }
 

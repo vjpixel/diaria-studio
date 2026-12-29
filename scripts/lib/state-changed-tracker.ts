@@ -632,6 +632,7 @@ export function recordConvergenceScan(
   novasEncontradas: number,
   at: string = new Date().toISOString(),
   reposNaoVarridos: readonly string[] = [],
+  opts: { countRescan?: boolean } = {},
 ): void {
   const plan = readPlan(planPath) as PlanWithGoal;
   const goal = (plan.goal && typeof plan.goal === "object" ? plan.goal : {}) as Record<
@@ -643,6 +644,13 @@ export function recordConvergenceScan(
     novas_encontradas: novasEncontradas,
     ...(reposNaoVarridos.length > 0 ? { repos_nao_varridos: [...reposNaoVarridos] } : {}),
   };
+  // #17819: o contador mora na raiz do plano (overnight) ou em `goal`
+  // (develop). Só observabilidade: nenhuma lógica de parada o lê (#5272).
+  if (opts.countRescan) {
+    const holder = typeof goal.rescans_done === "number" ? goal : (plan as unknown as Record<string, unknown>);
+    const previous = holder.rescans_done;
+    holder.rescans_done = (typeof previous === "number" && Number.isFinite(previous) ? previous : 0) + 1;
+  }
   plan.goal = goal;
   writePlan(planPath, plan);
 }
