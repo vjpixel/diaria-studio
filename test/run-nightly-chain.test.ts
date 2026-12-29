@@ -384,6 +384,7 @@ describe("run-nightly-chain — log incremental sobrevive a processo morto (#106
         `  resolveClaudeBin: () => "/opt/claude",`,
         `  hasActiveOvernight: () => false,`,
         `  checkWorkspaceTrust: () => ({ status: "trusted", configPath: "/x", message: "ok" }),`,
+        `  checkGhAuth: () => "ok",`,
         `  log: () => {},`,
         `  spawn: ((cmd: string) => {`,
         `    if (cmd !== "bash") process.kill(process.pid, "SIGKILL");`,

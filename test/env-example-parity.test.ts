@@ -34,6 +34,8 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   DIARIA_PREFLIGHT_BODY_UNKNOWN: "sinal interno do hook block-pr-create-preflight",
   // Override de teste do safe-fetch (#16379): só vale com NODE_TEST_CONTEXT e só para loopback.
   DIARIA_SAFE_FETCH_ALLOW_HOSTS: "override de teste para servidor local",
+  // Override de teste do run-log (#17783): no .env desviaria o log de produção.
+  DIARIA_RUN_LOG_PATH: "override de teste do run-log",
   // Sistema operacional / terminal / Node.
   PATH: "sistema",
   COMSPEC: "sistema (Windows)",
@@ -45,6 +47,8 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   CODEX_HOME: "variável do próprio Codex CLI (default ~/.codex)",
   CLAUDE_CONFIG_DIR: "variável do próprio CLI claude (default ~/.claude), lida pelo alarme de versão (#16599)",
   XDG_CACHE_HOME: "sistema (padrão XDG; default ~/.cache), cache local do access token do Google (#16190)",
+  XDG_CONFIG_HOME: "sistema (padrão XDG; default ~/.config), pasta das unidades systemd do usuário (#17717)",
+  XDG_DATA_HOME: "sistema (padrão XDG; default ~/.local/share), pasta dos carimbos de timer do systemd (#17717)",
   // Harness do Claude Code e hooks deste repo.
   CLAUDE_CODE_EXECPATH: "harness do Claude Code",
   CLAUDE_CODE_SESSION_ID: "harness do Claude Code",

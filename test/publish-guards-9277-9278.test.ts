@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mapIssues } from "../scripts/run-test-email-lints.ts";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,16 +64,12 @@ test("#9823: entre 95 KB e o corte acusa near_clip (warning com parte HTML, info
   assert.equal(over.near_clip, false, "acima do corte é over_clip, não near_clip");
 });
 
-test("#9311: review-test-email roteia TODOS os achados de tamanho como info:, nunca email: (blocker do fix loop)", () => {
-  const md = readFileSync(join(import.meta.dirname, "..", ".claude", "agents", "review-test-email.md"), "utf8");
-  // #14041: o Processo Beehiiv (seção 3f) foi arquivado; a regra vive no K14 do Processo Kit.
-  const start = md.indexOf("### K14. Tamanho do e-mail ENTREGUE");
-  assert.ok(start !== -1, "seção K14 não encontrada");
-  const sec = md.slice(start, md.indexOf("### K15.", start));
-  assert.ok(sec.length > 0, "seção K14 vazia");
-  assert.doesNotMatch(sec, /"email:delivered_size/, "achado de tamanho com prefixo email: dispara o fix loop do Stage 5");
+test("#9311: achados de tamanho saem todos como info:, nunca email: (blocker do fix loop)", () => {
   for (const cat of ["delivered_size_over_clip", "delivered_size_may_clip", "delivered_size_near_clip", "delivered_size_unmeasured"]) {
-    assert.ok(sec.includes(`"info:${cat}`), `${cat} deveria mapear para info:`);
+    for (const type of ["info", "warning"]) {
+      const [line] = mapIssues("size", [{ type, category: cat, detail: "d" }]);
+      assert.ok(line.startsWith(`info:${cat}`), `${cat} deveria mapear para info:`);
+    }
   }
 });
 

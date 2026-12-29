@@ -46,6 +46,12 @@ function gcd(a, b) {
 }
 
 /**
+ * #17596: "exactly once" não basta: o `agy` delega a um subagente, que refaz a
+ * imagem para comparar, e cada chamada gasta cota.
+ */
+const SINGLE_CALL_RULE = 'Make a single generate_image call in this whole task. Accept its result as final, whatever it looks like: never call the tool again to retry, refine, compare or offer alternatives.\n';
+
+/**
  * #17645: como o prompt entrega as referências. O `agy` não tem opção de anexo;
  * o gerador lê o arquivo pelo argumento `ImagePaths` do `generate_image`, que não
  * passa pelo `deny` de leitura (#16501).
@@ -62,6 +68,7 @@ function referenceInstruction(refPaths) {
  */
 function buildRawPrompt(sd, refPaths) {
   return `Use the built-in image generation tool (generate_image) exactly once to create ONE image, with aspect ratio ${closestRatio(sd.final_width, sd.final_height)}.\n`
+    + SINGLE_CALL_RULE
     + referenceInstruction(refPaths)
     + 'Pass the whole image description below to the tool, without shortening it.\n\n'
     + `Image description:\n${sd.raw_prompt}\n\n`
@@ -97,6 +104,7 @@ export function buildAntigravityPrompt(sd, refPaths = []) {
     ? ` Generate at ${ratio}; the image is cropped afterwards to the final ${w / gcd(w, h)}:${h / gcd(w, h)} proportion, so compose for that crop.`
     : '';
   let p = 'Use the built-in image generation tool (generate_image) exactly once to create ONE image.\n'
+    + SINGLE_CALL_RULE
     + `Aspect ratio: ${ratio}.${crop} The image must fill the entire canvas edge to edge, with no frame, border or visible canvas.\n${referenceInstruction(refPaths)}\n`
     + `Image description:\n${sd.positive}\n`;
   if (sd.negative) p += `\nDo NOT include any of the following: ${sd.negative}\n`;
@@ -122,6 +130,102 @@ export function findBrainImages(home) {
       .map((name) => path.join(brain, dir.name, name)));
 }
 
+/** Pasta de conversa no `brain/`; toda conversa vista tinha registro próprio. */
+const CONVERSATION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const KNOWN_IMAGE_ARGS = ['AspectRatio', 'ImageName', 'ImagePaths', 'Prompt'];
+
+/**
+ * #16501: arquivos que o gerador recebeu em `ImagePaths`, lidos do registro que o
+ * `agy` grava no HOME descartável, inclusive o dos subagentes. O `deny` não barra
+ * essa leitura. `complete: false` = nada a conferir ou conferência parcial: registro
+ * ausente, ilegível, com linha cortada, ou argumento que não conhecemos.
+ * `calls` (#17741) separa os caminhos por chamada, só das que dá para conferir.
+ */
+export function readGeneratorImagePaths(home) {
+  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  const used = [];
+  const calls = [];
+  let sawCall = false;
+  let complete = true;
+  let dirs = [];
+  try { dirs = fs.readdirSync(brain); } catch { complete = false; }
+  for (const dir of dirs) {
+    const logs = path.join(brain, dir, '.system_generated', 'logs');
+    if (!fs.existsSync(logs)) {
+      if (CONVERSATION_ID.test(dir)) complete = false;
+      continue;
+    }
+    let text;
+    try { text = fs.readFileSync(path.join(logs, 'transcript_full.jsonl'), 'utf8'); } catch { complete = false; continue; }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      let entry;
+      try { entry = JSON.parse(line); } catch { complete = false; continue; }
+      if (!Array.isArray(entry?.tool_calls)) continue;
+      for (const call of entry.tool_calls) {
+        if (call?.name !== 'generate_image') continue;
+        sawCall = true;
+        const args = call.args;
+        if (!args || typeof args !== 'object' || Array.isArray(args)) { complete = false; continue; }
+        if (Object.keys(args).some((k) => !KNOWN_IMAGE_ARGS.includes(k))) complete = false;
+        const paths = [args.ImagePaths ?? []].flat().filter((file) => file !== '');
+        used.push(...paths);
+        // Sem `ImagePaths`, só é "nenhum arquivo" se o resto for conhecido: pode ser o campo renomeado.
+        if ('ImagePaths' in args || (typeof args.Prompt === 'string' && Object.keys(args).every((k) => KNOWN_IMAGE_ARGS.includes(k)))) calls.push(paths);
+      }
+    }
+  }
+  return { used, calls, complete: complete && sawCall };
+}
+
+/** Forma literal e forma resolvida: `/var` é link no macOS, e `TEMP` pode vir em nome 8.3 no Windows. */
+function pathForms(file) {
+  const forms = [path.resolve(file)];
+  try { forms.push(fs.realpathSync.native(file)); } catch { /* arquivo já não existe */ }
+  return forms;
+}
+
+function localPath(file) {
+  if (typeof file !== 'string' || !/^file:/i.test(file)) return file;
+  try { return fileURLToPath(file); } catch { return undefined; }
+}
+
+function isInside(file, dirs) {
+  const abs = localPath(file);
+  // `~`, `%USERPROFILE%` e relativo: o prompt só entrega caminho absoluto.
+  if (typeof abs !== 'string' || !path.isAbsolute(abs)) return false;
+  const roots = dirs.flatMap(pathForms);
+  // Toda forma tem de cair dentro: um link que aponta para fora não passa.
+  return pathForms(abs).every((form) => roots.some((root) => {
+    const rel = path.relative(root, form);
+    return rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel);
+  }));
+}
+
+/**
+ * Só valem as referências que nós copiamos e imagens desta mesma execução, e
+ * (#17741) toda referência pedida tem de ter ido ao gerador. Chamada com imagem
+ * do `brain/` é refinamento (#17590): não precisa repetir as referências.
+ */
+function assertImagePaths(home, tmp, refPaths) {
+  const { used, calls, complete } = readGeneratorImagePaths(home);
+  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  const dirs = [tmp, brain];
+  const foreign = used.filter((file) => !isInside(file, dirs));
+  if (foreign.length) {
+    const names = foreign.map((f) => (typeof f === 'string' ? path.basename(f) : typeof f));
+    throw new Error(`ANTIGRAVITY_FOREIGN_IMAGE: o gerador recebeu em ImagePaths arquivo de fora desta execução: ${names.join(', ').slice(0, 120)}`);
+  }
+  const missing = refPaths.filter((ref) => calls.some((paths) => !paths.some((p) => isInside(p, [brain]))
+    && !paths.some((p) => path.relative(path.resolve(localPath(p)), ref) === '')));
+  if (missing.length) {
+    throw new Error(`ANTIGRAVITY_MISSING_REFERENCE: o gerador não recebeu em ImagePaths: ${missing.map((f) => path.basename(f)).join(', ').slice(0, 120)}`);
+  }
+  if (!complete) {
+    console.error('ANTIGRAVITY_IMAGE_PATHS_UNVERIFIED: registro do agy ausente, ilegível ou em formato novo; ImagePaths não conferido por inteiro (#16501)');
+  }
+}
+
 /** Nomes de arquivo que havia no `brain/`, para o erro dizer o que veio no lugar da imagem. */
 function listBrainFiles(home) {
   const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
@@ -139,77 +243,6 @@ function listBrainFiles(home) {
 function generatedAt(file, stat) {
   const stamp = path.basename(file).match(/_(\d{13})\.(?:png|jpe?g)$/i);
   return stamp ? Number(stamp[1]) : stat.mtimeMs;
-}
-
-/** Argumentos de `generate_image` vistos em registro real (agy 1.6.5). */
-const KNOWN_IMAGE_ARGS = new Set(['AspectRatio', 'ImageName', 'ImagePaths', 'Prompt']);
-
-/** Caminhos de um `ImagePaths` registrado; `undefined` se o formato não for reconhecido. */
-function recordedImagePaths(args) {
-  if (!args || typeof args !== 'object' || typeof args.Prompt !== 'string') return undefined;
-  // Sem o campo, só vale "nenhum arquivo" se não sobrar chave nova: pode ser o argumento renomeado.
-  if (!('ImagePaths' in args) && Object.keys(args).some((k) => !KNOWN_IMAGE_ARGS.has(k))) return undefined;
-  let value = args.ImagePaths ?? [];
-  // `transcript.jsonl` grava cada argumento como JSON dentro de string; o `_full` grava o valor.
-  if (typeof value === 'string') {
-    try { value = JSON.parse(value); } catch { return undefined; }
-  }
-  value ??= [];
-  return Array.isArray(value) && value.every((p) => typeof p === 'string') ? value : undefined;
-}
-
-/** `ImagePaths` de cada `generate_image`; o que não der para ler vai para `problems` sem descartar o resto. */
-function transcriptCalls(file, problems) {
-  const calls = [];
-  let text;
-  // Existir não garante abrir (EACCES, EISDIR, EBUSY): erro de leitura também só avisa.
-  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { problems.push(e.code ?? e.message); return calls; }
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      for (const call of JSON.parse(line).tool_calls ?? []) {
-        if (call?.name !== 'generate_image') continue;
-        const paths = recordedImagePaths(call.args);
-        if (paths) calls.push(paths);
-        else problems.push('argumentos de generate_image em formato desconhecido');
-      }
-    } catch (e) {
-      problems.push(e.message.slice(0, 120));
-    }
-  }
-  return calls;
-}
-
-/**
- * #17741: compara o que o `agy` passou no `ImagePaths` com o que foi enviado. A
- * chamada costuma estar no transcript do subagente, por isso varre todo o `brain/`.
- * O formato não é documentado: o que não der para ler vira `problems`, nunca falha.
- */
-export function checkAgyImagePaths(home, sent) {
-  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
-  const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
-  const wanted = new Set(sent.map(norm));
-  const extra = new Set();
-  const missing = new Set();
-  const problems = [];
-  let calls = 0;
-  let dirs = [];
-  try { dirs = fs.readdirSync(brain); } catch (e) { problems.push(e.code ?? e.message); }
-  for (const dir of dirs) {
-    const logs = path.join(brain, dir, '.system_generated', 'logs');
-    const file = ['transcript_full.jsonl', 'transcript.jsonl'].map((n) => path.join(logs, n)).find((f) => fs.existsSync(f));
-    if (!file) continue;
-    for (const paths of transcriptCalls(file, problems)) {
-      calls += 1;
-      const got = new Set(paths.map(norm));
-      // Imagem do próprio `brain/` é refinamento (#17590), não arquivo alheio nem troca das referências.
-      const own = paths.filter((p) => norm(p).startsWith(norm(brain) + path.sep));
-      for (const p of paths) if (!wanted.has(norm(p)) && !own.includes(p)) extra.add(p);
-      if (!own.length) for (const p of sent) if (!got.has(norm(p))) missing.add(p);
-    }
-  }
-  if (!calls && !problems.length) problems.push('nenhuma chamada de generate_image registrada');
-  return { extra: [...extra], missing: [...missing], problems };
 }
 
 export function parseAntigravityResult(stdout) {
@@ -282,14 +315,7 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
         { agyFailure: classifyAgyFailure(String(result.response ?? '')) },
       );
     }
-    // #17741: antes de o HOME (e o registro) ser apagado.
-    const sent = checkAgyImagePaths(isolated.home, staged);
-    if (sent.extra.length || sent.missing.length) {
-      throw new Error(`ANTIGRAVITY_REFERENCE_MISMATCH: ImagePaths diferente do enviado; a mais: ${JSON.stringify(sent.extra).slice(0, 150)}; a menos: ${JSON.stringify(sent.missing.map((p) => path.basename(p)))}`);
-    }
-    if (sent.problems.length) {
-      console.error(`[aviso] ANTIGRAVITY_IMAGEPATHS_UNCHECKED: ImagePaths não conferido: ${sent.problems.join('; ').slice(0, 200)}`);
-    }
+    assertImagePaths(isolated.home, tmp, staged);
     // Todas as candidatas passam pela checagem antes de qualquer escolha.
     const candidates = found.map((file) => {
       const stat = fs.lstatSync(file);

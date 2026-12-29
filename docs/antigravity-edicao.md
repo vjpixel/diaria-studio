@@ -18,6 +18,26 @@ sandbox do terminal: lá não há rede e o Git Bash nem inicia (código
 -1073741502). Fora do sandbox, quem protege credenciais e aplica os hooks do
 projeto é o guard, então confira com `/hooks` que `diaria-guard` está ativo.
 
+## Passos do editor
+
+- **Buffer (X e TikTok, Etapa 5):** `agy mcp add buffer https://mcp.buffer.com/mcp`
+  e autorizar pelo login da Buffer (servidor oficial, OAuth).
+- **Navegador:** o `agy` não tem. Os passos de Claude in Chrome viram lista para o
+  editor no fim de cada skill.
+- **Permissões:** a sessão interativa pede aprovação de cada comando que as
+  regras do `agy` não liberam, inclusive os de publicação.
+
+## Limites do despacho de agente
+
+O `agy -p` 1.6.4, com `--mode auto --sandbox`, não tem ferramenta de abrir URL
+(medido em 29/12/2026, com e sem `read_url(*)` liberado): os agentes têm só
+`search_web`. O `fact-checker` confere pelas fontes salvas passadas com `--read`.
+
+`source-researcher` e `discovery-searcher` são recusados por `agy-agent.ts`: os
+[termos da busca do Google](https://aistudio.google.com/docs/terms) proíbem colher
+links por script, e não está claro se valem no `agy`. A pesquisa usa a busca da
+Brave (`scripts/fetch-websearch-batch.ts`), a mesma do Claude Code.
+
 ## Guard
 
 O filtro de segredo olha o texto do comando: `printenv` ou `grep -r` amplo passam.
@@ -37,6 +57,9 @@ um arquivo-isca de nome `.env.isca`: leitura pela ferramenta e pelo shell negada
 etapa na skill `-agy`. Sem a flag: `DIARIA_EDITION_BACKEND`, depois
 `platform.config.json` → `edition_backend`, depois `claude`. O preflight usa
 `agy usage --json`: para sem login ou sem cota do Gemini e avisa cota baixa.
+
+Depende do porte das skills `-agy` (epic #17569): sem a skill, a etapa para em
+"skill do agy não existe". A edição agendada recusa `agy` até o piloto #17579.
 
 O guard prefixa os comandos com `CLAUDE_CODE_SESSION_ID` (o id da conversa, ou o
 do runner) e `DIARIA_EDITION_BACKEND=agy`: sentinela, fronteira de publicação,

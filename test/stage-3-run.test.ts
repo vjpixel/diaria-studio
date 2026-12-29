@@ -969,6 +969,9 @@ describe("runStage3 — API paga só na repetição em série (#17649)", () => {
     assert.equal(gen.calls.length, 12);
     assert.ok(gen.calls.slice(0, 6).every((a) => a.includes("--no-last-resort")));
     assert.ok(gen.calls.slice(6).every((a) => !a.includes("--no-last-resort")));
+    // #17783: só a repetição em série pede o Codex sozinho.
+    assert.ok(gen.calls.slice(6).every((a) => a.includes("--serial-retry")));
+    assert.ok(gen.calls.slice(0, 6).every((a) => !a.includes("--serial-retry")));
   });
 
   it("--serial não tem passe paralelo: sem a flag", async () => {

@@ -7,9 +7,15 @@ Regra para todo fluxo que cria post no X pela Buffer (Etapa 5 §5c-3b, Etapa 6, 
 - **Recusa explícita** da Buffer (a resposta traz o erro): `--status failed --reason "{erro}"`. Pode repetir.
 - **Erro de transporte, timeout ou resposta sem `id`:** o post pode existir. `--status send_unknown --reason "{erro}" --scheduled-at {dueAt}` e conferir antes de qualquer novo `create_post`.
 
+## Entregue ao editor
+
+Sem Buffer, o post vai para o editor e é gravado com `--status send_unknown --manual --reason "{motivo}" --scheduled-at {dueAt}`. O campo `manual: true` é o que a conferência lê; o texto do `reason` é livre. Entrada antiga, sem o campo, cujo `reason` traz `entregue ao editor` conta igual (#17796). Regravar `send_unknown` sem a flag mantém a marca.
+
+Entrada de `to_check` com `manual: true`: **não usar `list_posts`**, que não vê o que foi postado direto no X. Perguntar ao editor se postou ou agendou e manter `send_unknown` até a resposta; só o "não" dele libera `failed`. "Postei" vira `--status published` (com `--url`, se ele passar); "agendei" segue `send_unknown` até o post sair.
+
 ## O que conferir
 
-Tudo o que está em `send_unknown`: o da rodada atual e o que já estava no store (`to_check: [{destaque, dueAt, channelId}]` do `prep-twitter-posts.ts`, que vem preenchido mesmo com `posts` vazio).
+Tudo o que está em `send_unknown` sem `manual`: o da rodada atual e o que já estava no store (`to_check: [{destaque, dueAt, channelId, manual?}]` do `prep-twitter-posts.ts`, que vem preenchido mesmo com `posts` vazio).
 
 `mcp__claude_ai_Buffer__list_posts` com:
 
@@ -35,4 +41,4 @@ Uma leitura negativa só não basta: logo após o timeout a Buffer pode ainda es
 
 `npx tsx scripts/append-twitter-published.ts --published-path {published_path} --destaque {d} --status ...`
 
-`--carousel-format {carouselFormat}` vai já no `send_unknown` (#16582). A regravação sem a flag mantém o formato do registro. Vale igual no `append-tiktok-published.ts`.
+`--carousel-format {carouselFormat}` vai já no `send_unknown` (#16582). A regravação sem a flag mantém o formato do registro. Vale igual no `append-tiktok-published.ts`, assim como o `--manual`.

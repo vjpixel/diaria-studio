@@ -259,9 +259,12 @@ function isMainModule() {
 }
 
 if (isMainModule()) {
-  let cli;
+  // #17783: import dinâmico: só o CLI pega a trava (quem importa este módulo cuida da sua).
+  const { parseCodexLockArgs, runCodexLocked } = await import('./lib/codex-solo-lock.ts');
+  let cli, lock;
   try {
-    cli = parseCliArgs(process.argv.slice(2));
+    lock = parseCodexLockArgs(process.argv.slice(2));
+    cli = parseCliArgs(lock.rest);
   } catch (e) {
     console.error(e.message);
     process.exit(2);
@@ -275,7 +278,7 @@ if (isMainModule()) {
   const sd = JSON.parse(fs.readFileSync(promptPath, 'utf8'));
   if (cli.refs.length) sd.reference_images = [...(Array.isArray(sd.reference_images) ? sd.reference_images : []), ...cli.refs];
   const t0 = Date.now();
-  generateWithCodex(sd, outPath, appCfg.codex ?? {})
+  runCodexLocked(lock.mode, lock.waitS, () => generateWithCodex(sd, outPath, appCfg.codex ?? {}))
     .then(() => {
       process.stderr.write(`Codex pronto em ${((Date.now() - t0) / 1000).toFixed(1)}s\n`);
       console.log(outPath);

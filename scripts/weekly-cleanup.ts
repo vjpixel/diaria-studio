@@ -23,6 +23,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { collect } from "./dead-code-report.ts";
 import { claudeCliEnv } from "./edicao-agendada/run-scheduled-edicao.ts";
+import { GH_ENV_SECRETS, restrictedChildEnv } from "./lib/stage-child-env.ts";
 import { applyCliAction, getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { authBlocksRun, checkClaudeAuthMethod, EXIT_AUTH_NOT_SUBSCRIPTION } from "./lib/claude-auth-method.ts";
 import { checkWorkspaceTrust, EXIT_WORKSPACE_UNTRUSTED } from "./lib/claude-workspace-trust.ts";
@@ -41,7 +42,6 @@ import {
   CLEANUP_STEPS,
   findMissingPathRefs,
   stepForDate,
-  stripSecretEnv,
   TITLE_PREFIX,
   weekStart,
   type CleanupPr,
@@ -323,7 +323,9 @@ export function buildClaudeArgs(
 }
 
 export function buildClaudeEnv(env: NodeJS.ProcessEnv, claudeBin: string): NodeJS.ProcessEnv {
-  const base = stripSecretEnv(claudeCliEnv(env));
+  // A sessão de limpeza não usa chave de ESP nem de rede social, e a unit traz o
+  // `.env` inteiro. Fica o login do CLI e o do `gh`; `claudeCliEnv` é o #5608.
+  const base = restrictedChildEnv(claudeCliEnv(env), GH_ENV_SECRETS);
   const path = [dirname(claudeBin), dirname(process.execPath), base.PATH ?? ""].filter(Boolean).join(delimiter);
   return { ...base, ...DISABLE_CLAUDEAI_CONNECTORS_ENV, DISABLE_AUTOUPDATER: "1", PATH: path };
 }

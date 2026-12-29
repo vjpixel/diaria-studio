@@ -81,6 +81,7 @@ import { checkBannedLexicon } from "./lint-checks/banned-lexicon.ts";
 import { checkTitleLengths } from "./lint-checks/title-length.ts";
 import { runStage2LintReport } from "../lint-newsletter-md.ts";
 import { callClaudeCli, ClaudeCliError, preview, type ClaudeCliCallOptions } from "./claude-cli-subprocess.ts";
+import { restrictedChildEnv } from "./stage-child-env.ts";
 
 export const PROMPT_EVAL_AGENTS = ["writer-destaque", "social-writer"] as const;
 export type PromptEvalAgent = (typeof PROMPT_EVAL_AGENTS)[number];
@@ -885,6 +886,8 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
     try {
       raw = callFn(prompt, {
         cwd: opts.cwd,
+        // #17776: o replay lê texto de artigo, sem chave no ambiente.
+        env: restrictedChildEnv(process.env),
         model: opts.model,
         effort: opts.effort,
         tools: opts.tools,

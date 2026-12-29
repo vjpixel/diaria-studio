@@ -61,6 +61,22 @@ import { safeFetch } from "./safe-fetch.ts";
 export interface FilterResult {
   kept: string[];
   dropped: Array<{ issue: string; reason: string }>;
+  /** Linhas `info:`: vão para o resumo e nunca impedem o `ok` (#17795). */
+  info: string[];
+}
+
+/**
+ * Une o laudo dos lints com os `issues` do `review-test-email`, sem repetir.
+ * `downgraded` é o que o agente rebaixou (erro intencional, K16): sem isto a
+ * linha voltaria pela cópia do laudo. Só `email:` pode ser rebaixada. @pure
+ */
+export function mergeReviewIssues(
+  report: readonly string[],
+  agent: readonly string[],
+  downgraded: ReadonlyArray<{ issue: string; reason: string }> = [],
+): string[] {
+  const off = new Set(downgraded.map((d) => d.issue).filter((i) => i.startsWith("email:")));
+  return [...new Set([...report, ...agent])].filter((i) => !off.has(i));
 }
 
 /**
@@ -1098,15 +1114,16 @@ export async function filterAgentIssues(
 
   const kept: string[] = [];
   const dropped: Array<{ issue: string; reason: string }> = [];
+  const info: string[] = [];
 
   for (let i = 0; i < issues.length; i++) {
     const sr = syncResults[i];
     if (sr.kind === "drop") {
       dropped.push({ issue: issues[i], reason: sr.reason });
     } else {
-      kept.push(issues[i]);
+      (issues[i].startsWith("info:") ? info : kept).push(issues[i]);
     }
   }
 
-  return { kept, dropped };
+  return { info, kept, dropped };
 }

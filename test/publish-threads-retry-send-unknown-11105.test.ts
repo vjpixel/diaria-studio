@@ -138,6 +138,25 @@ describe("invariantes do Stage 5 com send_unknown (#11105)", () => {
     }
   });
 
+  it("#17796: entregue ao editor manda perguntar, nunca list_posts nem failed", () => {
+    const dir = mkDir([
+      { platform: "twitter", destaque: "d1", status: "send_unknown", manual: true },
+      { platform: "tiktok", destaque: "d2", status: "send_unknown", reason: "entregue ao editor para postar à mão" },
+      { platform: "twitter", destaque: "d3", status: "send_unknown", reason: "timeout" },
+    ]);
+    try {
+      const all = checkSocialPublishedComplete(dir).filter((x) => x.rule === "social-published-send-unknown");
+      assert.equal(all.length, 2);
+      assert.match(all[0].message, /twitter\/d1, tiktok\/d2/);
+      assert.match(all[0].message, /perguntar ao editor.*sem usar list_posts/);
+      assert.doesNotMatch(all[0].message, /regravar scheduled/);
+      assert.match(all[1].message, /twitter\/d3/);
+      assert.doesNotMatch(all[1].message, /twitter\/d1|tiktok\/d2/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("#17593: social-published-send-unknown ensina o que fazer com o Short do YouTube", () => {
     const dir = mkDir([{ platform: "youtube", destaque: "d1", status: "send_unknown" }]);
     try {

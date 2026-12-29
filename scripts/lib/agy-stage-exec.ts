@@ -8,8 +8,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findAgyResult, type AgyUsage } from "./agy-agent-call.ts";
-import { restrictedChildEnv } from "./stage-child-env.ts";
+import { failedTools, findAgyResult, type AgyUsage } from "./agy-agent-call.ts";
+import { redactDenialSecrets } from "./redact-secrets.ts";
+import { restrictedChildEnv, STAGE_ALLOWED_SECRETS } from "./stage-child-env.ts";
 import { NOT_FOUND, TIMED_OUT } from "./tree-kill-exec.mjs";
 
 /** Coordena a etapa. Gemini: a cota do Claude no `agy` só cobre os destaques (#17570). */
@@ -59,22 +60,36 @@ export function toAgyArgs(claudeArgs: readonly string[]): { args: string[]; prom
   };
 }
 
+/** Negação por regra do `agy` e pelo guard do projeto, como saíram do agy 1.6.5 (#17652). `EACCES` comum fica de fora. */
+const DENIAL = /^(?:permission check failed for|tool call denied by pre-tool hook:)/i;
+
 /** Resultado do `agy` no formato de `claude --output-format json`. Custo zero: a assinatura não cobra por chamada. */
 export function toClaudeEnvelope(stdout: string): { envelope: string; ok: boolean; reason: string } {
   const r = findAgyResult(stdout) as { status?: string; response?: string; error?: unknown; num_turns?: number; usage?: AgyUsage; finished_reason?: string; denied_actions?: unknown } | undefined;
   const ok = r?.status === "SUCCESS";
   const error = typeof r?.error === "string" ? r.error : r?.error ? JSON.stringify(r.error) : "";
-  // `finished_reason` e `denied_actions` são opcionais: só enriquecem a causa e o registro.
-  const denied = Array.isArray(r?.denied_actions) && r.denied_actions.length ? r.denied_actions : undefined;
-  const why = [error, r?.finished_reason, denied && `negado: ${JSON.stringify(denied)}`].filter(Boolean).join(" | ");
-  const reason = ok ? "" : `agy ${r?.status ?? "sem resultado"}${why ? `: ${why}` : ""}`.slice(0, 600);
+  // Negação cita o comando inteiro: fica fora do `why` (que corta em 600 chars) e só em
+  // `permission_denials`, que o resumo da etapa tarja (#13909, #17803).
+  // `denied_actions` é opcional, não apareceu em nenhuma captura real e a forma dos itens é desconhecida;
+  // item que não é objeto vira `reason`, senão o resumo o descarta.
+  const denied: unknown[] = Array.isArray(r?.denied_actions)
+    ? r.denied_actions.map((d) => (d && typeof d === "object" ? d : { reason: String(d) }))
+    : [];
+  const steps = failedTools(stdout).filter((f) => DENIAL.test(f.reason));
+  // São duas visões das mesmas negações: somar contaria em dobro. Vence a lista maior; no empate, a dos passos.
+  const denials = denied.length > steps.length ? denied : steps;
+  const why = [error, r?.finished_reason].filter(Boolean).join(" | ");
+  // #17809: `error` e o `response` de uma falha vão para o disco; tarjar ANTES do corte, que partiria o segredo.
+  const reason = ok ? "" : redactDenialSecrets(`agy ${r?.status ?? "sem resultado"}${why ? `: ${why}` : ""}`).slice(0, 600);
+  const result = ok ? r?.response || "" : redactDenialSecrets(r?.response || "") || reason;
   const u = r?.usage ?? {};
+  // `input_tokens` do `agy` já vem sem o cache, como no Claude (#17652: passo com 2.420 de entrada e 10.691 de cache).
   const cached = u.cache_read_tokens ?? 0;
-  const usage = { input_tokens: Math.max(0, (u.input_tokens ?? 0) - cached), cache_read_input_tokens: cached, output_tokens: u.output_tokens ?? 0 };
+  const usage = { input_tokens: u.input_tokens ?? 0, cache_read_input_tokens: cached, output_tokens: u.output_tokens ?? 0 };
   const envelope = JSON.stringify({
-    type: "result", subtype: ok ? "success" : "error", is_error: !ok, result: r?.response || reason,
+    type: "result", subtype: ok ? "success" : "error", is_error: !ok, result,
     ...(ok ? {} : { terminal_reason: reason }),
-    ...(denied ? { permission_denials: denied } : {}),
+    ...(denials.length ? { permission_denials: denials } : {}),
     num_turns: r?.num_turns, total_cost_usd: 0,
     usage,
     // O `result` do `agy` não nomeia o modelo: vai o que a etapa pediu, só a sessão coordenadora.
@@ -163,7 +178,7 @@ export function execWithTreeKill(run: Exec = execFileSync): Exec {
       const stderr = String(err.stderr ?? "").trim();
       const [code, why] = stderr.endsWith(TIMED_OUT) ? ["ETIMEDOUT", "prazo esgotado, grupo de processos encerrado"]
         : stderr.endsWith(NOT_FOUND) ? ["ENOENT", "comando não encontrado"]
-        : [undefined, stderr.slice(-600)];
+        : [undefined, redactDenialSecrets(stderr).slice(-600)]; // tarjar ANTES do corte (#17809)
       // A mensagem original é a linha de comando inteira do supervisor: esconderia a causa.
       err.message = `${command} saiu ${err.status}: ${why}`;
       if (code) err.code = code;
@@ -179,7 +194,9 @@ export function createAgyStageExec(run: Exec = execWithTreeKill(), exists: (p: s
     // Sem a skill portada o modelo improvisaria com escrita e shell liberados.
     const skill = join(String(opts.cwd ?? process.cwd()), prompt.match(/\(([^)]+SKILL\.md)\)/)![1]);
     if (!exists(skill)) throw Object.assign(new Error(`skill do agy não existe: ${skill}`), { status: 1, stdout: "", stderr: "" });
-    const env = { ...(opts.env as NodeJS.ProcessEnv), ...(sessionId ? { [AGY_SESSION_ENV]: sessionId } : {}), [AGY_DENY_ENV]: JSON.stringify(deny) };
+    // Filtrar aqui também (#17776): não depender do `env` que o chamador montou.
+    const base = restrictedChildEnv((opts.env ?? {}) as NodeJS.ProcessEnv, STAGE_ALLOWED_SECRETS);
+    const env = { ...base, ...(sessionId ? { [AGY_SESSION_ENV]: sessionId } : {}), [AGY_DENY_ENV]: JSON.stringify(deny) };
     let stdout: string;
     try {
       stdout = String(run("agy", args, {
@@ -190,7 +207,10 @@ export function createAgyStageExec(run: Exec = execWithTreeKill(), exists: (p: s
     } catch (e) {
       const err = e as { stdout?: unknown; status?: number | null; message?: string };
       const t = toClaudeEnvelope(String(err.stdout ?? ""));
-      throw Object.assign(e as object, { stdout: t.envelope, status: err.status ?? 1, message: t.ok ? err.message : `${t.reason} | ${err.message ?? ""}`.slice(0, 900) });
+      // #17809: a mensagem e o stderr do `agy` também citam comandos.
+      const message = redactDenialSecrets(t.ok ? err.message ?? "" : `${t.reason} | ${err.message ?? ""}`).slice(0, 900);
+      const stderr = redactDenialSecrets(String((e as { stderr?: unknown }).stderr ?? ""));
+      throw Object.assign(e as object, { stdout: t.envelope, status: err.status ?? 1, message, stderr });
     }
     const t = toClaudeEnvelope(stdout);
     if (!t.ok) throw Object.assign(new Error(t.reason), { status: 1, stdout: t.envelope, stderr: "" });

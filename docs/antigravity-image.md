@@ -105,11 +105,14 @@ O subprocesso também recebe um HOME descartável (#16382), criado a cada
 chamada com só a credencial do `agy` (`AGY_CREDENTIAL_FILES`, link para o
 original; cópia 600 onde não dá para criar link) e apagado ao final, inclusive
 em erro e sinal; a pasta de trabalho temporária da geração segue a mesma regra.
+No Linux, sem `SSH_CONNECTION` e com token em arquivo, o subprocesso recebe um
+valor local nessa variável: sem ela o `agy` ignora o arquivo (#17753).
 A limpeza nunca derruba a geração nem o preflight: se a pasta estiver em uso, o
 script tenta por cerca de 2 s, avisa no stderr e tenta mais uma vez, por 200 ms,
 na saída do processo. Um sinal recebido durante trecho síncrono (o `agy usage`
 do preflight) só é atendido quando o event loop volta a girar. Término forçado (`taskkill /F`, `SIGKILL`) não limpa nada,
-e a pasta `agy-home-*` fica no temporário até uma execução depois de 24 h apagá-la. No Linux, o sinal não mata o
+e as pastas (`agy-home-*`, `antigravity-img-*`, `agy-topic-*`, `agy-agent-*`, `agy-ask-*`) ficam no temporário até uma
+execução depois de 24 h apagá-las (#17721). No Linux, o sinal não mata o
 `agy` filho, que pode seguir vivo depois do script. Se o `agy usage` do preflight passar a falhar numa máquina
 logada, conferir onde o `agy` gravou o token. A falha cai no Codex.
 
@@ -165,8 +168,13 @@ Limites:
   imagem reproduzida, com o texto dela. Uma legenda maliciosa que convencesse o
   modelo a fazer isso poderia levar o conteúdo de uma imagem do disco (de
   caminho conhecido) para a imagem gerada. Não há ação de permissão documentada
-  para isso; o que sobra é o aviso no prompt e a revisão humana da imagem no
-  gate. Não foi medido se o mesmo parâmetro aceita arquivo que não é imagem.
+  para isso. Desde a #16501, o script lê no registro da execução os caminhos que
+  o gerador recebeu e recusa a imagem (`ANTIGRAVITY_FOREIGN_IMAGE`, com
+  fallback) se algum for de fora das referências copiadas e das imagens da
+  própria execução. Isso impede o uso da imagem, não a leitura. Registro
+  ausente, ilegível ou em formato novo só avisa
+  (`ANTIGRAVITY_IMAGE_PATHS_UNVERIFIED`). Não foi medido se o mesmo parâmetro
+  aceita arquivo que não é imagem.
 - `search_web` continua disponível (a documentação não lista ação de permissão
   para ela).
 - HOME isolado não impede leitura por caminho absoluto; quem impede é o `deny`.
@@ -218,12 +226,11 @@ leitura de arquivos (ver Permissões).
 `--ref` e `reference_images` funcionam (#17645, testado no Zen em 29/12/2026 com o
 carrossel da 261229). O script copia cada referência para a pasta da execução e
 manda o `agy` passá-la no `ImagePaths` do gerador; arquivo ausente ou que não é
-imagem falha antes da chamada. Depois da geração, o script lê as chamadas de
-`generate_image` no registro do `agy` (`brain/*/.system_generated/logs/`) e
-compara o `ImagePaths` com o enviado (#17741): diferente, falha com
-`ANTIGRAVITY_REFERENCE_MISMATCH` e o fallback assume; registro ausente ou
-ilegível (o formato não é documentado) só avisa,
-`ANTIGRAVITY_IMAGEPATHS_UNCHECKED`. O `agy` não faz 4:5: entrega 3:4 (864x1152), e o
+imagem falha antes da chamada. Se o registro da execução mostrar uma chamada de
+`generate_image` sem alguma das referências pedidas no `ImagePaths`, a imagem é
+recusada (`ANTIGRAVITY_MISSING_REFERENCE`, #17741) e o fallback assume; chamada
+que refina imagem do próprio `brain/` não conta. Registro ausente ou ilegível só
+avisa (ver Limites). O `agy` não faz 4:5: entrega 3:4 (864x1152), e o
 carrossel ilustrado corta só embaixo, porque o texto vai no topo. No vídeo único
 o corte desalinha a folha de quadros, então ele fica no Codex: com
 `"video": "antigravity"`, toda folha é recusada e gasta cota à toa.

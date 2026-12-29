@@ -14,7 +14,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildSystemdRunArgs,
   buildYouTubeCommentJob,
   classifyTokenOrChannelError,
   deliverYouTubeCommentNotice,
@@ -23,6 +22,7 @@ import {
   type YouTubeCommentDeps,
   type YouTubeCommentNoticeDeps,
 } from "../scripts/lib/diaria/youtube-comment.ts";
+import { buildYouTubeCommentUnits } from "../scripts/youtube-post-comment.ts";
 import {
   YouTubeUploadError,
   assertExpectedChannel,
@@ -215,12 +215,10 @@ describe("#15246 item 4: autora nos collabs compara username, não slug", () => 
 });
 
 describe("#15246: PATH de quem armou vai para a unit do timer", () => {
-  it("--setenv=PATH antes do comando; sem PATH, nada", () => {
+  it("Environment=PATH na unidade; sem PATH, nada", () => {
     const j = buildYouTubeCommentJob({ videoId: VIDEO, text: TEXT, at: "2026-12-10T12:05:00-03:00", now: NOW });
-    const args = buildSystemdRunArgs({ job: j, jobDir: "/jobs/x", root: "/repo", nodePath: "/usr/bin/node", path: "/home/x/.local/bin:/usr/bin" });
-    const sep = args.indexOf("--");
-    assert.ok(args.indexOf("--setenv=PATH=/home/x/.local/bin:/usr/bin") > -1 && args.indexOf("--setenv=PATH=/home/x/.local/bin:/usr/bin") < sep);
-    const bare = buildSystemdRunArgs({ job: j, jobDir: "/jobs/x", root: "/repo", nodePath: "/usr/bin/node" });
-    assert.ok(!bare.some((a) => a.startsWith("--setenv")));
+    const args = { job: j, jobDir: "/jobs/x", root: "/repo", nodePath: "/usr/bin/node" };
+    assert.match(buildYouTubeCommentUnits({ ...args, path: "/home/x/.local/bin:/usr/bin" }).service, /^Environment="PATH=\/home\/x\/\.local\/bin:\/usr\/bin"$/m);
+    assert.doesNotMatch(buildYouTubeCommentUnits(args).service, /^Environment=/m);
   });
 });

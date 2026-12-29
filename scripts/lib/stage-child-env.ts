@@ -14,7 +14,13 @@ import { basename, dirname, join } from "node:path";
 const SECRET_NAME = /(^|_)(KEY|KEYS|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PAT|CREDENTIAL|CREDENTIALS|WEBHOOK|AUTH|COOKIE|JSON)(_|$)/i;
 
 /** Login da assinatura claude.ai (#5608) e o socket do agente SSH (git). */
-const BASE_ALLOWED = [/^CLAUDE_CODE_OAUTH_/i, /^SSH_AUTH_SOCK$/i];
+const BASE_ALLOWED = [
+  /^CLAUDE_CODE_OAUTH_/i,
+  /^SSH_AUTH_SOCK$/i,
+  // Nome de opção do git, não credencial: tirar só ele e deixar `GIT_CONFIG_COUNT`
+  // faz todo `git` sair 128 (mesma exceção de `isCredentialEnvName`, #17776).
+  /^GIT_CONFIG_KEY_\d+$/,
+];
 
 /** O que os stages da edição usam fora de script: o header do MCP clarice (`.mcp.json`). */
 export const STAGE_ALLOWED_SECRETS = ["CLARICE_API_KEY"] as const;
@@ -28,9 +34,18 @@ export function restrictedChildEnv(env: NodeJS.ProcessEnv, allowed: readonly str
   );
 }
 
+/** `gh` não é script do repo e não lê `.env`: login por variável só chega se ela passar. */
+export const GH_ENV_SECRETS = ["GH_TOKEN", "GITHUB_TOKEN"] as const;
+
+/** #17776: com `1`, o preload também atende `scripts/` dos worktrees em `.claude/worktrees/`. */
+export const DOTENV_WORKTREES_ENV = "DIARIA_DOTENV_WORKTREES";
+
 /** `restrictedChildEnv` + preload que devolve o `.env` aos processos de `scripts/`. */
-export function stageChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const child = restrictedChildEnv(env, STAGE_ALLOWED_SECRETS);
+export function stageChildEnv(
+  env: NodeJS.ProcessEnv,
+  allowed: readonly string[] = STAGE_ALLOWED_SECRETS,
+): NodeJS.ProcessEnv {
+  const child = restrictedChildEnv(env, allowed);
   const preload = `--import=${new URL("./stage-child-dotenv.mjs", import.meta.url).href}`;
   child.NODE_OPTIONS = [child.NODE_OPTIONS, preload].filter(Boolean).join(" ");
   return child;

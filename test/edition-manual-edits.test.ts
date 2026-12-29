@@ -16,7 +16,6 @@ import {
   applyIntentionalError,
   countTitleOptions,
   diffBySection,
-  extractDestaqueTitles,
   findCutItems,
   findIncludedItems,
   normalizeItemUrl,
@@ -128,9 +127,9 @@ describe("manual-edit-diff (#9357) — normalização", () => {
     const three = "**DESTAQUE 1 | X**\n\n**[A](https://e/1)**  \n\n**[B](https://e/1)**  \n\n**[C](https://e/1)**  \n\nCorpo.\n";
     assert.equal(countTitleOptions(three).get(1), 3);
     const pruned = pruneTitleOptions(three, [{ destaque: 1, chosen: "B" }]);
-    assert.equal(extractDestaqueTitles(pruned).get(1), "B");
+    assert.equal(extractDestaques(pruned)[0].title, "B");
     assert.equal(countTitleOptions(pruned).get(1), 1);
-    assert.equal(extractDestaqueTitles(pruneTitleOptions(three, [])).get(1), "A", "sem pick, fica a 1ª");
+    assert.equal(extractDestaques(pruneTitleOptions(three, []))[0].title, "A", "sem pick, fica a 1ª");
   });
 
   it("erro intencional e fact-check autofix aplicados ao baseline", () => {

@@ -43,7 +43,9 @@ describe("#16374: contexto por Worker na assinatura", () => {
     assert.equal(await readSession(SECRET, `${CURSOS_SESSION_COOKIE}=${poll}`), null);
   });
 
-  it("formato antigo: aceito na janela (no poll só como pending), recusado depois", async () => {
+  it("formato antigo: aceito na janela (no poll só como pending), recusado depois", async (t) => {
+    // Os leitores dos Workers não recebem `now`: sem fixar, a janela fecha no relógio real (#17780).
+    t.mock.method(Date, "now", () => END - 86_400_000);
     const old = legacySessionCookie(SECRET, EMAIL, 3600);
     assert.equal((await readWebSession(SECRET, `${WEB_SESSION_COOKIE}=${encodeURIComponent(old)}`))?.pending, true);
     assert.equal((await readSession(SECRET, `${CURSOS_SESSION_COOKIE}=${encodeURIComponent(old)}`))?.pending, false);

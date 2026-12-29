@@ -81,6 +81,9 @@ export const KNOWN_SCHEMA_EXCEPTION_UNIT_NAMES: readonly string[] = [
   "diaria-infra-300-heartbeat",
 ];
 
+/** Timers de uma execução só, armados sob demanda (#17717, #17802): nunca são órfãos. */
+const ONE_OFF_UNIT_PREFIXES = ["diaria-yt-comment-", "diaria-oneshot-"];
+
 /** Pure — extrai os nomes-base de unit (sem `.timer`) da saída de
  * `systemctl --user list-timers --all --plain --no-legend`. Formato de
  * cada linha: `NEXT LEFT LAST PASSED UNIT ACTIVATES` (colunas separadas por
@@ -211,6 +214,7 @@ export function evaluateTaskNeverArmed(
   const orphanTimers = armedUnitBaseNames
     .filter((u) => u.startsWith("diaria-"))
     .filter((u) => !registryUnitSet.has(u) && !exceptionSet.has(u))
+    .filter((u) => !ONE_OFF_UNIT_PREFIXES.some((p) => u.startsWith(p)))
     .sort();
 
   return { verdict: verdictFor(neverArmed, orphanTimers), neverArmed, stoppedDeliberately, orphanTimers };

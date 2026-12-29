@@ -22,8 +22,6 @@
  */
 
 import {
-  NEXTAGS_CAPTACAO_UTM,
-  NEXTAGS_EDICAO_UTM,
   NEXTAGS_KEYWORD_LINKS,
   NEXTAGS_KEYWORD_MEDIUM,
   NEXTAGS_KEYWORD_SOURCES,
@@ -93,16 +91,6 @@ function withUtm(base: URL, utm: { source: string; medium: string; campaign: str
   base.searchParams.set("utm_medium", utm.medium);
   base.searchParams.set("utm_campaign", utm.campaign);
   return base.toString();
-}
-
-/** Link da mensagem pronta "edição" do chatbot: `https://diar.ia.br/edicao?utm_source=instagram&utm_medium=nextags&utm_campaign=edicao-chatbot`. */
-export function nextagsEditionLink(origin = "https://diar.ia.br"): string {
-  return withUtm(new URL(LATEST_EDITION_PATH, origin), NEXTAGS_EDICAO_UTM);
-}
-
-/** Link de cadastro da DM de captação: a home com a UTM do chatbot (o formulário de sempre grava a origem no Kit). */
-export function nextagsCaptureLink(origin = "https://diar.ia.br"): string {
-  return withUtm(new URL("/", origin), NEXTAGS_CAPTACAO_UTM);
 }
 
 /**

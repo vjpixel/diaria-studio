@@ -48,6 +48,13 @@
  *     sessão overnight ativa (rodada aberta à mão que ainda não terminou),
  *     não sobe uma segunda.
  *
+ * **Sem as chaves do `.env` no ambiente (#17776).** As duas sessões recebem
+ * `stageChildEnv` (nome com cara de credencial fica de fora, salvo
+ * `GH_ENV_SECRETS`) e cada script de `scripts/`, inclusive de worktree em
+ * `.claude/worktrees/`, lê o `.env` pelo preload. `gh` e `git` usam o login do
+ * HOME. Falta de login do `gh` sai `EXIT_GH_UNAUTHENTICATED` e `.env` não
+ * carregado sai `EXIT_DOTENV_NOT_LOADED`: nenhum dos dois vira "fila vazia".
+ *
  * **Zero perguntas:** a flag `--agendado` é o gatilho explícito do modo
  * desassistido na skill (nunca inferido por "não tem TTY", decisão do
  * editor). Ver `.claude/skills/diaria-overnight/SKILL.md` §Argumentos.
@@ -69,6 +76,15 @@ import { getScheduledTaskByName } from "../lib/scheduled-tasks.ts";
 import { hasActiveSessionOfKind } from "../lib/session-registry.ts";
 import { NO_BACKGROUND_DIRECTIVE, dataAddDirArgs, looksLikeBackgroundWaitExit } from "../lib/edition-stage-runner.ts";
 import { claudeCliEnv } from "../edicao-agendada/run-scheduled-edicao.ts";
+import {
+  DOTENV_FAILURE_FILE_ENV,
+  DOTENV_WORKTREES_ENV,
+  GH_ENV_SECRETS,
+  finishDotenvCapture,
+  stageChildEnv,
+  startDotenvCapture,
+  type DotenvFailure,
+} from "../lib/stage-child-env.ts";
 import {
   DISABLE_CLAUDEAI_CONNECTORS_ENV,
   OVERNIGHT_FIRST_TURN_CEILING,
@@ -162,6 +178,12 @@ export const EXIT_OVERNIGHT_INCOMPLETE = 6;
  */
 export const EXIT_FIRST_TURN_CONTEXT_ALARM = 8;
 
+/** `gh` sem credencial no ambiente que o overnight receberia (#17776): o overnight não sobe. */
+export const EXIT_GH_UNAUTHENTICATED = 9;
+
+/** Algum script aberto pela cadeia não conseguiu ler o `.env` (#17776). */
+export const EXIT_DOTENV_NOT_LOADED = 10;
+
 /** Estado de tracking das issues do guard do 1º turno, relativo a `data/` (#14950). */
 export const FIRST_TURN_ALARM_STATE_REL = "overnight/first-turn-context-alarm-issues.json";
 
@@ -176,6 +198,8 @@ export type OvernightStatus =
   | "delivery-alarm"
   | "rodada-incompleta"
   | "skipped-active-session"
+  /** `gh auth token` falhou no ambiente do filho (#17776). */
+  | "gh-unauthenticated"
   /** Repo sem `hasTrustDialogAccepted` em `~/.claude.json`, ou o CLI disse isso no stderr (#11383). */
   | "untrusted-workspace";
 
@@ -193,6 +217,8 @@ export interface OvernightOutcome {
   /** O guard do 1º turno achou conector ou plugin de volta nesta run (#14950): exit 8 se nada pior aconteceu. */
   contextAlarm?: boolean;
 }
+
+export type GhAuthStatus = "ok" | "missing" | "unknown";
 
 /** Prompt posicional do overnight agendado. */
 export function buildOvernightPrompt(): string {
@@ -274,12 +300,20 @@ export const OVERNIGHT_AGENT_DIRECTIVE =
   "fallback wake) continua valendo.";
 
 /**
+ * Base das duas sessões (#17776): sem credencial no ambiente, `.env` pelo
+ * preload nos scripts (main e worktrees), sem as vars de auth da API.
+ */
+function nightlyChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...claudeCliEnv(stageChildEnv(env, GH_ENV_SECRETS)), [DOTENV_WORKTREES_ENV]: "1" };
+}
+
+/**
  * Ambiente do `claude` filho: sem as vars de auth da API (#5608/#6714), sem
  * auto-updater (#6891) e sem os conectores claude.ai (#14930: o overnight não
  * usa nenhum; corta ~39k tokens de contexto fixo por turno).
  */
 export function buildOvernightEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...claudeCliEnv(env), DISABLE_AUTOUPDATER: "1", ...DISABLE_CLAUDEAI_CONNECTORS_ENV, ...OVERNIGHT_SYNC_AGENT_ENV };
+  return { ...nightlyChildEnv(env), DISABLE_AUTOUPDATER: "1", ...DISABLE_CLAUDEAI_CONNECTORS_ENV, ...OVERNIGHT_SYNC_AGENT_ENV };
 }
 
 /**
@@ -289,7 +323,7 @@ export function buildOvernightEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * script chama `claude` pelo nome, então sem isto o preflight dele falha.
  */
 export function buildReviewEnv(env: NodeJS.ProcessEnv, claudeBin: string): NodeJS.ProcessEnv {
-  const base = claudeCliEnv(env);
+  const base = nightlyChildEnv(env);
   const binDir = dirname(claudeBin);
   const path = base.PATH ?? "";
   const parts = path.split(delimiter).filter((p) => p.length > 0);
@@ -499,6 +533,7 @@ export function chainExitCode(review: ReviewStatus, overnight: OvernightOutcome)
   // Workspace sem confiança vence tudo: é a causa raiz de qualquer outra
   // falha da mesma run (allowlist inteira ignorada, #11383).
   if (overnight.status === "untrusted-workspace") return EXIT_WORKSPACE_UNTRUSTED;
+  if (overnight.status === "gh-unauthenticated") return EXIT_GH_UNAUTHENTICATED;
   if (overnight.status === "failed") return EXIT_OVERNIGHT_FAILED;
   if (overnight.status === "no-trace") return EXIT_OVERNIGHT_NO_TRACE;
   if (overnight.status === "rodada-incompleta") return EXIT_OVERNIGHT_INCOMPLETE;
@@ -535,6 +570,11 @@ export interface NightlyChainDeps {
    * `DEFAULT_DEPS` sempre liga.
    */
   checkWorkspaceTrust?: (repoRootAbs: string, env: NodeJS.ProcessEnv) => WorkspaceTrustResult;
+  /**
+   * Credencial do `gh` no ambiente que o overnight recebe (#17776), sem rede.
+   * Opcional: ausente, não roda; o `DEFAULT_DEPS` sempre liga.
+   */
+  checkGhAuth?: (env: NodeJS.ProcessEnv) => GhAuthStatus;
   /**
    * Preflight de método de auth do CLI (#11887), chamado antes do review e do
    * overnight com o MESMO ambiente que o filho recebe. Opcional como o de
@@ -829,6 +869,23 @@ function reportFirstTurnContext(repoRootAbs: string, stdout: string, sessionFail
   return findings.some((f) => exitFingerprints.includes(f.fingerprint));
 }
 
+/**
+ * `gh auth token` só lê a credencial local. A saída é o token: nunca capturada.
+ * `missing` pula a rodada, então só vale para `gh` ausente ou exit diferente de
+ * 0, e só na 2ª tentativa; falta de recurso, prazo e sinal são `unknown`.
+ */
+export function defaultCheckGhAuth(env: NodeJS.ProcessEnv, spawn: typeof spawnSync = spawnSync): GhAuthStatus {
+  const attempt = (): GhAuthStatus => {
+    const r = spawn("gh", ["auth", "token"], { env, stdio: "ignore", timeout: 30_000 });
+    const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") return "missing";
+    if (r.error || typeof r.status !== "number") return "unknown";
+    return r.status === 0 ? "ok" : "missing";
+  };
+  const first = attempt();
+  return first === "ok" ? first : attempt();
+}
+
 export const DEFAULT_DEPS: NightlyChainDeps = {
   spawn: spawnWithPersistentOutput,
   resolveClaudeBin,
@@ -840,6 +897,7 @@ export const DEFAULT_DEPS: NightlyChainDeps = {
   readReviewSummary,
   findRoundTrace: findRoundTraceSince,
   checkWorkspaceTrust: (root, env) => checkWorkspaceTrust(root, { env }),
+  checkGhAuth: defaultCheckGhAuth,
   checkClaudeAuth: (_root, bin, env) => checkClaudeAuthMethod(bin, env),
   describeAuthEvidence: (root, env) => formatClaudeAuthEvidence(collectClaudeAuthEvidence({ env, repoRootAbs: root })),
   checkClaudeSignInStderr: defaultCheckClaudeSignInStderr,
@@ -1016,18 +1074,62 @@ function preflightAuthBlocks(repoRootAbs: string, claudeBin: string, deps: Night
   return true;
 }
 
+/** true = NÃO subir o overnight: sem `gh` ele não lê a fila. */
+function preflightGhMissing(deps: NightlyChainDeps): boolean {
+  if (!deps.checkGhAuth) return false;
+  const status = deps.checkGhAuth(buildOvernightEnv(deps.env));
+  if (status === "unknown") deps.log("overnight: AVISO — não deu para conferir a credencial do gh; seguindo");
+  if (status !== "missing") return false;
+  deps.log(
+    "overnight: PULADO — gh sem credencial no ambiente da sessão (`gh auth token` falhou). Conferir `gh auth status` " +
+      `no usuário da unit; login por variável só passa como ${GH_ENV_SECRETS.join("/")} (#17776)`,
+  );
+  return true;
+}
+
+/** Linha de log das falhas de `.env`, sem valor nem nome de chave. */
+export function formatNightlyDotenvFailure(failures: readonly DotenvFailure[]): string {
+  const uniq = (values: string[]) => [...new Set(values)].sort();
+  const scripts = uniq(failures.map((f) => f.script));
+  const shown = scripts.slice(0, 8).join(", ") + (scripts.length > 8 ? ` e mais ${scripts.length - 8}` : "");
+  return (
+    `cadeia noturna: .env NÃO CARREGADO em ${failures.length} execução(ões) de script ` +
+    `(${uniq(failures.map((f) => f.code)).join(", ")}): ${shown} — rodaram sem as chaves do projeto (#17776)`
+  );
+}
+
 export function main(repoRootAbs: string, baseDeps: NightlyChainDeps = DEFAULT_DEPS): number {
   // Toda linha vai pro `log` (stdout → log final do task-runner) E, na hora,
   // pro log incremental (#10672) — inclusive as que `runOvernight` emite.
   // Antes da 1ª linha, a run anterior vira `.prev` (#10699).
   baseDeps.rotateLiveLog?.(repoRootAbs);
+  // #17776: o preload anota aqui o script que não conseguiu ler o `.env`.
+  const dotenvFailureFile = startDotenvCapture();
   const deps: NightlyChainDeps = {
     ...baseDeps,
+    env: dotenvFailureFile ? { ...baseDeps.env, [DOTENV_FAILURE_FILE_ENV]: dotenvFailureFile } : baseDeps.env,
     log: (line) => {
       baseDeps.log(line);
       baseDeps.appendLiveLog?.(repoRootAbs, line);
     },
   };
+  if (!dotenvFailureFile) deps.log("cadeia noturna: AVISO — sem arquivo para registrar falhas de .env nesta run");
+  let code: number | undefined;
+  let failures: DotenvFailure[] = [];
+  try {
+    code = runChain(repoRootAbs, deps);
+  } finally {
+    failures = finishDotenvCapture(dotenvFailureFile);
+    if (failures.length > 0) deps.log(formatNightlyDotenvFailure(failures));
+  }
+  if (failures.length === 0) return code;
+  // Qualquer desfecho ruim da run vence; o aviso do 1º turno não.
+  const final = code === 0 || code === EXIT_FIRST_TURN_CONTEXT_ALARM ? EXIT_DOTENV_NOT_LOADED : code;
+  deps.log(`cadeia noturna: exit=${final} (.env não carregado)`);
+  return final;
+}
+
+function runChain(repoRootAbs: string, deps: NightlyChainDeps): number {
   deps.log("cadeia noturna: início (#10552)");
 
   let claudeBin: string;
@@ -1067,6 +1169,8 @@ export function main(repoRootAbs: string, baseDeps: NightlyChainDeps = DEFAULT_D
     overnight = { status: "skipped-active-session", exitCode: null };
   } else if (preflightUntrusted(repoRootAbs, deps)) {
     overnight = { status: "untrusted-workspace", exitCode: null };
+  } else if (preflightGhMissing(deps)) {
+    overnight = { status: "gh-unauthenticated", exitCode: null };
   } else {
     deps.log(`overnight: claude --print /diaria-overnight ${AGENDADO_FLAG} (${NIGHTLY_OVERNIGHT_MODEL}/${NIGHTLY_OVERNIGHT_EFFORT})`);
     try {

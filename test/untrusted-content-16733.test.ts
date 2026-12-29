@@ -26,6 +26,8 @@ const byFrontmatter = readdirSync(join(ROOT, AGENTS))
   .filter((p) => readsExternalContent(read(p)));
 
 const listed = [
+  // #17795: lê o e-mail de teste por arquivo, sem Gmail no frontmatter.
+  `${AGENTS}/review-test-email.md`,
   `${AGENTS}/adhoc-opus-low.md`,
   `${AGENTS}/adhoc-opus-medium.md`,
   `${AGENTS}/orchestrator-stage-0-preflight.md`,
@@ -36,7 +38,7 @@ const listed = [
 
 describe("parágrafo de conteúdo externo (#16733)", () => {
   it("a descoberta pelo frontmatter acha os leitores conhecidos", () => {
-    for (const name of ["fact-checker", "review-test-email", "source-researcher", "discovery-searcher"]) {
+    for (const name of ["fact-checker", "source-researcher", "discovery-searcher"]) {
       assert.ok(byFrontmatter.includes(`${AGENTS}/${name}.md`), name);
     }
   });

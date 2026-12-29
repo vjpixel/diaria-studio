@@ -6,8 +6,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AGY_STAGE_MODEL, createAgyStageExec, execWithTreeKill, toClaudeEnvelope } from "../scripts/lib/agy-stage-exec.ts";
+import { callAgyAgent, failedTools } from "../scripts/lib/agy-agent-call.ts";
 import { askProjectAgent } from "../scripts/lib/claude-agent-call.ts";
 import { parseCliJsonUsage } from "../scripts/lib/cli-usage-json.ts";
+import { summarizePermissionDenials } from "../scripts/lib/edition-stage-runner.ts";
 import { main } from "../scripts/run-edition-stages.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -160,16 +162,71 @@ test("createAgyStageExec sem `run` passa pelo supervisor", { skip: process.platf
 });
 
 test("envelope leva o modelo pedido e o uso, só quando o agy informa uso", () => {
-  // Envelope de stream (`event: "result"`) não conferido em resposta gravada do `agy` (#17652);
-  // os nomes de `usage` são os da saída real de `--output-format json` (ver agy-stage-exec-17572).
   const stream = (result: object) => JSON.stringify({ event: "result", result });
   const with_ = parseCliJsonUsage(toClaudeEnvelope(stream({ status: "SUCCESS", usage: { input_tokens: 10, cache_read_tokens: 4, output_tokens: 2 } })).envelope)!;
   assert.deepEqual(with_.models, [AGY_STAGE_MODEL]);
-  assert.equal(with_.modelUsage![AGY_STAGE_MODEL].input_tokens, 6);
+  assert.equal(with_.modelUsage![AGY_STAGE_MODEL].input_tokens, 10);
   assert.equal(with_.modelUsage![AGY_STAGE_MODEL].cache_read_input_tokens, 4);
   assert.equal(with_.modelUsage![AGY_STAGE_MODEL].cost_usd, 0);
   const without = parseCliJsonUsage(toClaudeEnvelope(stream({ status: "SUCCESS" })).envelope)!;
   assert.deepEqual(without.models, []);
+});
+
+/** Chamada real do `agy` no Windows (Zen, 29/12/2026), com `run_command` negado; sem a lista de ferramentas e o schema, e com o `cwd` trocado. */
+const DENIED = readFileSync(join(ROOT, "test/fixtures/agy-stream-17652/ferramenta-negada.jsonl"), "utf8");
+
+test("captura real: ferramenta negada sai com sucesso e stderr vazio, e vira aviso", async () => {
+  assert.deepEqual(failedTools(DENIED), [{ tool_name: "run_command", reason: 'permission check failed for command "echo oi": Permission denied for command(echo oi). Matches user-configured deny rule.' }]);
+  assert.deepEqual(failedTools('{"event":"step_update","step_update":{"state":"DONE","step_type":"tool"}}\n{"state":"ERROR"'), []);
+  const err = mock.method(console, "error", () => {});
+  try {
+    const call = (stdout: string) => callAgyAgent({ root: ROOT, agent: "teste", agentMd: "Teste.", input: "x", models: ["m"] }, async () => ({ status: 0, stdout, stderr: "" }));
+    const r = await call(DENIED);
+    assert.equal(r.reply, "NEGADA");
+    assert.equal(r.warnings.length, 1);
+    assert.match(r.warnings[0], /run_command.*Permission denied/);
+    err.mock.resetCalls();
+    await assert.rejects(call(DENIED.split("\n").filter((l) => !l.includes('"event":"result"')).join("\n")), /agy falhou/);
+    assert.match(String(err.mock.calls[0].arguments[0]), /run_command.*Permission denied/);
+    const clean = DENIED.split("\n").filter((l) => !l.includes('"ERROR"')).join("\n");
+    assert.deepEqual((await call(clean)).warnings, []);
+  } finally {
+    err.mock.restore();
+  }
+});
+
+test("captura real: a negação chega ao resumo da etapa", () => {
+  assert.match(summarizePermissionDenials(toClaudeEnvelope(DENIED).envelope)!, /^1 permission_denials \(run_command×1\).*Permission denied/);
+  // Chamada real em que o guard do projeto negou (agy 1.6.5, Zen, 29/12/2026); mesmos cortes da outra captura.
+  const guard = readFileSync(join(ROOT, "test/fixtures/agy-stream-17652/guard-negou.jsonl"), "utf8");
+  assert.match(summarizePermissionDenials(toClaudeEnvelope(guard).envelope)!, /^1 permission_denials \(run_command×1\).*pre-tool hook/);
+  const io = DENIED.replace(/permission check failed for[^}]*deny rule\./, "EACCES: permission denied, open 'x'");
+  assert.notEqual(io, DENIED);
+  assert.equal(summarizePermissionDenials(toClaudeEnvelope(io).envelope), null);
+});
+
+test("etapa que falha não leva o comando negado para terminal_reason", () => {
+  const failed = toClaudeEnvelope(DENIED.replaceAll("echo oi", "curl segredo-xyz").replace('"status":"SUCCESS"', '"status":"ERROR"'));
+  assert.equal(failed.ok, false);
+  const env = JSON.parse(failed.envelope);
+  assert.doesNotMatch(env.terminal_reason, /segredo-xyz/);
+  assert.equal(env.permission_denials.length, 1);
+});
+
+test("aviso do agy-agent.ts chega a quem chama askProjectAgent", () => {
+  const err = mock.method(console, "error", () => {});
+  const spawn = (() => ({ status: 0, stdout: JSON.stringify({ reply: '{"a":1}' }), stderr: "[aviso] 1 chamada(s) de ferramenta falharam\n" })) as never;
+  askProjectAgent("carrossel-revisor", "x", { rootDir: ROOT, cwd: ROOT, tools: ["Read"], timeoutMs: 1000, env: { DIARIA_EDITION_BACKEND: "agy" }, spawn });
+  err.mock.restore();
+  assert.match(String(err.mock.calls[0]?.arguments[0]), /carrossel-revisor: \[aviso\] 1 chamada/);
+});
+
+test("captura real: o cache não está dentro de input_tokens", () => {
+  const steps = DENIED.trim().split("\n").map((l) => JSON.parse(l).step_update?.usage).filter(Boolean);
+  assert.ok(steps.some((u) => u.cache_read_tokens > u.input_tokens));
+  const usage = parseCliJsonUsage(toClaudeEnvelope(DENIED).envelope)!.modelUsage![AGY_STAGE_MODEL];
+  assert.equal(usage.input_tokens, 15340);
+  assert.equal(usage.cache_read_input_tokens, 10691);
 });
 
 test("imagem citada e ausente vira aviso", () => {

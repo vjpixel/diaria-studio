@@ -7,6 +7,7 @@
  * e perderíamos modelo e effort por agente. Embutir também garante a leitura do
  * contexto obrigatório, que no Claude Code depende de um hook.
  */
+import { redactDenialSecrets } from "./redact-secrets.ts";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -46,8 +47,18 @@ const EFFORTS = ["low", "medium", "high"];
 /** Modelos em ordem de tentativa; o seguinte só entra se a cota do anterior acabar. */
 export function agyModelsFor(agent: string, effort?: string): string[] {
   const e = effort === undefined ? "medium" : EFFORTS.includes(effort) ? effort : "high";
+  // #17577: no Gemini o fact-checker listou 21 afirmações contra 31 no Claude Code.
+  if (agent === "fact-checker") return [`${GEMINI}-high`];
   return CLAUDE_AGENTS.has(agent) ? [`${CLAUDE}-${e}`, `${GEMINI}-${e}`] : [`${GEMINI}-${e}`];
 }
+
+/**
+ * Agentes que só servem para colher links. A busca do `agy` é a do Google, e os
+ * termos do "Grounding with Google Search" proíbem colher links por meio
+ * automatizado (https://aistudio.google.com/docs/terms, lido em 29/12/2026).
+ * Não está claro se valem no `agy`; na dúvida, não usamos (#17573).
+ */
+const LINK_COLLECTORS = new Set(["source-researcher", "discovery-searcher"]);
 
 const BLOCKED_NAME = /(^|[\\/])(\.env[^\\/]*|\.?[^\\/]*credentials[^\\/]*|\.git|[^\\/]*oauth[^\\/]*token[^\\/]*)([\\/]|$)/i;
 const READABLE = ["context/", "seed/", "data/", "docs/", ".claude/agents/", ".claude/skills/"];
@@ -229,13 +240,26 @@ export function findAgyResult(stdout: string): RawResult | undefined {
   return found;
 }
 
+/** Ferramentas que falharam ou foram negadas: a chamada sai com SUCCESS e stderr vazio, o rastro é o passo com `ERROR` (#17652). */
+export function failedTools(stdout: string): { tool_name: string; reason: string }[] {
+  const found: { tool_name: string; reason: string }[] = [];
+  for (const line of stdout.split("\n")) {
+    if (!line.includes('"ERROR"')) continue;
+    try {
+      const s = (JSON.parse(line) as { step_update?: { state?: string; step_type?: string; tool_name?: string; tool_info?: { error?: { message?: string } } } })?.step_update;
+      if (s?.state === "ERROR" && s.step_type === "tool") found.push({ tool_name: s.tool_name ?? "ferramenta", reason: (s.tool_info?.error?.message ?? "sem causa").replace(/\s+/g, " ") });
+    } catch { /* linha parcial */ }
+  }
+  return found;
+}
+
 const QUOTA = /quota|rate.?limit|resource.?exhausted|\b429\b|usage limit|limit reached/i;
 
 export function parseAgentRun(r: AgyRun): { files: { path: string; content: string }[]; reply: string; usage: AgyUsage; seconds: number } {
   if (r.error?.code === "ENOENT") throw new AgyAgentError(`agy não encontrado no PATH: ${r.error.message}`, false, true);
   const res = findAgyResult(r.stdout);
   if (r.error || r.status !== 0 || res?.status !== "SUCCESS") {
-    const why = [r.error?.message, res?.status, res?.error && (typeof res.error === "string" ? res.error : JSON.stringify(res.error)), r.stderr.trim()].filter(Boolean).join(" | ").slice(0, 600);
+    const why = redactDenialSecrets([r.error?.message, res?.status, res?.error && (typeof res.error === "string" ? res.error : JSON.stringify(res.error)), r.stderr.trim()].filter(Boolean).join(" | ")).slice(0, 600);
     // Só o erro do próprio agy classifica; timeout e login nunca são cota.
     const cause = res?.error ? JSON.stringify(res.error) : r.stderr;
     const quota = !r.error && !/authentication|log ?in/i.test(cause) && QUOTA.test(cause);
@@ -296,6 +320,7 @@ async function realExec(args: string[], input: string, opts: { timeoutMs: number
 /** Tudo o que acontece antes de chamar o `agy`; falha aqui não gasta cota. */
 function prepareCall(c: AgyAgentCall, warn: (m: string) => void) {
   if (!/^[a-z0-9-]+$/.test(c.agent)) throw new Error(`nome de agente inválido: ${c.agent}`);
+  if (LINK_COLLECTORS.has(c.agent)) throw new Error(`${c.agent} não roda no agy (termos do Google, #17573): a busca é a da Brave, em scripts/fetch-websearch-batch.ts. Na pesquisa principal (1f), pare e avise o editor; em busca avulsa, siga sem o resultado e avise`);
   const md = (c.agentMd ?? readFileSync(join(c.root, ".claude", "agents", `${c.agent}.md`), "utf8")).replace(/\r\n/g, "\n");
   const outs = c.outs ?? [];
   const targets = new Map(outs.map((o) => [o, resolveWritable(c.root, o)]));
@@ -334,9 +359,11 @@ export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): P
   for (const [i, model] of models.entries()) {
     try {
       const run = await exec(buildAgyArgs(model, timeoutMs), input, { timeoutMs, images }).catch((e) => { throw asPrep(e); });
+      // Antes do parse: a ferramenta negada pode ser a causa da resposta inválida.
+      const failed = failedTools(run.stdout).map((f) => `${f.tool_name}: ${f.reason}`);
+      if (failed.length) warn(`${failed.length} chamada(s) de ferramenta falharam no agy (${model}); o agente pode ter respondido sem elas: ${failed.join(" | ").slice(0, 600)}`);
       const r = parseAgentRun(run);
-      // Ferramenta negada no `agy -p` sai com sucesso: o stderr é o único rastro.
-      if (run.stderr.trim()) warn(`stderr do agy (${model}) numa chamada com sucesso; o agente pode ter rodado sem alguma ferramenta, como a busca na web: ${run.stderr.trim().slice(0, 600)}`);
+      if (run.stderr.trim()) warn(`stderr do agy (${model}) numa chamada com sucesso: ${run.stderr.trim().slice(0, 600)}`);
       const matched = matchOutputs(r.files, outs);
       writeOutputs([...matched].map(([out, content]) => ({ abs: targets.get(out)!, content })));
       return { reply: r.reply, model, fellBack: i > 0, written: [...matched.keys()], usage: r.usage, seconds: r.seconds, warnings };
