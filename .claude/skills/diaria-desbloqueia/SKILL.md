@@ -276,6 +276,17 @@ sobre elas até a leitura funcionar.
 
 ## Passo 2 — resolver `jaDestravadas` e `bloqueioConfirmado` sem perguntar
 
+> **Ler comentário posterior antes de pular (#17828).** Candidata de
+> `jaDestravadas` ou `acaoAdiada` com `comentariosPosteriores` > 0 tem essa
+> quantidade de comentários com conteúdo depois do último marcador e do último
+> `route-issue` (não contam claim, liberação, `route-issue`,
+> `diaria-sem-trabalho` nem "Revisado por /diaria-desbloqueia"). Ler esses
+> comentários (`threadFile`/`thread`) **antes** de pular, mesmo com
+> `jaRoteadaDesdeDecisao: true` ou cooldown ativo. O sinal não vira pergunta
+> sozinho: se nada muda a decisão nem o motivo do adiamento, pular como antes;
+> se muda (a decisão deixou de valer, o motivo caiu), tratar como mudança,
+> perguntando ao editor só o que depender dele.
+
 Para cada issue em `jaDestravadas`: a decisão já registrada resolve o
 trade-off (ler `decision.resposta`/`decision.pergunta` no output do scan).
 Decidir o track pós-decisão do mesmo jeito que `/diaria-develop` já faz ao
