@@ -119,7 +119,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
@@ -1438,6 +1438,7 @@ export function listCorteDirs(cortesDir: string): string[] {
 }
 
 async function main(): Promise<number> {
+  if (refuseDryRunValue(process.argv.slice(2), "shorts-corte-timer")) return 2; // #17711
   // #14325: toda forma de rodar (a unit do 300 com `EnvironmentFile`, ou à mão,
   // como os alarmes mandam) lê o `.env`: sem ele faltavam os `R2_*` e a
   // recuperação do vídeo (#12473) não rodava. O ambiente já setado vence.

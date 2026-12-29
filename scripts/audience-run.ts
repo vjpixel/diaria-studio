@@ -46,7 +46,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { fetchAllFormDrafts, fetchAllFormResponses, type FormDraft, type FormResponse } from "./lib/onboarding-form-contract.ts";
 import { resolveFollowupConfig, type FollowupConfigRaw } from "./lib/onboarding-followup.ts";
@@ -254,6 +254,7 @@ export interface AudienceRunResult {
 }
 
 export async function runAudience(argv: string[], deps: AudienceRunDeps): Promise<AudienceRunResult> {
+  if (refuseDryRunValue(argv, "audience-run")) return { code: 2 }; // #17711
   const legacy = LEGACY_BEEHIIV_FLAGS.filter((f) => argv.some((a) => a === `--${f}` || a.startsWith(`--${f}=`)));
   if (legacy.length > 0) {
     console.error(`[audience-run] ❌ --${legacy.join(", --")}: ${LEGACY_FLAG_MESSAGE}`);

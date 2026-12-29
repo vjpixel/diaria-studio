@@ -22,7 +22,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { readReviewedMdScrubbed } from "./lib/intentional-error-scrub.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
@@ -144,6 +144,7 @@ export async function runVideoDoMes(o: RunVideoDoMesOptions): Promise<VideoDoMes
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "monthly-video-do-mes")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const cycle = getArg(argv, "cycle");
   if (!isValidMonthlyCycle(cycle)) {

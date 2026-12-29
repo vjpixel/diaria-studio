@@ -26,7 +26,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { todayAammdd } from "./lib/continuo-plan-rotation.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
@@ -376,6 +376,7 @@ export function buildNotPublishedAlarm(
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "video-d1-link-watch")) { process.exitCode = 2; return; } // #17711
   const { flags, values } = parseArgs(process.argv.slice(2));
   const dryRun = flags.has("dry-run");
   loadProjectEnv(ROOT);

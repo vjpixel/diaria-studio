@@ -46,7 +46,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { editionDir, editionsRoot } from "./lib/edition-paths.ts";
 import { BRT_TIMEZONE, datePartsInTz, toAammdd } from "./lib/next-edition-date.ts";
@@ -259,6 +259,7 @@ export async function runSitePageMergeCheck(
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "check-site-page-merge")) { process.exitCode = 2; return; } // #17711
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const edition = getArg(argv, "edition") || undefined;

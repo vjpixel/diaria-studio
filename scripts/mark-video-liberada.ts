@@ -34,7 +34,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { editionDirUnder, editionVideoPublished } from "./prune-video-montage-cache.ts";
 import { shortsVideoTerminal } from "./lib/diaria/published-video-cleanup.ts";
@@ -91,6 +91,7 @@ export function writeLiberada(dataRoot: string, edition: string, now: Date, extr
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "mark-video-liberada")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const edition = argv.find((a) => !a.startsWith("--"));
   if (!edition || !/^\d{6}$/.test(edition)) {

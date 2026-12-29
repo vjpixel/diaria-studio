@@ -39,7 +39,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isSameRepoPr } from "./lib/trusted-item-author.ts";
-import { expandFileArgs, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { PENDING_ALLOWLIST_REL } from "./validate-lancamentos.ts";
 
 export const ALLOWLIST_REL = "seed/lancamentos-tool-allowlist.txt";
@@ -269,6 +269,7 @@ function editionFromDir(editionDir: string | undefined): string | undefined {
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "add-lancamentos-allowlist-entry")) { process.exitCode = 2; return; } // #17711
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const { values, flags } = parseArgs(expandFileArgs(process.argv.slice(2), ["entry"]));
   if (!values.entry) {

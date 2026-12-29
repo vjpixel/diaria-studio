@@ -10,7 +10,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as dotenvParse } from "dotenv";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { withFileLock } from "./lib/file-lock.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
@@ -108,6 +108,7 @@ export function corteVideoRegistryPaths(dataDir: string): string[] {
 }
 
 async function main(): Promise<number> {
+  if (refuseDryRunValue(process.argv.slice(2), "reconcile-published-videos")) return 2; // #17711
   loadProjectEnv(ROOT);
   const { values, flags } = parseArgs(process.argv.slice(2));
   if (!values["edition-dir"]) throw new Error("--edition-dir obrigatório");

@@ -25,7 +25,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getStringArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
@@ -104,6 +104,7 @@ export function resolveAlarmEdition(argv: string[], now: Date): string {
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "short-related-missed-alarm")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const dryRun = hasFlag(argv, "dry-run");
   const toOverride = getArg(argv, "to");

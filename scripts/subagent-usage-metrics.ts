@@ -108,7 +108,7 @@
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { logEvent, resolveRunLogPath } from "./lib/run-log.ts";
 import { currentSessionId } from "./lib/session-transcript.ts";
 import { COORDINATOR_KINDS, locateSessionTranscriptsDir, type CoordinatorKind } from "./coordinator-usage-estimate.ts";
@@ -748,6 +748,7 @@ export function collectSubagentMetrics(opts: {
 // ---------------------------------------------------------------------------
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "subagent-usage-metrics")) { process.exitCode = 2; return; } // #17711
   const { values, flags } = parseArgs(process.argv.slice(2));
   const agent = values.agent as CoordinatorKind;
   const resolved = resolveEmitterEdition(values);

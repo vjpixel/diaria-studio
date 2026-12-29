@@ -39,7 +39,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, s
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { isValidMonthlyCycle, monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { computeMonthlySendAt, resolveMonthlySendSchedule } from "./lib/mensal/monthly-send-schedule.ts";
 import {
@@ -811,6 +811,7 @@ function swapStaleSegundoBox(cycle: string, onIsoDate: string, deps: RefreshProd
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "monthly-produto-box")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const cycle = getArg(argv, "cycle");
   if (!isValidMonthlyCycle(cycle)) {

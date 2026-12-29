@@ -46,7 +46,7 @@ import { resolve } from "node:path";
 import Papa from "papaparse";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { clariceCycleDir, clariceSegmentsDir, ensureDir, requireCycleArg, REPO_ROOT } from "./lib/clarice-paths.ts";
-import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { markInvalidHourTestDay, readClariceHourTestState } from "./lib/clarice-hour-test.ts";
 import {
   buildGroupCells,
@@ -64,6 +64,7 @@ import {
 type Row = Record<string, string>;
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+  if (refuseDryRunValue(argv, "clarice-split-group-cells")) { process.exitCode = 2; return; } // #17711
   // Flag desconhecida ABORTA. `hasFlag` faz match exato e não havia rejeição
   // de argumento: `--nocells` digitado errado devolvia false e o script caía
   // SILENCIOSAMENTE em 3 células — com assunto travado, 3 listas pro mesmo

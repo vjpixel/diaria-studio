@@ -343,7 +343,7 @@ import {
   requireCycleArg,
   sendMonthStartIso,
 } from "./lib/clarice-paths.ts";
-import { getArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getStringArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { fetchCommittedCampaignListIds, fetchQueuedCampaignListIds, warnIfCampaignQuotaLow, refreshCampaignQuotaStateFromKv, exitAfterCampaignQuotaKvFlush } from "./lib/brevo-client.ts"; // #6458, #12862
 import { parseHoldArg, applyHolds, type HoldSegmentName } from "./lib/clarice-hold.ts";
 import {
@@ -850,6 +850,7 @@ export function unblockOrphanedSentOrQueuedEmails(
 }
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+  if (refuseDryRunValue(argv, "clarice-build-segment")) { process.exitCode = 2; return; } // #17711
   const cycle = requireCycleArg(argv);
   const dbPath = getArg(argv, "db") || DEFAULT_DB_PATH;
 

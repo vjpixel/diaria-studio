@@ -50,7 +50,7 @@
  * backfill manual/debug.
  */
 
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { computePollToken, pollTokenKvKey, type PollToken } from "./lib/shared/poll-token.ts";
 import {
@@ -342,6 +342,7 @@ export async function run(args: {
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "inject-poll-token-brevo")) { process.exitCode = 2; return; } // #17711
   const { flags, values } = parseArgs(process.argv.slice(2));
   const dryRun = flags.has("dry-run");
   const force = flags.has("force");

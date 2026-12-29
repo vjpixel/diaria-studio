@@ -55,7 +55,7 @@ import {
 } from "./refresh-past-editions.ts";
 import { writeEditionReport } from "./send-edition-report.ts"; // #1950
 import { writeVoiceExcerpt } from "./lib/past-editions-voice.ts"; // #9978
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   resolveNewsletterReadConfig,
   listRecentNewsletterPosts,
@@ -475,6 +475,7 @@ export async function refreshDedup(opts: MainOpts): Promise<RefreshResult> {
 }
 
 async function main() {
+  if (refuseDryRunValue(process.argv.slice(2), "refresh-dedup")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const opts: MainOpts = {
     dryRun: argv.includes("--dry-run"),

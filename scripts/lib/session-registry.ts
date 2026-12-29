@@ -235,7 +235,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { parseArgs, isMainModule } from "./cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./cli-args.ts";
 import { resolveEnvInjectedSessionId } from "./session-id-required-subcommands.ts";
 import { reportD1Failure } from "./d1-locks.ts";
 import { DEFAULT_ISSUE_REPO, loadIssueRepos, parseIssueRef } from "./issue-repos.ts";
@@ -722,6 +722,7 @@ async function announceGithubMarkers(
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "session-registry")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const { positional, values, flags } = parseArgs(argv);
   const command = positional[0];

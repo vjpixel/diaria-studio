@@ -60,7 +60,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { backfillArchivePageOnDisk, extractPageTitle, refreshArchiveNeighborNav } from "./lib/site-archive-page-backfill.ts";
 import { backfillDekItems } from "./lib/site-destaque-anchors.ts";
 import type { ArchiveNeighbor } from "./lib/site-archive-pages.ts";
@@ -331,6 +331,7 @@ function runPageTransform(
 }
 
 async function main() {
+  if (refuseDryRunValue(process.argv.slice(2), "backfill-archive-page-links-seo")) { process.exitCode = 2; return; } // #17711
   const args = process.argv.slice(2);
   const pagesDirArg = getStringArg(args, "pages-dir");
   const sitemapArg = getStringArg(args, "sitemap");

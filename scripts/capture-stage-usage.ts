@@ -78,7 +78,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseArgsLib, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { loadDoc, saveDoc, applyUpdate, type StageRow } from "./update-stage-status.ts";
 import {
   collectUsageInWindow,
@@ -435,6 +435,7 @@ export function deriveStage4Adjusts(opts: {
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "capture-stage-usage")) { process.exitCode = 2; return; } // #17711
   const { values, flags } = parseArgsLib(process.argv.slice(2));
   const editionDirRaw = values["edition-dir"];
   const stageRaw = values["stage"];

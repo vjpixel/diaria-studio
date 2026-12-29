@@ -25,7 +25,7 @@
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { kitFetch } from "./lib/kit-client.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import {
@@ -97,6 +97,7 @@ export function kitWorkerFieldsGuardProdDeps(isDryRun: boolean, log: (msg: strin
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "check-kit-worker-custom-fields")) { process.exitCode = 2; return; } // #17711
   loadProjectEnv(ROOT);
   const isDryRun = hasFlag(process.argv.slice(2), "dry-run");
   const log = (msg: string) => process.stderr.write(`[check-kit-worker-custom-fields] ${msg}\n`);

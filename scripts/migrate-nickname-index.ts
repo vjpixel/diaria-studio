@@ -53,7 +53,7 @@ import "dotenv/config";
 import { normalizeNickname } from "./lib/shared/poll-core.ts";
 // #2834: isMainModule as isEntryModule — alias pra evitar colisão com a const
 // local `isMainModule` já usada por este script (mesmo nome, propósito idêntico).
-import { isMainModule as isEntryModule } from "./lib/cli-args.ts";
+import { isMainModule as isEntryModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 
 // ── Lógica pura (testável sem rede/KV real) ─────────────────────────────────
@@ -182,6 +182,7 @@ export async function migrateNicknameIndex(
 // ── CLI (Cloudflare REST API — mesmo padrão de rebuild-stats.ts) ──
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "migrate-nickname-index")) { process.exitCode = 2; return; } // #17711
   const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID;
   const API_TOKEN = process.env.CLOUDFLARE_API_TOKEN;
   const NAMESPACE_ID = "72784da4ae39444481eb422ebac357c6"; // POLL namespace
