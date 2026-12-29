@@ -230,3 +230,35 @@ export function checkEditionSyncConflicts(editionDir: string): InvariantViolatio
   }
   return out;
 }
+
+/**
+ * #17637: `highlights[].rank` é a posição (1, 2, 3). Rank repetido ou fora da
+ * posição vem de script que moveu item sem renumerar, ou de edição à mão.
+ * Warning-only: os leitores de `rank` são das Etapas 1-4.
+ */
+export function checkDestaqueRankMatchesPosition(editionDir: string): InvariantViolation[] {
+  const out: InvariantViolation[] = [];
+  for (const name of ["01-approved.json", "01-approved-capped.json"]) {
+    const path = resolve(editionDir, "_internal", name);
+    if (!existsSync(path)) continue;
+    let highlights: unknown;
+    try {
+      highlights = (JSON.parse(readFileSync(path, "utf8")) as { highlights?: unknown }).highlights;
+    } catch {
+      continue; // coberto por approved-parseable
+    }
+    if (!Array.isArray(highlights)) continue;
+    const ranks = highlights.map((h) => (h as { rank?: unknown } | null)?.rank);
+    if (ranks.every((r, i) => r === undefined || r === i + 1)) continue;
+    out.push({
+      rule: "destaque-rank-matches-position",
+      message:
+        `${name}: highlights[].rank = ${ranks.map((r) => r ?? "ausente").join(", ")}; o esperado é ` +
+        `${ranks.map((_, i) => i + 1).join(", ")} (rank igual à posição). Corrigir o campo rank no arquivo.`,
+      source_issue: "#17637",
+      severity: "warning",
+      file: path,
+    });
+  }
+  return out;
+}
