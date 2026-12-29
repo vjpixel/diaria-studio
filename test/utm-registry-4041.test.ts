@@ -238,6 +238,15 @@ describe("#4041 — inventário coerente e utilizável pela página /utms", () =
     assert.ok(!fixo.test("eia-arquivo-2"));
   });
 
+  it("#17712: todo placeholder de campaignPattern do inventário vira curinga", () => {
+    for (const e of shared.UTM_EMITTERS) {
+      const sample = e.campaignPattern.replace(/\{[^}]*\}/g, "x1");
+      assert.ok(shared.campaignPatternToRegExp(e.campaignPattern).test(sample), `${e.id}: "${e.campaignPattern}" não casa "${sample}"`);
+    }
+    const short = shared.findUtmEmitter("youtube-destaque-short")!;
+    assert.ok(shared.campaignPatternToRegExp(short.campaignPattern).test("destaque-261229"));
+  });
+
   it("findUtmEmitter resolve por id e devolve undefined pra id desconhecido", () => {
     assert.equal(shared.findUtmEmitter("mensal-clarice")?.source, "clarice");
     assert.equal(shared.findUtmEmitter("nao-existe"), undefined);

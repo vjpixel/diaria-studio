@@ -1,11 +1,11 @@
 /** #17654: conferência de sentido do texto dos slides. Todos os agentes são injetados: nenhuma chamada de modelo. */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { slideInputsHash, slideRecordPath } from "../scripts/carrossel-narrativo.ts";
-import { preview, writeSpec } from "../scripts/carrossel-rodizio.ts";
+import { preview, printStatus, saveStory, writeSpec } from "../scripts/carrossel-rodizio.ts";
 import { ROTATION_PLAN } from "../scripts/lib/carousel-rotation-edition.ts";
 import { MEANING_FILE, meaningWarnings, type MeaningRecord } from "../scripts/lib/carrossel-sentido.ts";
 import { AgentCallError } from "../scripts/lib/claude-agent-call.ts";
@@ -62,7 +62,37 @@ describe("#17654 writeSpec", () => {
     assert.equal(f.agents().filter((a) => a === "roteirista").length, 3);
   });
 
-  it("reescrita que não cabe, ou roteirista fora do ar, fica com a spec divergente que cabia", async () => {
+  it("divergência que só aparece na última tentativa ganha 1 reescrita, e o teto é fixo", async (t) => {
+    t.mock.method(console, "log", () => {});
+    const naoCabe = "palavra ".repeat(80);
+    const tarde = fakeAsk([naoCabe, naoCabe, ERRADO, CERTO]);
+    assert.equal((await writeSpec(temp(), item, FATOS, "Capa", tarde.ask)).spec.cenas[3].texto, CERTO);
+
+    // Cada conferência aponta uma cena diferente: o total não passa de 4 escritas.
+    let n = 0;
+    const sempreOutra = fakeAsk([CERTO], () => {
+      const bad = 2 + n++;
+      return { cenas: [2, 3, 4, 5].map((c) => ({ n: c, ok: c !== bad })) };
+    });
+    await writeSpec(temp(), item, FATOS, "Capa", sempreOutra.ask);
+    assert.equal(sempreOutra.agents().filter((a) => a === "roteirista").length, 4);
+  });
+
+  it("reescrita sem conferência não apaga a divergência conhecida", async (t) => {
+    t.mock.method(console, "warn", () => {});
+    let n = 0;
+    const f = fakeAsk([ERRADO, CERTO], (input) => {
+      if (n++) throw new AgentCallError("prazo");
+      return judge(input);
+    });
+    const { spec, sentido } = await writeSpec(temp(), item, FATOS, "Capa", f.ask);
+    assert.equal(spec.cenas[3].texto, ERRADO);
+    assert.deepEqual(sentido.divergencias.map((d) => d.n), [4]);
+    assert.equal(sentido.nao_conferido, null);
+  });
+
+  it("reescrita que não cabe, ou roteirista fora do ar, fica com a spec divergente que cabia", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
     const naoCabe = fakeAsk([ERRADO, "palavra ".repeat(80)]);
     assert.equal((await writeSpec(temp(), item, FATOS, "Capa", naoCabe.ask)).sentido.divergencias.length, 1);
 
@@ -73,6 +103,7 @@ describe("#17654 writeSpec", () => {
       return specWith(ERRADO);
     }) as never;
     assert.equal((await writeSpec(temp(), item, FATOS, "Capa", foraDoAr)).sentido.divergencias.length, 1);
+    assert.match(String(warn.mock.calls.at(-1)!.arguments[0]), /limite de uso/);
   });
 
   it("falha da conferência vira 'não conferido', sem nova escrita e sem derrubar", async () => {
@@ -113,6 +144,25 @@ describe("#17654 avisos", () => {
     assert.deepEqual(meaningWarnings(dir), []);
   });
 
+  it("cena reprovada que muda de posição leva o aviso junto", () => {
+    const dir = temp();
+    write(dir, ERRADO, record);
+    const spec = fullSpec(ERRADO);
+    [spec.cenas[1], spec.cenas[3]] = [spec.cenas[3], spec.cenas[1]];
+    writeFileSync(join(dir, "spec.json"), JSON.stringify(spec));
+    assert.match(meaningWarnings(dir)[0], /^slide 2: /);
+  });
+
+  it("saveStory grava a conferência antes da spec", () => {
+    const dir = temp();
+    saveStory(dir, { spec: fullSpec(ERRADO), sentido: record });
+    assert.equal(meaningWarnings(dir).length, 1);
+    const interrompido = temp();
+    mkdirSync(join(interrompido, "spec.json"));
+    assert.throws(() => saveStory(interrompido, { spec: fullSpec(ERRADO), sentido: record }));
+    assert.ok(existsSync(join(interrompido, MEANING_FILE)));
+  });
+
   it("'não conferido' e registro ilegível nunca são silêncio", () => {
     const dir = temp();
     write(dir, CERTO, { divergencias: [], nao_conferido: "prazo" });
@@ -121,15 +171,19 @@ describe("#17654 avisos", () => {
     assert.match(meaningWarnings(dir)[0], /não conferido/);
   });
 
-  it("a prévia mostra o aviso do item", async () => {
+  it("status do item pronto traz o aviso em `avisos`, e a prévia o mostra", (t) => {
     const ed = join(temp(), "261229");
     const dir = join(ed, "_internal/carrossel", item.id);
     mkdirSync(join(dir, "pintura"), { recursive: true });
     writeFileSync(join(ed, "_internal/01-approved.json"), JSON.stringify({ highlights: [{ url: item.source_url }] }));
     writeFileSync(join(ed, ROTATION_PLAN), JSON.stringify({ edicao: "261229", itens: [item] }));
     writeFileSync(join(dir, "estado.json"), JSON.stringify({ etapa: "pronto", detalhe: "", avisos: [], pid: 1, host: "x", atualizado: new Date().toISOString() }));
-    write(dir, ERRADO, record);
     const spec = fullSpec(ERRADO);
+    saveStory(dir, { spec, sentido: record });
+    const log = t.mock.method(console, "log", () => {});
+    printStatus(ed);
+    const status = JSON.parse(String(log.mock.calls[0].arguments[0])) as { itens: Array<{ avisos: string[] }> };
+    assert.ok(status.itens[0].avisos.some((a) => a.startsWith("slide 4: o sentido pode ter mudado")));
     for (const [k, cena] of spec.cenas.entries()) {
       const n = k + 1;
       writeFileSync(join(dir, `roteiro-${n}.jpg`), "r");

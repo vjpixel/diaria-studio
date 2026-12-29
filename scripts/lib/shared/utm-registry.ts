@@ -885,13 +885,12 @@ export const YOUTUBE_DESTAQUE_SHORT_UTM = {
 
 /**
  * Post de imagens do @diariabr (#16839, teste de 10 edições), publicado à mão pelo Chrome.
- * Campanha `post-{AAMMDD}-{peca}`, com `peca` = `d1`, `d2`, `d3` ou `um`. Placeholders do
- * registro em minúsculas: `campaignPatternToRegExp` só substitui `{[a-z]+}`.
+ * Campanha `post-{AAMMDD}-{peca}`, com `peca` = `d1`, `d2`, `d3` ou `um`.
  */
 export const YOUTUBE_POST_UTM = {
   source: "youtube",
   medium: "post",
-  campaignPattern: "post-{aammdd}-{peca}",
+  campaignPattern: "post-{AAMMDD}-{peca}",
 } as const;
 
 /**
@@ -2287,7 +2286,8 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     // catalogo cobre source+medium, campaign dinâmico é esperado aqui, mesmo
     // padrão de qualquer UTM cujo campaign carregue um identificador
     // variável por natureza).
-    campaignPattern: "{slug-do-hub-em-rotacao}",
+    // Sem chaves de propósito: a campanha é o slug nu, e um curinga sozinho casaria TODA campanha.
+    campaignPattern: "(slug do hub em rotação)",
     originFile: "scripts/lib/shared/hub-divulgacao-box.ts",
     description:
       "Clique no box de divulgacao dos hubs tematicos (#5263) - aparece na newsletter " +
@@ -3441,7 +3441,7 @@ export function knownUtmSources(): string[] {
 
 /**
  * Converte o padrão de campanha num RegExp que casa os valores concretos —
- * cada `{placeholder}` vira `[a-z0-9_-]+`. Usado pra cruzar o inventário com
+ * cada `{placeholder}` (letras, qualquer caixa) vira `[a-z0-9_-]+`. Usado pra cruzar o inventário com
  * as campanhas que de fato chegaram do Beehiiv/Brevo.
  *
  * @pure
@@ -3449,6 +3449,6 @@ export function knownUtmSources(): string[] {
 export function campaignPatternToRegExp(pattern: string): RegExp {
   const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // `\{` / `\}` porque o escape acima já escapou as chaves do placeholder.
-  const body = escaped.replace(/\\\{[a-z]+\\\}/g, "[a-z0-9_-]+");
+  const body = escaped.replace(/\\\{[a-z]+\\\}/gi, "[a-z0-9_-]+");
   return new RegExp(`^${body}$`, "i");
 }

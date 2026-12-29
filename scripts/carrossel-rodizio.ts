@@ -145,7 +145,7 @@ async function start(ed: string): Promise<number> {
   return 0;
 }
 
-function printStatus(ed: string): void {
+export function printStatus(ed: string): void {
   const known = currentItems(ed);
   // Notícia trocada depois do plano aparece como não iniciada, em vez de sumir da lista.
   const itens = !existsSync(join(ed, ROTATION_PLAN)) ? [] : approvedUrls(ed).map((_, k) => {
@@ -242,28 +242,46 @@ export async function writeSpec(dir: string, item: RotationItem, facts: string, 
   let problems = "";
   /** Última spec que cabe: a reescrita que não fechar não derruba a produção. */
   let usable: { spec: NarrativeSpec; sentido: MeaningRecord } | undefined;
-  for (let t = 1; t <= MAX_SPEC_TRIES; t++) {
+  /** Cenas cuja divergência já voltou ao roteirista: uma nova na última tentativa ganha 1 reescrita a mais. */
+  const sentBack = new Set<number>();
+  let tries = MAX_SPEC_TRIES;
+  for (let t = 1; t <= tries; t++) {
     try {
       const raw = ask<Partial<NarrativeSpec>>("carrossel-roteirista", problems ? `${base}\n\nA versão anterior foi recusada. Corrija e devolva o JSON inteiro:\n${problems}` : base, dir, []);
       const spec = withCoverTitle(parseNarrativeSpec({ ...raw, source_url: item.source_url, formato: item.formato, referencia: "personagens.jpg" }), coverTitle);
       const found = await textProblems(spec);
       if (!found.length) {
-        usable = { spec, sentido: checkMeaning(spec, facts, dir, ask) };
-        if (!usable.sentido.divergencias.length) return usable;
-        found.push(...usable.sentido.divergencias.map((d) => `cena ${d.n}: mudou o sentido dos FATOS: ${d.problema}`));
+        const sentido = checkMeaning(spec, facts, dir, ask);
+        // Reescrita sem conferência não substitui a anterior, cuja divergência é conhecida.
+        if (sentido.nao_conferido && usable) {
+          console.warn(`[aviso] reescrita não conferida (${sentido.nao_conferido}): fica a versão anterior, com o aviso`);
+          return usable;
+        }
+        usable = { spec, sentido };
+        if (!sentido.divergencias.length) return usable;
+        if (t === MAX_SPEC_TRIES && sentido.divergencias.some((d) => !sentBack.has(d.n))) tries = MAX_SPEC_TRIES + 1;
+        for (const d of sentido.divergencias) sentBack.add(d.n);
+        found.push(...sentido.divergencias.map((d) => `cena ${d.n}: mudou o sentido dos FATOS: ${d.problema}`));
       }
       problems = `${found.join("\n")}\n\nVersão anterior:\n${JSON.stringify(raw)}`;
     } catch (e) {
       if (e instanceof AgentCallError) {
-        if (usable) return usable;
-        throw e;
+        if (!usable) throw e;
+        console.warn(`[aviso] reescrita não saiu (${e.message}): fica a versão anterior, com o aviso`);
+        return usable;
       }
       problems = (e as Error).message;
     }
     console.log(`roteirista, tentativa ${t}: ${problems.slice(0, 600)}`);
   }
   if (usable) return usable;
-  throw new Error(`o roteirista não fechou em ${MAX_SPEC_TRIES} tentativas: ${problems.slice(0, 200)}`);
+  throw new Error(`o roteirista não fechou em ${tries} tentativas: ${problems.slice(0, 200)}`);
+}
+
+/** A conferência antes da spec: interrompido no meio, a retomada reescreve os dois. */
+export function saveStory(dir: string, { spec, sentido }: { spec: NarrativeSpec; sentido: MeaningRecord }): void {
+  writeJson(join(dir, MEANING_FILE), sentido);
+  writeJson(join(dir, "spec.json"), spec);
 }
 
 interface ReviewReply {
@@ -332,10 +350,7 @@ export async function produce(ed: string, id: string): Promise<number> {
     });
     if (!existsSync(specFile)) {
       step("escrevendo a história");
-      const { spec, sentido } = await writeSpec(dir, item, sourceText(readFileSync(join(ed, "03-social.md"), "utf8").replace(/\r\n/g, "\n"), item.destaque), coverTitle);
-      // Antes da spec: interrompido no meio, a retomada reescreve os dois.
-      writeJson(join(dir, MEANING_FILE), sentido);
-      writeJson(specFile, spec);
+      saveStory(dir, await writeSpec(dir, item, sourceText(readFileSync(join(ed, "03-social.md"), "utf8").replace(/\r\n/g, "\n"), item.destaque), coverTitle));
     } else {
       // Retomada: a spec em disco pode ter o título de antes.
       applyCoverTitle(dir, coverTitle);

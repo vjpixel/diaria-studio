@@ -48,9 +48,12 @@ export function meaningWarnings(dir: string): string[] {
     const record = JSON.parse(readFileSync(file, "utf8")) as MeaningRecord;
     if (record.nao_conferido) return [`texto não conferido contra a fonte (${record.nao_conferido}): conferir à mão`];
     const { cenas } = parseNarrativeSpec(JSON.parse(readFileSync(join(dir, "spec.json"), "utf8")));
-    return record.divergencias
-      .filter((d) => cenas[d.n - 1]?.titulo === d.titulo && cenas[d.n - 1]?.texto === d.texto)
-      .map((d) => `slide ${d.n}: o sentido pode ter mudado em relação à fonte: ${d.problema}`);
+    return record.divergencias.flatMap((d) => {
+      const same = (c: NarrativeSpec["cenas"][number] | undefined) => c?.titulo === d.titulo && c?.texto === d.texto;
+      // O editor pode reordenar cenas: o aviso acompanha o texto. A capa não mostra o texto.
+      const k = same(cenas[d.n - 1]) ? d.n - 1 : cenas.findIndex((c, i) => i > 0 && same(c));
+      return k < 0 ? [] : [`slide ${k + 1}: o sentido pode ter mudado em relação à fonte: ${d.problema}`];
+    });
   } catch (e) {
     return [`texto não conferido contra a fonte (${(e as Error).message.slice(0, 200)}): conferir à mão`];
   }
