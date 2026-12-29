@@ -7,6 +7,11 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { hashForgetEmail } from "../scripts/lib/lgpd-forget-ledger.ts";
 import {
   mapAudienceToEventType,
   buildKitEventExternalId,
@@ -22,10 +27,12 @@ import {
   getSubscriberTimeline,
   findSubscriberIdsByEmail,
   findSubscriberIdByAlias,
+  ensureSubscriber,
   getSubscriptionsForSubscriber,
   getAttributesForSubscriber,
   getStoreCounts,
 } from "../scripts/lib/diaria-subscribers-db.ts";
+import { detectSamePlatformDuplicateIdentities } from "../scripts/lib/diaria-subscribers-identity-resolve.ts";
 import type { KitSubscriberSummary } from "../scripts/lib/kit-subscribers.ts";
 
 describe("mapAudienceToEventType", () => {
@@ -639,6 +646,183 @@ describe("ingestKitConfirmationsFromSnapshots (#11846 — ligação aos snapshot
     });
     const root = await setup({ "2026-11-01": [{ id: 1, state: "inactive" }] });
     assert.equal(ingestKitConfirmationsFromSnapshots(db, root, emails).datesProcessed.length, 0);
+    db.close();
+  });
+});
+
+// #17829: endereços fictícios em gmail.com porque só o Gmail tem variantes
+// equivalentes na forma canônica.
+describe("ingestKitRoster — variantes de Gmail do mesmo endereço (#17829)", () => {
+  const base = makeSub({ id: 1, email_address: "leitor.ficticio@gmail.com", created_at: "2026-09-01T00:00:00.000Z" });
+  const plus = makeSub({ id: 2, email_address: "leitor.ficticio+x@gmail.com", created_at: "2026-09-02T00:00:00.000Z" });
+
+  it("variante nova entra no subscriber existente, sem duplicata na mesma plataforma", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    ingestKitRoster(db, [base], "2026-09-02T04:25:00.000Z");
+    ingestKitRoster(db, [base, plus], "2026-09-03T04:25:00.000Z");
+    // Broadcast (sem id) de uma 3ª variante, antes de o roster vê-la.
+    ingestBroadcastAudience(db, 7, "sent", ["leitor.ficticio@googlemail.com"], "2026-09-03T09:00:00.000Z");
+    assert.equal(getStoreCounts(db).subscribers, 1);
+    assert.equal(detectSamePlatformDuplicateIdentities(db).total_duplicate_email_groups, 0);
+    db.close();
+  });
+
+  it("a linha de subscription sai do id ativo, em qualquer ordem, sem regravar unsub", () => {
+    // O id cancelado grava o próprio unsub uma vez; a linha segue ativa.
+    const cancelled = { ...plus, state: "cancelled" };
+    for (const roster of [[base, cancelled], [cancelled, base]]) {
+      const db = openDiariaSubscribersDb(":memory:");
+      ingestKitRoster(db, roster, "2026-09-03T04:25:00.000Z");
+      const second = ingestKitRoster(db, roster, "2026-09-04T04:25:00.000Z");
+      const [id] = findSubscriberIdsByEmail(db, base.email_address);
+      const [sub] = getSubscriptionsForSubscriber(db, id);
+      assert.equal(sub.status, "active");
+      assert.equal(sub.exited_at, null);
+      assert.equal(sub.entered_at, base.created_at);
+      assert.equal(getStoreCounts(db).subscribers, 1);
+      assert.equal(second.unsubEvents.newEvents, 0);
+      assert.equal(getSubscriberTimeline(db, id).filter((e) => e.type === "unsub").length, 1);
+      db.close();
+    }
+  });
+
+  const unsubs = (db: ReturnType<typeof openDiariaSubscribersDb>) =>
+    db
+      .prepare("SELECT external_event_id AS id FROM event WHERE type = 'unsub' ORDER BY id")
+      .all()
+      .map((r) => (r as { id: string }).id);
+  const run = (db: ReturnType<typeof openDiariaSubscribersDb>, day: string, roster: KitSubscriberSummary[]) =>
+    ingestKitRoster(db, roster, `2026-09-${day}T04:00:00.000Z`);
+
+  it("cada grafia que sai grava o próprio unsub, uma vez, com o seu e-mail e a sua data", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    run(db, "10", [base, plus]);
+    run(db, "11", [base, { ...plus, state: "cancelled" }]);
+    run(db, "12", [{ ...base, state: "cancelled" }, { ...plus, state: "cancelled" }]);
+    run(db, "13", [{ ...base, state: "cancelled" }, { ...plus, state: "cancelled" }]);
+    assert.deepEqual(unsubs(db), [
+      `${plus.email_address}:unsub:cancelled:2026-09-11`,
+      `${base.email_address}:unsub:cancelled:2026-09-12`,
+    ]);
+    db.close();
+  });
+
+  it("sair, voltar e sair de novo grava 2 eventos", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    run(db, "10", [{ ...base, state: "cancelled" }]);
+    run(db, "11", [base]);
+    run(db, "12", [{ ...base, state: "cancelled" }]);
+    run(db, "13", [{ ...base, state: "cancelled" }]);
+    assert.equal(unsubs(db).length, 2);
+    db.close();
+  });
+
+  it("o mesmo id sai, volta como inactive e sai de novo: 2 eventos", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    run(db, "10", [{ ...base, state: "cancelled" }]);
+    run(db, "11", [{ ...base, state: "inactive" }]);
+    run(db, "12", [{ ...base, state: "cancelled" }]);
+    assert.equal(unsubs(db).length, 2);
+    db.close();
+  });
+
+  it("titular excluído (LGPD) com uma grafia ativa e outra cancelada: 1 unsub em 4 rodadas", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-lgpd-17829-"));
+    const ledger = join(dir, "forget-requests.jsonl");
+    const key = "chave-sintetica";
+    const saved = { key: process.env.LGPD_FORGET_KEY, path: process.env.LGPD_FORGET_LEDGER_PATH };
+    process.env.LGPD_FORGET_KEY = key;
+    process.env.LGPD_FORGET_LEDGER_PATH = ledger;
+    try {
+      writeFileSync(
+        ledger,
+        JSON.stringify({
+          v: 1,
+          hash: hashForgetEmail("leitorficticio@gmail.com", key),
+          key_id: createHmac("sha256", key).update("lgpd-forget:key-id").digest("hex").slice(0, 8),
+          requested_at: "2026-09-01",
+          source: "teste",
+        }) + "\n",
+      );
+      const db = openDiariaSubscribersDb(":memory:");
+      // Estado fundido e depois minimizado: 2 ids, sem e-mail, num subscriber.
+      db.exec("INSERT INTO subscriber (id, created_at, updated_at) VALUES (1, 'a', 'a')");
+      for (const id of ["1", "2"]) {
+        db.prepare(
+          "INSERT INTO identity_alias (subscriber_id, platform, external_id, email, created_at) VALUES (1, 'kit', ?, NULL, 'a')",
+        ).run(id);
+      }
+      for (const day of ["10", "11", "12", "13"]) run(db, day, [{ ...base, state: "cancelled" }, plus]);
+      assert.equal(unsubs(db).length, 1);
+      assert.ok(unsubs(db)[0].startsWith("lgpd:"), "evento sem o endereço");
+      db.close();
+    } finally {
+      if (saved.key === undefined) delete process.env.LGPD_FORGET_KEY;
+      else process.env.LGPD_FORGET_KEY = saved.key;
+      if (saved.path === undefined) delete process.env.LGPD_FORGET_LEDGER_PATH;
+      else process.env.LGPD_FORGET_LEDGER_PATH = saved.path;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("saída registrada sem evento não ganha unsub com a data de hoje", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    run(db, "10", [{ ...base, state: "cancelled" }]);
+    db.prepare("DELETE FROM event WHERE type = 'unsub'").run();
+    run(db, "11", [{ ...base, state: "cancelled" }]);
+    assert.deepEqual(unsubs(db), []);
+    db.close();
+  });
+
+  it("grafia nova inactive não desfaz o cancelamento; uma ativa desfaz", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    const cancelled = { ...base, state: "cancelled" };
+    run(db, "10", [cancelled]);
+    run(db, "11", [cancelled, { ...plus, state: "inactive" }]);
+    const [id] = findSubscriberIdsByEmail(db, base.email_address);
+    assert.equal(getSubscriptionsForSubscriber(db, id)[0].status, "cancelled");
+    run(db, "12", [cancelled, plus]);
+    const [after] = getSubscriptionsForSubscriber(db, id);
+    assert.equal(after.status, "active");
+    assert.equal(after.exited_at, null);
+    assert.equal(after.entered_at, base.created_at);
+    db.close();
+  });
+
+  it("o agrupamento não depende da ordem do roster", () => {
+    // Mesmo endereço com 2 ids (separados) e uma grafia a mais: processada
+    // fora de ordem, ela entraria no 1º id antes de o 2º existir.
+    const again = { ...base, id: 3, created_at: "2026-09-01T12:00:00.000Z" };
+    const counts = [
+      [base, again, plus],
+      [base, plus, again],
+      [plus, again, base],
+    ].map((roster) => {
+      const db = openDiariaSubscribersDb(":memory:");
+      run(db, "10", roster);
+      const n = getStoreCounts(db).subscribers;
+      db.close();
+      return n;
+    });
+    assert.deepEqual(counts, [3, 3, 3]);
+  });
+
+  it("com 2 candidatos canônicos, a grafia nova não escolhe entre eles", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    const a = ensureSubscriber(db, "kit", "1", base.email_address);
+    const b = ensureSubscriber(db, "kit", "2", base.email_address);
+    const c = ensureSubscriber(db, "kit", "3", plus.email_address);
+    assert.equal(new Set([a, b, c]).size, 3);
+    db.close();
+  });
+
+  it("fora do Gmail, +tag continua sendo outro endereço", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    ingestKitRoster(db, [
+      makeSub({ id: 1, email_address: "leitor@example.com" }),
+      makeSub({ id: 2, email_address: "leitor+b@example.com" }),
+    ]);
+    assert.equal(getStoreCounts(db).subscribers, 2);
     db.close();
   });
 });

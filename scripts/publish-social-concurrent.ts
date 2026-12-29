@@ -36,7 +36,8 @@
  *
  * O resumo do Stage 5 lê `results[i].output` exatamente como lia o stdout do
  * publisher (`summary`, `posts`, `use_melhor`, `pages`). Canal que sai 0 sem
- * JSON final parseável conta como falha (o resumo não teria o que ler).
+ * JSON final parseável, ou com JSON sem `summary` (#17820, resultado
+ * desconhecido), conta como falha (o resumo não teria o que ler).
  * Sem JSON, `output` traz `{status: "error", reason}` com exit/sinal (#14771).
  *
  * Progresso: `_internal/05-social-concurrent.json` é regravado quando cada
@@ -163,6 +164,13 @@ export function splitTrailingJson(stdout: string): { output: unknown; log: strin
     }
   }
   return { output: null, log: stdout.trim(), error: "stdout sem JSON final parseável" };
+}
+
+export const MISSING_SUMMARY_ERROR = "saída sem summary: resultado desconhecido — conferir 06-social-published.json e a rede antes de qualquer reenvio";
+
+function hasSummary(output: unknown): boolean {
+  const summary = (output as { summary?: unknown } | null)?.summary;
+  return typeof summary === "object" && summary !== null;
 }
 
 export interface ChildRun {
@@ -367,6 +375,10 @@ export async function runConcurrent(
         emit("running");
       });
       const split = splitTrailingJson(run.stdout);
+      // #17820: exit 0 sem `summary` é resultado desconhecido, nunca sucesso.
+      const outputError = "error" in split
+        ? split.error
+        : run.code === 0 && !hasSummary(split.output) ? MISSING_SUMMARY_ERROR : undefined;
       return {
         channel: entry.channel,
         dispatched: true,
@@ -378,7 +390,7 @@ export async function runConcurrent(
           ? { status: "error", reason: `${split.error}; ${run.spawnError ?? `exit_code=${run.code}`}` }
           : split.output,
         log: split.log,
-        ...("error" in split ? { output_error: split.error } : {}),
+        ...(outputError !== undefined ? { output_error: outputError } : {}),
         ...(run.spawnError ? { spawn_error: run.spawnError } : {}),
       };
     } catch (e) {

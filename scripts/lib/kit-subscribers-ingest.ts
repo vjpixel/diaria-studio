@@ -57,6 +57,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BroadcastAudience } from "../kit-provider-split.ts";
 import {
   ensureSubscriber,
+  hasOpenKitUnsub,
+  closeKitUnsubs,
   recordEvent,
   upsertSubscription,
   upsertAttribute,
@@ -386,6 +388,28 @@ export function resolveKitOrigemOnReativacao(
   return { fields: incoming, reativado: jaReativado ? true : null };
 }
 
+/** #17829: menor = fala pela pessoa. Ativo, depois saído, depois o resto: só
+ *  um cadastro ativo desfaz uma saída, grafia nova `inactive` não. */
+function kitRosterStateRank(state: string | null | undefined): number {
+  if (state === "active") return 0;
+  return state != null && KIT_EXITED_STATES.has(state) ? 1 : 2;
+}
+
+/** `created_at` como número; ausente ou ilegível vai para o fim. */
+function kitCreatedAtMs(sub: KitSubscriberSummary): number {
+  const ms = Date.parse(sub.created_at ?? "");
+  return Number.isNaN(ms) ? Number.MAX_SAFE_INTEGER : ms;
+}
+
+/** Ordem entre ids do Kit da mesma pessoa: estado, cadastro mais antigo, id. */
+function compareKitRosterEntries(a: KitSubscriberSummary, b: KitSubscriberSummary): number {
+  return (
+    kitRosterStateRank(a.state) - kitRosterStateRank(b.state) ||
+    kitCreatedAtMs(a) - kitCreatedAtMs(b) ||
+    a.id - b.id
+  );
+}
+
 /**
  * Ingerir o ROSTER completo do Kit — 1 `subscriber` + 1 `subscription` +
  * (no mínimo) 1 evento `subscribe` por assinante, gravados via
@@ -409,6 +433,14 @@ export function resolveKitOrigemOnReativacao(
  * duplica linha), `recordEvent` faz `INSERT OR IGNORE` sobre a chave
  * natural `email:subscribe:{created_at}` (nunca duplica evento).
  *
+ * Vários ids do Kit no mesmo `subscriber_id` (variantes de Gmail, #17829): a
+ * linha única de `subscription` sai de um só (`compareKitRosterEntries`), com
+ * `entered_at` do cadastro mais antigo. Eventos (`subscribe`, `unsub`) e
+ * atributos saem de cada id; `unsub` não se repete enquanto o anterior daquela
+ * grafia estiver aberto (`hasOpenKitUnsub`; ela fecha ao ser vista `active` ou
+ * `inactive`). O roster é processado por ordem de
+ * cadastro, então o agrupamento não depende da ordem em que a API o devolve.
+ *
  * Não classifica interno/teste — mesma disciplina do resto do épico: quem
  * agrega filtra (`filterInternalAndTestSubscribers`), a captura grava todo
  * mundo.
@@ -427,30 +459,92 @@ export function ingestKitRoster(
 
   // #13268: numa transação só (1 fsync por chamada, não 1 por linha).
   runInTransaction(db, () => {
-    for (const sub of subscribers) {
+    const entries: Array<{ sub: KitSubscriberSummary; email: string; subscriberId: number }> = [];
+    const representative = new Map<number, KitSubscriberSummary>();
+    const enteredAt = new Map<number, string>();
+    const oldestFirst = [...subscribers].sort((a, b) => kitCreatedAtMs(a) - kitCreatedAtMs(b) || a.id - b.id);
+    for (const sub of oldestFirst) {
       const email = sub.email_address.trim().toLowerCase();
       if (!email) continue;
 
       const subscriberId = ensureSubscriber(db, "kit", String(sub.id), email, now);
-      const fields = sub.fields ?? {};
+      entries.push({ sub, email, subscriberId });
+      if (sub.created_at && !enteredAt.has(subscriberId)) enteredAt.set(subscriberId, sub.created_at);
+      const current = representative.get(subscriberId);
+      if (!current || compareKitRosterEntries(sub, current) < 0) representative.set(subscriberId, sub);
+    }
+    // O representante vai por último: nos atributos repetidos, o dele vence.
+    const speaks = (e: (typeof entries)[number]) => representative.get(e.subscriberId) === e.sub;
+    entries.sort((a, b) => Number(speaks(a)) - Number(speaks(b)));
+    // Saída registrada sem evento (linha reconstruída por backfill): nesta
+    // rodada nenhum id do subscriber grava `unsub`, pra não datar de hoje uma
+    // saída antiga. A linha não diz qual id saiu: se outro id estiver ativo, o
+    // upsert a reescreve como ativa e, da rodada seguinte em diante, um id
+    // ainda saído grava `unsub` com a data daquela captura.
+    // Lido antes de qualquer upsert desta rodada.
+    const exitedWithoutEvent = new Set<number>();
+    const silentExit = db.prepare(
+      `SELECT 1 FROM subscription s
+        WHERE s.subscriber_id = ? AND s.platform = 'kit' AND s.exited_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM event e
+                           WHERE e.subscriber_id = s.subscriber_id AND e.platform = 'kit' AND e.type = 'unsub')`,
+    );
+    for (const id of representative.keys()) {
+      if (silentExit.get(id) !== undefined) exitedWithoutEvent.add(id);
+    }
+
+    for (const entry of entries) {
+      const { sub, email, subscriberId } = entry;
+      if (sub.created_at) {
+        const { inserted } = recordEvent(db, {
+          subscriberId,
+          platform: "kit",
+          type: "subscribe",
+          externalEventId: `${email}:subscribe:${sub.created_at}`,
+          ts: sub.created_at,
+        });
+        if (inserted) subscribeNew++;
+        else subscribeKnown++;
+      }
+      for (const attr of extractKitFieldAttributes(sub)) {
+        upsertAttribute(db, subscriberId, "kit", attr.key, attr.value, now);
+        attributesWritten++;
+      }
       const status = sub.state ?? null;
       const exited = status != null && KIT_EXITED_STATES.has(status);
 
-      // #7222 finding 1: precisa ser lido ANTES do upsertSubscription abaixo
-      // (que sobrescreve `exited_at`) — é o único jeito de distinguir
-      // "já estava exited numa rodada anterior" de "está transicionando para
-      // exited agora". Sem isso, todo dia em que o roster reporta o MESMO
-      // `state` (Kit não expõe timestamp de cancelamento — ver docstring do
-      // módulo) gera um `externalEventId` novo (chave inclui o dia da
-      // captura) e o evento `unsub` seria reinserido para sempre.
+      // O Kit não expõe quando a pessoa saiu, só o estado atual, repetido em
+      // toda rodada; a chave do evento leva o dia da captura, então sem este
+      // teste haveria um `unsub` novo por dia (#7222 finding 1).
+      // Fecha só o evento da própria grafia: uma grafia nova `inactive` não
+      // mexe na saída de outra.
+      if (status === "active" || status === "inactive") closeKitUnsubs(db, subscriberId, email);
+      else if (exited) {
+        if (exitedWithoutEvent.has(subscriberId) || hasOpenKitUnsub(db, subscriberId, email, sub.created_at ?? null)) {
+          unsubKnown++;
+        } else {
+          const { inserted } = recordEvent(db, {
+            subscriberId,
+            platform: "kit",
+            type: "unsub",
+            externalEventId: `${email}:unsub:${status}:${now.slice(0, 10)}`,
+            ts: now,
+          });
+          if (inserted) unsubNew++;
+          else unsubKnown++;
+        }
+      }
+      if (!speaks(entry)) continue;
+
+      const fields = sub.fields ?? {};
+
       const previousSubscription = db
         .prepare(
-          `SELECT exited_at, source, utm_source, utm_medium, utm_campaign, utm_channel,
+          `SELECT source, utm_source, utm_medium, utm_campaign, utm_channel,
                   utm_term, utm_content, referring_site, origem_cadastro, reativado
            FROM subscription WHERE subscriber_id = ? AND platform = 'kit'`,
         )
-        .get(subscriberId) as (KitPreviousOrigem & { exited_at: string | null }) | undefined;
-      const wasExitedBefore = previousSubscription != null && previousSubscription.exited_at != null;
+        .get(subscriberId) as KitPreviousOrigem | undefined;
 
       // #8235: rede de segurança do store — sobrescrita de origem pelo
       // reativar que tenha escapado do worker não apaga a origem gravada aqui.
@@ -472,7 +566,7 @@ export function ingestKitRoster(
         "kit",
         {
           status,
-          enteredAt: sub.created_at ?? null,
+          enteredAt: enteredAt.get(subscriberId) ?? null,
           exitedAt: exited ? now : null,
           source: origem.fields.source,
           utmMedium: origem.fields.utm_medium,
@@ -492,48 +586,6 @@ export function ingestKitRoster(
       );
       subscriptionsWritten++;
 
-      if (sub.created_at) {
-        const { inserted } = recordEvent(db, {
-          subscriberId,
-          platform: "kit",
-          type: "subscribe",
-          externalEventId: `${email}:subscribe:${sub.created_at}`,
-          ts: sub.created_at,
-        });
-        if (inserted) subscribeNew++;
-        else subscribeKnown++;
-      }
-
-      if (exited && !wasExitedBefore) {
-        // O Kit não expõe timestamp de cancelamento — só o ESTADO ATUAL (ver
-        // docstring do módulo/#7174), e o roster reporta o MESMO `state` em
-        // TODA rodada enquanto o assinante seguir cancelado. Gravar só na
-        // TRANSIÇÃO (`wasExitedBefore` checado acima, antes do upsert acima
-        // sobrescrever `exited_at`) é o que impede reinserção sem limite
-        // (#7222 finding 1) — o guard `INSERT OR IGNORE` de `recordEvent` só
-        // dedupe pela CHAVE, e uma chave por dia de captura seria sempre nova.
-        // A chave natural ainda usa o dia da captura (não `now` inteiro) por
-        // segurança — se este `if` algum dia rodar 2x no mesmo dia pro mesmo
-        // assinante antes do estado ter sido persistido em outra rodada, o
-        // `INSERT OR IGNORE` segue sendo a rede de segurança, não a regra.
-        const captureDay = now.slice(0, 10);
-        const { inserted } = recordEvent(db, {
-          subscriberId,
-          platform: "kit",
-          type: "unsub",
-          externalEventId: `${email}:unsub:${status}:${captureDay}`,
-          ts: now,
-        });
-        if (inserted) unsubNew++;
-        else unsubKnown++;
-      } else if (exited) {
-        unsubKnown++;
-      }
-
-      for (const attr of extractKitFieldAttributes(sub)) {
-        upsertAttribute(db, subscriberId, "kit", attr.key, attr.value, now);
-        attributesWritten++;
-      }
     }
   });
 

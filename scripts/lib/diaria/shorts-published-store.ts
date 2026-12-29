@@ -279,6 +279,11 @@ export function readShortsRegistry(editionDir: string, aammdd: string): ShortsPu
   return mergeShortsRegistries(aammdd, replaced.length ? files.map((f) => ({ ...f, entries: f.entries.filter((e) => !gone(e)) })) : files);
 }
 
+/** #17820: destinos com envio ambíguo (`send_unknown`): podem ter saído, nunca reenviar sem conferir. */
+export function unconfirmedShortDestinations(file: ShortsPublishedFile): string[] {
+  return file.entries.filter((e) => e.status === "send_unknown" && !e.cancelled_at).map((e) => e.destination);
+}
+
 /**
  * #12279: histórico das substituições de post agendado (`--replace-scheduled`).
  * Cada linha é um par destino/ID que a plataforma confirmou cancelado (ou que

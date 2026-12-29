@@ -81,6 +81,7 @@
 // por tipo. A resolução real é lazy via createRequire dentro de
 // openDiariaSubscribersDb, depois de assertSupportedNodeVersion() já ter
 // dado a mensagem clara.
+import { canonicalizeGmail } from "./canonicalize-gmail.ts";
 import { loadForgetGuard, replaceEmails, type ForgetGuard } from "./lgpd-forget-ledger.ts";
 import { allRows } from "./sqlite-rows.ts";
 import type { DatabaseSync } from "node:sqlite";
@@ -273,8 +274,9 @@ export interface SubscriberEvent {
   /** Edição/broadcast associado ao evento, quando aplicável. */
   edicao?: string | null;
   url?: string | null;
-  /** Refinamento opcional de `type` — hoje só "hard"/"soft" para
-   *  type="bounce" (Brevo, #7203). Ver comentário da coluna `subtype` em
+  /** Refinamento opcional de `type` — "hard"/"soft" para type="bounce"
+   *  (Brevo, #7203) e, em type="unsub" do Kit, "reativado" (saída encerrada,
+   *  `closeKitUnsubs`, #17829). Ver comentário da coluna `subtype` em
    *  `SCHEMA`. */
   subtype?: string | null;
   /** ISO 8601. */
@@ -919,6 +921,45 @@ function withoutForgotten(db: DatabaseSync, text: string): string {
   return replaceEmails(text, (email, raw) => (guard.isForgotten(email) ? guard.tokenFor(email) : raw));
 }
 
+/** Prefixo dos eventos `unsub` de uma grafia, como `recordEvent` o gravou. */
+function kitUnsubPrefix(db: DatabaseSync, email: string): string {
+  return withoutForgotten(db, `${email}:unsub:`);
+}
+
+/**
+ * #17829: já há saída em aberto desta grafia para o cadastro iniciado em
+ * `since`? Evento anterior a `since` é de cadastro apagado e refeito.
+ */
+export function hasOpenKitUnsub(db: DatabaseSync, subscriberId: number, email: string, since: string | null): boolean {
+  const prefix = kitUnsubPrefix(db, email);
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM event
+          WHERE subscriber_id = ? AND platform = 'kit' AND type = 'unsub' AND subtype IS NULL
+            AND substr(external_event_id, 1, length(?)) = ?
+            AND (? IS NULL OR julianday(ts) >= julianday(?))
+          LIMIT 1`,
+      )
+      .get(subscriberId, prefix, prefix, since, since) !== undefined
+  );
+}
+
+/**
+ * #17829: a grafia voltou à base; a próxima saída é um evento novo. Não vale
+ * para quem pediu exclusão (#16384): todas as grafias viram o mesmo token, e a
+ * ativa fecharia a saída da outra, que seria regravada a cada rodada.
+ */
+export function closeKitUnsubs(db: DatabaseSync, subscriberId: number, email: string): void {
+  if (forgetStateOf(db).guard.isForgotten(email)) return;
+  const prefix = kitUnsubPrefix(db, email);
+  db.prepare(
+    `UPDATE event SET subtype = 'reativado'
+      WHERE subscriber_id = ? AND platform = 'kit' AND type = 'unsub' AND subtype IS NULL
+        AND substr(external_event_id, 1, length(?)) = ?`,
+  ).run(subscriberId, prefix, prefix);
+}
+
 /** Identidade sem o endereço de quem pediu exclusão, para quem grava alias. */
 export function identityWithoutForgotten(
   db: DatabaseSync,
@@ -933,6 +974,26 @@ export function identityWithoutForgotten(
 /** Marca o subscriber para não receber atributos nesta conexão. */
 export function markForgottenSubscriber(db: DatabaseSync, subscriberId: number): void {
   forgetStateOf(db).ids.add(subscriberId);
+}
+
+/**
+ * #17829: o único `subscriber_id` do Kit cujo endereço, diferente de `email`,
+ * tem a mesma forma canônica. `null` se `email` já existe no Kit (o casamento
+ * é o da tripla/#8236), se não há candidato ou se há mais de um.
+ */
+function findKitCanonicalSubscriber(db: DatabaseSync, email: string): number | null {
+  const canonical = canonicalizeGmail(email);
+  // Sem filtro de domínio: fora do Gmail a forma canônica é o próprio
+  // endereço (minúsculo), que a consulta seguinte já descarta.
+  if (canonical.startsWith("@")) return null;
+  if (db.prepare("SELECT 1 FROM identity_alias WHERE platform = 'kit' AND email = ? LIMIT 1").get(email)) return null;
+  // Pré-filtro pela 1ª letra (igual em todas as grafias); quem decide é o
+  // `canonicalizeGmail` abaixo, inclusive o domínio.
+  const rows = db
+    .prepare("SELECT subscriber_id, email FROM identity_alias WHERE platform = 'kit' AND email LIKE ?")
+    .all(`${canonical[0]}%`) as Array<{ subscriber_id: number; email: string }>;
+  const ids = new Set(rows.filter((r) => canonicalizeGmail(r.email) === canonical).map((r) => r.subscriber_id));
+  return ids.size === 1 ? [...ids][0] : null;
 }
 
 /**
@@ -964,6 +1025,17 @@ export function markForgottenSubscriber(db: DatabaseSync, subscriberId: number):
  * Se mais de 1 `subscriber_id` já casar por esse critério (caso raro — mais
  * de 1 "lado sem id" pro mesmo e-mail), não escolhe arbitrariamente: cria um
  * `subscriber` novo, como antes, e deixa pro resolver.
+ *
+ * ## Endereço equivalente na forma canônica, só Kit (#17829)
+ *
+ * No Kit, duas grafias da mesma caixa Gmail (pontos, sufixo `+tag`) são
+ * assinantes distintos, com ids próprios; o resolver e o detector
+ * (`canonicalizeGmail`) tratam como uma pessoa só. Sem casar aqui, cada
+ * grafia nova no roster reabria o alarme.
+ * Vale só para endereço NUNCA visto na plataforma (mesmo endereço com 2 ids
+ * segue separado, como acima) e só com exatamente 1 `subscriber_id` candidato.
+ * Como 1 subscriber passa a ter vários ids do Kit, quem grava `subscription`
+ * escolhe qual deles fala pela pessoa (`ingestKitRoster`).
  *
  * Merge CROSS-plataforma continua fora deste helper — dois aliases de
  * PLATAFORMAS DIFERENTES pra mesma pessoa real criam, nesta chamada, dois
@@ -1029,6 +1101,10 @@ export function ensureSubscriber(
     // candidates.length > 1: mais de um "lado sem id" pro mesmo e-mail —
     // não escolhe arbitrariamente, cria subscriber novo e deixa pro
     // resolver cross-plataforma decidir.
+
+    if (mergeSubscriberId === null && platform === "kit") {
+      mergeSubscriberId = findKitCanonicalSubscriber(db, normalizedEmail);
+    }
   }
 
   // SAVEPOINT em vez de BEGIN (#13268): o chamador pode já estar dentro de

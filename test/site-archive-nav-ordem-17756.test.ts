@@ -233,6 +233,7 @@ describe("#17760 — página sem <title> avisa", () => {
 describe("#17760 — corpo da PR de página", () => {
   it("diz que a nav das vizinhas espera a data", () => {
     assert.match(buildSitePagePrBody("x"), /só aponta para ela quando a data da edição já chegou/);
+    assert.match(buildSitePagePrBody("x"), /se a data já chegou, a nav das edições vizinhas\)/); // #17824
   });
 });
 

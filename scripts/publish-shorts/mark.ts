@@ -80,6 +80,11 @@ export function runMark(input: {
     console.error((e as Error).message);
     return 2;
   }
+  const facebookUnknown = mark.destination.startsWith("facebook:") ? published.entries.find((e) => e.destination === mark.destination && e.status === "send_unknown") : undefined;
+  if (mark.destination.startsWith("facebook:") && !facebookUnknown) {
+    console.error(`publish-shorts: --mark ${mark.destination} só resolve um envio sem confirmação (send_unknown) já no registro; a Página é publicada pelo script`);
+    return 2;
+  }
   const markScopeErr =
     linkedinTimerScopeError({ linkedinTimer, only: null, markDestination: mark.destination }) ??
     instagramTimerScopeError({ instagramTimer, backend: configuredInstagramBackend(), linkedinTimer, only: null, markDestination: mark.destination }) ??
@@ -113,7 +118,17 @@ export function runMark(input: {
   };
   // #11547: a confirmação (`x=URL`) mantém o registro da capa do agendamento.
   const markEntry = carryOverCover(built.entry, values["replaces"] !== undefined ? undefined : published.entries.find((e) => e.destination === mark.destination));
-  const newEntry = videoSha ? { ...markEntry, video_sha256: videoSha } : markEntry;
+  // O `video_id` e o horário do envio ficam: com o horário no futuro o Reel ainda está agendado, e o `--cancel` precisa dos dois.
+  const resolved = facebookUnknown
+    ? {
+        ...facebookUnknown,
+        ...markEntry,
+        id: facebookUnknown.id,
+        scheduled_at: facebookUnknown.scheduled_at,
+        status: Date.parse(facebookUnknown.scheduled_at ?? "") > Date.now() ? ("scheduled" as const) : ("published" as const),
+      }
+    : markEntry;
+  const newEntry = videoSha ? { ...resolved, video_sha256: videoSha } : resolved;
   if (values["replaces"] !== undefined) {
     // #12279: o post novo da Buffer que troca o agendado antigo (criado pela skill depois da rodada de troca).
     let replaced: ReturnType<typeof readShortReplacements>;

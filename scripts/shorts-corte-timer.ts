@@ -153,7 +153,7 @@ import { writeCorteTimerHeartbeat } from "./lib/diaria/corte-timer-heartbeat.ts"
 import { alarmDelivery, emailPending, nextAlarmState, parseAlarmState } from "./lib/diaria/shorts-timer-alarm-state.ts";
 import { publishConfirmArgs, publishConfirmSuffix } from "./lib/diaria/publish-confirm.ts";
 import { CORTE_YT_COMMENT_STATE_FILE, CorteYoutubeCommentStateError, runCorteYoutubeCommentStep, type CorteYoutubeCommentDeps } from "./lib/diaria/corte-youtube-comment.ts";
-import { attemptYouTubeComment, deliverYouTubeCommentNotice, type CommentAttempt } from "./lib/diaria/youtube-comment.ts";
+import { attemptYouTubeComment, deliverYouTubeCommentNotice, youtubeCommentPublishLock, type CommentAttempt } from "./lib/diaria/youtube-comment.ts";
 import { defaultYouTubeUploadDeps, missingYouTubeCredentials, YOUTUBE_STATE_REREAD_WARNING } from "./lib/diaria/youtube-upload.ts";
 import { CORTE_COVER_REJECTED_WARNING } from "./lib/diaria/corte-first-frame-cover.ts";
 import { sendPushNotification } from "./lib/push-notify.ts";
@@ -1410,7 +1410,7 @@ export function defaultCorteYoutubeCommentDeps(): CorteYoutubeCommentDeps {
       };
       const now = () => new Date();
       const job = { version: 1 as const, video_id: videoId, text, at: now().toISOString(), deadline: now().toISOString(), created_at: now().toISOString() };
-      return attemptYouTubeComment({ fetch: defaultYouTubeUploadDeps.fetch, now, sleep: async () => {} }, creds, job);
+      return attemptYouTubeComment({ fetch: defaultYouTubeUploadDeps.fetch, now, sleep: async () => {}, lockPublish: youtubeCommentPublishLock() }, creds, job);
     },
     deliver: async (notice) => {
       const d = await deliverYouTubeCommentNotice(notice, {

@@ -8,6 +8,8 @@ export declare const TEST_SUITE_EMPTY_DIR_ENV: "DIARIA_TEST_SUITE_EMPTY_DIR";
 export declare function withTestSuiteBarrier(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 export declare function isLocalHost(host: string | null | undefined): boolean;
 export declare function isRealDataPath(p: string | Buffer | URL): boolean;
+export declare const CLOCK_OFFSET_ENV: "DIARIA_TEST_CLOCK_OFFSET_DAYS";
+export declare function parseClockOffsetMs(raw: string | undefined): number;
 export declare function linkTarget(
   p: string,
   deps?: { platform?: string; readlink?: (p: string) => string; realpath?: (p: string) => string },

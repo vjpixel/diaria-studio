@@ -124,12 +124,12 @@ describe("resolveIdentitiesByEmail — canonicalização Gmail (ponto/plus, #196
     db.close();
   });
 
-  it("casa 2 variantes de ponto do MESMO Gmail dentro da MESMA plataforma (Kit não tem external_id)", () => {
+  it("casa 2 variantes de ponto do MESMO Gmail dentro da MESMA plataforma (sem external_id)", () => {
     const db = openDiariaSubscribersDb(":memory:");
-    // Kit ingere só por e-mail (sem external_id nativo) — duas grafias do
-    // mesmo Gmail viram 2 identity_alias distintos na ingestão bruta.
-    ensureSubscriber(db, "kit", null, "a.b.c@gmail.com", NOW);
-    ensureSubscriber(db, "kit", null, "abc@gmail.com", NOW);
+    // Duas grafias do mesmo Gmail viram 2 identity_alias distintos na ingestão
+    // bruta. Não é `kit`: ali a escrita já casa a variante (#17829).
+    ensureSubscriber(db, "beehiiv", null, "a.b.c@gmail.com", NOW);
+    ensureSubscriber(db, "beehiiv", null, "abc@gmail.com", NOW);
     assert.equal(getStoreCounts(db).subscribers, 2);
 
     const summary = resolveIdentitiesByEmail(db, NOW);
@@ -224,8 +224,10 @@ describe("resolveIdentitiesByEmail — idempotência", () => {
 describe("resolveIdentitiesByEmail — conflito de subscription na mesma plataforma", () => {
   it("mantém a subscription com updated_at mais recente e descarta a outra, sem violar UNIQUE(subscriber_id, platform)", () => {
     const db = openDiariaSubscribersDb(":memory:");
-    const s1 = ensureSubscriber(db, "kit", null, "a.b@gmail.com", NOW);
-    const s2 = ensureSubscriber(db, "kit", null, "ab@gmail.com", NOW);
+    // Alias por outra plataforma pra montar o estado partido (#17829: no Kit a
+    // escrita já casaria); o conflito testado é o das duas `subscription` kit.
+    const s1 = ensureSubscriber(db, "beehiiv", null, "a.b@gmail.com", NOW);
+    const s2 = ensureSubscriber(db, "beehiiv", null, "ab@gmail.com", NOW);
 
     upsertSubscription(
       db,
