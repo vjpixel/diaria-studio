@@ -50,6 +50,9 @@
  * Clarice em dia = bloco vazio: nada exigido, nada logado. Não bloqueia a
  * aprovação (decisão do editor): só garante que o aviso chegou.
  *
+ * **#17649 — API paga de imagem.** `{paid_image_block}` segue a mesma regra:
+ * cópia literal, vazio sem uso, exigido pelo `check` quando houve gasto.
+ *
  * **#15166.** O banner é conferido sem o `--edition-dir` e sem a frase da
  * última tentativa de retomar (`normalizeClariceBannerLine`): caminho em outra
  * forma ou `resume` que falhou de novo entre o pré-gate e o gate não fazem o
@@ -61,6 +64,7 @@ import { basename, resolve } from "node:path";
 import { isMainModule } from "./cli-args.ts";
 import { logEvent, type RunLogEvent } from "./run-log.ts";
 import { DEDUP_BLOCK_PLACEHOLDER, readDedupBlock } from "./stage4-dedup.ts"; // #17325
+import { formatPaidImageNotice } from "./paid-image-usage.ts"; // #17649
 import { CLARICE_GATE_PLACEHOLDER, markClariceGateWarned, normalizeClariceBannerLine, readClariceGateBlock } from "./stage4-clarice-gate-banner.ts"; // #15133, #15166, #15170
 
 /** Resumo do pré-gate (mesmo valor de `PREGATE_SUMMARY_REL` em `stage4-pregate.ts`; aqui sem import para não criar ciclo). */
@@ -129,6 +133,8 @@ export function readNewsletterGateBlocks(editionDir: string): Array<NewsletterGa
   return NEWSLETTER_GATE_BLOCKS.map((b) => ({ ...b, text: readNewsletterGateBlock(editionDir, b) }));
 }
 
+const PAID_IMAGE_PLACEHOLDER = "paid_image_block";
+
 /** Bloco de cópia literal do gate: placeholder + texto (vazio = não se aplica nesta edição). */
 export interface GateBlockText {
   placeholder: string;
@@ -142,6 +148,7 @@ export interface GateBlockText {
 export function readGateBlocks(editionDir: string): GateBlockText[] {
   return [
     { placeholder: CLARICE_GATE_PLACEHOLDER, text: readClariceGateBlock(editionDir) },
+    { placeholder: PAID_IMAGE_PLACEHOLDER, text: formatPaidImageNotice(editionDir) },
     { placeholder: DEDUP_BLOCK_PLACEHOLDER, text: readDedupBlock(editionDir) },
     ...readNewsletterGateBlocks(editionDir),
   ];
@@ -248,7 +255,9 @@ export function checkGatePresentation(
   // #17325: vazio só sem 02-reviewed.md; lido do disco agora, então resultado vencido exige o texto novo.
   const dedupText = readDedupBlock(editionDir);
   const dedup = dedupText === "" ? null : checkBlocksPresented(presented, [{ placeholder: DEDUP_BLOCK_PLACEHOLDER, text: dedupText }])[0];
-  const ok = newsletterOk && (clarice === null || clarice.present) && (dedup === null || dedup.present);
+  const paidText = formatPaidImageNotice(editionDir);
+  const paid = paidText === "" ? null : checkBlocksPresented(presented, [{ placeholder: PAID_IMAGE_PLACEHOLDER, text: paidText }])[0];
+  const ok = newsletterOk && (clarice === null || clarice.present) && (dedup === null || dedup.present) && (paid === null || paid.present);
   const missing = blocks.filter((b) => !b.present).map((b) => b.placeholder);
   const log = opts.log ?? ((e: RunLogEvent) => logEvent(e));
   const edition = opts.edition ?? editionFromDir(editionDir);
@@ -299,7 +308,21 @@ export function checkGatePresentation(
       // logging nunca derruba o check
     }
   }
-  return { ok, blocks: [...(clarice ? [clarice] : []), ...(dedup ? [dedup] : []), ...blocks], clarice_unavailable: clariceUnavailable };
+  if (paid !== null && !paid.present) {
+    try {
+      log({
+        edition,
+        stage: 4,
+        agent: "orchestrator",
+        level: "warn",
+        message: "gate_paid_image_block_missing: aviso da API paga ausente ou desatualizado no resumo apresentado",
+        details: { missing_lines: paid.missing_lines.length },
+      });
+    } catch {
+      // logging nunca derruba o check
+    }
+  }
+  return { ok, blocks: [...(clarice ? [clarice] : []), ...(paid ? [paid] : []), ...(dedup ? [dedup] : []), ...blocks], clarice_unavailable: clariceUnavailable };
 }
 
 const USAGE =

@@ -104,7 +104,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveImageGeneratorsInUse, type ImageGeneratorConfig } from "./lib/image-backends.ts"; // #16125
+import { resolveImageGeneratorsInUse, resolveImageLastResort, type ImageGeneratorConfig } from "./lib/image-backends.ts"; // #16125
 import { existsSync, readFileSync } from "node:fs";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -705,10 +705,13 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
 
     // --- ComfyUI health check (só se configurado — mesmo gate do playbook) ---
     // #16125: ComfyUI em QUALQUER uso (global ou `image_generator_by_use`).
+    // #17649: API paga ligada muda o passe paralelo e a repetição abaixo.
+    let usesLastResort = false;
     let usesComfyUi = false;
     try {
       const cfg = JSON.parse(deps.readFile(resolve(deps.rootDir, "platform.config.json"))) as ImageGeneratorConfig;
       usesComfyUi = resolveImageGeneratorsInUse(cfg).includes("comfyui");
+      usesLastResort = resolveImageLastResort(cfg, opts.edition) !== undefined;
     } catch (e) {
       report.note(`⚠️  platform.config.json ilegível ou inválido (${(e as Error).message}) — assumindo image_generator=codex (default).`);
     }
@@ -780,7 +783,12 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
     const specs: ImageJobSpec[] = [];
     for (const d of readyForImages) {
       const promptRel = `${editionDir}/_internal/02-${d}-prompt.md`;
-      const genArgs = ["--editorial", promptRel, "--out-dir", `${editionDir}/`, "--destaque", d];
+      // #17649: falha em paralelo pode ser só limite de concorrência; a API paga
+      // fica para a repetição em série (ou para o `--serial`).
+      const genArgs = [
+        "--editorial", promptRel, "--out-dir", `${editionDir}/`, "--destaque", d,
+        ...(usesLastResort && opts.imageConcurrency > 1 ? ["--no-last-resort"] : []),
+      ];
       const wide2x1Regenerates = opts.force || !deps.existsSync(resolve(deps.rootDir, editionDir, `04-${d}-2x1.jpg`));
       specs.push({
         destaque: d,
@@ -851,7 +859,10 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
     if (
       failedIdx.length > 0 &&
       imageConcurrency > 1 &&
-      shouldRetrySerially(runs.map((r) => ({ ok: r!.outcome.ok, stderr: r!.result.stderr, retryable: r!.result.retryable })))
+      // #17649: com a API ligada a repetição em série sempre roda; é nela que o
+      // último recurso pode ser usado.
+      (usesLastResort ||
+        shouldRetrySerially(runs.map((r) => ({ ok: r!.outcome.ok, stderr: r!.result.stderr, retryable: r!.result.retryable }))))
     ) {
       const labels = failedIdx.map((i) => `${specs[i].destaque}:${specs[i].ratio}`);
       report.note(`⚠️  image-generate.ts: ${labels.join(", ")} falhou(aram) em paralelo — repetindo em série, com --force.`);
@@ -859,7 +870,7 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
         details: { failed: failedIdx.map((i) => runs[i]!.outcome) },
       });
       for (const i of failedIdx) {
-        const retry = await runJob({ ...specs[i], args: retryArgs(specs[i].args) });
+        const retry = await runJob({ ...specs[i], args: retryArgs(specs[i].args).filter((a) => a !== "--no-last-resort") });
         runs[i] = { result: retry.result, outcome: { ...retry.outcome, retriedSerially: true } };
       }
       imageJobsOut = collectOutcomes();

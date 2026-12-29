@@ -27,7 +27,8 @@ import { isTestSuite } from "./test-context-guard.ts";
 export type ImageGeneratorCheck =
   | { status: "ok" }
   | { status: "blocked"; blocking: LockCheckResult[]; available: string[] }
-  | { status: "unverified"; reason: string };
+  | { status: "unverified"; reason: string }
+  | { status: "paid_only"; detail: string; broken: LockCheckResult[] };
 
 /**
  * Nunca lança: falha da verificação vira `unverified`, jamais `ok`. O
@@ -77,7 +78,12 @@ export function checkImageGenerators(opts: ApiKeyLockOptions = {}): ImageGenerat
     if (blocking.length > 0) {
       return { status: "blocked", blocking, available: locks.filter((l) => l.state === "ok").map((l) => l.dependency) };
     }
-    const unverified = locks.filter((l) => l.state === "unchecked" || isBlockingLock(l));
+    // #17649: a geração roda, mas pagando.
+    const paid = certain.find((l) => l.paid_only);
+    if (paid) {
+      return { status: "paid_only", detail: paid.detail ?? paid.dependency, broken: certain.filter((l) => l.state !== "ok" && !l.paid_only) };
+    }
+    const unverified = locks.filter((l) => (l.state === "unchecked" && !l.paid_only) || isBlockingLock(l));
     if (unverified.length > 0) {
       const reason = unverified.map((l) => `${l.dependency}: ${l.detail ?? "sem detalhe"}`).join("; ");
       return { status: "unverified", reason: redactSecrets(reason).slice(0, 600) };
@@ -96,6 +102,13 @@ export function formatImageGeneratorNotice(check: ImageGeneratorCheck, aammdd: s
       `AVISO (#17260): gerador de imagem NÃO VERIFICADO nesta máquina — ${check.reason}\n` +
       `  A Etapa 3 pode falhar. Conferir com \`npx tsx scripts/lib/preflight-external-locks.ts\`. As Etapas 1 e 2 seguem.`
     );
+  }
+  if (check.status === "paid_only") {
+    return [
+      `AVISO (#17649): gerador de imagem por assinatura indisponível nesta máquina — a geração vai usar a API paga do Google.`,
+      `  ${check.detail}`,
+      ...check.broken.map(formatRow),
+    ].join("\n");
   }
   const stages = [...new Set(check.blocking.flatMap((l) => l.blocks_stages))].sort((a, b) => a - b);
   const eia = stages.includes(1) ? " (na Etapa 1 é a imagem do É IA?)" : "";
