@@ -39,6 +39,7 @@ import sharp from "sharp";
 import { generateWithCodex } from "./codex-image.js";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+import { loadInstagramApiMaxSeconds } from "./lib/diaria/short-video.ts";
 import { resolveVideoPython } from "./lib/diaria/video-montage-env.ts";
 import {
   approvedUrls,
@@ -50,6 +51,7 @@ import {
   PAINT_PROMPT,
   parseNarrativeSpec,
   readNarrativeManifest,
+  videoSeconds,
   type NarrativeFormat,
   type NarrativeManifestEntry,
   type NarrativeScene,
@@ -69,6 +71,16 @@ const H = 1350;
 /** Última linha de base do texto, que vai sobre a pintura em tela cheia. */
 const TEXT_BOTTOM = 560;
 const PAD = 80;
+
+/**
+ * Teto técnico do Reels, da mesma fonte que o publicador (#17599). O carrossel
+ * sai pela conta do env (autora `null`, @diar.ia.br). `null` no config = sem teto.
+ */
+export function assertReelsCeiling(config: unknown, cenas: number): void {
+  const max = loadInstagramApiMaxSeconds(config, null);
+  const s = videoSeconds(cenas);
+  if (max !== null && s > max) throw new Error(`vídeo de ${s} s com ${cenas} cenas: acima do teto de ${max} s do Reels (publishing.shorts.instagram_api_max_seconds_by_account em platform.config.json)`);
+}
 
 /** Roda `fn` em até `limit` ao mesmo tempo; devolve as falhas em vez de parar as outras. */
 export async function runPool<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<Array<{ item: T; error: Error }>> {
@@ -487,6 +499,7 @@ async function main(): Promise<number> {
 
   if (step === "juntar") {
     if (spec.formato !== "video") throw new Error('juntar só vale com "formato": "video" na spec');
+    assertReelsCeiling(JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")), spec.cenas.length);
     collectSlides(dir, spec.cenas, true, spec.formato);
     assertCleanFrames(dir, spec.cenas.map((c, k) => slideInputsHash(dir, c, k + 1, spec.formato)));
     process.env.CARROSSEL_LIMPA = cleanFramesDir(dir);

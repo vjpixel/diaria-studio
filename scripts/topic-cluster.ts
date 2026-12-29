@@ -292,7 +292,8 @@ export function clusterArticles(
 }
 
 /**
- * Dentro de cada cluster, rankeia por: submissão do editor > domínio oficial
+ * Dentro de cada cluster, rankeia por: submissão do editor (entre duas, a de
+ * página acessível, #17580) > domínio oficial
  * (#8722) > fonte cadastrada > discovered, score maior > menor, ordem
  * original como desempate.
  *
@@ -313,6 +314,10 @@ export function rankWithinCluster(members: Article[]): Article[] {
     .map((a, originalIndex) => ({ a, originalIndex, t: tier(a) }))
     .sort((x, y) => {
       if (x.t !== y.t) return x.t - y.t;
+      if (x.t === 0) {
+        const blocked = (a: Article): number => (a.verify_verdict === "accessible" ? 0 : 1);
+        if (blocked(x.a) !== blocked(y.a)) return blocked(x.a) - blocked(y.a);
+      }
       const xDisc = x.a.discovered_source ? 1 : 0;
       const yDisc = y.a.discovered_source ? 1 : 0;
       if (xDisc !== yDisc) return xDisc - yDisc;
@@ -322,6 +327,18 @@ export function rankWithinCluster(members: Article[]): Article[] {
       return x.originalIndex - y.originalIndex;
     })
     .map((w) => w.a);
+}
+
+/**
+ * #17580: os outros links do EDITOR no cluster seguem no vencedor. `clusters[]`
+ * se perde no filtro de data; sem este campo o 2º envio some e não há para onde
+ * trocar um link ilegível.
+ */
+function keepEditorAlternates(top: Article, losers: Article[]): Article {
+  const alternates = losers
+    .filter((a) => a.flag === "editor_submitted")
+    .map((a) => ({ url: a.url, title: a.title, summary: a.summary, verify_verdict: a.verify_verdict }));
+  return alternates.length > 0 ? { ...top, editor_alternates: alternates } : top;
 }
 
 /**
@@ -337,7 +354,7 @@ export function clusterBucket(
   const clusterMeta: Cluster[] = [];
   for (const c of agyGroups ? mergeWithJaccard(articles, agyGroups, threshold) : clusterArticles(articles, threshold)) {
     const ranked = rankWithinCluster(c.members);
-    kept.push(ranked[0]);
+    kept.push(keepEditorAlternates(ranked[0], ranked.slice(1)));
     if (ranked.length > 1) {
       const sim = Number(c.similarityMin.toFixed(3));
       clusterMeta.push({

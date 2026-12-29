@@ -57,7 +57,7 @@ Servem a operação, qualidade ou coordenação, não a uma ameaça acima. Estar
 | Hook | Para que existe |
 |---|---|
 | `notify-sound` | Avisar o editor |
-| `block-dispatch-dictated-attribution` | Atribuição correta do modelo no commit |
+| `block-dispatch-dictated-attribution` | Atribuição correta do modelo no commit; cópia do repo fora do `/tmp` nas rodadas (#17598) |
 | `require-writer-context-reads` | Qualidade do texto |
 | `inject-session-id`, `session-beacon` | Identidade e atividade das sessões, de que guardas de A1 dependem |
 | `session-start-claude-config-sync`, `session-start-memory-sync-guard`, `session-start-plugin-check`, `session-start-dirty-snapshot` | Ambiente da sessão e encerramento |

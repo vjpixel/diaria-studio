@@ -38,9 +38,3 @@ assert antes[50, 110].min() > 200 and antes[170, 110].max() < 40, "antes da bati
 assert np.array_equal(sobre.compor(pintura.copy(), 1, 1), v.sobrepor(pintura, texto))
 
 assert v.duracao(5) == 34.5
-try:
-    v.duracao(6)
-except SystemExit as e:
-    assert "40 s" in str(e)
-else:
-    raise AssertionError("vídeo acima do teto passou")

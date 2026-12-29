@@ -106,6 +106,15 @@ export function clusterUrlsOf(h: unknown): string[] {
     .filter((u) => /^https?:\/\//i.test(u));
 }
 
+/** (#17580) URLs dos outros links do editor sobre a mesma história (`editor_alternates`). @pure */
+export function editorAlternateUrlsOf(h: unknown): string[] {
+  const obj = (h ?? {}) as { editor_alternates?: unknown; article?: { editor_alternates?: unknown } };
+  const list = obj.article?.editor_alternates ?? obj.editor_alternates;
+  return (Array.isArray(list) ? (list as Array<{ url?: unknown }>) : [])
+    .map((c) => (typeof c?.url === "string" ? c.url : ""))
+    .filter((u) => /^https?:\/\//i.test(u));
+}
+
 /**
  * Candidatas automáticas por destaque: `cluster_sources[]` do approved + itens
  * do "Aprofunde:" do `02-reviewed.md` (quando passado). Puro. Exclui a URL
@@ -134,6 +143,8 @@ export function collectAutoExtraCandidates(
     const n = i + 1;
     const seen = new Set<string>([urlKey(primary)]);
     const tagged: ExtraSourceCandidate[] = [
+      // #17580: antes dos demais, para o teto por destaque não cortar o envio do editor.
+      ...editorAlternateUrlsOf(highlights[i]).map((url) => ({ destaque: n, url, origin: "cluster" as const })),
       ...(aprofundeByN.get(n) ?? []).map((url) => ({ destaque: n, url, origin: "aprofunde" as const })),
       ...clusterUrlsOf(highlights[i]).map((url) => ({ destaque: n, url, origin: "cluster" as const })),
     ];

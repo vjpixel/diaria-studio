@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import sharp from "sharp";
 
-import { collectSlides, collectVideo, parseScenes, assertCleanFrames, cleanFrameHashPath, cleanFramesDir, renderSceneBase, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, slideTotal, staleScenes, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
+import { collectSlides, collectVideo, parseScenes, assertCleanFrames, assertReelsCeiling, cleanFrameHashPath, cleanFramesDir, renderSceneBase, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, slideTotal, staleScenes, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
 import { resolveVideoPython } from "../scripts/lib/diaria/video-montage-env.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { checkAspect, generateWithCodex, recoverSessionImage, runWithTreeKill, turnCompleted } from "../scripts/codex-image.js";
@@ -22,7 +22,6 @@ import {
   manifestEntryProblem,
   NARRATIVE_MANIFEST,
   parseNarrativeSpec,
-  REELS_MAX_SECONDS,
   resolveNarrativeCarousel,
   VIDEO_MAX_SCENES,
   VIDEO_SECONDS,
@@ -54,7 +53,7 @@ describe("#16273 spec", () => {
     assert.throws(() => parseNarrativeSpec({ ...spec, cenas: Array(4).fill(scene) }), /use de 5 a 9/);
     assert.throws(() => parseNarrativeSpec({ ...spec, cenas: Array(10).fill(scene) }), /use de 5 a 9/);
     assert.equal(parseNarrativeSpec({ ...spec, formato: "video" }).formato, "video");
-    assert.throws(() => parseNarrativeSpec({ ...spec, formato: "video", cenas: Array(6).fill(scene) }), /41 s.*40 s/);
+    assert.throws(() => parseNarrativeSpec({ ...spec, formato: "video", cenas: Array(6).fill(scene) }), /use até 5 \(escolha editorial\)/);
   });
   it("lista todos os problemas de uma vez", () => {
     assert.throws(
@@ -334,11 +333,15 @@ describe("#16273 produção", () => {
   });
   it("#16669: a duração do vídeo é 34,5 s e os tempos da montagem em Python são os mesmos", () => {
     assert.equal(videoSeconds(VIDEO_MAX_SCENES), 34.5);
-    assert.ok(videoSeconds(VIDEO_MAX_SCENES + 1) > REELS_MAX_SECONDS);
     const py = readFileSync(join(ROOT, "scripts/carrossel/video_unico.py"), "utf8");
     assert.match(py, new RegExp(`CAPA, CARD, FECHO = ${VIDEO_SECONDS.capa}\\.0, ${VIDEO_SECONDS.card}, ${VIDEO_SECONDS.convite}\\b`));
-    assert.match(py, new RegExp(`TETO = ${REELS_MAX_SECONDS}\\b`));
-    assert.match(py, /def juntar\(pasta, cenas, saida\):\s+duracao\(cenas\)/);
+    assert.doesNotMatch(py, /\bTETO\b/);
+  });
+  it("#17599: o teto técnico do Reels vem do config do publicador, separado das 5 cenas", () => {
+    const config = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"));
+    assert.doesNotThrow(() => assertReelsCeiling(config, VIDEO_MAX_SCENES + 1)); // @diar.ia.br sem teto
+    const capped = { publishing: { shorts: { instagram_api_max_seconds: 30 } } };
+    assert.throws(() => assertReelsCeiling(capped, VIDEO_MAX_SCENES), /34.5 s.*teto de 30 s/);
   });
   it("raw_prompt vai ao Codex sem o texto padrão", async () => {
     const dir = mkdtempSync(join(tmpdir(), "narr-"));

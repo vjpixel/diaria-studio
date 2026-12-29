@@ -100,7 +100,7 @@ describe("syncLocalCheckoutAfterMerge — cópias do snapshot de audiência (#12
       exec(cmd, args): ExecResult {
         calls.push([cmd, ...args]);
         if (args[0] === "fetch") return { ok: true, stdout: "", stderr: "" };
-        if (args[0] === "rev-parse") return { ok: true, stdout: "master\n", stderr: "" };
+        if (args[0] === "rev-parse") return { ok: true, stdout: args.includes("--abbrev-ref") ? "master\n" : `${args[1]}\n`, stderr: "" };
         if (args[0] === "pull") return { ok: false, stdout: "", stderr: "fatal: Not possible to fast-forward, aborting.\n" };
         throw new Error(`chamada inesperada: ${cmd} ${args.join(" ")}`);
       },
@@ -112,5 +112,40 @@ describe("syncLocalCheckoutAfterMerge — cópias do snapshot de audiência (#12
     assert.equal(syncLocalCheckoutAfterMerge(runner), "git pull local falhou: fatal: Not possible to fast-forward, aborting.");
     assert.equal(calls.filter((c) => c[1] === "pull").length, 1);
     assert.equal(calls.some((c) => c[1] === "status" || c[1] === "clean" || c[1] === "checkout"), false);
+  });
+});
+
+describe("syncLocalCheckoutAfterMerge — aviso e HEAD já em dia (#17600)", () => {
+  const STDERR = "From https://github.com/vjpixel/diaria-studio\n * branch master -> FETCH_HEAD\nfatal: Not possible to fast-forward, aborting.\n";
+
+  function fake(opts: { head: string; remote: string; fetchOk?: boolean }): TrainRunner {
+    return {
+      exec(cmd: string, args: readonly string[]): ExecResult {
+        const line = [cmd, ...args].join(" ");
+        const ok = (stdout: string): ExecResult => ({ ok: true, stdout, stderr: "" });
+        const fail: ExecResult = { ok: false, stdout: "", stderr: STDERR };
+        if (line === "git fetch origin master") return opts.fetchOk === false ? fail : ok("");
+        if (line === "git rev-parse --abbrev-ref HEAD") return ok("master\n");
+        if (line === "git rev-parse HEAD") return ok(`${opts.head}\n`);
+        if (line === "git rev-parse origin/master") return ok(`${opts.remote}\n`);
+        if (line === "git pull --ff-only origin master") return fail;
+        throw new Error(`comando inesperado: ${line}`);
+      },
+    } as TrainRunner;
+  }
+
+  it("o aviso traz a linha fatal:, não o From do fetch", () => {
+    assert.equal(
+      syncLocalCheckoutAfterMerge(fake({ head: "aaa", remote: "bbb" })),
+      "git pull local falhou: fatal: Not possible to fast-forward, aborting.",
+    );
+  });
+
+  it("HEAD já em origin/master depois da falha do pull é sucesso", () => {
+    assert.equal(syncLocalCheckoutAfterMerge(fake({ head: "bbb", remote: "bbb" })), null);
+  });
+
+  it("com o fetch falho, HEAD igual ao origin/master antigo segue como falha", () => {
+    assert.match(syncLocalCheckoutAfterMerge(fake({ head: "bbb", remote: "bbb", fetchOk: false })) ?? "", /^git pull local falhou: fatal:/);
   });
 });

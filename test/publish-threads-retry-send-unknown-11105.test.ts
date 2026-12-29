@@ -138,6 +138,18 @@ describe("invariantes do Stage 5 com send_unknown (#11105)", () => {
     }
   });
 
+  it("#17593: social-published-send-unknown ensina o que fazer com o Short do YouTube", () => {
+    const dir = mkDir([{ platform: "youtube", destaque: "d1", status: "send_unknown" }]);
+    try {
+      const su = checkSocialPublishedComplete(dir).find((x) => x.rule === "social-published-send-unknown");
+      assert.ok(su);
+      assert.match(su!.message, /youtube\/d1/);
+      assert.match(su!.message, /conferir o canal no YouTube Studio e corrigir a entry/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("consent-binding aceita send_unknown como status de dispatch (não é 'dispatch parcial')", () => {
     const dir = mkDir(
       [

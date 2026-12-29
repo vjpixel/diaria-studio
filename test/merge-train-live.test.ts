@@ -152,7 +152,10 @@ class FakeTrainRunner implements TrainRunner {
    * fica a cargo de cada teste. */
   withLocalOnMaster(branch = "master"): this {
     return this.on("git", (a, cwd) => a[0] === "fetch" && a[1] === "origin" && a[2] === "master" && cwd === undefined, () => ok())
-      .on("git", (a) => a[0] === "rev-parse" && a.includes("--abbrev-ref"), () => ok(`${branch}\n`));
+      .on("git", (a) => a[0] === "rev-parse" && a.includes("--abbrev-ref"), () => ok(`${branch}\n`))
+      // #17600: pull falho compara HEAD com origin/master; SHAs distintos = falha de verdade.
+      .on("git", (a) => a[0] === "rev-parse" && a[1] === "HEAD", () => ok("sha-local\n"))
+      .on("git", (a) => a[0] === "rev-parse" && a[1] === "origin/master", () => ok("sha-remoto\n"));
   }
 
   /** Avança o relógio simulado em cada sleep() — usado por pollTrainCi/retry pra checar timeout sem esperar de verdade. */
