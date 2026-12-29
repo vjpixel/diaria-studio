@@ -61,10 +61,11 @@ export function dateFromPath(loc: string): string | null {
  * changelog de 13/12/2024 tem `lastmod` de abril/2026) — então, se o caminho
  * traz a data, ela manda. `lastmod` só vale quando cai no mesmo dia da data do
  * caminho (é mais preciso que meia-noite) ou quando o caminho não tem data.
+ * #17675: sem data no caminho, a que a página declara vence o `lastmod`.
  */
 export function effectiveDate(entry: SitemapEntry): string | null {
   const pathDate = dateFromPath(entry.loc);
-  if (!pathDate) return entry.lastmod;
+  if (!pathDate) return entry.published_time ?? entry.lastmod;
   if (entry.lastmod && entry.lastmod.slice(0, 10) === pathDate) return entry.lastmod;
   return `${pathDate}T00:00:00.000Z`;
 }
@@ -145,6 +146,8 @@ export async function enrichEntry(
       meta(/property=["']og:description["']/gi) ?? meta(/name=["']description["']/gi) ?? "",
     ).slice(0, MAX_META_CHARS);
 
+    const published = meta(/property=["']article:published_time["']/gi)?.trim();
+
     const paragraph = matchElement(html, /<p/gi, /<\/p>/gi);
     const body_excerpt = paragraph !== null ? stripHtml(paragraph).slice(0, 500) : undefined;
 
@@ -153,12 +156,23 @@ export async function enrichEntry(
       ...(title ? { title } : {}),
       ...(description ? { description } : {}),
       ...(body_excerpt ? { body_excerpt } : {}),
+      ...(published && !Number.isNaN(Date.parse(published)) ? { published_time: published } : {}),
     };
   } catch {
     return entry;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * #17675: num site cujos posts declaram a data de publicação, página lida sem
+ * data é índice ou página de equipe (`/research/team/economics`), não post.
+ * Sem `title` a leitura da página falhou: essa fica, com o `lastmod`.
+ */
+export function dropUndatedIndexPages(entries: SitemapEntry[]): SitemapEntry[] {
+  if (!entries.some((e) => e.published_time)) return entries;
+  return entries.filter((e) => e.published_time || !e.title || dateFromPath(e.loc));
 }
 
 function entryToArticle(entry: SitemapEntry): Article {
@@ -262,7 +276,8 @@ export async function fetchSitemapEntries(opts: {
   const enriched = await Promise.all(
     inWindow.map((e) => enrichEntry(e, { timeoutMs })),
   );
-  const articles = enriched.map(entryToArticle);
+  // #17675: reedição sobe o `lastmod` de página antiga; com a data da página, ela sai da janela.
+  const articles = filterByWindow(dropUndatedIndexPages(enriched), days, now).map(entryToArticle);
   // #891: cap por source — sitemap pode ter centenas de URLs. Mesmo cap
   // que fetch-rss pra consistência. Articles já vêm filtrados por janela.
   const { capped, truncated } = capArticles(articles);
