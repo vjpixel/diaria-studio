@@ -3,22 +3,38 @@
 // Rodado assim, o teste fica sem a barreira da suíte e deixa pastas no
 // temporário (o Zen acumulou mais de 6 mil). `npm run test:file -- <arquivo>`
 // faz o mesmo com a barreira e a limpeza. Só o comando executado conta: citação
-// em aspas ou heredoc passa. Cobre o Bash; o `npm run` não passa por aqui.
+// em aspas ou heredoc passa. PowerShell, Monitor e o terminal do app chegam aqui
+// traduzidos por `pretooluse-other-shell-dispatch.mjs`.
+//
+// LIMITES (aceitos: é trava contra hábito, não contra burla): `npx tsx@latest`,
+// `npx -p`, `npm exec`, `node --loader tsx`, `cmd /c`.
 
 import { pathToFileURL } from "node:url";
 import { splitLiveCode, stripHeredocSpans } from "./block-handwritten-pr-checks-loop.mjs";
 import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 const SEPARATOR_RE = /(?:&&|;|\|\||\||&|`|\n|\(|\)|\{|\})/;
-const PREFIXES = new Set(["then", "else", "elif", "do", "time", "!", "nohup", "exec", "command", "env"]);
-const base = (t) => t.slice(t.lastIndexOf("/") + 1).replace(/\.cmd$/, "");
+const PREFIXES = new Set(
+  "if while until then else elif do time ! nohup exec command env timeout nice xargs".split(" "),
+);
+// flags cujo valor vem no token seguinte
+const VALUE_FLAGS = new Set(
+  ("--import --require -r --loader --conditions -C --tsconfig --env-file --test-name-pattern --test-skip-pattern " +
+    "--test-reporter --test-reporter-destination --test-concurrency --test-timeout --test-shard").split(" "),
+);
+const base = (t) => t.slice(t.lastIndexOf("/") + 1).replace(/\.(?:cmd|exe)$/, "");
 
 function segmentRunsTsxTest(tokens) {
   let k = 0;
-  while (k < tokens.length && (PREFIXES.has(tokens[k]) || /^\w+=/.test(tokens[k]))) k++;
-  if (tokens[k] === "timeout") {
-    k++;
-    while (k < tokens.length && (tokens[k].startsWith("-") || /^\d+[smhd]?$/.test(tokens[k]))) k++;
+  // `$saida = npx tsx --test …`, do PowerShell
+  if (/^\$[\w:.]+$/.test(tokens[0] ?? "") && /^\+?=$/.test(tokens[1] ?? "")) k = 2;
+  while (k < tokens.length) {
+    if (/^\w+=/.test(tokens[k])) k++;
+    else if (PREFIXES.has(tokens[k])) {
+      k++;
+      // opções do prefixo: `timeout -k 5 1.5m`, `nice -n 5`, `env -u X`, `xargs -n1`
+      while (k < tokens.length && /^(?:-|\d+(?:\.\d+)?[smhd]?$)/.test(tokens[k])) k += tokens[k] === "-u" ? 2 : 1;
+    } else break;
   }
   const cmd = base(tokens[k] ?? "");
   const rest = tokens.slice(k + 1);
@@ -34,7 +50,7 @@ function segmentRunsTsxTest(tokens) {
   // Só as flags antes do script: em `tsx x.ts --test`, o `--test` é do script.
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--test") return true;
-    if (args[i] === "--import" || args[i] === "--require") i++;
+    if (VALUE_FLAGS.has(args[i])) i++;
     else if (!args[i].startsWith("-")) return false;
   }
   return false;
@@ -42,7 +58,7 @@ function segmentRunsTsxTest(tokens) {
 
 export function commandRunsTsxTest(command, depth = 0) {
   if (typeof command !== "string" || depth > 4) return false;
-  const { outer, subs } = splitLiveCode(stripHeredocSpans(command));
+  const { outer, subs } = splitLiveCode(stripHeredocSpans(command).replace(/\\\r?\n/g, " "));
   return (
     outer.split(SEPARATOR_RE).some((s) => segmentRunsTsxTest(s.trim().split(/\s+/).filter(Boolean))) ||
     subs.some((s) => commandRunsTsxTest(s, depth + 1))
@@ -51,7 +67,7 @@ export function commandRunsTsxTest(command, depth = 0) {
 
 export const TSX_TEST_BLOCK_REASON =
   "`tsx --test` direto bloqueado (#17805): roda sem a barreira da suíte e deixa pastas no temporário. " +
-  "Use `npm run test:file -- <arquivo...>`.";
+  "Use `npm run test:file -- <arquivo...>` (snapshot: `npm run test:file -- --update-snapshots <arquivo>`).";
 
 export function runHook(data, write = (s) => process.stdout.write(s)) {
   try {

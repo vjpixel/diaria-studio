@@ -114,8 +114,8 @@ export function toBashPayload(payload, { platform = process.platform } = {}) {
   if (!OTHER_SHELL_TOOLS.includes(tool)) return null;
   const raw = payload.tool_input?.command;
   if (typeof raw !== "string") return null; // `Monitor` de WebSocket não tem comando
-  // os três guards só decidem sobre `gh`; aspas e escapes saem antes de procurar
-  if (!/gh/i.test(raw.replace(/[\\'"`]/g, ""))) return null;
+  // os guards só decidem sobre `gh` e `tsx`; aspas e escapes saem antes de procurar
+  if (!/gh|tsx/i.test(raw.replace(/[\\'"`]/g, ""))) return null;
   const powershell = tool === "PowerShell" || (tool === "mcp__terminal__run_in_terminal" && platform === "win32");
   let command = powershell ? powershellToBash(raw) : raw;
   const dir = payload.tool_input?.cwd;
@@ -137,7 +137,7 @@ export async function runHook(raw, { platform, dispatchFn = dispatch } = {}) {
     let out = "";
     warnHookFailure("pretooluse-other-shell-dispatch", err, {
       write: (text) => (out = text),
-      effect: "os guards de merge, PII e review ficaram sem decisão",
+      effect: "os guards de merge, PII, review e teste avulso ficaram sem decisão",
     });
     return out;
   }
