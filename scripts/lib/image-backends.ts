@@ -6,6 +6,7 @@
  * inline equivalente — dois lugares pra divergir ao adicionar um backend.
  * Caminhos relativos a `scripts/`.
  */
+import { constants as osConstants } from "node:os";
 import { redactSecrets } from "./redact-secrets.ts";
 
 /**
@@ -213,9 +214,33 @@ function causeOf(e: unknown): string {
   return redactSecrets(e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim().slice(-300);
 }
 
-/** Filho morto por sinal (Ctrl+C, encerramento): não é falha do gerador. */
-function killedBySignal(e: unknown): boolean {
-  return typeof (e as { signal?: unknown } | null)?.signal === "string";
+/** Marca um erro que não é falha do gerador: ele não autoriza a API paga. */
+export function withoutLastResort<E>(e: E): E {
+  if (e !== null && typeof e === "object") (e as { noLastResort?: boolean }).noLastResort = true;
+  return e;
+}
+
+/** Erro que não autoriza gasto: marcado, ou gerador morto por sinal (Ctrl+C, encerramento). */
+export function blocksLastResort(e: unknown): boolean {
+  const err = e as { signal?: unknown; noLastResort?: unknown } | null;
+  return err?.noLastResort === true || typeof err?.signal === "string";
+}
+
+/** Nome do sinal de um exit `128+N` (como um filho repassa o sinal que matou o neto). */
+export function signalFromExit(status: number | null | undefined): string | undefined {
+  if (!status || status <= 128) return undefined;
+  return Object.entries(osConstants.signals).find(([, n]) => n === status - 128)?.[0];
+}
+
+/** #17649: repetição única, em série, do gerador antes de o degrau contar como falha. */
+export async function retryOnce(run: () => void | Promise<void>): Promise<void> {
+  try {
+    await run();
+  } catch (e) {
+    if (blocksLastResort(e)) throw e;
+    console.warn(`${causeOf(e)}; repetindo uma vez antes da API paga`);
+    await run();
+  }
 }
 
 /**
@@ -224,8 +249,9 @@ function killedBySignal(e: unknown): boolean {
  * primário; falha dos dois relança o erro do fallback (com `cause` = erro do
  * primário). #17649: com `lastResort`, a API paga só roda depois da falha de
  * todos os anteriores (este é o único ponto que autoriza o gasto); falha dela
- * também lança com a causa de cada gerador. Processo morto por sinal nunca
- * sobe para a API. Os executores são injetados (o teste usa executores falsos,
+ * também lança com a causa de cada gerador. Erro de `blocksLastResort` em
+ * qualquer degrau (morto por sinal, erro que não é do gerador) nunca sobe para
+ * a API. Os executores são injetados (o teste usa executores falsos,
  * nunca gera imagem de verdade).
  */
 export async function runWithImageFallback(opts: {
@@ -243,11 +269,13 @@ export async function runWithImageFallback(opts: {
   const causes: string[] = [];
   let primaryError: unknown;
   let lastError: unknown;
+  let blocked = false;
   try {
     await opts.runPrimary();
     return { backend: opts.generator, fellBack: false };
   } catch (e) {
     primaryError = lastError = e;
+    blocked = blocksLastResort(e);
     causes.push(`${opts.generator}: ${causeOf(e)}`);
   }
   if (opts.fallback && opts.runFallback) {
@@ -260,10 +288,11 @@ export async function runWithImageFallback(opts: {
         (fallbackError as { cause?: unknown }).cause = primaryError;
       }
       lastError = fallbackError;
+      blocked ||= blocksLastResort(fallbackError);
       causes.push(`${opts.fallback}: ${causeOf(fallbackError)}`);
     }
   }
-  if (!opts.lastResort || !opts.runLastResort || killedBySignal(lastError)) throw lastError;
+  if (!opts.lastResort || !opts.runLastResort || blocked) throw lastError;
   await opts.onLastResort?.(causes);
   try {
     await opts.runLastResort();

@@ -64,7 +64,7 @@ import { runTsx } from "./lib/run-tsx.ts"; // #1811
 import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts"; // #4620
 import { redactSecrets } from "./lib/redact-secrets.ts";
-import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, resolveImageLastResort, LAST_RESORT_SCRIPT, type ImageGeneratorName } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125, #17649
+import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, resolveImageLastResort, LAST_RESORT_SCRIPT, retryOnce, withoutLastResort, signalFromExit, type ImageFallback, type ImageLastResort, type ImageGeneratorName } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125, #17649
 import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { PIPELINE_LAST_RESORT_FLAG } from "./lib/paid-image-flag.js";
@@ -1425,6 +1425,28 @@ export function stderrTail(stderr: string, max = 400): string {
   return redactSecrets(stderr).trim().slice(-max);
 }
 
+/**
+ * Os dois degraus por assinatura do É IA?. #17649: com a API paga ligada o
+ * principal é repetido uma vez, e falha ao remontar o prompt da reserva é erro
+ * próprio, que não autoriza a API.
+ */
+export function eiaImageSteps(
+  lastResort: ImageLastResort | undefined,
+  steps: { primary: () => void; preparePrompt: (fb: ImageFallback) => Promise<void>; fallback: (fb: ImageFallback) => void },
+): { runPrimary: () => void | Promise<void>; runFallback: (fb: ImageFallback) => Promise<void> } {
+  return {
+    runPrimary: lastResort ? () => retryOnce(steps.primary) : steps.primary,
+    runFallback: async (fb) => {
+      try {
+        await steps.preparePrompt(fb);
+      } catch (e) {
+        throw withoutLastResort(e);
+      }
+      steps.fallback(fb);
+    },
+  };
+}
+
 function runNode(cmd: string, args: string[]): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   // windowsHide (#13559): roda como filho destacado do stage-1-run, sem console.
@@ -1447,7 +1469,7 @@ function runNode(cmd: string, args: string[]): void {
     }
     throw Object.assign(new Error(
       `[runNode FATAL] ${cmd} exited ${status === null ? "abnormal" : `with code ${status}`}.${hint}`,
-    ), { signal: r.signal });
+    ), { signal: r.signal ?? signalFromExit(r.status) });
   }
 }
 
@@ -1704,35 +1726,36 @@ async function main(): Promise<number | void> {
     },
     generator: effectiveImageBackend(imageGenerator),
     fallback: resolveImageFallbackForUse(platformCfg, "eia"),
-    runPrimary: () => runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_"]),
     onFallback: (fb, e) => {
       console.error(`eia-compose: ${imageGenerator} falhou (${(e as Error).message}) — fallback: ${fb}`);
       logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${imageGenerator} falhou, fallback para ${fb}`, details: { causa: (e as Error).message } });
     },
-    runFallback: async (fb) => {
-      // #9110 item 5: mapa único compartilhado com image-generate.ts (era inline aqui).
-      const fbScript = `scripts/${IMAGE_FALLBACK_SCRIPTS[fb]}`;
+    ...eiaImageSteps(lastResort, {
+      primary: () => runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_"]),
       // #9110 item 5 / #4620: o prompt foi resolvido pro gerador primário (multilíngue, pode
       // estar em pt-BR). Fallback comfyui/cloudflare precisa de EN — re-resolve
       // a descrição pro backend do fallback antes de gerar.
-      const fbChoice = await resolveFallbackSdPromptChoice(
-        fb,
-        primaryChoice,
-        sdPromptLocale,
-        image,
-        imageDate,
-        edition,
-        sdPromptOverride,
-      );
-      if (fbChoice.reResolved) {
-        sdPromptSource = fbChoice.source;
-        process.stderr.write(`[eia-compose] info: prompt do fallback ${fb} — fonte do texto: ${fbChoice.source}\n`);
-        const fbPrompt = buildSdPrompt(fbChoice.text);
-        writeFileSync(sdPromptPath, JSON.stringify(fbPrompt, null, 2));
-        usedSdPromptPositive = fbPrompt.positive;
-      }
-      runNode(fbScript, [sdPromptPath, iaPath, "diaria_eia_"]);
-    },
+      preparePrompt: async (fb) => {
+        const fbChoice = await resolveFallbackSdPromptChoice(
+          fb,
+          primaryChoice,
+          sdPromptLocale,
+          image,
+          imageDate,
+          edition,
+          sdPromptOverride,
+        );
+        if (fbChoice.reResolved) {
+          sdPromptSource = fbChoice.source;
+          process.stderr.write(`[eia-compose] info: prompt do fallback ${fb} — fonte do texto: ${fbChoice.source}\n`);
+          const fbPrompt = buildSdPrompt(fbChoice.text);
+          writeFileSync(sdPromptPath, JSON.stringify(fbPrompt, null, 2));
+          usedSdPromptPositive = fbPrompt.positive;
+        }
+      },
+      // #9110 item 5: mapa único compartilhado com image-generate.ts.
+      fallback: (fb) => runNode(`scripts/${IMAGE_FALLBACK_SCRIPTS[fb]}`, [sdPromptPath, iaPath, "diaria_eia_"]),
+    }),
   }).catch((e: unknown) => {
     console.error(`eia-compose: ${noPaidFallbackMessage(effectiveImageBackend(imageGenerator), resolveImageFallbackForUse(platformCfg, "eia"), lastResort)}`);
     throw e;

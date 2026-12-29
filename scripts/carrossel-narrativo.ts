@@ -41,7 +41,8 @@ import sharp from "sharp";
 import { generateWithCodex } from "./codex-image.js";
 // @ts-expect-error — módulo JS sem tipos
 import { generateWithGemini } from "./gemini-image.js";
-import { LAST_RESORT_GENERATOR, resolveImageLastResort, runWithImageFallback, type ImageGeneratorConfig } from "./lib/image-backends.ts";
+import { withCodexSlot, withCodexSolo, type CodexLockOptions } from "./lib/codex-solo-lock.ts";
+import { LAST_RESORT_GENERATOR, blocksLastResort, resolveImageLastResort, runWithImageFallback, type ImageGeneratorConfig } from "./lib/image-backends.ts";
 import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
@@ -243,15 +244,6 @@ export async function retryNoImage(fn: () => Promise<unknown>, warn: (msg: strin
   }
 }
 
-/** Com a API paga ligada, a repetição do Codex roda uma por vez: falha em
- * paralelo pode ser só limite de concorrência, que não autoriza gasto. */
-let serialRetry: Promise<unknown> = Promise.resolve();
-function retryAlone<T>(fn: () => Promise<T>): Promise<T> {
-  const run = serialRetry.then(fn);
-  serialRetry = run.catch(() => {});
-  return run;
-}
-
 /** Edição de `{edicao}/_internal/carrossel/{item}`; rodada avulsa usa a própria pasta. */
 export function carouselEditionContext(dir: string): { editionDir: string; edition: string | null } {
   const inside = basename(dirname(dir)) === "carrossel" && basename(dirname(dirname(dir))) === "_internal";
@@ -263,6 +255,7 @@ export function carouselEditionContext(dir: string): { editionDir: string; editi
 export interface CarouselImageDeps {
   codex?: (sd: object, out: string, cfg: object) => Promise<unknown>;
   gemini?: (sd: object, out: string, opts: object) => Promise<unknown>;
+  lock?: CodexLockOptions;
   config?: ImageGeneratorConfig & { codex?: object; gemini?: { model?: string } };
 }
 
@@ -299,11 +292,14 @@ export async function generateCarouselImage(
           await retryNoImage(codex);
           return;
         }
+        // #17649: antes de gastar, 1 repetição sozinha na máquina (entre processos).
+        const lock = { onWait: () => keepProductionAlive(dir), ...deps.lock };
         try {
-          await codex();
+          await withCodexSlot(codex, lock);
         } catch (e) {
-          console.warn(`${(e as Error).message}; repetindo uma vez, em série, antes da API paga`);
-          await retryAlone(codex);
+          if (blocksLastResort(e)) throw e;
+          console.warn(`${(e as Error).message}; repetindo uma vez, sozinho, antes da API paga`);
+          await withCodexSolo(codex, lock);
         }
       },
       lastResort,

@@ -19,11 +19,17 @@ pelo `gemini-image.js`. Texto (tradução, monitor GEO) segue pela API.
 
 | Uso | 1º | 2º | Último |
 |---|---|---|---|
-| É IA? (`eia`) | `agy` | Codex | API do Google |
+| É IA? (`eia`) | `agy` (repete 1 vez) | Codex | API do Google |
 | Destaque 2:1 (`2x1`) | Codex | `agy` | API do Google |
 | Card 4:5 (`4x5`) | Codex | nenhum | API do Google |
-| Carrossel e vídeo | Codex (repete 1 vez) | nenhum | API do Google |
+| Carrossel e vídeo | Codex (repete 1 vez, sozinho na máquina) | nenhum | API do Google |
 | `1x1` e `master` (manuais) | Codex | `agy` | API do Google |
+
+Gerador morto por sinal (inclusive o CLI por baixo, exit 128+N) e falha ao
+remontar o prompt da reserva não autorizam a API. No carrossel a repetição do
+Codex espera as outras gerações da máquina terminarem
+(`scripts/lib/codex-solo-lock.ts`, `~/.cache/diaria-codex-lock`); sem a trava no
+prazo a imagem falha, sem API.
 
 No `stage-3-run.ts`, o passe paralelo não usa a API (`--no-last-resort`): a
 falha pode ser só de concorrência, e a repetição em série é que pode pagar.

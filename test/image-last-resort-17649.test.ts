@@ -12,12 +12,15 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+import { lockHostId } from "../scripts/lib/file-lock.ts";
 import {
   imageGeneratorConfigErrors,
   resolveImageFallbackForUse,
   resolveImageGenerator,
   resolveImageLastResort,
+  retryOnce,
   runWithImageFallback,
+  signalFromExit,
   type ImageGeneratorConfig,
   type ImageUse,
 } from "../scripts/lib/image-backends.ts";
@@ -25,6 +28,15 @@ import {
 import { generateWithGemini } from "../scripts/gemini-image.js";
 // @ts-expect-error — módulo JS sem tipos
 import { ALLOW_PAID_FLAG, PIPELINE_LAST_RESORT_FLAG, requirePaidImageOptIn } from "../scripts/lib/paid-image-flag.js";
+import { eiaImageSteps } from "../scripts/eia-compose.ts";
+import { withCodexSlot, withCodexSolo } from "../scripts/lib/codex-solo-lock.ts";
+import { runImageScript } from "../scripts/lib/run-image-script.ts";
+// @ts-expect-error — módulo JS sem tipos
+import { generateWithCodex } from "../scripts/codex-image.js";
+// @ts-expect-error — módulo JS sem tipos
+import { generateWithAntigravity } from "../scripts/antigravity-image.js";
+// @ts-expect-error — módulo JS sem tipos
+import { exitCodeFor } from "../scripts/lib/exit-code.js";
 import { carouselEditionContext, generateCarouselImage } from "../scripts/carrossel-narrativo.ts";
 import { formatPaidImageNotice, readPaidImageUsage } from "../scripts/lib/paid-image-usage.ts";
 import { checkGatePresentation, readGateBlocks } from "../scripts/lib/stage4-newsletter-blocks.ts";
@@ -36,6 +48,7 @@ const REAL = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")
 const ON: ImageGeneratorConfig = { ...REAL, image_generator_last_resort: "gemini", image_generator_last_resort_from: undefined };
 
 const tmp = () => mkdtempSync(join(tmpdir(), "last-resort-"));
+const LOCKS = tmp();
 
 /** Roda a cadeia real de um uso com executores falsos; devolve a ordem das chamadas. */
 async function chain(use: ImageUse, failing: string[], cfg = ON) {
@@ -171,7 +184,7 @@ describe("#17649: carrossel e registro de uso", () => {
   it("Codex ok: a API não é chamada", async () => {
     const { ed, dir, ref, out } = setup();
     let paid = 0;
-    await generateCarouselImage("p", out, [ref], [1728, 2160], dir, { config: ON, codex: async () => {}, gemini: async () => { paid++; } });
+    await generateCarouselImage("p", out, [ref], [1728, 2160], dir, { config: ON, lock: { dir: LOCKS, pollMs: 2 }, codex: async () => {}, gemini: async () => { paid++; } });
     assert.equal(paid, 0);
     assert.equal(formatPaidImageNotice(ed), "");
   });
@@ -182,7 +195,7 @@ describe("#17649: carrossel e registro de uso", () => {
     const bodies: unknown[] = [];
     const fetchImpl = await fakeApi(800, 1000, bodies);
     await generateCarouselImage("Use the built-in image generation tool exactly once. Produce X", out, [ref], [1728, 2160], dir, {
-      config: ON,
+      config: ON, lock: { dir: LOCKS, pollMs: 2 },
       codex: async () => { codex++; assert.equal(bodies.length, 0); throw new Error("CODEX_FAILED exit=1"); },
       gemini: (sd, o, opts) => generateWithGemini(sd, o, { ...opts, apiKey: "k", fetchImpl }),
     });
@@ -219,7 +232,7 @@ describe("#17649: carrossel e registro de uso", () => {
     };
     await Promise.all([1, 2, 3].map(() => {
       const { dir, ref, out } = setup();
-      return generateCarouselImage("p", out, [ref], [1728, 2160], dir, { config: ON, codex, gemini: async () => { paid++; } });
+      return generateCarouselImage("p", out, [ref], [1728, 2160], dir, { config: ON, lock: { dir: LOCKS, pollMs: 2 }, codex, gemini: async () => { paid++; } });
     }));
     assert.equal(peak, 1);
     assert.equal(paid, 0);
@@ -229,7 +242,7 @@ describe("#17649: carrossel e registro de uso", () => {
     const { ed, dir, ref, out } = setup();
     await assert.rejects(
       generateCarouselImage("p", out, [ref], [1728, 2160], dir, {
-        config: ON,
+        config: ON, lock: { dir: LOCKS, pollMs: 2 },
         codex: async () => { throw new Error("CODEX_FAILED exit=1"); },
         gemini: (sd, o, opts) => generateWithGemini(sd, o, { ...opts, apiKey: "k", fetchImpl: async () => new Response(JSON.stringify({ candidates: [] })) }),
       }),
@@ -272,4 +285,116 @@ describe("#17649: preflight avisa quando só resta a API, sem bloquear", () => {
     assert.equal(checkApiKeyLocks(locks({})).some(isBlockingLock), true);
   });
 
+});
+
+describe("#17649: casos que não autorizam a API", () => {
+  const paidAfter = async (steps: { runPrimary: () => void | Promise<void>; runFallback?: (fb: "codex" | "antigravity" | "comfyui") => void | Promise<void> }) => {
+    let paid = 0;
+    const result = await runWithImageFallback({
+      generator: "antigravity",
+      fallback: steps.runFallback ? "codex" : undefined,
+      ...steps,
+      lastResort: "gemini",
+      runLastResort: () => { paid++; },
+    }).then((r) => r.backend, (e: Error) => e);
+    return { paid, result };
+  };
+
+  const carousel = async (lock: object, codex: () => Promise<void>) => {
+    const ed = join(tmp(), "261230");
+    const dir = join(ed, "_internal", "carrossel", "d1-desenho");
+    mkdirSync(dir, { recursive: true });
+    let paid = 0;
+    const result = await generateCarouselImage("p", join(dir, "a.jpg"), [], [1728, 2160], dir, {
+      config: ON, lock, codex, gemini: async () => { paid++; },
+    }).then(() => "ok", (e: Error) => e);
+    return { paid: () => paid, result };
+  };
+
+  it("carrossel: a repetição espera a geração de OUTRO processo terminar", async () => {
+    const dir = tmp();
+    let release!: () => void;
+    let otherDone = false;
+    const other = withCodexSlot(() => new Promise<void>((r) => { release = () => { otherDone = true; r(); }; }), { dir, pollMs: 2 });
+    await new Promise((r) => setTimeout(r, 10));
+    let calls = 0;
+    const run = carousel({ dir, pollMs: 2 }, async () => {
+      if (++calls === 1) throw new Error("429");
+      assert.equal(otherDone, true, "repetição rodou com outra geração em voo");
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(calls, 1);
+    release();
+    await other;
+    const { paid, result } = await run;
+    assert.equal(result, "ok");
+    assert.equal(paid(), 0);
+  });
+
+  it("carrossel: sem a trava no prazo, erro claro e nenhuma API", async () => {
+    const dir = tmp();
+    let release!: () => void;
+    const holder = withCodexSolo(() => new Promise<void>((r) => { release = r; }), { dir, pollMs: 2 });
+    await new Promise((r) => setTimeout(r, 10));
+    let calls = 0;
+    const { paid, result } = await carousel({ dir, pollMs: 2, waitMs: 20 }, async () => { calls++; });
+    release();
+    await holder;
+    assert.match((result as Error).message, /trava do Codex não veio no prazo/);
+    assert.equal(calls, 0);
+    assert.equal(paid(), 0);
+  });
+
+  it("trava de dono morto conta como livre", async () => {
+    const dir = tmp();
+    mkdirSync(join(dir, "slots"), { recursive: true });
+    const dead = JSON.stringify({ pid: 2 ** 30, host: lockHostId(), ts: 0, token: "t" });
+    writeFileSync(join(dir, "gate.lock"), dead);
+    writeFileSync(join(dir, "slots", "morto.lock"), dead);
+    assert.equal(await withCodexSolo(async () => "ok", { dir, pollMs: 2, waitMs: 500 }), "ok");
+  });
+
+  it("É IA?: o principal é repetido uma vez antes de qualquer outro degrau", async () => {
+    let primary = 0;
+    const r = await paidAfter(eiaImageSteps("gemini", {
+      primary: () => { if (++primary === 1) throw new Error("instável"); },
+      preparePrompt: async () => {},
+      fallback: () => assert.fail("reserva não devia rodar"),
+    }));
+    assert.deepEqual([primary, r.paid, r.result], [2, 0, "antigravity"]);
+  });
+
+  it("É IA?: falha ao remontar o prompt é erro próprio, sem API", async () => {
+    const r = await paidAfter(eiaImageSteps("gemini", {
+      primary: () => { throw new Error("agy caiu"); },
+      preparePrompt: async () => { throw new Error("tradução do prompt falhou"); },
+      fallback: () => assert.fail("reserva não devia rodar"),
+    }));
+    assert.equal(r.paid, 0);
+    assert.match((r.result as Error).message, /tradução do prompt falhou/);
+  });
+
+  it("neto morto por sinal: o gerador repassa o sinal e a API não roda", async () => {
+    const killed = async () => ({ status: null, signal: "SIGKILL", stdout: "", stderr: "" });
+    const sd = { positive: "x" };
+    for (const gen of [
+      () => generateWithCodex(sd, join(tmp(), "a.jpg"), {}, killed),
+      () => generateWithAntigravity(sd, join(tmp(), "a.jpg"), { model: "m", timeout_seconds: 5 }, killed),
+    ]) {
+      await assert.rejects(gen, (e: { signal?: string }) => e.signal === "SIGKILL" && exitCodeFor(e) === 137);
+      assert.equal((await paidAfter({ runPrimary: gen })).paid, 0);
+    }
+    assert.equal(signalFromExit(137), "SIGKILL");
+    assert.equal(signalFromExit(1), undefined);
+
+    const script = join(tmp(), "gerador.mjs");
+    writeFileSync(script, "process.exit(130);\n");
+    const viaProcess = await paidAfter({ runPrimary: () => runImageScript(script, [], ROOT) });
+    assert.equal(viaProcess.paid, 0);
+    assert.equal((viaProcess.result as { signal?: string }).signal, "SIGINT");
+
+    let runs = 0;
+    await assert.rejects(retryOnce(() => { runs++; throw Object.assign(new Error("morto"), { signal: "SIGTERM" }); }));
+    assert.equal(runs, 1, "morto por sinal não é repetido");
+  });
 });

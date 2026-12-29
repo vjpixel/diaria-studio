@@ -30,6 +30,7 @@ import sharp from 'sharp';
 import { buildResizeOptions } from './gemini-image.js';
 import { sanitizedCodexEnv } from './lib/codex-env.js';
 import { killProcessTree, runWithTreeKill } from './lib/tree-kill.js';
+import { exitCodeFor } from './lib/exit-code.js';
 
 export { killProcessTree, runWithTreeKill };
 
@@ -217,6 +218,8 @@ export async function generateWithCodex(sd, outPath, userCfg = {}, run = default
     const rescued = r.error?.code === 'ETIMEDOUT' && recoverSessionImage(pngPath, r.stdout, generatedImagesDir);
     if (r.error && r.error.code === 'ETIMEDOUT' && !rescued) throw new Error(`CODEX_TIMEOUT após ${cfg.timeout_seconds}s`);
     if (r.error && !rescued) throw new Error(`CODEX_SPAWN_FAILED: ${r.error.message}`);
+    // Morto por sinal não é falha do gerador: o sinal segue no erro (#17649).
+    if (r.signal && !rescued) throw Object.assign(new Error(`CODEX_KILLED sinal=${r.signal}`), { signal: r.signal });
     if (r.status !== 0 && !rescued) throw new Error(`CODEX_FAILED exit=${r.status}: ${String(r.stderr || r.stdout).slice(-500)}`);
     if (!fs.existsSync(pngPath) && !recoverSessionImage(pngPath, r.stdout, generatedImagesDir)) throw new Error(`NO_IMAGE_FILE: Codex terminou sem gravar ${OUT_NAME}`);
     verifySessionImage(pngPath, r.stdout, generatedImagesDir);
@@ -277,5 +280,5 @@ if (isMainModule()) {
       process.stderr.write(`Codex pronto em ${((Date.now() - t0) / 1000).toFixed(1)}s\n`);
       console.log(outPath);
     })
-    .catch((e) => { console.error(e.message); process.exit(1); });
+    .catch((e) => { console.error(e.message); process.exit(exitCodeFor(e)); });
 }
