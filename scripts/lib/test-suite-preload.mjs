@@ -17,6 +17,8 @@
  *    o `.env` (#17646);
  *  - filho criado com `env` próprio herda a marca e este preload.
  *
+ * Com `DIARIA_TEST_CLOCK_OFFSET_DAYS`, o relógio anda adiantado (#17822).
+ *
  * É `.mjs` sem dependência: roda antes do loader do `tsx`.
  *
  * Arquivo avulso passa pela mesma barreira com `npm run test:file` (#16618).
@@ -32,6 +34,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join, resolve, sep, win32 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+/** #17822: dias que o relógio dos processos da suíte anda à frente. */
+export const CLOCK_OFFSET_ENV = "DIARIA_TEST_CLOCK_OFFSET_DAYS";
 export const TEST_SUITE_ENV = "DIARIA_TEST_SUITE";
 /** Arquivo de teste que originou a árvore de processos (para a mensagem de recusa). */
 export const TEST_SUITE_FILE_ENV = "DIARIA_TEST_SUITE_FILE";
@@ -104,6 +108,10 @@ export function withTestSuiteBarrier(env) {
   return {
     ...env,
     ...emptySecretsEnv(env),
+    // #17822: filho com `env` próprio continua no relógio adiantado.
+    ...(process.env[CLOCK_OFFSET_ENV] && env[CLOCK_OFFSET_ENV] === undefined
+      ? { [CLOCK_OFFSET_ENV]: process.env[CLOCK_OFFSET_ENV] }
+      : {}),
     [TEST_SUITE_ENV]: "1",
     [TEST_SUITE_PRELOAD_ENV]: preload,
     DOTENV_CONFIG_PATH: env.DOTENV_CONFIG_PATH ?? EMPTY_DOTENV_PATH,
@@ -195,6 +203,17 @@ export function isRealDataPath(p) {
 }
 
 const INSTALLED = Symbol.for(`diaria.testSuiteBarrier:${ROOT}`);
+
+/** Troca `holder[key]` preservando `realpath.native`, `util.promisify.custom` etc. */
+function wrap(holder, key, make) {
+  const original = holder[key];
+  if (typeof original !== "function") return;
+  const wrapped = make(original);
+  // Leva também as propriedades não enumeráveis.
+  const { length: _l, name: _n, prototype: _p, ...extras } = Object.getOwnPropertyDescriptors(original);
+  Object.defineProperties(wrapped, extras);
+  holder[key] = wrapped;
+}
 
 function install() {
   const roots = checkoutRoots();
@@ -311,15 +330,6 @@ function install() {
     if (hit === undefined || harmless?.(args)) return null;
     return refuse(`${name} em ${protectedLabel(args[hit])} real (${String(args[hit])})`);
   };
-  const wrap = (holder, key, make) => {
-    const original = holder[key];
-    if (typeof original !== "function") return;
-    const wrapped = make(original);
-    // Leva `realpath.native`, `util.promisify.custom` etc. (inclusive não enumeráveis).
-    const { length: _l, name: _n, prototype: _p, ...extras } = Object.getOwnPropertyDescriptors(original);
-    Object.defineProperties(wrapped, extras);
-    holder[key] = wrapped;
-  };
   for (const name of Object.keys(WRITE_OPS)) {
     wrap(fs, `${name}Sync`, (original) => (...args) => {
       const error = blocked(name, args);
@@ -419,7 +429,86 @@ function install() {
   syncBuiltinESMExports();
 }
 
+// ── relógio adiantado (#17822) ────────────────────────────────────────────
+// Acha teste que vai vencer. Preload em vez de libfaketime: sem apt nem
+// LD_PRELOAD, não mexe no relógio monotônico (timers) e roda no teste local.
+// Desloca `Date` sem argumento, `Date()`, `Date.now()` e, no `stat`, os
+// horários de arquivo recentes: sem isso, arquivo recém-escrito pareceria ter
+// N dias. Não alcança processo que não é Node (bash, git, python), o `Intl` sem
+// data nem `statfs`/`opendir`.
+
+/** Dias → ms; vazio = 0. Valor ilegível é erro: relógio real calado passaria por verde. */
+export function parseClockOffsetMs(raw) {
+  if (raw === undefined || raw === "") return 0;
+  const days = Number(raw);
+  if (!Number.isFinite(days)) throw new Error(`${CLOCK_OFFSET_ENV} inválido: ${JSON.stringify(raw)}`);
+  return Math.round(days * 86_400_000);
+}
+
+function shiftDate(offset) {
+  const RealDate = globalThis.Date;
+  const realNow = RealDate.now.bind(RealDate);
+  const now = () => realNow() + offset;
+  const Shifted = new Proxy(RealDate, {
+    construct: (target, args, newTarget) => Reflect.construct(target, args.length ? args : [now()], newTarget),
+    apply: () => new RealDate(now()).toString(),
+  });
+  RealDate.now = now; // no próprio `Date`: teste que troca `Date.now` continua mandando
+  RealDate.prototype.constructor = Shifted;
+  globalThis.Date = Shifted;
+}
+
+const TIMES = ["atime", "mtime", "ctime", "birthtime"];
+/** Só horário perto do agora REAL é "arquivo escrito nesta run" (checkout,
+ *  Node, shell). Data fixada de propósito (`utimes`, `touch -d`) fica como está.
+ *  Ponto cego: horário fixado a ~N dias atrás do agora adiantado. */
+const RECENT_MS = 2 * 3_600_000;
+
+function shiftFileTimes(offset, realNow) {
+  const RealDate = globalThis.Date; // só para `new` com argumento
+  const shiftStats = (stats) => {
+    if (!stats || stats.mtimeMs === undefined) return stats; // `throwIfNoEntry: false`
+    const big = typeof stats.mtimeMs === "bigint";
+    for (const name of TIMES) {
+      const raw = stats[`${name}Ms`];
+      if (Math.abs(realNow() - Number(raw)) > RECENT_MS) continue;
+      const ms = big ? raw + BigInt(offset) : raw + offset;
+      const props = { [`${name}Ms`]: ms, [name]: new RealDate(Number(ms)) };
+      if (big) props[`${name}Ns`] = stats[`${name}Ns`] + BigInt(offset) * 1_000_000n;
+      for (const [key, value] of Object.entries(props)) {
+        Object.defineProperty(stats, key, { value, writable: true, enumerable: true, configurable: true });
+      }
+    }
+    return stats;
+  };
+  for (const name of ["stat", "lstat", "fstat"]) {
+    wrap(fs, `${name}Sync`, (original) => (...args) => shiftStats(original(...args)));
+    wrap(fs, name, (original) => (...args) => {
+      const callback = args.pop();
+      if (typeof callback !== "function") return original(...args, callback);
+      return original(...args, (error, stats) => callback(error, error ? stats : shiftStats(stats)));
+    });
+    wrap(fs.promises, name, (original) => async (...args) => shiftStats(await original(...args)));
+  }
+  // `FileHandle` não é exportado: o `stat` é trocado em cada handle aberto.
+  wrap(fs.promises, "open", (original) => async (...args) => {
+    const handle = await original(...args);
+    const stat = handle.stat.bind(handle);
+    handle.stat = async (...options) => shiftStats(await stat(...options));
+    return handle;
+  });
+  syncBuiltinESMExports();
+}
+
+function installClockShift(offset) {
+  if (offset === 0) return;
+  const realNow = Date.now.bind(Date); // antes de adiantar e de qualquer mock
+  shiftDate(offset);
+  shiftFileTimes(offset, realNow);
+}
+
 if (process.env[TEST_SUITE_ENV] === "1" && ORIGINAL === SELF && !globalThis[INSTALLED]) {
   globalThis[INSTALLED] = true;
   install();
+  installClockShift(parseClockOffsetMs(process.env[CLOCK_OFFSET_ENV]));
 }
