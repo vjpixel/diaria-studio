@@ -67,11 +67,17 @@ export function toClaudeEnvelope(stdout: string): { envelope: string; ok: boolea
   const r = findAgyResult(stdout) as { status?: string; response?: string; error?: unknown; num_turns?: number; usage?: AgyUsage; finished_reason?: string; denied_actions?: unknown } | undefined;
   const ok = r?.status === "SUCCESS";
   const error = typeof r?.error === "string" ? r.error : r?.error ? JSON.stringify(r.error) : "";
-  // `finished_reason` e `denied_actions` são opcionais: só enriquecem a causa e o registro.
-  const denied = Array.isArray(r?.denied_actions) && r.denied_actions.length ? r.denied_actions : undefined;
-  // Fora do `why`, que vai para o disco sem tarja: a mensagem cita o comando inteiro, e o resumo da etapa a tarja (#13909).
-  const denials = [...(denied ?? []), ...failedTools(stdout).filter((f) => DENIAL.test(f.reason))];
-  const why = [error, r?.finished_reason, denied && `negado: ${JSON.stringify(denied)}`].filter(Boolean).join(" | ");
+  // Negação cita o comando inteiro: fica fora do `why`, que vai para o disco sem tarja, e só em
+  // `permission_denials`, que o resumo da etapa tarja (#13909, #17803).
+  // `denied_actions` é opcional, não apareceu em nenhuma captura real e a forma dos itens é desconhecida;
+  // item que não é objeto vira `reason`, senão o resumo o descarta.
+  const denied: unknown[] = Array.isArray(r?.denied_actions)
+    ? r.denied_actions.map((d) => (d && typeof d === "object" ? d : { reason: String(d) }))
+    : [];
+  const steps = failedTools(stdout).filter((f) => DENIAL.test(f.reason));
+  // São duas visões das mesmas negações: somar contaria em dobro. Vence a lista maior; no empate, a dos passos.
+  const denials = denied.length > steps.length ? denied : steps;
+  const why = [error, r?.finished_reason].filter(Boolean).join(" | ");
   const reason = ok ? "" : `agy ${r?.status ?? "sem resultado"}${why ? `: ${why}` : ""}`.slice(0, 600);
   const u = r?.usage ?? {};
   // `input_tokens` do `agy` já vem sem o cache, como no Claude (#17652: passo com 2.420 de entrada e 10.691 de cache).
