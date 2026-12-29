@@ -53,7 +53,8 @@ export function toClaude(tool, args) {
 
 /** `permissions.ask` do Claude Code (só as entradas de Bash): o `agy` não lê essa lista. */
 export function askedByList(settings, command) {
-  const parts = [command, ...command.split(/&&|\|\||[;|\n]/)].map((c) => c.trim());
+  // Só os pedaços: no comando inteiro o `*` atravessa `&&` e um push inofensivo pediria confirmação.
+  const parts = command.split(/&&|\|\||(?<![>&])&(?![&>])|[;|\n]/).map((c) => c.replace(/^[\s({]+/, "").trim());
   for (const entry of settings.permissions?.ask ?? []) {
     const glob = /^Bash\((.*)\)$/.exec(entry)?.[1]?.replace(/:\*$/, "*");
     if (!glob) continue;

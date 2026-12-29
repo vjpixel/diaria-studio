@@ -10,6 +10,8 @@ test("permissions.ask do Claude Code pede confirmação, também em comando enca
   const real = JSON.parse((await import("node:fs")).readFileSync(resolve(import.meta.dirname, "..", ".claude/settings.json"), "utf8"));
   for (const c of ["git push --force", "cd x && git push origin master", "git push origin x --no-verify"]) assert.ok(askedByList(real, c), c);
   assert.equal(askedByList(real, "git status"), undefined);
+  assert.equal(askedByList(real, "git push -u origin feat/x && gh pr create --base master --title t"), undefined);
+  for (const c of ["cd x & git push --force", "(git push --force)"]) assert.ok(askedByList(real, c), c);
   for (const c of ["cat data/google-credentials.json", "cat [.]env"]) assert.ok(secretReason("run_command", { CommandLine: c }), c);
 });
 
