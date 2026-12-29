@@ -42,12 +42,12 @@ describe("href escapado do Kit (#17496)", () => {
   const url = (c: string) => `${A}?utm_source=newsletter&utm_medium=email&utm_campaign=${c}`;
   const clicks = [clique(url("a"), 2), clique(url("b"), 3)];
 
-  it("desligado até o editor aprovar: a chave segue sem os UTMs", () => {
-    assert.equal(DECODIFICAR_HREF, false);
-    assert.deepEqual(extractLinks(href("a")).map((l) => l.baseUrl), [A]);
+  it("ligado por padrão: a chave guarda os UTMs do href escapado", () => {
+    assert.equal(DECODIFICAR_HREF, true);
+    assert.deepEqual(extractLinks(href("a")).map((l) => l.baseUrl), [`${A}?utm_medium=email&utm_campaign=a`]);
   });
 
-  it("ligado: o clique casa e os dois blocos ficam separados", () => {
+  it("o clique casa e os dois blocos ficam separados", () => {
     const links = extractLinks(href("a") + href("b"), { decodificarHref: true });
     assert.deepEqual(links.map((l) => l.baseUrl), [
       `${A}?utm_medium=email&utm_campaign=a`,

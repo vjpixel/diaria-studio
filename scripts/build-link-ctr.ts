@@ -279,10 +279,11 @@ const KICKER_TD_OPEN_SRC = String.raw`<td(?=[\s>])(?=[^>]*font-weight:\s*bold)(?
 /**
  * #17496: o HTML do Kit grava o `&` do href escapado (`&amp;utm_medium=email`);
  * sem decodificar, os UTMs saem da chave de `baseUrl()` e o clique não casa.
- * DESLIGADO até o editor aprovar: ligar muda o CTR por categoria que o perfil
- * de audiência e a afinidade usam na pontuação. Depois de ligar, rodar `--full`.
+ * Ligado por decisão do editor (29/12/2026): o nosso vídeo sai do CTR por
+ * categoria na LEITURA (`lib/link-ctr-nosso-video.ts`). Linhas antigas do CSV
+ * só ganham os cliques com `--full`.
  */
-export const DECODIFICAR_HREF = false;
+export const DECODIFICAR_HREF = true;
 
 export function extractLinks(
   html: string,

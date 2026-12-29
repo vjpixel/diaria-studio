@@ -63,6 +63,7 @@ import {
   computeH4Trend,
   formatH4Trend,
 } from "./analyze-h4.ts";
+import { ehNossoVideo, idsDosNossosVideos } from "./lib/link-ctr-nosso-video.ts"; // #17496
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = resolve(ROOT, "context/audience-profile.md");
@@ -437,6 +438,7 @@ export function parseCtrFromCsv(csv: string, today: Date = new Date()): CtrParse
   const dates = new Set<string>();
   let filteredAprofunde = 0;
   let filteredNonEditorial = 0;
+  const nossosVideos = idsDosNossosVideos(data); // #17496
 
   const num = (s: string | undefined): number => {
     const v = parseFloat(s ?? "");
@@ -481,8 +483,11 @@ export function parseCtrFromCsv(csv: string, today: Date = new Date()): CtrParse
       map.set(key, existing);
     };
 
-    add(byCategory, category);
-    add(byCatOrigin, `${category}|${origin}`);
+    // #17496: o nosso vídeo não mede interesse por categoria; origem e domínio seguem.
+    if (!ehNossoVideo(rec.base_url, nossosVideos)) {
+      add(byCategory, category);
+      add(byCatOrigin, `${category}|${origin}`);
+    }
     add(byOrigin, origin);
     if (domain && domain.includes(".")) add(byDomain, domain);
   }
