@@ -30,12 +30,26 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgsSimple } from "./lib/cli-args.ts";
+import { applyCliAction, isMainModule, parseArgsSimple, type CliSpec } from "./lib/cli-args.ts";
 import { classifyFetchCompleteness } from "./lib/email-fetch-completeness.ts";
 import { checkLinkTracking } from "./lint-test-email-link-tracking.ts";
 import { testEmailReportPath, type TestEmailLintReport } from "./lib/test-email-lint-report.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI_SPEC: CliSpec = {
+  script: "scripts/run-test-email-lints.ts",
+  values: [
+    "edition-dir",
+    "email-file",
+    "subject-expected-file",
+    "subject-received-file",
+    "prev-title-file",
+    "size-estimate",
+    "html-bytes",
+  ],
+  numeric: ["size-estimate", "html-bytes"],
+  errorExit: 2,
+};
 const LINT_TIMEOUT_MS = 240_000;
 
 /** Um achado cru de qualquer um dos lints (campos variam por lint). */
@@ -64,7 +78,7 @@ const defaultDeps: RunnerDeps = {
     return { code: r.status, stderr: r.error ? r.error.message : (r.stderr ?? "") };
   },
   resolves: async (url) => {
-    const r = await checkLinkTracking(`<a href="${url}">x</a>`, fetch, 1, "delivered");
+    const r = await checkLinkTracking(`<a href="${url}">x</a>`, undefined, 1, "delivered");
     return r.total_urls_checked > 0 && r.issues.length === 0;
   },
 };
@@ -337,32 +351,34 @@ export async function runTestEmailLints(opts: RunOptions, deps: RunnerDeps = def
   return report;
 }
 
-if (isMainModule(import.meta.url)) {
-  const a = parseArgsSimple(process.argv.slice(2));
+async function main(argv: string[]): Promise<number> {
+  const exit = applyCliAction(argv, CLI_SPEC);
+  if (exit !== null) return exit;
+  const a = parseArgsSimple(argv);
   if (!a["edition-dir"] || !a["email-file"] || !existsSync(resolve(a["edition-dir"], "_internal"))) {
     console.error(
       "uso: run-test-email-lints.ts --edition-dir <dir> --email-file <corpo> --subject-expected-file <f> " +
         "[--subject-received-file <f>] [--prev-title-file <f>] [--size-estimate N] [--html-bytes N]",
     );
-    process.exitCode = 2;
-  } else {
-    try {
-      const r = await runTestEmailLints({
-        editionDir: a["edition-dir"],
-        emailFile: a["email-file"],
-        subjectExpectedFile: a["subject-expected-file"],
-        subjectReceivedFile: a["subject-received-file"],
-        prevTitleFile: a["prev-title-file"],
-        sizeEstimate: a["size-estimate"],
-        htmlBytes: a["html-bytes"],
-      });
-      console.log(
-        JSON.stringify({ lint_report: testEmailReportPath(resolve(a["edition-dir"])), status: r.status, failed: r.failed, issues: r.issues }),
-      );
-      process.exitCode = r.failed.length > 0 ? 1 : 0;
-    } catch (e) {
-      console.error(`run-test-email-lints: ${(e as Error).message}`);
-      process.exitCode = 2;
-    }
+    return 2;
+  }
+  try {
+    const r = await runTestEmailLints({
+      editionDir: a["edition-dir"],
+      emailFile: a["email-file"],
+      subjectExpectedFile: a["subject-expected-file"],
+      subjectReceivedFile: a["subject-received-file"],
+      prevTitleFile: a["prev-title-file"],
+      sizeEstimate: a["size-estimate"],
+      htmlBytes: a["html-bytes"],
+    });
+    const lint_report = testEmailReportPath(resolve(a["edition-dir"]));
+    console.log(JSON.stringify({ lint_report, status: r.status, failed: r.failed, issues: r.issues }));
+    return r.failed.length > 0 ? 1 : 0;
+  } catch (e) {
+    console.error(`run-test-email-lints: ${(e as Error).message}`);
+    return 2;
   }
 }
+
+if (isMainModule(import.meta.url)) process.exitCode = await main(process.argv.slice(2));
