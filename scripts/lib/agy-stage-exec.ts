@@ -122,16 +122,19 @@ export function agyPreflight(execFn: Exec, env: NodeJS.ProcessEnv): { error: str
     }
     return { error: null, warning: `preflight do agy não concluiu (${err.message ?? "erro desconhecido"}) — seguindo sem checar.` };
   }
-  // A fração em 0 é omitida do JSON (`omitempty`): balde com id e sem fração é balde vazio.
-  buckets = buckets.map((b) => ({ ...b, remaining_fraction: b.remaining_fraction ?? 0 }));
-  if (!buckets.some((b) => b.id?.startsWith("gemini"))) return { error: null, warning: "`agy usage` sem balde do Gemini — seguindo sem checar a cota." };
+  // Fração ausente é cota desconhecida, não zero (changelog do `agy`: o JSON omite o que não tem).
+  const unknown = !buckets.some((b) => b.id?.startsWith("gemini") && typeof b.remaining_fraction === "number");
   const low = (limit: (b: Bucket) => number) =>
-    buckets.filter((b) => b.remaining_fraction! <= limit(b))
+    buckets.filter((b) => typeof b.remaining_fraction === "number" && b.remaining_fraction <= limit(b))
       .map((b) => `${b.id} ${Math.round(b.remaining_fraction! * 100)}% (volta ${b.reset_time})`);
   const empty = low((b) => (b.id?.startsWith("gemini") ? MIN_QUOTA : -1));
   if (empty.length) return { error: `cota do Gemini no agy esgotada: ${empty.join(", ")}`, warning: null };
   const short = low((b) => LOW_QUOTA[b.id ?? ""] ?? -1);
-  return { error: null, warning: short.length ? `cota baixa no agy: ${short.join(", ")}. Sem cota do Claude, os destaques saem no Gemini.` : null };
+  const warnings = [
+    unknown && "cota do Gemini indisponível no `agy usage` — seguindo sem checar.",
+    short.length && `cota baixa no agy: ${short.join(", ")}. Sem cota do Claude, os destaques saem no Gemini.`,
+  ].filter(Boolean);
+  return { error: null, warning: warnings.join(" ") || null };
 }
 
 export function createAgyStageExec(run: Exec = execFileSync, exists: (p: string) => boolean = existsSync): Exec {

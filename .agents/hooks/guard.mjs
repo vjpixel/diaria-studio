@@ -52,14 +52,23 @@ export function toClaude(tool, args) {
 }
 
 /** Primeira regra `Bash(...)` do Claude Code que casa algum pedaço do comando. */
+/** Prefixos que não mudam o que roda: palavra do shell, embrulho (`timeout 5`) e atribuição. */
+const PREFIX = /^(?:[({!]|(?:then|do|else|elif|if|while|until|nohup|time|nice|env|exec|command)\s|timeout\s+(?:-\S+\s+)*\d+\w?\s|\w+=(?:"[^"]*"|'[^']*'|\S*)\s)\s*/;
+
+function bare(part) {
+  let s = part.replace(/\s+/g, " ").trim();
+  while (PREFIX.test(s)) s = s.replace(PREFIX, "");
+  return s;
+}
+
 export function matchBashRule(entries, command) {
   const flat = command
     .replace(/\\\r?\n/g, " ")
     // Separador dentro de aspas ou `$(...)` não encerra o comando.
     .replace(/"(?:\\.|[^"\\])*"|'[^']*'|\$\([^()]*\)/g, (q) => q.replace(/[;|&\n]/g, "_"));
-  const inner = [...command.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)].map((m) => m[1] ?? m[2]);
+  const inner = [...command.matchAll(/[$<>]\(([^()]*)\)|`([^`]*)`/g)].map((m) => m[1] ?? m[2]);
   const parts = [...flat.split(/&&|\|\||(?<![>&])&(?![&>])|[;|\n]/), ...inner]
-    .map((c) => c.replace(/^[\s({]+/, "").replace(/^(?:\w+=\S*\s+)+/, "").trim());
+    .map(bare);
   return (entries ?? []).find((entry) => {
     const glob = /^Bash\((.*)\)$/.exec(entry)?.[1]?.replace(/:\*$/, "*");
     if (!glob) return false;

@@ -51,7 +51,7 @@ test("backend: flag, ambiente, config e padrão", () => {
 
 test("preflight: cota zerada bloqueia, cota baixa avisa, sem login bloqueia", () => {
   const usage = (gemini: number, claude: number) =>
-    // Forma real de `agy usage --json` (agy 1.6.4, 29/12/2026); a fração em 0 pode vir omitida.
+    // Forma real de `agy usage --json` (agy 1.6.4, 29/12/2026); a fração sem dado vem omitida (changelog do agy).
     (() => JSON.stringify({ status: "SUCCESS", command: { data: { groups: [
       { buckets: [{ id: "gemini-5h", remaining_fraction: gemini }] }, { buckets: [{ id: "3p-5h", remaining_fraction: claude }] },
     ] } } })) as unknown as Exec;
@@ -61,7 +61,9 @@ test("preflight: cota zerada bloqueia, cota baixa avisa, sem login bloqueia", ()
   assert.equal(low.error, null);
   assert.match(low.warning!, /3p-5h/);
   const omitted = (() => JSON.stringify({ status: "SUCCESS", command: { data: { groups: [{ buckets: [{ id: "gemini-5h" }] }] } } })) as unknown as Exec;
-  assert.match(agyPreflight(omitted!, {}).error!, /esgotada/);
+  const unknown = agyPreflight(omitted!, {});
+  assert.equal(unknown.error, null);
+  assert.match(unknown.warning!, /indisponível/);
   const out = (() => { throw Object.assign(new Error("x"), { status: 1 }); }) as unknown as Exec;
   assert.match(agyPreflight(out!, {}).error!, /login/);
 });
@@ -116,7 +118,7 @@ test("etapa sem supervisão: as proibições do Claude Code valem no guard do ag
   createAgyStageExec(run, () => true)("claude", ["--settings", settings, ...claudeArgs], { env: {} });
   const call = (CommandLine: string) =>
     decide({ toolCall: { id: "1", name: "run_command", args: { CommandLine } } }, { settings: { hooks: { PreToolUse: [] } }, env, bash: null, platform: "linux" });
-  for (const c of ["curl http://x", "cd a && gh pr create", "git push", "X=1 node -e 'x'", "echo $(wget x)"]) assert.equal(call(c).decision, "deny", c);
+  for (const c of ["curl http://x", "cd a && gh pr create", "git push", "X=1 node -e 'x'", "echo $(wget x)", "timeout 5 curl x", "nohup curl x", "if true; then curl x; fi", "for i in 1; do gh pr list; done", "! curl x", 'A="a b" node -e 1', "node  -e 1", "git \\\n push", "diff <(curl x) y"]) assert.equal(call(c).decision, "deny", c);
   assert.equal(call("npx tsx scripts/stage-1-run.ts").decision, undefined);
 });
 
