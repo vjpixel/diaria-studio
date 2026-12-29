@@ -76,6 +76,7 @@ function makeForm(opts: { email?: string; optinChecked?: boolean; website?: stri
   // Só "input, button" é usado (achado 4 — esconder/desabilitar tudo no sucesso).
   form.querySelectorAll = (sel: string) =>
     sel === "input, button" ? [email, optin, website, utmSource, utmMedium, utmCampaign, btn] : [];
+  form.children = [email, optin, website, utmSource, utmMedium, utmCampaign, btn, status];
   form.getAttribute = (attr: string) => (attr === "action" ? "https://eia.diar.ia.br/jogar/subscribe" : null);
   form.reset = () => {};
 

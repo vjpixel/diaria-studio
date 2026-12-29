@@ -176,13 +176,33 @@ Limites:
   de atualizar o `agy`.
 - As chamadas com HOME isolado não atualizam o `agy` (`AGY_CLI_DISABLE_AUTO_UPDATE`,
   #17689): no Windows o atualizador segurava a pasta com o HOME isolado. A
-  atualização vem do uso interativo ou de `agy update`.
+  atualização vem do uso interativo ou de `agy update` (ver abaixo).
 
 Regras: https://antigravity.google/docs/cli/permissions.
 
 Ausência de CLI/login, timeout ou falta de imagem falham com exit diferente
 de zero, permitindo que os chamadores acionem seu fallback configurado.
 Não configurar API key como solução para falha de autenticação.
+
+## Manter o `agy` atualizado (`300`, #17705)
+
+Na máquina que só roda automação, atualizar à mão, fora do horário da edição:
+
+```
+agy update
+ls -l "$(command -v agy)"
+```
+
+No `300` o binário é `~/.local/bin/agy`, substituído no lugar. Não há timer
+nem script do repo que o atualize: até 29/12/2026 quem atualizou foi o
+atualizador em segundo plano que o próprio CLI dispara em chamadas com o HOME
+real (uso interativo, backend de etapas), no máximo a cada 15 minutos. O estado
+fica em `~/.gemini/antigravity-cli/updater/update_status.json`. Depois de
+atualizar, rodar uma geração de teste antes da edição seguinte.
+
+O preflight (Etapa 0 e `run-edition-stages.ts`) avisa, sem bloquear, quando o
+binário (com o CLI instalado) tem mais de 14 dias e o atualizador não confirmou nesse prazo que é a
+última versão (`scripts/lib/agy-version.ts`).
 
 ## Limites da validação
 

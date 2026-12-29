@@ -116,6 +116,7 @@ function wireAssinarForm(fetchImpl: (url: string, options: any) => Promise<any>,
   };
   form.querySelector = (sel: string) => selectors[sel] ?? null;
   form.querySelectorAll = (sel: string) => (sel === "input, button" ? [email, optin, website, name, btn] : []);
+  form.children = [email, optin, website, name, btn, status];
   form.getAttribute = (attr: string) => (attr === "action" ? "https://eia.diar.ia.br/jogar/subscribe" : null);
   form.reset = () => {};
 
