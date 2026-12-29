@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agyModelsFor, AgyAgentError, buildAgyArgs, restrictReadTo, denyAllBut, callAgyAgent, matchOutputs, resolveReadable, type AgyAgentCall, type AgyExec } from "../scripts/lib/agy-agent-call.ts";
+import { agyModelsFor, AgyAgentError, parseAgentRun, buildAgyArgs, restrictReadTo, denyAllBut, callAgyAgent, matchOutputs, resolveReadable, type AgyAgentCall, type AgyExec } from "../scripts/lib/agy-agent-call.ts";
 
 const agentMd = "---\nname: writer-destaque\nmodel: claude-opus-5-6\neffort: low\n---\nCORPO DO AGENTE\n";
 const call = (root: string, exec: AgyExec, extra: Partial<AgyAgentCall> = {}) =>
@@ -101,7 +101,7 @@ test("um arquivo devolvido nunca vai para dois destinos", () => {
   assert.throws(() => matchOutputs([{ path: "x/a.md", content: "1" }, { path: "q/z.md", content: "2" }], ["x/a.md", "y/a.md"]), /y\/a\.md/);
 });
 
-test("com imagem a leitura fica restrita à pasta das cópias", () => {
+test("com imagem a leitura fica restrita à pasta das cópias", { skip: process.platform !== "linux" }, () => {
   const tree: Record<string, string[]> = { "/": ["home", "dev"], "/dev": ["shm", "null"], "/dev/shm": ["x", "y"] };
   assert.deepEqual(denyAllBut("/dev/shm/x", (d) => tree[d]), ["read_file(/dev/shm/y)", "read_file(/dev/null)", "read_file(/home)"]);
   const args = restrictReadTo(buildAgyArgs("m", 1000), "/dev/shm/x");
@@ -109,4 +109,12 @@ test("com imagem a leitura fica restrita à pasta das cópias", () => {
   assert.ok(!deny.includes("read_file(*)"));
   assert.ok(deny.includes("command(*)"));
   assert.ok(deny.length > 5);
+});
+
+test("cota se classifica pelo erro do agy, não por ruído de login no stderr", () => {
+  const quota = (error: string, stderr: string) => {
+    try { parseAgentRun({ ...fail(error), stderr }); } catch (e) { return (e as AgyAgentError).quota; }
+  };
+  assert.equal(quota("RESOURCE_EXHAUSTED", "warning: login cache stale"), true);
+  assert.equal(quota("authentication required; quota unknown", ""), false);
 });

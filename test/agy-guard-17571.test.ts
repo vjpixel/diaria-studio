@@ -12,6 +12,7 @@ test("permissions.ask do Claude Code pede confirmação, também em comando enca
   for (const c of ["git push --force", "cd x && git push origin master", "git push origin x --no-verify"]) assert.ok(askedByList(real, c), c);
   assert.equal(askedByList(real, "git status"), undefined);
   assert.equal(askedByList(real, "git push -u origin feat/x && gh pr create --base master --title t"), undefined);
+  for (const c of ["git push origin x \\\n  --force", "git push origin x \\\n --no-verify", "git push origin \\\n master", 'git push origin "$(git branch --show-current | tr -d x)" --force']) assert.ok(askedByList(real, c), c);
   for (const c of ["cd x & git push --force", "(git push --force)"]) assert.ok(askedByList(real, c), c);
   for (const c of ["cat data/google-credentials.json", "cat [.]env"]) assert.ok(secretReason("run_command", { CommandLine: c }), c);
 });
