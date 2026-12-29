@@ -87,6 +87,12 @@ describe("#17820 send_unknown do vertical", () => {
     assert.ok(r.json.problems.some((p) => /threads_profile.*send_unknown.*NÃO reenviar/.test(p)), r.json.problems.join("\n"));
   });
 
+  it("#17863: a mensagem do vertical traz o comando --mark do destino", async () => {
+    const r = await join_(JSON.stringify({ aammdd: ED, entries: [entry("facebook:diaria", "send_unknown")] }));
+    const cmd = `npx tsx scripts/publish-shorts.ts ${ED} --mark facebook:diaria='URL do post'`;
+    assert.ok(r.json.problems.some((p) => p.includes(cmd)), r.json.problems.join("\n"));
+  });
+
   it("sem registro ou com tudo publicado não há aviso; registro ilegível é problema", async () => {
     for (const reg of [null, JSON.stringify({ aammdd: ED, entries: [entry("instagram", "published")] })]) {
       const r = await join_(reg);

@@ -364,6 +364,28 @@ describe("#17717: rodar", () => {
     assert.equal(hasIncompleteSend(out({ rescheduled: 2, skipped: 0, failed: 0 })), false);
   });
 
+  it("#17863: send_unknown de rodada anterior em destino pedido é envio incompleto; de destino não pedido, não", () => {
+    const cmd = ["scripts/publish-shorts.ts", "261229", "--publish", "--only", "instagram"];
+    const out = (sendUnknown: string[], destinations: string[]) =>
+      JSON.stringify(
+        {
+          dry_run: false,
+          items: destinations.map((destination) => ({ destination, mode: "api", action: "skip_done" })),
+          results: [],
+          summary: { published: 0, scheduled: 0, failed: 0, unknown: 0, skipped: 0 },
+          send_unknown: sendUnknown,
+        },
+        null,
+        2,
+      ) + "\n";
+    assert.equal(hasIncompleteSend(out(["instagram"], ["instagram"]), cmd), true);
+    assert.equal(hasIncompleteSend(`linha solta antes\n${out(["instagram"], ["instagram"])}`, cmd), true);
+    assert.equal(hasIncompleteSend(out(["facebook:diaria"], ["instagram"]), cmd), false);
+    assert.equal(hasIncompleteSend(out([], ["instagram"]), cmd), false);
+    // saída ilegível com ambíguo: não dá para saber de quem é, não vira sucesso
+    assert.equal(hasIncompleteSend(out(["facebook:diaria"], ["instagram"]).slice(0, -3), cmd), true);
+  });
+
   it("#17802: claimed vazio e recente é dono gravando; vazio antigo é dono morto", async () => {
     await withHarness(async (h) => {
       await arm(h);
