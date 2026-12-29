@@ -41,6 +41,7 @@ import { runImageScript } from "./lib/run-image-script.ts";
 import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { PIPELINE_LAST_RESORT_FLAG } from "./lib/paid-image-flag.js";
+import { codexLockArgs } from "./lib/codex-solo-lock.ts";
 import { writeImageGeneratorSidecar } from "./lib/shared/image-generator-sidecar.ts"; // #9095
 import { logEvent } from "./lib/run-log.ts"; // #9095
 import { knownAgyVersion } from "./lib/agy-version.ts"; // #17705
@@ -474,14 +475,16 @@ async function main() {
   // #9095: backend que DE FATO gerou a imagem (muda se o fallback assumir).
   let effectiveGenerator: string = generator;
 
-  const runBackend = (script: string, extra: string[] = []): void => {
-    runImageScript(resolve(ROOT, "scripts", script), [sdPromptPath, outJpgPath, filenamePrefix, ...extra], ROOT);
-  };
   const edition = editionFromOutDir(normalizedOutDir);
   // #17649: API do Google depois de todos; `--no-last-resort` = o chamador ainda vai repetir.
   const lastResort = parsed.flags.has("no-last-resort") || args["no-last-resort"]
     ? undefined
     : resolveImageLastResort(platformCfg, edition);
+  const runBackend = (script: string, extra: string[] = []): void => {
+    // #17783: com a API paga à frente, o Codex roda sozinho na máquina (é a repetição em série da Etapa 3).
+    const lockArgs = codexLockArgs(script, lastResort ? "solo" : undefined);
+    runImageScript(resolve(ROOT, "scripts", script), [sdPromptPath, outJpgPath, filenamePrefix, ...lockArgs, ...extra], ROOT);
+  };
   try {
     // #9088/#15090/#16125: fallback opcional do gerador do uso (Codex com login
     // expirado, `agy` ausente/deslogado/sem imagem) pra edição não travar.

@@ -5,13 +5,17 @@
  * compartilhada; a repetição segura o portão e espera as vagas esvaziarem.
  * Dono morto ou trava velha contam como livre (`file-lock.ts`). Sem a trava no
  * prazo, o erro leva `noLastResort`: a imagem falha e não vai para a API.
+ *
+ * #17783: quem pega a trava é o processo que roda o Codex (`codex-image.js` no
+ * CLI, `carrossel-narrativo.ts` no mesmo processo), nunca o pai que o lançou: um
+ * pai com a trava solo esperaria a vaga do próprio filho.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { acquireLock, releaseLock, tryStealOrphan } from "./file-lock.ts";
-import { withoutLastResort } from "./image-backends.ts";
+import { blocksLastResort, withoutLastResort } from "./image-backends.ts";
 
 export interface CodexLockOptions {
   dir?: string;
@@ -26,6 +30,12 @@ export interface CodexLockOptions {
 const SLOT_STALE_MS = 11 * 60_000;
 const GATE_STALE_MS = 25 * 60_000;
 
+/** A trava não veio: `io` = pasta inacessível; `timeout` = outro dono vivo. */
+type LockFailure = Error & { codexLock?: "io" | "timeout" };
+
+const lockError = (kind: "io" | "timeout", message: string): LockFailure =>
+  withoutLastResort(Object.assign(new Error(message), { codexLock: kind }));
+
 const lockDir = (o: CodexLockOptions) => o.dir ?? join(homedir(), ".cache", "diaria-codex-lock");
 
 async function waitFor(tryOnce: () => boolean, o: CodexLockOptions, deadline: number, what: string): Promise<void> {
@@ -34,11 +44,11 @@ async function waitFor(tryOnce: () => boolean, o: CodexLockOptions, deadline: nu
     try {
       ok = tryOnce();
     } catch (e) {
-      throw withoutLastResort(new Error(`trava do Codex inacessível (${(e as Error).message}); imagem não gerada e a API paga não é usada`));
+      throw lockError("io", `trava do Codex inacessível (${(e as Error).message}); imagem não gerada e a API paga não é usada`);
     }
     if (ok) return;
     if (Date.now() >= deadline) {
-      throw withoutLastResort(new Error(`trava do Codex não veio no prazo (${what}, ${lockDir(o)}); imagem não gerada e a API paga não é usada`));
+      throw lockError("timeout", `trava do Codex não veio no prazo (${what}, ${lockDir(o)}); imagem não gerada e a API paga não é usada`);
     }
     o.onWait?.();
     await new Promise((r) => setTimeout(r, o.pollMs ?? 500));
@@ -95,4 +105,115 @@ export async function withCodexSolo<T>(fn: () => Promise<T>, o: CodexLockOptions
   } finally {
     releaseLock(gate);
   }
+}
+
+/** Roda `locked(fn)`; separa a falha da trava (antes de `fn`) da falha de `fn`. */
+async function lockedOr<T>(
+  locked: (run: () => Promise<T>) => Promise<T>,
+  fn: () => Promise<T>,
+  unlocked: (e: LockFailure) => Promise<T>,
+): Promise<T> {
+  let started = false;
+  try {
+    return await locked(() => {
+      started = true;
+      return fn();
+    });
+  } catch (e) {
+    if (started) throw e;
+    return unlocked(e as LockFailure);
+  }
+}
+
+/**
+ * #17783: geração cuja falha não leva direto à API paga. A vaga só avisa as
+ * repetições solo de que há geração em voo: sem ela, gera assim mesmo.
+ */
+export async function withCodexSlotIfAvailable<T>(fn: () => Promise<T>, o: CodexLockOptions = {}): Promise<T> {
+  return lockedOr((run) => withCodexSlot(run, o), fn, (e) => {
+    console.warn(`aviso: gerando sem vaga do Codex (${e.message.split(";")[0]})`);
+    return fn();
+  });
+}
+
+/**
+ * #17783: tentativa que antecede a API paga, sozinha na máquina. Sem a trava no
+ * prazo, falha sem gerar. Pasta de trava inacessível não impede a geração (não
+ * há o que coordenar), mas a falha dela não autoriza a API.
+ */
+export async function withCodexSoloOrUnlocked<T>(fn: () => Promise<T>, o: CodexLockOptions = {}): Promise<T> {
+  return lockedOr((run) => withCodexSolo(run, o), fn, async (e) => {
+    if (e.codexLock !== "io") throw e;
+    console.warn(`aviso: gerando sem trava solo do Codex (${e.message.split(";")[0]})`);
+    try {
+      return await fn();
+    } catch (err) {
+      throw withoutLastResort(err);
+    }
+  });
+}
+
+/**
+ * #17783: 1ª tentativa em paralelo e, se ela falhar em menos de `maxFailureMs`
+ * (falha demorada não cabe no prazo de quem chama), repetição solo.
+ */
+export async function withCodexSoloRetry<T>(
+  fn: () => Promise<T>,
+  o: CodexLockOptions = {},
+  { maxFailureMs = Infinity, now = Date.now }: { maxFailureMs?: number; now?: () => number } = {},
+): Promise<T> {
+  let t0 = now();
+  try {
+    return await withCodexSlotIfAvailable(() => {
+      t0 = now();
+      return fn();
+    }, { ...o, waitMs: Math.min(o.waitMs ?? SHORT_SLOT_WAIT_MS, SHORT_SLOT_WAIT_MS) });
+  } catch (e) {
+    if (blocksLastResort(e) || now() - t0 >= maxFailureMs) throw e;
+    console.warn(`${(e as Error).message}; repetindo uma vez, sozinho, antes da API paga`);
+    return withCodexSoloOrUnlocked(fn, o);
+  }
+}
+
+// ── CLI do `codex-image.js` (#17783) ──────────────────────────────────────
+
+/** `solo`: a chamada é a que antecede a API paga. `retry-solo`: tenta em paralelo e repete solo. */
+export type CodexLockMode = "slot" | "solo" | "retry-solo";
+
+// Cabem no teto de 15 min do job da Etapa 3 (`IMAGE_JOB_TIMEOUT_MS`), que
+// também paga o `agy` (240 s), o Codex (300 s) e a API.
+export const CODEX_SLOT_WAIT_S = 120;
+export const CODEX_SOLO_WAIT_S = 180;
+const SHORT_SLOT_WAIT_MS = 15_000;
+/** `retry-solo` (É IA?, janela de 10 min): só repete falha rápida, como limite de concorrência. */
+const RETRY_SOLO_MAX_FAILURE_MS = 30_000;
+
+/** Flags de trava para o script de geração; só o `codex-image.js` as entende. */
+export function codexLockArgs(script: string, mode: Exclude<CodexLockMode, "slot"> | undefined, waitS?: number): string[] {
+  if (!mode || !script.endsWith("codex-image.js")) return [];
+  return [`--${mode}`, ...(waitS === undefined ? [] : ["--lock-wait", String(waitS)])];
+}
+
+/** Separa `--solo`, `--retry-solo` e `--lock-wait N` dos demais argumentos. */
+export function parseCodexLockArgs(argv: string[]): { rest: string[]; mode: CodexLockMode; waitS?: number } {
+  const rest: string[] = [];
+  let mode: CodexLockMode = "slot";
+  let waitS: number | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--solo") mode = "solo";
+    else if (argv[i] === "--retry-solo") mode = "retry-solo";
+    else if (argv[i] === "--lock-wait") {
+      waitS = Number(argv[++i]);
+      if (!Number.isFinite(waitS) || waitS < 0) throw new Error("--lock-wait exige segundos (número >= 0)");
+    } else rest.push(argv[i]!);
+  }
+  return { rest, mode, waitS };
+}
+
+export function runCodexLocked<T>(mode: CodexLockMode, waitS: number | undefined, fn: () => Promise<T>, o: CodexLockOptions = {}): Promise<T> {
+  const waitMs = (waitS ?? (mode === "slot" ? CODEX_SLOT_WAIT_S : CODEX_SOLO_WAIT_S)) * 1000;
+  const lock = { ...o, waitMs };
+  if (mode === "solo") return withCodexSoloOrUnlocked(fn, lock);
+  if (mode === "retry-solo") return withCodexSoloRetry(fn, lock, { maxFailureMs: RETRY_SOLO_MAX_FAILURE_MS });
+  return withCodexSlotIfAvailable(fn, lock);
 }

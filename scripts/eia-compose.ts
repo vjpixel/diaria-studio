@@ -66,6 +66,9 @@ import { logEvent } from "./lib/run-log.ts"; // #4620
 import { knownAgyVersion } from "./lib/agy-version.ts";
 import { redactSecrets } from "./lib/redact-secrets.ts";
 import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, resolveImageLastResort, LAST_RESORT_SCRIPT, retryOnce, withoutLastResort, signalFromExit, type ImageFallback, type ImageLastResort, type ImageGeneratorName } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125, #17649
+import { CODEX_SOLO_WAIT_S, codexLockArgs } from "./lib/codex-solo-lock.ts";
+// @ts-expect-error — módulo JS sem tipos
+import { EXIT_NO_LAST_RESORT } from "./lib/exit-code.js";
 import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { PIPELINE_LAST_RESORT_FLAG } from "./lib/paid-image-flag.js";
@@ -1430,6 +1433,11 @@ export function stderrTail(stderr: string, max = 400): string {
 // então o agy só é repetido quando falha rápido.
 export const EIA_RETRY_MAX_FAILURE_MS = 30_000;
 
+/** #17783: segundos de espera pela trava solo do Codex que ainda cabem nos 10 min do É IA?. */
+export function eiaSoloWaitS(elapsedS: number, codexTimeoutS: number): number {
+  return Math.max(15, Math.min(CODEX_SOLO_WAIT_S, Math.floor(600 - elapsedS - codexTimeoutS - 30)));
+}
+
 /**
  * Os dois degraus por assinatura do É IA?. #17649: com a API paga ligada o
  * principal é repetido uma vez, e falha ao remontar o prompt da reserva é erro
@@ -1475,7 +1483,7 @@ function runNode(cmd: string, args: string[]): void {
     }
     throw Object.assign(new Error(
       `[runNode FATAL] ${cmd} exited ${status === null ? "abnormal" : `with code ${status}`}.${hint}`,
-    ), { signal: r.signal ?? signalFromExit(r.status) });
+    ), { signal: r.signal ?? signalFromExit(r.status), noLastResort: r.status === EXIT_NO_LAST_RESORT });
   }
 }
 
@@ -1712,6 +1720,11 @@ async function main(): Promise<number | void> {
   // dois segue sendo erro, sem API paga (#16277). O backend que de fato
   // gerou vai para o 01-eia-meta.json (#16032).
   const lastResort = resolveImageLastResort(platformCfg, edition); // #17649
+  // #17783: flags de trava do Codex (vazio para os outros geradores). Com a API
+  // paga à frente, a falha rápida é repetida sozinha na máquina.
+  const codexTimeoutS = (platformCfg as { codex?: { timeout_seconds?: number } }).codex?.timeout_seconds ?? 300;
+  const lockArgs = (script: string): string[] =>
+    codexLockArgs(script, lastResort ? "retry-solo" : undefined, eiaSoloWaitS(process.uptime(), codexTimeoutS));
   const outcome = await runWithImageFallback({
     lastResort,
     runLastResort: () => {
@@ -1739,7 +1752,7 @@ async function main(): Promise<number | void> {
       logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${failed}, fallback para ${fb}`, details: { causa: (e as Error).message } });
     },
     ...eiaImageSteps(lastResort, {
-      primary: () => runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_"]),
+      primary: () => runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_", ...lockArgs(imageScriptName)]),
       // #9110 item 5 / #4620: o prompt foi resolvido pro gerador primário (multilíngue, pode
       // estar em pt-BR). Fallback comfyui/cloudflare precisa de EN — re-resolve
       // a descrição pro backend do fallback antes de gerar.
@@ -1762,7 +1775,7 @@ async function main(): Promise<number | void> {
         }
       },
       // #9110 item 5: mapa único compartilhado com image-generate.ts.
-      fallback: (fb) => runNode(`scripts/${IMAGE_FALLBACK_SCRIPTS[fb]}`, [sdPromptPath, iaPath, "diaria_eia_"]),
+      fallback: (fb) => runNode(`scripts/${IMAGE_FALLBACK_SCRIPTS[fb]}`, [sdPromptPath, iaPath, "diaria_eia_", ...lockArgs(IMAGE_FALLBACK_SCRIPTS[fb])]),
     }),
   }).catch((e: unknown) => {
     console.error(`eia-compose: ${noPaidFallbackMessage(effectiveImageBackend(imageGenerator), resolveImageFallbackForUse(platformCfg, "eia"), lastResort)}`);
