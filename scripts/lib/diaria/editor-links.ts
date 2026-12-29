@@ -190,21 +190,53 @@ interface CutContext {
   inCapped: Set<string>;
 }
 
+/** Remoção de `url` gravada por um passo que corta item (arquivo de `_internal/`). */
+function removalRecords(internalDir: string, url: string): { notRead?: string; cap?: string; lancamento?: string } {
+  const key = urlKey(url);
+  const match = (e: Rec): boolean => urlKey(str(e.url)) === key;
+  const file = (name: string): Rec => (readJson(join(internalDir, name)) ?? {}) as Rec;
+  const dropped = list(file("source-not-read-dropped.json").dropped).find(match);
+  const cap = list(file("02-caps-removed.json").removed).find(match);
+  return {
+    notRead: dropped && `página não lida, descartado pela rodada --no-gates (${str(dropped.reason)})`,
+    cap: cap && `teto da seção (${str(cap.reason)})`,
+    lancamento: Object.values(file("02-lancamentos-removed.json")).some((v) => list(v).some(match))
+      ? "recusado em LANÇAMENTOS (validate-lancamentos)"
+      : undefined,
+  };
+}
+
+/**
+ * Link trocado cujo substituto saiu do texto depois. A causa do corte só entra
+ * se algum arquivo a registrou: o motivo da troca não explica o corte.
+ */
+function swappedThenCutReason(swap: EditorLinkSwap, swaps: EditorLinkSwap[], ctx: CutContext): string {
+  let to = swap.to;
+  const seen = new Set([urlKey(swap.from)]);
+  while (!seen.has(urlKey(to))) {
+    seen.add(urlKey(to));
+    to = swaps.filter((s) => urlKey(s.from) === urlKey(to)).at(-1)?.to ?? to;
+  }
+  const r = removalRecords(ctx.internalDir, to);
+  // Item ainda no capped: registro de teto/LANÇAMENTOS é anterior à troca.
+  const cause = r.notRead ?? (ctx.inCapped.has(urlKey(to)) ? undefined : (r.cap ?? r.lancamento));
+  const base = `trocado por ${to} (${swap.reason}), e o substituto foi depois cortado do texto`;
+  return cause ? `${base}: ${cause}` : base;
+}
+
 /** Motivo registrado pelo pipeline para o link não estar no texto. */
 function cutReason(link: EditorLink, ctx: CutContext): string {
   const key = urlKey(link.url);
   const match = (e: Rec): boolean => urlKey(str(e.url)) === key;
   const file = (name: string): Rec => (readJson(join(ctx.internalDir, name)) ?? {}) as Rec;
 
-  const dropped = list(file("source-not-read-dropped.json").dropped).find(match);
-  if (dropped) return `página não lida, descartado pela rodada --no-gates (${str(dropped.reason)})`;
+  const records = removalRecords(ctx.internalDir, link.url);
+  if (records.notRead) return records.notRead;
   if (ctx.inCapped.has(key)) return "retirado do texto depois da aprovação (corte no gate ou na escrita)";
-  const cap = list(file("02-caps-removed.json").removed).find(match);
-  if (cap) return `teto da seção (${str(cap.reason)})`;
+  if (records.cap) return records.cap;
   if (ctx.inApproved.has(key)) return "está no 01-approved.json e não no 01-approved-capped.json (teto da seção ou retirado depois)";
 
-  const lanc = file("02-lancamentos-removed.json");
-  if (Object.values(lanc).some((v) => list(v).some(match))) return "recusado em LANÇAMENTOS (validate-lancamentos)";
+  if (records.lancamento) return records.lancamento;
 
   const windowDrop =
     list(file("tmp-filtered.json").removed).find(match) ??
@@ -264,8 +296,12 @@ export function resolveEditorLinkFates(editionDir: string): EditorLinkFate[] {
           !editorKeys.has(urlKey(p.url)) &&
           md.has(urlKey(p.url)),
       )?.url;
+    if (!replacement) {
+      // Sem 02-reviewed.md nada foi cortado do texto ainda.
+      const reason = !swap ? cutReason(link, ctx) : md.size > 0 ? swappedThenCutReason(swap, swaps, ctx) : swap.reason;
+      return { ...link, status: "cortado", reason };
+    }
     const reason = swap?.reason ?? cutReason(link, ctx);
-    if (!replacement) return { ...link, status: "cortado", reason };
     return { ...link, status: "trocado", replaced_by: replacement, where: whereOf(urlKey(replacement)), reason };
   });
 }

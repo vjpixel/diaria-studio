@@ -113,7 +113,9 @@ describe("#17580 — source-not-read marca o envio do editor", () => {
       `**RADAR**\n\n**[Device check disabled](${BLOCKED})**\nResumo.\n`,
     );
     try {
-      assert.match(checkSourceNotRead(e.dir).map((v) => v.message).join("\n"), /\[enviado pelo editor\] /);
+      const msg = checkSourceNotRead(e.dir).map((v) => v.message).join("\n");
+      assert.match(msg, /\[enviado pelo editor\] /);
+      assert.match(msg, /swap-pool-link\.ts [^`]*--reason-file \{ARQ_MOTIVO\}/);
     } finally {
       e.done();
     }
@@ -248,5 +250,42 @@ describe("#17633 — motivo da troca manual e item do 4º post", () => {
     } finally {
       e.done();
     }
+  });
+});
+
+describe("#17633 — substituto cortado depois da troca", () => {
+  const other = "https://third.example.org/story";
+  const files = (extra: Record<string, unknown> = {}) => ({
+    "tmp-articles-raw.json": RAW,
+    "tmp-clustered.json": { clusters },
+    "editor-link-swaps.json": { swaps: [{ from: BLOCKED, to: other, reason: "troca manual: outra fonte", at: "x" }] },
+    ...extra,
+  });
+  const md = `**RADAR**\n\n**[Outro item](${OUTSIDE})**\nResumo.\n`;
+  const fate = (f: Record<string, unknown>, text?: string) => {
+    const e = edition(f, text);
+    try {
+      return resolveEditorLinkFates(e.dir).find((x) => x.url === BLOCKED)!;
+    } finally {
+      e.done();
+    }
+  };
+  const base = `trocado por ${other} (troca manual: outra fonte), e o substituto foi depois cortado do texto`;
+
+  it("sem registro do corte, não atribui causa", () => {
+    const got = fate(files(), md);
+    assert.equal(got.status, "cortado");
+    assert.equal(got.reason, base);
+  });
+
+  it("com o corte registrado, mostra a causa; teto anterior à troca (item no capped) não vale", () => {
+    const caps = { "02-caps-removed.json": { removed: [{ url: other, reason: "radar cheio" }] } };
+    assert.equal(fate(files(caps), md).reason, `${base}: teto da seção (radar cheio)`);
+    const capped = { ...caps, "01-approved-capped.json": { radar: [{ url: other }] } };
+    assert.equal(fate(files(capped), md).reason, base);
+  });
+
+  it("sem 02-reviewed.md não fala em corte", () => {
+    assert.equal(fate(files()).reason, "troca manual: outra fonte");
   });
 });
