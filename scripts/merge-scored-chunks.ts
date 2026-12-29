@@ -265,7 +265,7 @@ export function mergeChunks(
     if (has) scoredCount++;
     const baseScore = scoreByUrl.get(article.url) ?? 0;
     // #3920: bônus de cobertura determinístico — +5 por fonte extra do cluster
-    // same-story (cluster_sources[] anexado pelo dedup). Aplicado ANTES da
+    // same-story (cluster_sources[] anexado pelo dedup ou pelo topic-cluster). Aplicado ANTES da
     // seleção (finalists → scorer-select) pra empurrar histórias muito cobertas
     // pra destaque. Registrado em score_base/score_bonus_coverage pra auditoria.
     const clusterSources = (article as { cluster_sources?: unknown[] }).cluster_sources;

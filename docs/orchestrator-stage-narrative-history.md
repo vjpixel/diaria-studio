@@ -162,6 +162,21 @@ Desde o #4281, qualquer erro nesse passo é sempre halt banner.
 
 ## Stage 4 (revisão)
 
+### stage-4-gate-casos-reais-17659
+
+- Caso 260922: `data/` é uma pasta sincronizada por Google Drive, e uma
+  sequência de renames manuais em rodízio (a→tmp→b) dentro dela é o padrão que
+  o provedor de sync pode "resolver" descartando uma versão minutos depois, sem
+  erro visível.
+- Edição 260930: sem re-baixar a fonte depois da troca, o fact-checker leu o
+  texto do destaque antigo.
+- Edição 261008: os 2 `writer-destaque` do gate voltaram com "não li os 4
+  arquivos de contexto" (prompt de re-disparo enxuto).
+- Edição 261009: o hook #9132 recusou `02-d1-prompt-new.md` e o agente
+  respondeu "gravei".
+- Edição 261118, D3: "Pesquisas recentes mostram que..." virou "O estudo parte
+  de um alerta" ao cortar a atribuição vaga.
+
 ### stage-4-video-nao-youtube-caso-real
 
 Caso real, edição 260709: a página oficial da OpenAI hospedando a

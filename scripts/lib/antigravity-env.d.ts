@@ -11,6 +11,7 @@ export interface CleanupOptions {
 export declare function removeDirBestEffort(dir: string, options?: CleanupOptions): boolean;
 export declare function createIsolatedHome(
   env: Record<string, string | undefined>,
-  options?: CleanupOptions & { symlink?: (target: string, path: string) => void },
+  options?: CleanupOptions & { symlink?: (target: string, path: string) => void; tmpDir?: string },
 ): { home: string; env: Record<string, string | undefined>; cleanup: () => boolean };
+export declare function sweepStaleHomes(options?: { tmpDir?: string; now?: number }): void;
 export declare function trackTempDir(dir: string, options?: CleanupOptions): () => boolean;
