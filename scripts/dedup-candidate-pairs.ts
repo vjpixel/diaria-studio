@@ -13,6 +13,9 @@
  *     ("Links usados" de `data/past-editions.md`, linhas `- url — título`);
  *   - cada item contra os outros itens da própria edição.
  *
+ * #17603: fora da janela de N edições, só os DESTAQUES dos últimos 30 dias, e
+ * só quando citam a mesma instituição de pesquisa num estudo/relatório.
+ *
  * #16636: o mesmo projeto de lei dos dois lados (`billConceptsIn`, no texto
  * publicado em `02-reviewed.md` da edição passada também) basta sozinho.
  *
@@ -37,6 +40,8 @@ import { parseDestaques } from "./lib/destaques-parse.ts";
 import { parseSections } from "./lib/newsletter-parse.ts";
 import { billConceptsIn } from "./lib/bill-concepts.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
+import { recentEditionDirs } from "./lib/past-editions-extract.ts";
+import { sharedStudyPublishers, STUDY_RECURRENCE_WINDOW_DAYS, type StudyItem } from "./lib/study-source-recurrence.ts";
 import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
 import { canonicalize } from "./lib/url-utils.ts";
 
@@ -246,6 +251,52 @@ export function findCandidatePairs(
   return out.sort((x, y) => y.shared.length - x.shared.length);
 }
 
+/**
+ * #17603: DESTAQUES publicados nos últimos `days` dias, lidos do
+ * `02-reviewed.md`. Fail-soft por edição, com aviso no stderr.
+ */
+export function readPastHighlights(editionsDir: string, beforeAammdd: string, days = STUDY_RECURRENCE_WINDOW_DAYS): PairItem[] {
+  const dirs = enumerateEditionDirs(editionsDir);
+  const out: PairItem[] = [];
+  for (const aammdd of recentEditionDirs(editionsDir, 0, beforeAammdd, days)) {
+    const file = resolve(dirs.get(aammdd)!, "02-reviewed.md");
+    if (!existsSync(file)) continue;
+    try {
+      for (const i of readEditionItems(readFileSync(file, "utf8"))) {
+        if (/^D\d$/.test(i.label)) out.push({ label: aammdd, edition: aammdd, title: i.title, url: i.url, fullText: i.fullText });
+      }
+    } catch (e) {
+      process.stderr.write(`dedup-candidate-pairs: WARN — ${file} ilegível (${(e as Error).message}); destaques fora da comparação.\n`);
+    }
+  }
+  return out;
+}
+
+const studyItem = (i: PairItem): StudyItem => ({
+  label: i.label,
+  title: i.title,
+  url: i.url,
+  summary: `${i.extra ?? ""} ${i.fullText ?? ""} ${slugText(i.url)}`,
+});
+
+/**
+ * #17603: pares extras, só contra destaques passados, pela instituição do
+ * estudo/relatório. Devolve apenas o que `pairs` ainda não tem.
+ */
+export function findStudyPairs(edition: PairItem[], highlights: PairItem[], pairs: CandidatePair[]): CandidatePair[] {
+  const key = (a: PairItem, b: PairItem) => `${canonicalize(a.url)} ${b.edition} ${canonicalize(b.url)}`;
+  const have = new Set(pairs.filter((p) => p.scope === "past").map((p) => key(p.a, p.b)));
+  const out: CandidatePair[] = [];
+  for (const a of edition) {
+    for (const b of highlights) {
+      if (have.has(key(a, b))) continue;
+      const shared = sharedStudyPublishers(studyItem(a), studyItem(b));
+      if (shared.length > 0) out.push({ scope: "past", a, b, shared: shared.map((s) => `estudo: ${s}`) });
+    }
+  }
+  return out;
+}
+
 function cell(s: string): string {
   return s.replace(/\|/g, "/").replace(/\s+/g, " ").trim();
 }
@@ -285,6 +336,7 @@ function main(): void {
     resolve(args["editions-dir"] ?? "data/editions"),
   );
   const pairs = findCandidatePairs(edition, past, minShared);
+  pairs.push(...findStudyPairs(edition, readPastHighlights(resolve(args["editions-dir"] ?? "data/editions"), aammdd), pairs));
   if (process.argv.includes("--json")) {
     process.stdout.write(JSON.stringify({ edition_items: edition.length, past_items: past.length, pairs }, null, 2) + "\n");
     return;

@@ -26,7 +26,7 @@ import { isMainModule, parseArgsSimple, findUnknownFlags } from "./lib/cli-args.
 import { logEvent, type RunLogEvent } from "./lib/run-log.ts";
 import { getRulesForStage } from "./lib/invariant-checks/index.ts";
 import { DEDUP_PRESET_RULES } from "./check-invariants.ts";
-import { findCandidatePairs, readEditionItems, readPastItems, withPublishedText, type PairItem } from "./dedup-candidate-pairs.ts";
+import { findCandidatePairs, findStudyPairs, readEditionItems, readPastHighlights, readPastItems, withPublishedText, type PairItem } from "./dedup-candidate-pairs.ts";
 import {
   DEDUP_PAIRS_REL,
   DEDUP_RESULT_REL,
@@ -104,6 +104,7 @@ function resultFrom(list: DedupPairsFile, over: Partial<DedupResult>): DedupResu
     edition_items: list.edition_items,
     past_items: list.past_items,
     window: list.window,
+    study_pairs: list.study_pairs,
     findings: [],
     preset: list.preset,
     ...over,
@@ -154,12 +155,12 @@ export function prepareDedup(editionDir: string, opts: PrepareOptions = {}, deps
     if (edition.length === 0) throw new Error("nenhum item lido do 02-reviewed.md");
     const pastPath = resolve(opts.pastPath ?? "data/past-editions.md");
     if (!existsSync(pastPath)) throw new Error("past-editions.md ausente");
-    const past = withPublishedText(
-      readPastItems(readFileSync(pastPath, "utf8"), aammdd, window),
-      resolve(opts.editionsDir ?? "data/editions"),
-    );
+    const editionsDir = resolve(opts.editionsDir ?? "data/editions");
+    const past = withPublishedText(readPastItems(readFileSync(pastPath, "utf8"), aammdd, window), editionsDir);
     if (past.length === 0) throw new Error("past-editions.md sem item de edição anterior");
-    const pairs = findCandidatePairs(edition, past).map((p, i) => ({
+    const byConcept = findCandidatePairs(edition, past);
+    const byStudy = findStudyPairs(edition, readPastHighlights(editionsDir, aammdd), byConcept);
+    const pairs = [...byConcept, ...byStudy].map((p, i) => ({
       id: `p${i + 1}`,
       scope: p.scope,
       shared: p.shared,
@@ -180,6 +181,7 @@ export function prepareDedup(editionDir: string, opts: PrepareOptions = {}, deps
       edition_items: edition.length,
       past_items: past.length,
       window,
+      study_pairs: byStudy.length,
       preset,
       preset_error: presetError,
       pairs,

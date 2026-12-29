@@ -55,6 +55,8 @@ export interface DedupPairsFile {
   edition_items: number;
   past_items: number;
   window: number;
+  /** #17603: quantos de `pairs` vieram só da instituição do estudo (destaques de 30 dias). */
+  study_pairs?: number;
   preset: PresetFinding[];
   preset_error: string | null;
   pairs: DedupPair[];
@@ -79,6 +81,7 @@ export interface DedupResult {
   edition_items: number;
   past_items: number;
   window: number;
+  study_pairs?: number;
   findings: DedupFinding[];
   preset: PresetFinding[];
 }
@@ -164,6 +167,7 @@ export function renderDedupResult(r: DedupResult): string {
     lines.push(
       `Li ${r.pairs_read} par(es) candidato(s) (${r.edition_items} itens da edição x ${r.past_items} das últimas ${r.window} edições e entre si).`,
     );
+    if (r.study_pairs) lines.push(`Inclui ${r.study_pairs} par(es) de mesmo estudo/instituição contra destaques dos últimos 30 dias.`);
     if (r.pairs_read === 0) lines.push("Nenhum par passou do mínimo de termos em comum, o que não prova ausência de repetição.");
     else if (r.findings.length === 0) lines.push("A leitura não achou repetição nem continuação.");
     else lines.push(`${rep.length} repetição(ões), ${cont.length} continuação(ões).`);
