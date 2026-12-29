@@ -71,6 +71,25 @@ describe("cobertura no topic-cluster (#17676)", () => {
     assert.equal(rankWithinCluster([paid, open])[0].url, open.url);
   });
 
+  it("página paga cadastrada não perde para página que ninguém confirmou aberta, nem para repositório", () => {
+    const paid: Article = { url: "https://www.bloomberg.com/a", title: "Furo", verify_verdict: "paywall", highlight_only: true };
+    for (const other of [
+      { url: "https://qz.com/a", verify_verdict: "anti_bot" },
+      { url: "https://qz.com/a", verify_verdict: "needs_reverify" },
+      { url: "https://github.com/x/y", verify_verdict: "accessible" },
+    ]) {
+      const ranked = rankWithinCluster([{ ...other, title: "Outro", discovered_source: true }, paid]);
+      assert.equal(ranked[0].url, paid.url, other.verify_verdict);
+    }
+  });
+
+  it("não altera os artigos de entrada", () => {
+    const input = [STORY[0], { ...STORY[1], cluster_sources: [{ url: "https://qz.com/z", title: "(newsletter:X)" }] }];
+    const before = structuredClone(input);
+    clusterBucket(input, 0.5, [[0, 1]]);
+    assert.deepEqual(input, before);
+  });
+
   it("título placeholder de newsletter não vence a cobertura com título real", () => {
     const ranked = rankWithinCluster([
       { url: "https://t.co/abc", title: "(newsletter:AI Breakfast)" },

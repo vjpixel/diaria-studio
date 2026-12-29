@@ -18,7 +18,7 @@
  *         clusters pra rastreabilidade.
  *
  * Ranking intra-cluster:
- *   1. Página aberta antes de página paga.
+ *   1. Página paga por último, se há veículo confirmado como aberto.
  *   2. Fonte cadastrada (discovered_source=false) antes de discovered.
  *   3. Título real antes de placeholder (`(newsletter:X)`).
  *   4. Score maior primeiro (se presente).
@@ -296,12 +296,16 @@ export function clusterArticles(
   return clusters.map((c) => ({ members: c.members, similarityMin: c.similarityMin, method: c.method }));
 }
 
+/** Hospedam código e modelo de qualquer um: não são veículo cobrindo o fato. */
+const NOT_OUTLETS = new Set(["github.com", "huggingface.co"]);
+
 /**
  * Dentro de cada cluster, rankeia por: submissão do editor (entre duas, a de
  * página acessível, #17580) > domínio oficial
- * (#8722) > página aberta > paga (#17676: o gate 4 acusa erro quando o destaque
- * é pago e há fonte aberta) > fonte cadastrada > discovered, título real > placeholder, score maior > menor, ordem
- * original como desempate.
+ * (#8722) > página paga por último, só se há veículo confirmado como aberto
+ * (#17676: aí o gate 4 acusa erro no destaque pago; sem confirmação, o furo pago
+ * fica) > fonte cadastrada > discovered, título real > placeholder, score maior
+ * > menor, ordem original como desempate.
  *
  * #8722: o `top_url` é o único membro que segue pro scoring. Sem os dois
  * primeiros critérios, o link oficial (`anthropic.com/...`, inclusive
@@ -316,6 +320,9 @@ export function rankWithinCluster(members: Article[]): Article[] {
     if (isOfficialLancamentoUrl(a.url)) return 1;
     return 2;
   };
+  const hasOpenOutlet = members.some(
+    (a) => a.verify_verdict === "accessible" && !NOT_OUTLETS.has(registrableDomain(a.url) ?? ""),
+  );
   return [...members]
     .map((a, originalIndex) => ({ a, originalIndex, t: tier(a) }))
     .sort((x, y) => {
@@ -324,7 +331,8 @@ export function rankWithinCluster(members: Article[]): Article[] {
         const blocked = (a: Article): number => (a.verify_verdict === "accessible" ? 0 : 1);
         if (blocked(x.a) !== blocked(y.a)) return blocked(x.a) - blocked(y.a);
       }
-      const paid = (a: Article): number => (a.highlight_only === true || a.verify_verdict === "paywall" ? 1 : 0);
+      const paid = (a: Article): number =>
+        hasOpenOutlet && (a.highlight_only === true || a.verify_verdict === "paywall") ? 1 : 0;
       if (paid(x.a) !== paid(y.a)) return paid(x.a) - paid(y.a);
       const xDisc = x.a.discovered_source ? 1 : 0;
       const yDisc = y.a.discovered_source ? 1 : 0;
@@ -351,9 +359,6 @@ function keepEditorAlternates(top: Article, losers: Article[]): Article {
   return alternates.length > 0 ? { ...top, editor_alternates: alternates } : top;
 }
 
-/** Hospedam código e modelo de qualquer um: não são veículo cobrindo o fato. */
-const NOT_OUTLETS = new Set(["github.com", "huggingface.co"]);
-
 /**
  * #17676: os links dobrados viram `cluster_sources` do vencedor, que é o que o
  * bônus de cobertura conta. Um por veículo: outra página do mesmo site não é
@@ -373,8 +378,8 @@ function keepCoverage(top: Article, losers: Article[]): Article {
       continue;
     }
     seen.add(outlet(s.url));
-    if (s.title && isPlaceholderTitle(s.title)) delete s.title;
-    added.push(s);
+    const { title, ...untitled } = s;
+    added.push(title && isPlaceholderTitle(title) ? untitled : s);
   }
   return {
     ...top,
