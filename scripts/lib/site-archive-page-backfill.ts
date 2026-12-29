@@ -227,8 +227,18 @@ function backfillSeo(html: string, ctx: BackfillContext): { html: string; change
 function backfillNav(html: string, ctx: BackfillContext): { html: string; changed: boolean } {
   const navHtml = buildArchiveNeighborNavHtml(ctx.prev, ctx.next);
   if (!navHtml) return { html, changed: false };
-  const out = html.replace(/<body[^>]*>/i, (full) => `${full}${navHtml}`);
-  return { html: out, changed: true };
+  return { html: insertArchiveNav(html, navHtml), changed: true };
+}
+
+export const GLOBAL_NAV_BLOCK_RE = /<nav class="dnav"[^>]*data-site-nav="global"[^>]*>[\s\S]*?<\/nav>/i;
+
+/**
+ * #17751: a nav de edições vem sempre depois do menu do site. Página que ainda
+ * não tem menu a recebe no topo do `<body>`, e o menu entra acima depois.
+ */
+export function insertArchiveNav(html: string, navHtml: string): string {
+  const anchor = GLOBAL_NAV_BLOCK_RE.test(html) ? GLOBAL_NAV_BLOCK_RE : /<body[^>]*>/i;
+  return html.replace(anchor, (full) => `${full}${navHtml}`);
 }
 
 const ARCHIVE_NAV_BLOCK_RE = /<nav class="archive-nav"[^>]*>[\s\S]*?<\/nav>/i;
