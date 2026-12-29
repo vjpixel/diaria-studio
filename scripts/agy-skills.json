@@ -22,7 +22,7 @@
       "notes": [
         "Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.",
         "Fase `continue` do Stage 0: passe `--mcp-chrome false --mcp-gmail false`. O check de falhas de CI (Gmail) vira `gh run list --branch master --status failure --limit 10`; em etapa sem supervisão o guard nega `gh`: registre no log que não foi checado e siga. Beehiiv: pule.",
-        "`source-researcher` e `discovery-searcher` não rodam aqui (termos do Google), nem `search_web` para achar links. Vale só a busca da Brave que o runner faz (Path A). Se ela sair 3 (sem chave), não faça o Path B: pare e avise o editor. Nas buscas avulsas, use a saída sem resultado do playbook: 1m-ter mantém como notícia, 1m-quinquies deixa o vídeo para o editor colar o link, e a troca por fonte primária na aprovação é pulada. Liste no resumo o que ficou sem busca."
+        "`source-researcher` e `discovery-searcher` não rodam aqui (termos do Google), nem `search_web` para achar links. Vale só a busca da Brave que o runner faz (Path A). Se o runner devolver `researchPathA: false` ou um despacho `1f-path-b`, por qualquer motivo, não faça o Path B: pare e avise o editor. Se quase todas as consultas da Brave vierem `fail`, avise também. Nas buscas avulsas, use a saída sem resultado do playbook: 1m-ter mantém como notícia, no 1m-quinquies rode `resolve-video-youtube.ts` sem `--search-results`, que marca o vídeo para o editor colar o link, e a troca por fonte primária na aprovação é pulada. Liste no resumo o que ficou sem busca."
       ]
     },
     "diaria-2-escrita": {
@@ -42,11 +42,11 @@
     "diaria-4-revisao": {
       "notes": [
         "Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.",
-        "`fact-checker`: peça no prompt que liste todas as cifras, datas, durações e superlativos de cada destaque, um por um. Ele não abre URL: confere pelas fontes salvas e pela busca na web. Sem a lista pedida o Gemini cobre menos afirmações. Trecho de busca nunca sustenta sozinho: sem fonte salva com o fato, o veredito é `SOURCE_UNREACHABLE` com `note: \"só busca na web\"`.",
+        "`fact-checker`: peça no prompt que liste todas as cifras, datas, durações e superlativos de cada destaque, um por um. Ele não abre URL: confere pelas fontes salvas e pela busca na web. Sem a lista pedida o Gemini cobre menos afirmações. Trecho de busca nunca sustenta sozinho: sem fonte salva com o fato, o veredito é `SOURCE_UNREACHABLE` com `note: \"só busca na web\"`. Link vindo da busca não entra no relatório.",
         "`fact-checker`: passe cada arquivo de `_internal/fact-check-sources/` com `--read`.",
         "Gate: só `ask_question` ou resposta em texto do editor aprova. Falha ao perguntar é parada. `--no-gates` passado pelo editor vale o que o playbook define.",
         "Sem navegador: não abra nem feche abas. Mostre ao editor as URLs da prévia. O `serve-preview.ts` roda em `run_command` de segundo plano.",
-        "Pesquisa nova pedida no ajuste: `discovery-searcher` não roda aqui e `search_web` não serve para achar links (termos do Google). Peça o link ao editor e registre o pedido com `check-pending-research.ts`, como o playbook manda."
+        "Pesquisa nova pedida no ajuste: `discovery-searcher` não roda aqui e `search_web` não serve para achar links (termos do Google). Outra fonte para uma afirmação também vem do editor. Peça o link a ele e registre o pedido com `check-pending-research.ts`, como o playbook manda."
       ]
     },
     "diaria-5-publicacao": {
@@ -81,6 +81,7 @@
         "Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.",
         "`fact-checker` e `revisor-roteiro-video`: passe o roteiro e as fontes com `--read`. O revisor não grava nada.",
         "`fact-checker` (`mode: \"roteiro\"`): passe com `--read` o `_internal/roteiro-falas.json`, todos os arquivos de `_internal/fact-check-sources/` (com `manifest.json` e `extras.json`) e, num react, cada SRT de `srt_paths`; o `--out` é `_internal/fact-check-roteiro.md`. As URLs de `fontes` não abrem no `agy`: o claim que só depende delas sai `SOURCE_UNREACHABLE`, e a entrega lista essas URLs ao editor.",
+        "Rascunho do editor: `search_web` só confere se o fato existe, e o link que ela traz não vai para `fontes` (termos do Google). Fato fora das fontes da edição: peça o link ao editor; sem ele, trate como o playbook manda para fato sem fonte.",
         "Não há ferramenta Artifact: entregue ao editor os caminhos de `roteiro-d1.html` e `topicos-gravacao.html`, copie os dois para a pasta da edição no Drive e omita `--artifact-url`."
       ]
     },

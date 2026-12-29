@@ -15,7 +15,8 @@ As skills deste projeto têm o sufixo `-agy` e leem o playbook original em `.cla
 | `Bash` | `run_command`, com o comando bash como está escrito (o guard o leva ao Git Bash no Windows) |
 | `Agent(subagent_type: X)` | `npx tsx scripts/agy-agent.ts --agent X ...` (seção abaixo). Nunca `invoke_subagent` nem `define_subagent` |
 | `AskUserQuestion` | `ask_question` |
-| `WebSearch`, `WebFetch` | `search_web`, só para conferir um fato. Nunca para achar links de notícia (termos do Google) |
+| `WebSearch` | `search_web`, só para conferir um fato. Nunca para achar links (termos do Google) |
+| `WebFetch` | não há; use o texto já baixado pela edição ou a saída de fonte inacessível do playbook |
 | `Skill("humanizador")` | a skill `humanizador-agy` |
 | `TaskCreate`, `TaskUpdate`, `TaskList` | não existem; pule |
 | `mcp__clarice__*` | `npx tsx scripts/clarice-correct.ts` |

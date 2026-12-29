@@ -18,4 +18,5 @@ Onde o playbook e esta lista divergirem, vale a lista:
 - Todo `Agent(...)` do playbook vira `scripts/agy-agent.ts`, com um `--read` por arquivo de entrada e um `--out` por arquivo que o agente grava.
 - `fact-checker` e `revisor-roteiro-video`: passe o roteiro e as fontes com `--read`. O revisor não grava nada.
 - `fact-checker` (`mode: "roteiro"`): passe com `--read` o `_internal/roteiro-falas.json`, todos os arquivos de `_internal/fact-check-sources/` (com `manifest.json` e `extras.json`) e, num react, cada SRT de `srt_paths`; o `--out` é `_internal/fact-check-roteiro.md`. As URLs de `fontes` não abrem no `agy`: o claim que só depende delas sai `SOURCE_UNREACHABLE`, e a entrega lista essas URLs ao editor.
+- Rascunho do editor: `search_web` só confere se o fato existe, e o link que ela traz não vai para `fontes` (termos do Google). Fato fora das fontes da edição: peça o link ao editor; sem ele, trate como o playbook manda para fato sem fonte.
 - Não há ferramenta Artifact: entregue ao editor os caminhos de `roteiro-d1.html` e `topicos-gravacao.html`, copie os dois para a pasta da edição no Drive e omita `--artifact-url`.

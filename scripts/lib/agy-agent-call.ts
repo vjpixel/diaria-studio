@@ -54,7 +54,7 @@ export function agyModelsFor(agent: string, effort?: string): string[] {
 /**
  * Agentes que só servem para colher links. A busca do `agy` é a do Google, e os
  * termos do "Grounding with Google Search" proíbem colher links por meio
- * automatizado (https://ai.google.dev/gemini-api/terms, lido em 29/12/2026).
+ * automatizado (https://aistudio.google.com/docs/terms, lido em 29/12/2026).
  * Não está claro se valem no `agy`; na dúvida, não usamos (#17573).
  */
 const LINK_COLLECTORS = new Set(["source-researcher", "discovery-searcher"]);
@@ -319,7 +319,7 @@ async function realExec(args: string[], input: string, opts: { timeoutMs: number
 /** Tudo o que acontece antes de chamar o `agy`; falha aqui não gasta cota. */
 function prepareCall(c: AgyAgentCall, warn: (m: string) => void) {
   if (!/^[a-z0-9-]+$/.test(c.agent)) throw new Error(`nome de agente inválido: ${c.agent}`);
-  if (LINK_COLLECTORS.has(c.agent)) throw new Error(`${c.agent} não roda no agy (termos do Google, #17573): a busca é a da Brave, em scripts/fetch-websearch-batch.ts; sem ela, siga sem o resultado e avise o editor`);
+  if (LINK_COLLECTORS.has(c.agent)) throw new Error(`${c.agent} não roda no agy (termos do Google, #17573): a busca é a da Brave, em scripts/fetch-websearch-batch.ts. Na pesquisa principal (1f), pare e avise o editor; em busca avulsa, siga sem o resultado e avise`);
   const md = (c.agentMd ?? readFileSync(join(c.root, ".claude", "agents", `${c.agent}.md`), "utf8")).replace(/\r\n/g, "\n");
   const outs = c.outs ?? [];
   const targets = new Map(outs.map((o) => [o, resolveWritable(c.root, o)]));

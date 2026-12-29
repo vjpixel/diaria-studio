@@ -125,5 +125,7 @@ test("agente que colhe links é recusado antes de gastar cota (#17573)", async (
     let calls = 0;
     await assert.rejects(call(fakeRoot(), async () => { calls++; return ok([]); }, { agent }), (e) => e instanceof AgyAgentError && e.prep && /fetch-websearch-batch/.test(e.message));
     assert.equal(calls, 0);
+    // Agente renomeado escaparia da recusa com este teste ainda verde.
+    assert.ok(readFileSync(join(import.meta.dirname, "../.claude/agents", `${agent}.md`), "utf8"));
   }
 });
