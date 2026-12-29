@@ -16,7 +16,7 @@
  *              "motivo"` grava que ela não revisou (exit 6 do REST), para o
  *              gate avisar; a retomada tenta a Clarice de novo.
  *   slot       Folga até o envio configurado (`kit_claude_semanal`, domingo
- *              08:00 BRT): `curto` abaixo de 120 min (`claudeSlotCurto` no
+ *              18:00 BRT): `curto` abaixo de 120 min (`claudeSlotCurto` no
  *              gate do pacote), `late` com o horário já passado. Só informa.
  *
  * Uso:

@@ -144,7 +144,7 @@ export function resolveClaudeSemanalTagName(raw: KitClaudeSemanalRawConfig | nul
  * Pure: valida o bloco de config inteiro. Nenhum campo de AUDIÊNCIA tem
  * default: sem tag ou sem níveis, recusa (o modo de falha destes canais é
  * mandar para a base inteira, #6126). Os campos de cadência e volume têm os
- * defaults da issue (domingo 08:00 BRT, 8 a 15 itens).
+ * defaults: domingo 18:00 BRT (#17853), 8 a 15 itens.
  *
  * @pure
  */
@@ -177,7 +177,7 @@ export function resolveClaudeSemanalConfig(
   if (typeof sendWeekday !== "number" || !Number.isInteger(sendWeekday) || sendWeekday < 0 || sendWeekday > 6) {
     return { ok: false, reason: `${k}.send_weekday inválido: ${JSON.stringify(raw.send_weekday)} (0 = domingo … 6 = sábado).` };
   }
-  const sendTimeBrt = raw.send_time_brt === undefined ? "08:00" : raw.send_time_brt;
+  const sendTimeBrt = raw.send_time_brt === undefined ? "18:00" : raw.send_time_brt;
   if (typeof sendTimeBrt !== "string" || !parseHhMm(sendTimeBrt)) {
     return { ok: false, reason: `${k}.send_time_brt inválido: ${JSON.stringify(raw.send_time_brt)} (esperado "HH:MM").` };
   }
