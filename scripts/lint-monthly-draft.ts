@@ -66,7 +66,7 @@ import { splitByLabels, normalizeLabel, draftToEmail } from "./lib/mensal/monthl
 import { findSubjectMonthYear, MONTHLY_SUBJECT_MAX_CHARS } from "./lib/mensal/monthly-subject.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { produtoBoxLinkProblems, PRODUTO_BOX_RECORD } from "./lib/mensal/monthly-produto-box.ts"; // #14703
-import { RESIDUO_BEEHIIV_RE, CREDITO_BREVO_MENSAL } from "./lib/shared/sending-platform-credit.ts";
+import { RESIDUO_BEEHIIV_RE, CREDITO_KIT_RE, CREDITO_BREVO_MENSAL } from "./lib/shared/sending-platform-credit.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -278,13 +278,13 @@ export function checkFooterLabels(draft: string): FooterLabelsCheckResult {
 
 export interface MonthlySendingCreditResult {
   ok: boolean;
-  /** Trecho (linha) do PARA ENCERRAR que ainda cita a Beehiiv. */
+  /** Trecho (linha) do PARA ENCERRAR que ainda credita a Beehiiv ou o Kit. */
   offending: string[];
 }
 
 /**
  * #9307: o snippet de encerramento é compartilhado com a diária e credita
- * "enviei via Beehiiv ([oferta](link de afiliado))". O digest mensal sai
+ * "enviei via Kit" (#17627; antes, a Beehiiv com link). O digest mensal sai
  * pela Brevo — o `writer-monthly` precisa trocar o crédito por
  * `CREDITO_BREVO_MENSAL` ("enviei via Brevo", sem link). No ciclo 2609-10 o
  * draft saiu com o texto da Beehiiv e foi corrigido à mão; este check torna o
@@ -292,7 +292,7 @@ export interface MonthlySendingCreditResult {
  * prosa sozinho não segura o writer).
  *
  * Escopo: só a seção PARA ENCERRAR — um item de Radar/destaque pode citar a
- * Beehiiv legitimamente como notícia. Qualquer menção à Beehiiv no rodapé é
+ * Beehiiv legitimamente como notícia. Menção à Beehiiv, ou crédito "via Kit", no rodapé é
  * resíduo (o rodapé mensal não tem outra razão para citá-la).
  */
 export function checkMonthlySendingCredit(draft: string): MonthlySendingCreditResult {
@@ -304,7 +304,7 @@ export function checkMonthlySendingCredit(draft: string): MonthlySendingCreditRe
   if (!encerrar) return { ok: true, offending: [] };
   const offending = encerrar
     .split("\n")
-    .filter((l) => RESIDUO_BEEHIIV_RE.test(l))
+    .filter((l) => RESIDUO_BEEHIIV_RE.test(l) || l.search(CREDITO_KIT_RE) !== -1)
     .map((l) => l.trim());
   return { ok: offending.length === 0, offending };
 }
@@ -581,7 +581,7 @@ function main(): void {
   if (!sendingCreditCheck.ok) {
     hasFatal = true;
     console.error(
-      `[lint-monthly] FATAL: PARA ENCERRAR ainda credita a Beehiiv — o digest mensal sai pela Brevo. ` +
+      `[lint-monthly] FATAL: PARA ENCERRAR ainda credita a Beehiiv ou o Kit — o digest mensal sai pela Brevo. ` +
       `Trocar o crédito de envio por "${CREDITO_BREVO_MENSAL}" (sem link de afiliado). Trecho(s): ` +
       `${sendingCreditCheck.offending.map((l) => JSON.stringify(l.slice(0, 160))).join(" | ")}. Ver #9307.`,
     );
