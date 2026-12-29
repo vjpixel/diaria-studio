@@ -399,7 +399,7 @@ export function checkSourceNotRead(editionDir: string): InvariantViolation[] {
         `fonte não lida: ${blocking.length} item(ns) de pool chegaram ao texto só com título e resumo, sem ninguém ler a página ` +
         `(403, vídeo sem texto ou resumo curto): ${blocking.map(fmt).join("; ")}. ` +
         `Item de pool sem texto lido não entra sem decisão do editor (#13884): tirar ou trocar o item ` +
-        `(trocar o link: \`npx tsx scripts/swap-pool-link.ts --edition-dir ${editionDir} --url-file {ARQ}\`, que tenta primeiro ` +
+        `(trocar o link: \`npx tsx scripts/swap-pool-link.ts --edition-dir ${editionDir} --url-file {ARQ} --reason-file {ARQ_MOTIVO}\`, que tenta primeiro ` +
         `os outros links enviados pelo editor, #17580), ou registrar o aceite com ` +
         `\`npx tsx scripts/ack-source-not-read.ts --edition-dir ${editionDir} --url {URL} --reason "{motivo}"\`. ` +
         `Com --no-gates, halt banner só se drop-unread-pool-items.ts (#13964) não o tirou antes.`,

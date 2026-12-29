@@ -7,7 +7,7 @@ import { clusterCategorized } from "../scripts/topic-cluster.ts";
 import { collectAutoExtraCandidates } from "../scripts/lib/fact-check-extra-sources.ts";
 import { checkEditorLinkFate, resolveEditorLinkFates } from "../scripts/lib/diaria/editor-links.ts";
 import { checkSourceNotRead } from "../scripts/lib/diaria/source-readability.ts";
-import { swapPoolLink, swapUnreadEditorLinks } from "../scripts/swap-pool-link.ts";
+import { main, swapPoolLink, swapUnreadEditorLinks } from "../scripts/swap-pool-link.ts";
 
 // #17580 (261229): dois links do editor sobre a mesma história; o ilegível
 // vencia o cluster pela ordem e o legível sumia sem aviso.
@@ -113,7 +113,9 @@ describe("#17580 — source-not-read marca o envio do editor", () => {
       `**RADAR**\n\n**[Device check disabled](${BLOCKED})**\nResumo.\n`,
     );
     try {
-      assert.match(checkSourceNotRead(e.dir).map((v) => v.message).join("\n"), /\[enviado pelo editor\] /);
+      const msg = checkSourceNotRead(e.dir).map((v) => v.message).join("\n");
+      assert.match(msg, /\[enviado pelo editor\] /);
+      assert.match(msg, /swap-pool-link\.ts [^`]*--reason-file \{ARQ_MOTIVO\}/);
     } finally {
       e.done();
     }
@@ -144,7 +146,8 @@ describe("#17580 — swap-pool-link", () => {
       assert.ok(out.includes(`**[Título](${OPEN})**\nNova descrição.`), out);
       const fate = resolveEditorLinkFates(e.dir).find((f) => f.url === BLOCKED)!;
       assert.equal(fate.replaced_by, OPEN);
-      assert.match(fate.reason!, /outro link enviado pelo editor/);
+      // #17633: troca manual sem motivo não alega "página não lida".
+      assert.equal(fate.reason, "troca manual");
     } finally {
       e.done();
     }
@@ -161,6 +164,8 @@ describe("#17580 — swap-pool-link", () => {
       const [r] = await swapUnreadEditorLinks(e.dir, { fetchImpl });
       assert.equal(r.to, OPEN);
       assert.equal(e.read("01-approved-capped.json").radar[0].url, OPEN);
+      assert.equal(e.read("editor-link-swaps.json").swaps[0].reason, "página não lida; outro link enviado pelo editor");
+      assert.deepEqual(r.next_steps, []);
     } finally {
       e.done();
     }
@@ -177,5 +182,110 @@ describe("#17580 — swap-pool-link", () => {
     } finally {
       e.done();
     }
+  });
+});
+
+describe("#17633 — motivo da troca manual e item do 4º post", () => {
+  const item = { url: BLOCKED, title: "Guia antigo", summary: "Resumo." };
+  const files = () => ({
+    "tmp-articles-raw.json": RAW,
+    "tmp-clustered.json": { clusters },
+    "01-approved.json": { highlights: [], use_melhor: [item] },
+    "01-approved-capped.json": { highlights: [], use_melhor: [item] },
+    "use-melhor-post.json": { enabled: true, time: "12:00", item },
+  });
+  const md = `**USE MELHOR**\n\n**[Guia antigo](${BLOCKED})**\nResumo.\n`;
+
+  it("o motivo do editor vai em uma linha para o registro e para o gate", async () => {
+    const e = edition(files(), md);
+    try {
+      await swapPoolLink(e.dir, { url: BLOCKED, reason: "editor pediu\noutra fonte" }, { fetchImpl });
+      assert.equal(e.read("editor-link-swaps.json").swaps[0].reason, "troca manual: editor pediu outra fonte");
+      const [v] = checkEditorLinkFate(e.dir);
+      assert.ok(v.message.includes("Motivo: troca manual: editor pediu outra fonte"), v.message);
+      assert.ok(!v.message.includes("página não lida"), v.message);
+    } finally {
+      e.done();
+    }
+  });
+
+  it("item do 4º post devolve o comando de refresh e não reescreve o estado", async () => {
+    const e = edition(files(), md);
+    try {
+      const r = await swapPoolLink(e.dir, { url: BLOCKED }, { fetchImpl });
+      assert.equal(r.next_steps!.length, 1);
+      assert.ok(r.next_steps![0].includes(`refresh-use-melhor-post.ts --edition-dir '${e.dir}' --url '${OPEN}'`), r.next_steps![0]);
+      assert.equal(e.read("use-melhor-post.json").item.url, BLOCKED);
+    } finally {
+      e.done();
+    }
+  });
+
+  it("sem 02-reviewed.md o comando sai sem --url (o refresh o recusaria)", async () => {
+    const e = edition(files());
+    try {
+      const r = await swapPoolLink(e.dir, { url: BLOCKED }, { fetchImpl });
+      assert.match(r.next_steps![0], /refresh-use-melhor-post\.ts --edition-dir /);
+      assert.ok(!r.next_steps![0].includes("--url"), r.next_steps![0]);
+    } finally {
+      e.done();
+    }
+  });
+
+  it("CLI: --reason-file grava o motivo; com --auto é recusado sem gravar", async (t) => {
+    const e = edition(files(), md);
+    const errors = t.mock.method(console, "error", () => {});
+    t.mock.method(console, "log", () => {});
+    try {
+      const reason = join(e.dir, "motivo.txt");
+      writeFileSync(reason, "editor pediu outra fonte\n");
+      const url = join(e.dir, "url.txt");
+      writeFileSync(url, BLOCKED);
+      const base = ["--edition-dir", e.dir, "--reason-file", reason];
+      assert.equal(await main([...base, "--auto"], { fetchImpl }), 2);
+      assert.match(String(errors.mock.calls[0].arguments[0]), /só na troca manual/);
+      assert.equal(e.read("01-approved-capped.json").use_melhor[0].url, BLOCKED);
+      assert.equal(await main([...base, "--url-file", url], { fetchImpl }), 0);
+      assert.equal(e.read("editor-link-swaps.json").swaps[0].reason, "troca manual: editor pediu outra fonte");
+    } finally {
+      e.done();
+    }
+  });
+});
+
+describe("#17633 — substituto cortado depois da troca", () => {
+  const other = "https://third.example.org/story";
+  const files = (extra: Record<string, unknown> = {}) => ({
+    "tmp-articles-raw.json": RAW,
+    "tmp-clustered.json": { clusters },
+    "editor-link-swaps.json": { swaps: [{ from: BLOCKED, to: other, reason: "troca manual: outra fonte", at: "x" }] },
+    ...extra,
+  });
+  const md = `**RADAR**\n\n**[Outro item](${OUTSIDE})**\nResumo.\n`;
+  const fate = (f: Record<string, unknown>, text?: string) => {
+    const e = edition(f, text);
+    try {
+      return resolveEditorLinkFates(e.dir).find((x) => x.url === BLOCKED)!;
+    } finally {
+      e.done();
+    }
+  };
+  const base = `trocado por ${other} (troca manual: outra fonte), e o substituto foi depois cortado do texto`;
+
+  it("sem registro do corte, não atribui causa", () => {
+    const got = fate(files(), md);
+    assert.equal(got.status, "cortado");
+    assert.equal(got.reason, base);
+  });
+
+  it("com o corte registrado, mostra a causa; teto anterior à troca (item no capped) não vale", () => {
+    const caps = { "02-caps-removed.json": { removed: [{ url: other, reason: "radar cheio" }] } };
+    assert.equal(fate(files(caps), md).reason, `${base}: teto da seção (radar cheio)`);
+    const capped = { ...caps, "01-approved-capped.json": { radar: [{ url: other }] } };
+    assert.equal(fate(files(capped), md).reason, base);
+  });
+
+  it("sem 02-reviewed.md não fala em corte", () => {
+    assert.equal(fate(files()).reason, "troca manual: outra fonte");
   });
 });
