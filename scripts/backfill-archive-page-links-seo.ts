@@ -174,6 +174,8 @@ export interface BackfillRunResult {
   neighborsChanged: string[];
   /** #17756 — páginas sem data de publicação: ficam fora da cadeia. */
   pagesUndated: string[];
+  /** #17760 — páginas sem `<title>`: idem. */
+  pagesUntitled: string[];
 }
 
 /**
@@ -232,6 +234,7 @@ export function runBackfill(
       dekItemsChanged: 0,
       neighborsChanged: [],
       pagesUndated: [],
+      pagesUntitled: [],
     };
   }
 
@@ -295,6 +298,7 @@ export function runBackfill(
     dekItemsChanged,
     neighborsChanged,
     pagesUndated: chain.undated,
+    pagesUntitled: chain.untitled,
   };
 }
 
@@ -313,11 +317,15 @@ function readChain(
   const titleBySlug = new Map<string, string>();
   const dated: { slug: string; date: string }[] = [];
   const undated: string[] = [];
+  const untitled: string[] = [];
   for (const { slug, lastmod } of order) {
     if (!existsSync(pagePath(slug))) continue;
     const html = readPage(pagePath(slug));
     const title = extractPageTitle(html);
-    if (!title) continue;
+    if (!title) {
+      untitled.push(slug);
+      continue;
+    }
     const date = resolveEditorialDate({ loc: archiveUrlForSlug(slug), lastmod: lastmod ?? null }, () => html)?.slice(0, 10);
     if (!date) {
       undated.push(slug);
@@ -335,6 +343,7 @@ function readChain(
   return {
     titleBySlug,
     undated,
+    untitled,
     neighborsOf(slug: string): { prev?: ArchiveNeighbor; next?: ArchiveNeighbor } {
       const i = indexBySlug.get(slug);
       if (i === undefined) return {};
@@ -359,7 +368,7 @@ export function runSyncNav(
   pagesDir: string,
   sitemapXml: string,
   opts: { dryRun?: boolean; todayBrt?: string } = {},
-): { scanned: number; changed: number; undated: string[] } {
+): { scanned: number; changed: number; undated: string[]; untitled: string[] } {
   const pagePath = (slug: string) => join(pagesDir, slug, "index.html");
   const chain = readChain(parseSitemapPageEntries(sitemapXml), pagePath, (p) => readFileSync(p, "utf8"), opts.todayBrt);
   let changed = 0;
@@ -369,7 +378,7 @@ export function runSyncNav(
     changed++;
     if (!opts.dryRun) writeFileSync(pagePath(slug), result.html, "utf8");
   }
-  return { scanned: chain.titleBySlug.size, changed, undated: chain.undated };
+  return { scanned: chain.titleBySlug.size, changed, undated: chain.undated, untitled: chain.untitled };
 }
 
 /**
@@ -445,6 +454,7 @@ async function main() {
     console.log(
       `backfill-archive-page-links-seo --sync-nav-only: ${r.changed}/${r.scanned} páginas com a nav corrigida` +
         `${r.undated.length > 0 ? `; sem data, fora da cadeia: ${r.undated.join(", ")}` : ""}` +
+        `${r.untitled.length > 0 ? `; sem <title>, fora da cadeia: ${r.untitled.join(", ")}` : ""}` +
         `${dryRun ? " [dry-run]" : ""}`,
     );
     return;
@@ -470,6 +480,9 @@ async function main() {
   );
   if (result.pagesUndated.length > 0) {
     console.log(`  sem data de publicação, fora da cadeia: ${result.pagesUndated.join(", ")}`);
+  }
+  if (result.pagesUntitled.length > 0) {
+    console.log(`  sem <title>, fora da cadeia: ${result.pagesUntitled.join(", ")}`);
   }
   if (result.pagesMissing.length > 0) {
     console.log(
