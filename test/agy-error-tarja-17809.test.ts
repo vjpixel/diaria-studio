@@ -82,7 +82,7 @@ test("dica de login é decidida no texto cru; o resumo gravado segue tarjado", (
       aammdd: "261231",
       editionDir: join(root, "data", "editions", "261231"),
       repoRootAbs: root,
-      plan: [{ stage: 1, skill: "diaria-1-pesquisa", prompt: "/diaria-1-pesquisa 261231" }],
+      plan: [{ stage: 1, skill: "diaria-1-pesquisa" }],
       resolveClaudeBin: () => "claude",
       env: {},
       syncedPlugins: [],
