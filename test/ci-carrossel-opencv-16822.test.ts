@@ -20,6 +20,7 @@ describe("#16822: job de CI do carrossel com OpenCV", () => {
     for (const trigger of ["push", "pull_request"]) {
       const paths: string[] = wf.on[trigger].paths;
       assert.ok(paths.includes("scripts/carrossel/**"), trigger);
+      assert.ok(paths.includes("scripts/carrossel-narrativo.ts"), trigger);
       assert.ok(paths.some((p) => p.startsWith("test/fixtures/pintura-")), trigger);
       assert.ok(paths.some((p) => p.startsWith("test/fixtures/video-unico-")), trigger);
     }
