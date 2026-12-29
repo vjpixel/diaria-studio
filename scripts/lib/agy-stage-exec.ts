@@ -14,9 +14,9 @@ export const AGY_STAGE_MODEL = "gemini-4-neon-medium";
 /** Etapa 1 longa passa de 30 min; o Claude Code não tem teto aqui, só de turnos. */
 const STAGE_TIMEOUT_MIN = 90;
 /** Id que o guard informa aos hooks como sessão, no lugar do `--session-id` do Claude Code. */
-export const AGY_SESSION_ENV = "DIARIA_AGY_SESSION_ID";
+const AGY_SESSION_ENV = "DIARIA_AGY_SESSION_ID";
 /** Proibições da etapa sem supervisão (#16362): o guard as aplica, o `--settings` do Claude não chega ao `agy`. */
-export const AGY_DENY_ENV = "DIARIA_AGY_DENY";
+const AGY_DENY_ENV = "DIARIA_AGY_DENY";
 
 /** Sessão que roda os playbooks. Sem o sandbox (sem rede, e o Git Bash não inicia nele); quem nega é o guard. */
 export function agySessionSettings(): string {
@@ -110,7 +110,7 @@ interface Bucket { id?: string; remaining_fraction?: number; reset_time?: string
 export function agyPreflight(execFn: Exec, env: NodeJS.ProcessEnv): { error: string | null; warning: string | null } {
   let buckets: Bucket[];
   try {
-    const raw = String(execFn("agy", ["usage", "--json"], { encoding: "utf8", env, timeout: 60_000 }));
+    const raw = String(execFn("agy", ["usage", "--json"], { encoding: "utf8", env, timeout: 60_000, windowsHide: true }));
     const r = JSON.parse(raw) as { status?: string; command?: { data?: { groups?: { buckets?: Bucket[] }[] } } };
     if (r.status !== "SUCCESS") return { error: `\`agy usage\` não devolveu a cota (status ${r.status ?? "ausente"}) — rode \`agy\` e confira o login.`, warning: null };
     buckets = (r.command?.data?.groups ?? []).flatMap((g) => g.buckets ?? []);
@@ -147,7 +147,7 @@ export function createAgyStageExec(run: Exec = execFileSync, exists: (p: string)
     let stdout: string;
     try {
       stdout = String(run("agy", args, {
-        ...opts, env, stdio: ["pipe", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024,
+        ...opts, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024,
         timeout: (STAGE_TIMEOUT_MIN + 2) * 60_000,
         input: JSON.stringify({ event: "user", message: { role: "user", content: prompt } }) + "\n",
       }));
