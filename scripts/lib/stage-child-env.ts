@@ -8,7 +8,7 @@
 
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 /** Nome de credencial: um segmento inteiro entre `_` (não pega `..._TOKENS`). */
 const SECRET_NAME = /(^|_)(KEY|KEYS|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PAT|CREDENTIAL|CREDENTIALS|WEBHOOK|AUTH|COOKIE|JSON)(_|$)/i;
@@ -45,16 +45,18 @@ export interface DotenvFailure {
   script: string;
 }
 
+const DOTENV_DIR_PREFIX = "diaria-dotenv-";
+
 /** Arquivo em pasta nova no temporário do sistema, fora de `data/`. `null` se não deu para criar. */
 export function startDotenvCapture(): string | null {
   try {
-    return join(mkdtempSync(join(tmpdir(), "diaria-dotenv-")), "falhas.jsonl");
+    return join(mkdtempSync(join(tmpdir(), DOTENV_DIR_PREFIX)), "falhas.jsonl");
   } catch {
     return null;
   }
 }
 
-/** Lê o registro e apaga a pasta. Nunca lança. */
+/** Lê o registro e apaga a pasta, se foi `startDotenvCapture` quem a criou. Nunca lança. */
 export function finishDotenvCapture(file: string | null): DotenvFailure[] {
   if (!file) return [];
   const failures: DotenvFailure[] = [];
@@ -74,7 +76,8 @@ export function finishDotenvCapture(file: string | null): DotenvFailure[] {
     failures.push({ code: "REGISTRO_ILEGIVEL", script: "?" });
   }
   try {
-    rmSync(dirname(file), { recursive: true, force: true });
+    const dir = dirname(file);
+    if (basename(dir).startsWith(DOTENV_DIR_PREFIX)) rmSync(dir, { recursive: true, force: true });
   } catch {
     // sobra no temporário do sistema; a próxima rodada usa outra pasta
   }
