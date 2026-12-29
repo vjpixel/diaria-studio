@@ -71,7 +71,7 @@ export function removeDirBestEffort(dir, { rm = fs.rmSync, retryMs = 2000, quiet
     } catch (error) {
       if (Date.now() >= deadline) {
         if (quiet) return false;
-        const note = path.basename(dir).startsWith('agy-home-') ? ' (pode conter cópia da credencial)' : '';
+        const note = path.basename(dir).startsWith(HOME_PREFIX) ? ' (pode conter cópia da credencial)' : '';
         console.error(`[aviso] pasta temporária do agy não removida${note}: ${dir}: ${error.message}`);
         return false;
       }
@@ -145,6 +145,27 @@ export function trackTempDir(dir, { rm, retryMs = 2000 } = {}) {
   return cleanup;
 }
 
+const HOME_PREFIX = 'agy-home-';
+/** Bem acima do maior timeout do `agy`: nunca alcança um HOME em uso. */
+const STALE_HOME_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * #17689: apaga HOMEs isolados que ficaram de execuções anteriores (processo
+ * morto à força não roda `cleanup`). Calada e sem insistir: outra execução tenta de novo.
+ */
+export function sweepStaleHomes({ tmpDir = os.tmpdir(), now = Date.now() } = {}) {
+  let names;
+  try { names = fs.readdirSync(tmpDir); } catch { return; }
+  for (const name of names) {
+    if (!name.startsWith(HOME_PREFIX)) continue;
+    const dir = path.join(tmpDir, name);
+    try {
+      const stat = fs.lstatSync(dir);
+      if (stat.isDirectory() && now - stat.mtimeMs > STALE_HOME_MS) fs.rmSync(dir, { recursive: true, force: true });
+    } catch { /* presa ou de outro usuário */ }
+  }
+}
+
 /**
  * HOME descartável para o subprocesso `agy` (#16382): só a credencial dele
  * entra. Link simbólico, para a renovação de token ir ao arquivo original; sem
@@ -153,7 +174,8 @@ export function trackTempDir(dir, { rm, retryMs = 2000 } = {}) {
  */
 export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs } = {}) {
   const realHome = env.HOME || env.USERPROFILE || os.homedir();
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-home-'));
+  sweepStaleHomes();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), HOME_PREFIX));
   const cleanup = trackTempDir(home, { rm, retryMs });
   try {
     for (const rel of AGY_CREDENTIAL_FILES) {
@@ -186,6 +208,9 @@ export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs 
     XDG_CONFIG_HOME: path.join(home, '.config'),
     XDG_DATA_HOME: path.join(home, '.local', 'share'),
     XDG_CACHE_HOME: path.join(home, '.cache'),
+    // #17689: sem isto o `agy` deixa um `--bg-updater` vivo que segura o HOME e o
+    // cwd no Windows (EPERM). Não documentada; medida no agy 1.6.4.
+    AGY_CLI_DISABLE_AUTO_UPDATE: '1',
   });
   return { home, env: isolated, cleanup };
 }
