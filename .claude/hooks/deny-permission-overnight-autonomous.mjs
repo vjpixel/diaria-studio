@@ -24,6 +24,7 @@ import { pathToFileURL } from "node:url";
 import { logHookBlock } from "./lib/hook-block-log.mjs";
 import { isOwnAutonomousRound, studioRootFromHook } from "./lib/overnight-autonomous-session.mjs";
 import { isOwnWorktreeGitRead } from "./lib/safe-worktree-git-read.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 const PREFIX =
   "Pedido de permissão negado: rodada overnight em fase autônoma, ninguém vai aprovar (#16639). ";
@@ -93,8 +94,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         const decision = output.hookSpecificOutput.decision;
         if (decision.behavior === "deny") logHookBlock("deny-permission-overnight-autonomous", decision.message);
       }
-    } catch {
-      // Falha do hook = comportamento atual.
+    } catch (err) {
+      // Falha do hook = comportamento atual, com aviso (#17625).
+      warnHookFailure("deny-permission-overnight-autonomous", err, { effect: "o pedido de permissão seguiu o fluxo normal" });
     }
   });
 }

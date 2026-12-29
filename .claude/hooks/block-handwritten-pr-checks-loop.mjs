@@ -26,6 +26,7 @@
 
 import { pathToFileURL } from "node:url";
 import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /** Remove o CONTEÚDO de spans entre aspas (simples ou duplas). */
 export { stripQuotedSpans };
@@ -239,8 +240,9 @@ export function runHook(data, write = (s) => process.stdout.write(s)) {
           },
         }),
       );
-    } catch {
-      // Fail-open, sempre: um hook quebrado não pode travar Bash legítimo.
+    } catch (err) {
+      // Fail-open, sempre: um hook quebrado não pode travar Bash legítimo. Avisa (#17625).
+      warnHookFailure("block-handwritten-pr-checks-loop", err, { write });
     }
 }
 

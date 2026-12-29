@@ -21,6 +21,7 @@ import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { logHookBlock } from "./lib/hook-block-log.mjs";
 import { isOwnAutonomousRound } from "./lib/overnight-autonomous-session.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 const TAIL_BYTES = 4 * 1024 * 1024;
 
@@ -146,8 +147,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         process.stdout.write(JSON.stringify(output));
         logHookBlock("block-text-question-overnight-autonomous", output.reason);
       }
-    } catch {
-      // Falha do hook = comportamento atual.
+    } catch (err) {
+      // Falha do hook = comportamento atual, com aviso (#17625).
+      warnHookFailure("block-text-question-overnight-autonomous", err, { effect: "a mensagem final não foi conferida" });
     }
   });
 }
