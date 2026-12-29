@@ -56,7 +56,7 @@ Precisa de `ffmpeg`, Georgia instalada e do Python com OpenCV (o da montagem de 
 
 `"formato": "video"` pinta 16 quadros por cena e, depois do `montar`, o `juntar` grava `video.mp4` (`scripts/carrossel/video_unico.py`). **É a transição padrão de vídeo da diar.ia.br**, nunca corte seco: pinceladas da cena nova cobrem a antiga na tela toda e o texto é batido rápido, letra por letra, sem balanço; no fim, tinta cor de papel cobre a pintura e o convite é batido. A pincelada fica viva do começo ao fim, sem tremor (contorno e tom não mudam de lugar entre as pinturas). Sem som e sem numeração.
 
-Capa de 4 s, cards de 6,5 s e convite de 4,5 s: 34,5 s com 5 cenas, que é o limite. A API do Instagram recusa Reels acima de cerca de 40 s, e o script falha antes de montar um vídeo maior.
+Capa de 4 s, cards de 6,5 s e convite de 4,5 s: 34,5 s com 5 cenas. O limite de 5 cenas é escolha editorial, não da API. O teto técnico é o do publicador (`publishing.shorts.instagram_api_max_seconds_by_account`, hoje sem teto na @diar.ia.br), e o `juntar` falha antes de montar um vídeo acima dele.
 
 ## Publicação
 

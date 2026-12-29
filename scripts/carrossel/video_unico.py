@@ -21,7 +21,6 @@ import numpy as np
 
 W, H, FPS = 1080, 1350, 24
 CAPA, CARD, FECHO = 4.0, 6.5, 4.5  # segundos da capa, de cada card e do convite: 34,5 s com 5 cenas
-TETO = 40  # o Reels pela API recusa acima de cerca disto
 TROCA, ACAO = 1.25, 0.55  # duração das pinceladas; quando a ação da cena começa
 BATE0, BATE = 0.60, 0.60  # começo e duração da batida, já sobre a tinta nova
 TEXTO = BATE0 + BATE + 0.10  # fim da troca do texto
@@ -36,11 +35,10 @@ def dura(k):
 
 
 def duracao(cenas):
-    """Segundos do vídeo; recusa antes de montar o que a API do Instagram não aceitaria."""
-    s = sum(dura(k) for k in range(cenas)) + FECHO
-    if s > TETO:
-        raise SystemExit(f"vídeo de {s:g} s com {cenas} cenas: o Reels pela API recusa acima de {TETO} s")
-    return s
+    """Segundos do vídeo. Sem chamador em produção: a fixture `test/fixtures/video-unico-16273.py` a usa
+    para provar que o total do Python é o mesmo do `videoSeconds` do TS (34,5 s com 5 cenas).
+    O teto do Reels é conferido em `carrossel-narrativo.ts`."""
+    return sum(dura(k) for k in range(cenas)) + FECHO
 
 
 def f32(x):
@@ -394,7 +392,6 @@ def espera(p, prazo=600):
 
 
 def juntar(pasta, cenas, saida):
-    duracao(cenas)
     cortes = [round(i * (cenas + 1) / PARTES) for i in range(PARTES + 1)]
     with tempfile.TemporaryDirectory() as tmp:
         at = lambda n: os.path.join(tmp, n)
