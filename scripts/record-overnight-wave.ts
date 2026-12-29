@@ -17,6 +17,8 @@
  * verificada prevalece sobre o informado (divergência = aviso em stderr);
  * `gh` indisponível = vale o informado, com aviso. Sem a flag, nada é medido.
  *
+ * A medição traz a ocupação do `/tmp`, com aviso acima do limiar (#17598).
+ *
  * A onda gravada anexa também uma medição de memória a `plan.memory_checks`
  * (#17213), sem depender de o coordenador copiar a linha do guard. Só
  * registra: não barra a onda nem muda o exit.
@@ -48,7 +50,7 @@ import { formatIssueRef, legacyIssueNumber, parseIssueRef } from "./lib/issue-re
 import { recordUnitTimeline } from "./lib/overnight-unit-timeline.ts";
 import { resolveWaveOpenPrSlots, waveOpenPrCapError } from "./lib/open-pr-cap.ts";
 import { readOpenPrCap } from "./check-open-pr-cap.ts";
-import { runMemoryGuard, systemMemoryGuardDeps, type MemoryGuardDeps } from "./check-memory-guard.ts";
+import { runMemoryGuard, systemMemoryGuardDeps, tmpAlarmMessage, type MemoryGuardDeps } from "./check-memory-guard.ts";
 import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
 
 const INT = /^\d+$/;
@@ -91,9 +93,11 @@ export function withWaveMemoryCheck(
   }
   try {
     let line = "";
-    runMemoryGuard({ "units-in-flight": "0" }, process.env, { ...deps, log: (m) => (line = m), warn: () => {} });
+    runMemoryGuard({ "units-in-flight": "0" }, process.env, { ...deps, log: (m) => (line = m), warn: () => {}, listTmpOccupants: undefined });
     const entry = { ...JSON.parse(line), units_in_flight: null, vagas: null, source: "record-overnight-wave" };
     console.error(`[record-overnight-wave] medição de memória: veredito=${entry.veredito}, mem_available_gib=${entry.mem_available_gib}`);
+    // O guard roda com `warn` mudo aqui; o alarme do /tmp sai à parte (#17598).
+    if (entry.tmp_alarm) console.error(`[record-overnight-wave] AVISO: ${tmpAlarmMessage(entry.tmp_occupancy_pct)}`);
     return { ...plan, memory_checks: [...checks, entry] };
   } catch (e) {
     console.error(`[record-overnight-wave] medição de memória não gravada: ${(e as Error).message}`);
