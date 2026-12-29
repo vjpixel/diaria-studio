@@ -65,7 +65,9 @@ const fs = require("node:fs"), path = require("node:path");
 const dir = ${JSON.stringify(dir)};
 const id = "11111111-2222-3333-4444-555555555555";
 fs.writeFileSync(path.join(dir, "started"), "1");
+const born = Date.now();
 const timer = setInterval(() => {
+  if (Date.now() - born > 20000) process.exit(9); // teste que falhou não deixa processo órfão
   if (${gated} && !fs.existsSync(path.join(dir, "go"))) return;
   clearInterval(timer);
   if (${fail}) { console.error("429"); process.exit(1); }
@@ -113,7 +115,7 @@ describe("#17783: CLI do codex-image.js (Etapa 3 e É IA?)", posix, () => {
     let calls = 0;
     const carousel = generateCarouselImage("p", join(carouselDir, "a.jpg"), [], [1728, 2160], carouselDir, {
       config: { image_generator: "codex", image_generator_last_resort: "gemini" },
-      lock: { dir: env.lockDir, pollMs: 5 },
+      lock: { dir: env.lockDir, pollMs: 5, waitMs: 20_000 },
       codex: async () => {
         if (++calls === 1) throw new Error("429");
         assert.equal(env.output(), true, "repetição rodou com a Etapa 3 em voo");
