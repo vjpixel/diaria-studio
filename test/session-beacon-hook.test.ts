@@ -39,7 +39,44 @@ import {
   isLinkedWorktree,
   findGitRootNoSpawn,
   machineTag,
+  dispatchBeacon,
 } from "../.claude/hooks/session-beacon.mjs";
+
+describe("#17681: freio do lançamento no processo do hook", () => {
+  const job = { sessionId: "freio", branch: "b", newPaths: [] as string[], verb: null as string | null };
+
+  /** Roda `calls` em sequência num tmpdir isolado e devolve quantos filhos subiram. */
+  function launches(calls: Array<[typeof job, number]>, spoil?: (stampFile: string) => void): number {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "beacon-freio-"));
+    let count = 0;
+    try {
+      for (const [j, nowMs] of calls) {
+        dispatchBeacon(j, { tmpRoot, nowMs, launch: () => (++count, true), write: () => {} });
+        spoil?.(join(tmpRoot, "diaria-beacon-stamp", j.sessionId));
+      }
+      return count;
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }
+
+  const t = 1_000_000;
+
+  it("duas chamadas seguidas sem novidade lançam um filho só", () => {
+    assert.equal(launches([[job, t], [job, t + 100]]), 1);
+  });
+
+  it("caminho novo, verbo, outra branch ou intervalo vencido lançam de novo", () => {
+    assert.equal(launches([[job, t], [{ ...job, newPaths: ["a.ts"] }, t + 100]]), 2);
+    assert.equal(launches([[job, t], [{ ...job, verb: "commit" }, t + 100]]), 2);
+    assert.equal(launches([[job, t], [{ ...job, branch: "outra" }, t + 100]]), 2);
+    assert.equal(launches([[job, t], [job, t + MIN_WRITE_INTERVAL_MS]]), 2);
+  });
+
+  it("carimbo ilegível lança", () => {
+    assert.equal(launches([[job, t], [job, t + 100]], (f) => writeFileSync(f, "{")), 2);
+  });
+});
 
 describe("statIsDirectory não usa require() morto em .mjs puro ESM (#6322 achado 1)", () => {
   it("o hook não chama require() no caminho quente de statIsDirectory", () => {

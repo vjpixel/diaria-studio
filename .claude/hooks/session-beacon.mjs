@@ -979,6 +979,56 @@ export function acquireInflightSlot(dir = join(tmpdir(), "diaria-beacon-inflight
 }
 
 /**
+ * O mesmo freio de `MIN_WRITE_INTERVAL_MS`, aplicado antes de lançar o filho,
+ * para não custar um processo por chamada de ferramenta (#14599). Só segura
+ * quando não há caminho nem verbo, a branch é a do último lançamento e ele foi
+ * há menos que o intervalo. Carimbo ausente ou ilegível: lança.
+ */
+function launchedRecently(job, stampFile, nowMs) {
+  if (job.newPaths.length > 0 || job.verb) return false;
+  try {
+    const last = JSON.parse(readFileSync(stampFile, "utf8"));
+    const age = nowMs - last.ms;
+    return last.branch === job.branch && age >= 0 && age < MIN_WRITE_INTERVAL_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** Lança o filho que grava o beacon, se houver o que gravar. Só toca o tmpdir. */
+export function dispatchBeacon(
+  job,
+  { tmpRoot = tmpdir(), nowMs = Date.now(), launch = spawnDetachedNode, write = (s) => process.stdout.write(s) } = {},
+) {
+  const safeId = String(job.sessionId).replace(/[^A-Za-z0-9_.-]/g, "_");
+  const stampDir = join(tmpRoot, "diaria-beacon-stamp");
+  const stampFile = join(stampDir, safeId);
+  if (launchedRecently(job, stampFile, nowMs)) return;
+
+  const marker = acquireInflightSlot(join(tmpRoot, "diaria-beacon-inflight"), nowMs);
+  const skipped =
+    marker === null
+      ? "gravações anteriores ainda presas em data/"
+      : !launch([fileURLToPath(import.meta.url), BEACON_WRITE_FLAG, JSON.stringify(job), marker])
+        ? "o processo de gravação não subiu"
+        : null;
+  if (skipped === null) {
+    try {
+      mkdirSync(stampDir, { recursive: true });
+      writeFileSync(stampFile, JSON.stringify({ ms: nowMs, branch: job.branch }));
+    } catch {
+      // sem carimbo, a próxima chamada lança de novo
+    }
+    return;
+  }
+  try { if (marker) unlinkSync(marker); } catch { /* já recolhido */ }
+  // Uma vez por sessão: o teto dura enquanto o Drive estiver travado.
+  if (claimOncePerSession("diaria-beacon-skipped", job.sessionId, tmpRoot)) {
+    write(JSON.stringify({ systemMessage: `session-beacon: heartbeat não gravado, ${skipped} (#17681).` }));
+  }
+}
+
+/**
  * Tudo o que o beacon sabe SEM tocar `data/`, colhido no processo do hook (o
  * instante, a branch e o pid são os de antes de a ferramenta rodar). `null` =
  * nada a gravar.
@@ -1188,13 +1238,8 @@ if (
           writeBeacon(job);
           return;
         }
-        const marker = acquireInflightSlot();
-        if (marker === null) {
-          process.stderr.write("[session-beacon] heartbeat pulado: gravações anteriores ainda presas (#17681)\n");
-          return;
-        }
-        spawnDetachedNode([fileURLToPath(import.meta.url), BEACON_WRITE_FLAG, JSON.stringify(job), marker]);
-        // Nunca emitir saída: este hook não altera nem bloqueia a chamada.
+        // Nunca altera nem bloqueia a chamada; só o aviso de gravação pulada sai.
+        dispatchBeacon(job);
       } catch (e) {
         warnHookFailure("session-beacon", e, { effect: "o heartbeat da sessão não foi gravado" });
       }

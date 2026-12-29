@@ -17,6 +17,8 @@ Sob o test runner (`NODE_TEST_CONTEXT`, `DIARIA_TEST_SUITE=1`) a gravação fica
 
 `appendHookRunLog` (usado por `block-gh-pr-merge-subagent`, `require-writer-context-reads`, `consume-merge-grant-on-merge` e `session-beacon`) também grava pelo filho.
 
+Custo do beacon (#14599): o filho só é lançado quando há o que gravar. Sem caminho nem verbo, com a mesma branch e a menos de `MIN_WRITE_INTERVAL_MS` do último lançamento (carimbo por sessão em `os.tmpdir()/diaria-beacon-stamp`), a chamada não cria processo. Chamada com arquivo ou com `git`/`gh` que muda estado sempre lança.
+
 O beacon tem teto de 16 gravações em voo por máquina (marcadores em `os.tmpdir()/diaria-beacon-inflight`): com o Drive travado, os filhos presos não se acumulam sem limite. Acima do teto o heartbeat é pulado.
 
 ## O que ainda abre `data/` antes de responder
@@ -37,6 +39,7 @@ Todos decidem algo com o que leem. Mover a leitura para um processo à parte nã
 | `notify-continuo-askuserquestion` | AskUserQuestion | registro `continuo`, `data/.credentials.json` | nada (manda e-mail) | não avisa |
 | `require-writer-context-reads` (PreToolUse Write) | subagente writer | existência dos arquivos de contexto em `data/` | `run-log` (no filho) | não exige |
 | `subagent-review-registry-start`/`-stop` | subagente revisor | `data/sessions/subagent-reviews/` | o registro do revisor | não registra |
+| `block-dispatch-dictated-attribution` | dispatch de subagente (`Agent`/`Task`) | `data/sessions/` e marcadores de `data/overnight/` (há rodada desta sessão?) | `run-log` do bloqueio (no filho) | ver `hasOwnActiveRound` em `scripts/lib/dispatch-round-tmp.mjs` |
 | `block-gh-comment-secrets` | `gh` com `--body-file` | o arquivo de corpo, se estiver em `data/` | nada | recusa |
 
 `consume-merge-grant-on-merge` é `async` em `.claude/settings.json` (#17672): ninguém espera por ele.
