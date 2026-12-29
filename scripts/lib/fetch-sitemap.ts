@@ -165,25 +165,31 @@ export async function enrichEntry(
   }
 }
 
-/** Sites em que todo post declara `article:published_time` (conferido em 29/12/2026: 180 de 180 páginas). */
-const PAGE_DATE_HOSTS = new Set(["www.anthropic.com"]);
+/**
+ * Sites em que todo post declara `article:published_time` (conferido em
+ * 29/12/2026: 180 de 180 páginas) → caminhos que não são post e não têm data.
+ */
+const PAGE_DATE_HOSTS = new Map([["www.anthropic.com", /^\/research\/team\//]]);
 const MAX_UNREAD_PAGES = 3;
 
 /**
- * #17675: em `PAGE_DATE_HOSTS`, página lida sem data é índice ou página de
- * equipe, não post. Página que não abriu (sem `title`) fica com o `lastmod`,
- * salvo se forem muitas: aí seriam posts antigos reeditados em massa.
- * `unreadDropped` conta as descartadas por não abrir.
+ * #17675: em `PAGE_DATE_HOSTS`, página lida sem data fica fora. Página que não
+ * abriu (sem `title`) fica com o `lastmod`, salvo se forem muitas: aí seriam
+ * posts antigos reeditados em massa. `undatedPosts` conta os posts sem data,
+ * lidos ou não: o site pode bloquear o bot ou tirar a tag, que nada garante.
  */
-export function dropUndatedPages(entries: SitemapEntry[]): { kept: SitemapEntry[]; unreadDropped: number } {
-  const undated = (e: SitemapEntry) =>
-    !e.published_time && URL.canParse(e.loc) && PAGE_DATE_HOSTS.has(new URL(e.loc).host);
-  const unread = entries.filter((e) => undated(e) && !e.title).length;
-  const dropUnread = unread > MAX_UNREAD_PAGES;
-  return {
-    kept: entries.filter((e) => !undated(e) || (!e.title && !dropUnread)),
-    unreadDropped: dropUnread ? unread : 0,
-  };
+export function dropUndatedPages(entries: SitemapEntry[]): { kept: SitemapEntry[]; undatedPosts: number } {
+  const undated = entries.filter(
+    (e) => !e.published_time && URL.canParse(e.loc) && PAGE_DATE_HOSTS.has(new URL(e.loc).host),
+  );
+  const posts = undated.filter((e) => {
+    const { host, pathname } = new URL(e.loc);
+    return !PAGE_DATE_HOSTS.get(host)!.test(pathname);
+  });
+  const unread = posts.filter((e) => !e.title);
+  const keep = new Set(unread.length > MAX_UNREAD_PAGES ? [] : unread);
+  const drop = new Set(undated.filter((e) => !keep.has(e)));
+  return { kept: entries.filter((e) => !drop.has(e)), undatedPosts: posts.length };
 }
 
 function entryToArticle(entry: SitemapEntry): Article {
@@ -291,13 +297,14 @@ export async function fetchSitemapEntries(opts: {
     inWindow.map((e) => enrichEntry(e, { timeoutMs })),
   );
   // #17675: reedição sobe o `lastmod` de página antiga; com a data da página, ela sai da janela.
-  const { kept, unreadDropped } = dropUndatedPages(enriched);
+  const { kept, undatedPosts } = dropUndatedPages(enriched);
   const articles = filterByWindow(kept, days, today).map(entryToArticle);
-  if (unreadDropped > 0) {
-    const reason = `${unreadDropped} páginas do sitemap não abriram`;
-    console.error(`[fetch-sitemap] ${opts.sourceName}: ${reason}, descartadas`);
-    // Sem nenhum artigo, seria gravado como "empty" e o bloqueio pareceria falta de novidade.
-    if (articles.length === 0) {
+  if (undatedPosts > 0) {
+    const reason = `${undatedPosts} post(s) do sitemap sem data de publicação (página não abriu ou perdeu a tag)`;
+    console.error(`[fetch-sitemap] ${opts.sourceName}: ${reason}`);
+    // Sem nenhum post legível, seria gravado como "empty" ou "ok", e o bloqueio
+    // ou a mudança do site passaria por falta de novidade.
+    if (!articles.some((a) => a.title)) {
       return { source: opts.sourceName, method: "sitemap", sitemap_url: opts.url, articles: [], error: reason };
     }
   }

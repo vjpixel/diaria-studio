@@ -1,8 +1,8 @@
 /**
  * #17675: a Anthropic não tem RSS e o Stage 1 passou a ler o sitemap oficial.
  * Datas e `lastmod` abaixo são os do sitemap e das páginas reais, lidos em
- * 29/12/2026 (https://www.anthropic.com/sitemap.xml). `fora-do-ar`, `no-limite` e
- * `fora-do-limite` são inventadas.
+ * 29/12/2026 (https://www.anthropic.com/sitemap.xml). São inventadas `fora-do-ar`,
+ * `no-limite`, `fora-do-limite`, `sem-tag` e `p1` a `p4`.
  */
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -67,13 +67,23 @@ describe("sitemap com data de publicação na página (#17675)", () => {
   it("página de equipe sozinha na janela também fica fora", async () => {
     const r = await fetchAll({ "/research/team/economics": PAGES["/research/team/economics"] });
     assert.deepEqual(r.articles, []);
+    assert.equal(r.error, undefined, "semana sem post não é falha");
+  });
+
+  it("site que perde a tag de data, ou não abre nenhuma página, vira falha", async () => {
+    const semTag = await fetchAll({ "/research/sem-tag": { lastmod: "2026-12-14T10:00:00.000Z", title: "Post sem a tag" } });
+    const fora = await fetchAll({ "/research/fora-do-ar": PAGES["/research/fora-do-ar"] });
+    for (const r of [semTag, fora]) {
+      assert.deepEqual(r.articles, []);
+      assert.match(r.error ?? "", /1 post\(s\) do sitemap sem data/);
+    }
   });
 
   it("muitas páginas que não abriram ficam fora: podem ser antigas reeditadas em massa", async () => {
     const down = Object.fromEntries([1, 2, 3, 4].map((n) => [`/research/p${n}`, PAGES["/research/fora-do-ar"]]));
     const r = await fetchAll(down);
     assert.deepEqual(r.articles, []);
-    assert.match(r.error ?? "", /4 páginas do sitemap não abriram/, "bloqueio do site é falha, não fonte sem novidade");
+    assert.match(r.error ?? "", /4 post\(s\) do sitemap sem data/, "bloqueio do site é falha, não fonte sem novidade");
   });
 
   it("post do dia-limite entra mesmo sem reedição e com lastmod antes da hora da rodada", async () => {
