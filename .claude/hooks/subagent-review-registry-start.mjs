@@ -70,6 +70,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { randomUUID, randomBytes } from "node:crypto";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /**
  * Agentes cujo dispatch conta como "revisor" pro registro. Superconjunto
@@ -226,9 +227,10 @@ if (
       const repoRoot = resolveRepoRoot();
       const record = buildStartRecord(payload, { repoRoot });
       writeStartRecord(repoRoot, record);
-    } catch {
+    } catch (err) {
       // Fail-open: um hook de registro nunca pode derrubar o dispatch do
-      // subagente. Silêncio total é o comportamento correto aqui.
+      // subagente. Avisa (#17625).
+      warnHookFailure("subagent-review-registry-start", err, { effect: "o revisor não foi registrado" });
     }
     // SubagentStart não bloqueia nem injeta contexto de forma útil pro
     // propósito deste hook — sem stdout estruturado, o harness segue o

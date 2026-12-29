@@ -131,6 +131,7 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, isMainModule, refuseDryRunValue, getStringArg, parseArgs as parseCliArgs } from "./lib/cli-args.ts";
 import { extractContent, type NewsletterContent } from "./lib/newsletter-parse.ts";
+import { aplicarCreditoBrevo } from "./lib/shared/sending-platform-credit.ts"; // #17627
 import { renderHTMLWithWarnings, type RenderWarningEvent } from "./lib/newsletter-render-html.ts"; // #4687
 import { buildFilenameMap, substituteImagePlaceholders, type PublicImagesFile } from "./substitute-image-urls.ts";
 import {
@@ -847,7 +848,11 @@ export function buildDailyBrevoHtml(
         "publish-daily-brevo.ts recusa montar o HTML sem ele (decisão de compliance, #4266 item 5).",
     );
   }
-  const { html: rendered, warnings } = renderHTMLWithWarnings(content, { esp: "brevo", fullDocument: true });
+  // #17627: o rodapé stitchado credita o Kit; por este canal o envio é Brevo.
+  const contentParaRender = content.encerrar
+    ? { ...content, encerrar: aplicarCreditoBrevo(content.encerrar).markdown }
+    : content;
+  const { html: rendered, warnings } = renderHTMLWithWarnings(contentParaRender, { esp: "brevo", fullDocument: true });
   const filenameMap = buildFilenameMap(publicImages.images ?? {});
   const { html: substituted, unresolved } = substituteImagePlaceholders(rendered, filenameMap);
   const final = injectPendingIntro(substituted, introHtml);

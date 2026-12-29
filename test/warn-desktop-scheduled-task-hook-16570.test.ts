@@ -36,11 +36,17 @@ describe("warn-desktop-scheduled-task (#16570)", () => {
   });
 
   it("payload inválido não bloqueia nem imprime", () => {
-    for (const input of ["", "não é json", "null", "[]"]) {
+    for (const input of ["", "null", "[]"]) {
       const res = run(input);
       assert.equal(res.status, 0, input);
       assert.equal(res.stdout, "", input);
     }
+  });
+
+  it("entrada que não é JSON não bloqueia, mas avisa (#17625)", () => {
+    const res = run("não é json");
+    assert.equal(res.status, 0);
+    assert.deepEqual(Object.keys(JSON.parse(res.stdout)), ["systemMessage"]);
   });
 
   it("está registrado no settings.json com o matcher da ferramenta", () => {

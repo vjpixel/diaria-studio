@@ -53,7 +53,7 @@ cp .env.example .env
 | Variável | Pra que serve | Como obter |
 |---|---|---|
 | `CLARICE_API_KEY` | MCP Clarice (revisão PT-BR) | conta Clarice.ai |
-| `GEMINI_API_KEY` | Só texto: tradução do É IA? e monitor GEO. Não gera imagem (#16277, seção 7) | https://aistudio.google.com/apikey |
+| `GEMINI_API_KEY` | Texto (tradução do É IA?, monitor GEO) e imagem só como último recurso (#17649, seção 7) | https://aistudio.google.com/apikey |
 | `GOOGLE_CLIENT_ID` | Gmail inbox-drain + upload de imagens sociais | Console Cloud → Credentials → OAuth Client ID (Desktop app) |
 | `GOOGLE_CLIENT_SECRET` | idem | mesma tela |
 
@@ -194,13 +194,13 @@ Pra Stage 6 publicação no Facebook.
 
 ## 7. Geração de imagens (Codex e `agy`)
 
-A pipeline gera imagem só por assinatura, sem API paga (#16277). Não há chave para configurar.
+A pipeline gera imagem por assinatura (#16277). A API do Google, com `GEMINI_API_KEY`, só entra como último recurso depois de todos falharem (#17649).
 
-| Uso | Gerador | Reserva |
-|---|---|---|
-| Destaque 2:1 | `agy` | Codex |
-| Card 4:5 | `agy` | Codex |
-| É IA? | `agy` | Codex |
+| Uso | Gerador | Reserva | Último recurso |
+|---|---|---|---|
+| Destaque 2:1 | `agy` | Codex | API do Google |
+| Card 4:5 | `agy` | Codex | API do Google |
+| É IA? | `agy` | Codex | API do Google |
 
 1. Codex CLI: instalar e rodar `codex login` com a conta ChatGPT ([`codex-image-setup.md`](./codex-image-setup.md)).
 2. `agy` (Antigravity): instalar o CLI oficial, fazer login com a conta Google da assinatura e deixá-lo no PATH ([`antigravity-image.md`](./antigravity-image.md)).

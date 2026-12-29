@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 
-export interface TreeKillResult { status: number | null; stdout: string; stderr: string; error?: NodeJS.ErrnoException }
+export interface TreeKillResult { status: number | null; stdout: string; stderr: string; error?: NodeJS.ErrnoException; signal?: NodeJS.Signals | null }
 
 export declare function killProcessTree(
   child: Pick<ChildProcess, "pid"> & { kill?: ChildProcess["kill"] },

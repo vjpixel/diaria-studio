@@ -118,7 +118,7 @@ Você presta atenção ao conteúdo gerado por IA que consome? Para ajudar nesse
   // deixava vulnerável a sumir por inteiro sempre que o editor sobrescrevia
   // `para_encerrar.slot_a` pelo painel Caixas (override é all-or-nothing por
   // slot — ver `buildParaEncerrar`).
-  para_encerrar_tools: `Nesta edição da **diar.ia.br**, usei Claude Code para automatizar parte da pesquisa e criar resumos, {{IMAGE_TOOL}} para criar imagens e Wispr Flow para ganhar velocidade com comandos de voz ([ganhe um mês do plano Pro](https://wisprflow.ai/r?ANGELO492=)). A revisão foi feita pelo MCP da Clarice ([ganhe descontos com os cupons NEWS25 e NEWS65](https://clarice.ai/precos-planos?via=diaria)), dei o toque final e enviei via Beehiiv ([ganhe um mês grátis e 20% de desconto por 3 meses](https://www.beehiiv.com?via=Diaria)).`,
+  para_encerrar_tools: `Nesta edição da **diar.ia.br**, usei Claude Code para automatizar parte da pesquisa e criar resumos, {{IMAGE_TOOL}} para criar imagens e Wispr Flow para ganhar velocidade com comandos de voz ([ganhe um mês do plano Pro](https://wisprflow.ai/r?ANGELO492=)). A revisão foi feita pelo MCP da Clarice ([ganhe descontos com os cupons NEWS25 e NEWS65](https://clarice.ai/precos-planos?via=diaria)), dei o toque final e enviei via Kit.`,
 
   // #4357: lista de pills "Acesse nossas curadorias" — navegação estrutural
   // PERMANENTE (não copy editorial), concatenada por `buildParaEncerrar`

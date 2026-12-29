@@ -25,6 +25,7 @@ import { logHookBlock } from "./lib/hook-block-log.mjs";
 
 import { evaluateDispatchAttribution, readPinnedModel } from "../../scripts/lib/dispatch-attribution.mjs";
 import { evaluateDispatchRoundTmp, hasOwnActiveRound } from "../../scripts/lib/dispatch-round-tmp.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 const DEFAULT_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -103,8 +104,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           }),
         );
       }
-    } catch {
-      // Fail-open.
+    } catch (err) {
+      // Fail-open com aviso (#17625).
+      warnHookFailure("block-dispatch-dictated-attribution", err);
     }
   });
 }

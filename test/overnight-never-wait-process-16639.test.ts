@@ -52,17 +52,23 @@ describe("hooks da fase autônoma como processo", () => {
     assert.equal(JSON.parse(result.stdout).decision, "block", result.stderr);
   });
 
-  it("outra sessão, entrada inválida ou já devolvida: exit 0 sem saída", () => {
+  it("outra sessão ou já devolvida: exit 0 sem saída", () => {
     const cases = [
       [PERMISSION, JSON.stringify({ session_id: "outra", tool_name: "Bash" })],
-      [PERMISSION, "{quebrado"],
-      [STOP, "{quebrado"],
       [STOP, JSON.stringify({ session_id: SID, stop_hook_active: true, last_assistant_message: "Posso?" })],
     ];
     for (const [hook, input] of cases) {
       const result = run(hook, input);
       assert.equal(result.status, 0, result.stderr);
       assert.equal(result.stdout, "");
+    }
+  });
+
+  it("entrada inválida: exit 0, sem decisão, com aviso (#17625)", () => {
+    for (const hook of [PERMISSION, STOP]) {
+      const result = run(hook, "{quebrado");
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(Object.keys(JSON.parse(result.stdout)), ["systemMessage"]);
     }
   });
 

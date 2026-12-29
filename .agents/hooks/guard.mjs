@@ -1,0 +1,172 @@
+/**
+ * PreToolUse do Antigravity (#17571): traduz a chamada para o formato do Claude
+ * Code e roda os mesmos hooks de `.claude/settings.json`, para as duas
+ * ferramentas nunca divergirem. Também aplica o bloqueio de segredos, que no
+ * Claude Code mora em `permissions.deny` e o `agy` não lê.
+ *
+ * No `agy`, hook que quebra LIBERA a ação. Por isso todo erro do próprio guard
+ * imprime `deny` e sai com 0. Hook do projeto que sai com outro código (nem 0
+ * nem 2) só é registrado no stderr, como no Claude Code.
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** Menor que o timeout do hooks.json: estourar lá fora liberaria a ação. */
+const BUDGET_MS = 140_000;
+
+// Fronteira é "não é letra": `@.env`, `{.env,a}` e `.env*` contam; `process.env` não.
+const SECRET = /(?<![\w-])(\.env(?!\.example(?![\w.-]))(?![\w-])|\.(fb-)?credentials|\.(e|en)[*?[{])|(?<![\w-])[\w-]*credentials\.json|\[\.\]env\b|(?<![\w-])[\w-]*oauth[\w-]*token|\.config[/\\]+diaria\b/i;
+const DESTRUCTIVE = /\brm\b(?=[^;&|\n]*\s(-\w*r|--recursive\b))(?=[^;&|\n]*\s(-\w*f|--force\b))|\bRemove-Item\b(?=.*-Recurse)(?=.*-Force)/i;
+
+/** Campos de texto livre: citar o nome de um arquivo num texto não é abri-lo. */
+const FREE_TEXT = new Set(["Content", "Target", "Replacement", "Prompt", "Message", "query", "questions", "toolSummary", "Subagents", "system_prompt"]);
+
+function strings(v) {
+  if (typeof v === "string") return [v];
+  return v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
+}
+
+export function secretReason(tool, args) {
+  const targets = Object.entries(args).filter(([k]) => !FREE_TEXT.has(k)).flatMap(([, v]) => strings(v));
+  for (const t of targets) {
+    if (SECRET.test(t)) return "Arquivo de credencial: leitura e escrita bloqueadas pelo projeto.";
+  }
+  if (tool === "run_command" && DESTRUCTIVE.test(args.CommandLine ?? "")) return "Remoção recursiva forçada: bloqueada pelo projeto.";
+  return undefined;
+}
+
+/** Chamada do `agy` no formato que os hooks do Claude Code leem; `undefined` = nenhum hook se aplica. */
+export function toClaude(tool, args) {
+  switch (tool) {
+    case "run_command": return { name: "Bash", input: { command: args.CommandLine ?? "" } };
+    case "write_file": return { name: "Write", input: { file_path: args.Path ?? "", content: args.Content ?? "" } };
+    case "edit_file": return { name: "Edit", input: { file_path: args.Path ?? "", old_string: args.Target ?? "", new_string: args.Replacement ?? "" } };
+    case "ask_question": return { name: "AskUserQuestion", input: { questions: args.questions ?? [] } };
+    case "call_mcp_tool": return { name: `mcp__${args.ServerName}__${args.ToolName}`, input: args.Arguments ?? {} };
+    default: return undefined;
+  }
+}
+
+/** `permissions.ask` do Claude Code (só as entradas de Bash): o `agy` não lê essa lista. */
+export function askedByList(settings, command) {
+  // Só os pedaços: no comando inteiro o `*` atravessa `&&` e um push inofensivo pediria confirmação.
+  const flat = command
+    .replace(/\\\r?\n/g, " ")
+    // Separador dentro de aspas ou `$(...)` não encerra o comando.
+    .replace(/"(?:\\.|[^"\\])*"|'[^']*'|\$\([^()]*\)/g, (q) => q.replace(/[;|&\n]/g, "_"));
+  const parts = flat.split(/&&|\|\||(?<![>&])&(?![&>])|[;|\n]/).map((c) => c.replace(/^[\s({]+/, "").trim());
+  for (const entry of settings.permissions?.ask ?? []) {
+    const glob = /^Bash\((.*)\)$/.exec(entry)?.[1]?.replace(/:\*$/, "*");
+    if (!glob) continue;
+    const re = new RegExp(`^${glob.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s");
+    if (parts.some((c) => re.test(c))) return `comando na lista de confirmação do projeto: ${entry}`;
+  }
+  return undefined;
+}
+
+export function hooksFor(settings, claudeTool) {
+  return (settings.hooks?.PreToolUse ?? [])
+    .filter((g) => !g.matcher || g.matcher === "*" || new RegExp(`^(?:${g.matcher})$`).test(claudeTool))
+    .flatMap((g) => g.hooks ?? []);
+}
+
+/** Resposta de um hook do Claude Code → decisão. Código 2 é bloqueio; outro erro não bloqueia lá, e aqui também não. */
+export function readClaudeHook(r, log = (m) => process.stderr.write(`guard do agy: ${m}\n`)) {
+  if (r.error || r.status === null) return { deny: `hook não terminou: ${r.error?.message ?? r.signal}` };
+  if (r.status === 2) return { deny: (r.stderr || "bloqueado por hook do projeto").trim() };
+  if (r.status !== 0) {
+    if (/Cannot find module/.test(r.stderr ?? "")) return { deny: `hook do projeto não existe: ${r.stderr.trim().slice(0, 300)}` };
+    log(`hook saiu ${r.status}: ${(r.stderr ?? "").trim().slice(0, 300)}`);
+  }
+  const text = (r.stdout ?? "").trim();
+  if (!text.startsWith("{")) return {};
+  let out;
+  try { out = JSON.parse(text); } catch { return { deny: "resposta de hook do projeto ilegível" }; }
+  // Aviso de guard que quebrou dentro do dispatcher (#3 da review): nunca some em silêncio.
+  if (out.systemMessage) log(out.systemMessage);
+  const h = out.hookSpecificOutput ?? {};
+  if (h.permissionDecision === "deny" || out.decision === "block") return { deny: h.permissionDecisionReason ?? out.reason ?? "bloqueado por hook do projeto" };
+  return { ask: h.permissionDecision === "ask" ? h.permissionDecisionReason ?? "confirmação pedida por hook do projeto" : undefined, input: h.updatedInput };
+}
+
+/**
+ * No Windows o shell do `agy` é o PowerShell 5, e os playbooks são bash: o
+ * comando segue inteiro e legível para o Git Bash. O PowerShell 5 não escapa
+ * aspas duplas ao chamar programa, daí as barras.
+ */
+export function wrapForGitBash(command, bash) {
+  const arg = command.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1").replaceAll("'", "''");
+  return `& '${bash}' -c '${arg}'; exit $LASTEXITCODE`;
+}
+
+export function findGitBash(platform = process.platform, exists = existsSync) {
+  if (platform !== "win32") return undefined;
+  return ["C:\\Program Files\\Git\\bin\\bash.exe", "C:\\Program Files (x86)\\Git\\bin\\bash.exe"].find((p) => exists(p));
+}
+
+function runHook(hook, payload, timeoutMs) {
+  const sub = (s) => s.replaceAll("${CLAUDE_PROJECT_DIR}", ROOT);
+  return spawnSync(sub(hook.command), (hook.args ?? []).map(sub), {
+    killSignal: "SIGKILL",
+    input: JSON.stringify(payload), encoding: "utf8", cwd: payload.cwd, windowsHide: true,
+    shell: !hook.args, timeout: timeoutMs, env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT },
+  });
+}
+
+export function decide(event, { settings, run = runHook, now = Date.now, bash = findGitBash(), platform = process.platform } = {}) {
+  const tool = event?.toolCall?.name;
+  const args = event?.toolCall?.args ?? {};
+  if (typeof tool !== "string") return { decision: "deny", reason: "guard do agy: chamada sem nome de ferramenta" };
+  const secret = secretReason(tool, args);
+  if (secret) return { decision: "deny", reason: secret };
+  const text = (v) => typeof v === "string" && v !== "";
+  if (tool === "run_command" && !text(args.CommandLine)) return { decision: "deny", reason: "guard do agy: run_command sem CommandLine" };
+  if ((tool === "write_file" || tool === "edit_file") && !text(args.Path)) return { decision: "deny", reason: `guard do agy: ${tool} sem Path` };
+  if (tool === "manage_task" && args.Input) return { decision: "deny", reason: "guard do agy: entrada para tarefa em execução não passa pelos hooks" };
+  const claude = toClaude(tool, args);
+  if (!claude) return {};
+  if (!settings?.hooks?.PreToolUse) return { decision: "deny", reason: "guard do agy: settings sem hooks.PreToolUse" };
+  const deadline = now() + BUDGET_MS;
+  const payload = {
+    hook_event_name: "PreToolUse", tool_name: claude.name, tool_input: claude.input, tool_use_id: event.toolCall.id,
+    session_id: event.rootConversationId || event.conversationId, transcript_path: event.transcriptPath,
+    cwd: args.Cwd || event.cwd || ROOT,
+  };
+  let ask = claude.name === "Bash" ? askedByList(settings, args.CommandLine) : undefined;
+  let command;
+  for (const hook of hooksFor(settings, claude.name)) {
+    const left = deadline - now();
+    if (left <= 0) return { decision: "deny", reason: "guard do agy: hooks do projeto estouraram o prazo" };
+    const r = readClaudeHook(run(hook, payload, Math.min(left, (hook.timeout ?? 60) * 1000)));
+    if (r.deny) return { decision: "deny", reason: r.deny };
+    ask ??= r.ask;
+    if (claude.name === "Bash" && typeof r.input?.command === "string") {
+      command = r.input.command;
+      payload.tool_input = { ...payload.tool_input, command };
+    }
+  }
+  if (claude.name === "Bash" && !bash && platform === "win32") return { decision: "deny", reason: "guard do agy: Git Bash não encontrado" };
+  if (claude.name === "Bash" && bash) command = wrapForGitBash(command ?? args.CommandLine ?? "", bash);
+  return {
+    ...(ask ? { decision: "force_ask", reason: ask } : {}),
+    ...(command !== undefined && command !== args.CommandLine ? { overwrite: { CommandLine: command } } : {}),
+  };
+}
+
+function main() {
+  let out;
+  try {
+    const settings = JSON.parse(readFileSync(resolve(ROOT, ".claude", "settings.json"), "utf8"));
+    out = decide(JSON.parse(readFileSync(0, "utf8")), { settings });
+  } catch (e) {
+    out = { decision: "deny", reason: `guard do agy falhou: ${e?.message ?? e}` };
+  }
+  process.stdout.write(JSON.stringify(out));
+}
+
+// `realpath` nos dois: por junction ou symlink a comparação crua daria falso e nada seria negado.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main();

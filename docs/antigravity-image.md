@@ -5,21 +5,42 @@
 fallback (o fallback do fallback nunca roda; sem a chave, `codex`). Também pode
 ser escolhido em `codex.fallback`.
 
-## Nenhuma imagem por API paga (#16277)
+## API paga só como último recurso (#16277, #17649)
 
-Regra do editor (22/12/2026): toda imagem sai por assinatura, `agy` ou Codex
-(ou pelo ComfyUI local). `gemini`, `openai` e `cloudflare` são recusados como
-gerador ou fallback no schema, no resolvedor, no preflight e no invariante
-`image-generator-key-set`. Os scripts `gemini-image.js`, `openai-image.js` e
-`cloudflare-image.js` só rodam à mão, com `--allow-paid-api`. Texto (tradução,
-monitor GEO) segue pela API.
+Regra do editor: toda imagem sai por assinatura, `agy` ou Codex (ou pelo
+ComfyUI local). Desde 28/12/2026 a API do Google entra como último recurso, só
+depois da falha real de todos os geradores anteriores daquele uso
+(`"image_generator_last_resort": "gemini"`, a partir da edição
+`image_generator_last_resort_from`). `gemini` em qualquer outra chave,
+`openai` e `cloudflare` são recusados no schema, no resolvedor, no preflight e
+no invariante `image-generator-key-set`. À mão, os três scripts pagos só rodam
+com `--allow-paid-api`; a pipeline usa `--pipeline-last-resort`, aceito só
+pelo `gemini-image.js`. Texto (tradução, monitor GEO) segue pela API.
 
-| Uso | Gerador | Reserva |
-|---|---|---|
-| É IA? (`eia`) | `agy` | Codex |
-| Destaque 2:1 (`2x1`) | `agy` | Codex |
-| Card 4:5 (`4x5`) | `agy` | Codex |
-| `1x1` e `master` (manuais) | `agy` | Codex |
+| Uso | 1º | 2º | Último |
+|---|---|---|---|
+| É IA? (`eia`) | `agy` (repete 1 vez se falhar em menos de 30 s) | Codex | API do Google |
+| Destaque 2:1 (`2x1`) | `agy` | Codex | API do Google |
+| Card 4:5 (`4x5`) | `agy` | Codex | API do Google |
+| Carrossel e vídeo | Codex (repete 1 vez, sozinho na máquina) | nenhum | API do Google |
+| `1x1` e `master` (manuais) | `agy` | Codex | API do Google |
+
+Gerador morto por sinal (inclusive o CLI por baixo, exit 128+N) e falha ao
+remontar o prompt da reserva não autorizam a API. No carrossel a repetição do
+Codex espera as outras gerações da máquina terminarem
+(`scripts/lib/codex-solo-lock.ts`, `~/.cache/diaria-codex-lock`); sem a trava no
+prazo a imagem falha, sem API.
+
+No `stage-3-run.ts`, o passe paralelo não usa a API (`--no-last-resort`): a
+falha pode ser só de concorrência, e a repetição em série é que pode pagar.
+
+Custo estimado por imagem (`gemini-nano-banana-2.1`,
+https://ai.google.dev/gemini-api/docs/pricing, 29/12/2026): US$ 0,0336 em 1K
+(É IA?, 2:1) e US$ 0,0504 em 2K (4:5, carrossel). Sem teto no código; o limite
+é o do projeto no AI Studio, compartilhado com os embeddings. Cada uso fica em
+`_internal/paid-image-usage.jsonl` da edição, no run-log, no sidecar da imagem
+e no aviso do gate da Etapa 4 e da prévia do `/diaria-carrossel`. Sem
+`GEMINI_API_KEY` a etapa para com erro, como antes.
 
 O editor passou o `agy` a principal em 28/12/2026 (#17651) para reduzir a cota
 do Codex. No teste às cegas da #17308 (7 pares por formato), a preferência deu
@@ -33,7 +54,8 @@ empate técnico, e ele não publicaria 3 imagens do `agy` e 1 do Codex.
   as que faltam. O `agy usage` não mostra esse limite.
 - **Tempo:** uma chamada que gerou três imagens levou 160 s; por isso
   `timeout_seconds` é 240. Somado aos 300 s do Codex de reserva, fica abaixo dos
-  10 minutos que a Etapa 3 espera pelo É IA?.
+  10 minutos que a Etapa 3 espera pelo É IA?; por isso a repetição do `agy`
+  antes da API só acontece quando ele falha em menos de 30 s.
 
 Se o 4:5 voltar para o Codex, o `agy` não entra de reserva nele
 (`resolveImageFallbackForUse`).
@@ -61,7 +83,7 @@ O preflight do Stage 0 roda `agy usage` (mesmo ambiente reduzido da geração) e
 `codex login status`, e só bloqueia um stage quando algum uso dele fica sem
 gerador. O backend que de fato gerou fica no sidecar do hero
 (`04-d{N}-generator.json`) e, no É IA?, em `ai_backend` do `01-eia-meta.json`.
-Falha do gerador e da reserva é erro.
+Falha de toda a cadeia é erro, com a causa de cada gerador.
 
 Contrato: `node scripts/antigravity-image.js <promptJson> <outJpg> [prefix] [--ref IMG ...]`.
 O prefixo é aceito por compatibilidade. Cada execução cria um diretório

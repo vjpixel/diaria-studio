@@ -267,7 +267,7 @@ export function buildKitHtml(
   unresolvedImages: string[];
   renderWarnings: RenderWarningEvent[];
   /**
-   * `false` quando nenhum crédito da Beehiiv foi achado no bloco "Para
+   * `false` quando não havia crédito a trocar no bloco "Para
    * encerrar". Diagnóstico, não guard. `undefined` quando a edição não tem
    * bloco "Para encerrar".
    */
@@ -632,7 +632,7 @@ export async function resolveVerifyUiTestDraft(
 // ── platform.config.json (leitura mínima) ─────────────────────────────
 
 export interface KitAffiliateConfig {
-  /** #6195 — vazio ⇒ crédito neutro nas edições Kit. Ver `sending-platform-credit.ts`. */
+  /** #6195 — vazio ⇒ "enviei via Kit" sem link (#17627). Ver `sending-platform-credit.ts`. */
   affiliate_url?: string;
   affiliate_offer_text?: string;
 }

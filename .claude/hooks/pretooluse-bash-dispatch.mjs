@@ -61,6 +61,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { hookBlockLogDisabled, logHookBlock } from "./lib/hook-block-log.mjs";
+import { hookFailureReason } from "./lib/hook-failure-warning.mjs";
 
 const HOOK_DIR = dirname(fileURLToPath(import.meta.url));
 const WORKER_SCRIPT = join(HOOK_DIR, "pretooluse-bash-dispatch-worker.mjs");
@@ -635,7 +636,7 @@ export function runGuards(
       filters?.stop();
       for (const [i, r] of runs.entries()) if (!settled[i]) r.stop();
       const notices = noticesByGuard.filter(Boolean);
-      if (payloadError !== null) notices.unshift(notice("stdin", `não é JSON (${payloadError.message})`));
+      if (payloadError !== null) notices.unshift(notice("stdin", `não é JSON (${hookFailureReason(payloadError)})`));
       const contextNotices = noticesByGuard.filter((n, i) => n && guards[i].failureAsContext === true);
       resolve({ outputs: [...outputs], notices, contextNotices, early });
     };

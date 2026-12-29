@@ -32,6 +32,7 @@ import { resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import { OTHER_SHELL_TOOLS, fromPowerShell } from "./block-gh-comment-secrets.mjs";
 import { GUARDS, dispatch } from "./pretooluse-bash-dispatch.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 export const OTHER_SHELL_GUARD_FILES = Object.freeze([
   "block-gh-pr-merge-subagent.mjs",
@@ -132,11 +133,12 @@ export async function runHook(raw, { platform, dispatchFn = dispatch } = {}) {
     const guards = GUARDS.filter((g) => OTHER_SHELL_GUARD_FILES.includes(g.file));
     return await dispatchFn(JSON.stringify(bash), { guards });
   } catch (err) {
-    const message =
-      `pretooluse-other-shell-dispatch (#17052): falhou (${err?.message ?? err}); ` +
-      "guards de merge, PII e review sem decisão nesta chamada.";
-    process.stderr.write(`${message}\n`);
-    return JSON.stringify({ systemMessage: message });
+    let out = "";
+    warnHookFailure("pretooluse-other-shell-dispatch", err, {
+      write: (text) => (out = text),
+      effect: "os guards de merge, PII e review ficaram sem decisão",
+    });
+    return out;
   }
 }
 

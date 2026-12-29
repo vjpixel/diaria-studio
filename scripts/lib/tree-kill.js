@@ -56,6 +56,9 @@ export function runWithTreeKill(cmd, args, { cwd, input, timeoutMs, env, shell =
       const error = Object.assign(new Error(`timeout após ${timeoutMs}ms`), { code: 'ETIMEDOUT' });
       finish({ status: null, error });
     }, timeoutMs);
+    // Sem isto, um caractere acentuado partido entre dois pedaços vira U+FFFD.
+    child.stdout?.setEncoding?.('utf8');
+    child.stderr?.setEncoding?.('utf8');
     child.stdout?.on('data', (d) => {
       stdout += d;
       // #16273: destacado no Windows, o Codex termina o turno e o processo fica
@@ -67,7 +70,7 @@ export function runWithTreeKill(cmd, args, { cwd, input, timeoutMs, env, shell =
     });
     child.stderr?.on('data', (d) => { stderr += d; });
     child.on('error', (error) => finish({ status: null, error }));
-    child.on('close', (status) => finish({ status, error: undefined }));
+    child.on('close', (status, signal) => finish({ status, signal, error: undefined }));
     child.stdin?.on('error', () => { /* EPIPE se o filho morrer antes de ler */ });
     child.stdin?.end(input ?? '');
   });

@@ -1,7 +1,7 @@
 {
   "_formato": "orchestrator-prompt-snapshot/v2 (#9709): uma entrada por playbook, separadas por linha em branco para PRs em playbooks diferentes não conflitarem",
 
-  "orchestrator.md": { "hash": "9274d3d160d6b2e2", "lines": 166 },
+  "orchestrator.md": { "hash": "1b6615ad02a22789", "lines": 166 },
 
   "orchestrator-stage-0-preflight.md": { "hash": "efdc1d07cb4e4ec2", "lines": 240 },
 
@@ -17,7 +17,7 @@
 
   "orchestrator-stage-2-fallback.md": { "hash": "fefe45c639aef340", "lines": 508 },
 
-  "orchestrator-stage-3.md": { "hash": "5a7b38cd2dc3f691", "lines": 148 },
+  "orchestrator-stage-3.md": { "hash": "67b82508ce35955c", "lines": 148 },
 
   "orchestrator-stage-4.md": { "hash": "e848670e99204c89", "lines": 339 },
 
