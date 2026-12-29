@@ -55,7 +55,7 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
-import { getIntArg, getStringArg, hasFlag, isMainModule } from "./cli-args.ts";
+import { getIntArg, getStringArg, hasFlag, isMainModule, refuseDryRun } from "./cli-args.ts";
 import type { BrakeDecision } from "./clarice-envio-policy.ts";
 import {
   clearWaitUntilMarkerOnIssue,
@@ -369,6 +369,7 @@ export function runCli(argv: string[], cwd: string, ghRun: GhRunFn = spawnGhSync
   return 0;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-envio-override.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   process.exitCode = runCli(process.argv.slice(2), process.cwd());
 }

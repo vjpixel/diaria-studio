@@ -60,7 +60,7 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "../lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "../lib/cli-args.ts";
 import { normalizeIssues } from "../lib/plan-issues-normalize.ts";
 import { findPlanSafeBackups, readPlanJson } from "../lib/plan-safe-backup.ts";
 import { isTerminalForBar } from "../overnight-statusline.ts";
@@ -1082,7 +1082,8 @@ export function main(repoRootAbs: string, baseDeps: NightlyChainDeps = DEFAULT_D
   return code;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "overnight/run-nightly-chain.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const repoRootAbs = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
   process.exit(main(repoRootAbs));
 }

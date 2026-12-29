@@ -51,7 +51,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { isMainModule } from "./cli-args.ts";
+import { isMainModule, refuseDryRun } from "./cli-args.ts";
 import {
   logToggleChange,
   parseToggleCli,
@@ -132,7 +132,8 @@ export function setClariceNovosEnabled(
 }
 
 // CLI guard: só executa como main module, importável sem efeito colateral.
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-novos-enabled.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const cmd = parseToggleCli(process.argv.slice(2), "clarice-novos-enabled");
   if (cmd.kind === "error") {
     console.error(cmd.message);

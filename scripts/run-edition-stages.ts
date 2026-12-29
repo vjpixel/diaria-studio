@@ -80,7 +80,7 @@ import { execFileSync } from "node:child_process";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseArgsLib, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import { resolveClaudeBin } from "./lib/resolve-claude-bin.ts";
 import { claudeCliEnv } from "./edicao-agendada/run-scheduled-edicao.ts";
@@ -443,6 +443,7 @@ export function main(
   return result.exitCode;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "run-edition-stages.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   process.exit(main());
 }

@@ -47,7 +47,7 @@ import { knownAgyVersion } from "./lib/agy-version.ts"; // #17705
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSdPrompt } from "./lib/schemas/image-generate.ts"; // #649
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { parsePlatformConfig } from "./lib/schemas/platform-config.ts"; // #4625 item 4
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -615,7 +615,8 @@ async function main() {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "image-generate.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().catch((e: unknown) => {
     console.error(e instanceof Error ? e.message : String(e));
     process.exit(1);

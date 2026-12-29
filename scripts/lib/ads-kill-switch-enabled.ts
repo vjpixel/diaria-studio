@@ -30,7 +30,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { getArg, isMainModule } from "./cli-args.ts";
+import { getArg, isMainModule, refuseDryRun } from "./cli-args.ts";
 
 export interface AdsKillSwitchEnabledState {
   /** `false` = default de arquivo ausente (lado seguro). `true` = o editor
@@ -91,7 +91,8 @@ export function setAdsKillSwitchEnabled(
 }
 
 // CLI guard: só executa como main module, importável sem efeito colateral.
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "ads-kill-switch-enabled.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const setArg = getArg(process.argv.slice(2), "set");
   if (setArg === "enabled" || setArg === "disabled") {
     const state = setAdsKillSwitchEnabled(process.cwd(), setArg === "enabled");

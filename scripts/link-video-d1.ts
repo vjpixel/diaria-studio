@@ -66,7 +66,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import {
@@ -349,6 +349,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LinkVid
   return 0;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "link-video-d1.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   runCli(main, { onError: (e) => console.error("link-video-d1:", e instanceof Error ? e.message : e) });
 }

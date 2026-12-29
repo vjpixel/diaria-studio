@@ -225,7 +225,7 @@ function extractTextBody(part: GmailMessagePart): string {
 // pra centralizar lógica e arrumar bug de `)` em URLs Wikipedia balanceadas.
 // Re-exports mantidos pra compat retroativa com test/inbox-drain.test.ts.
 import { URL_REGEX_RAW, extractUrls } from "./lib/url-utils.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 export { URL_REGEX_RAW as URL_REGEX, extractUrls };
 
 const EMAIL_SIGNATURE_MARKERS = [
@@ -925,7 +925,8 @@ export { main };
 
 const isMain = isMainModule(import.meta.url);
 
-if (isMain) main().catch((err) => {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "inbox-drain.ts")) process.exitCode = 2; // #17747
+else if (isMain) main().catch((err) => {
   console.error("inbox-drain error:", err.message);
   logDrainError(err);
   // Output de fallback para o orchestrator não quebrar (#10026: reason local_error)

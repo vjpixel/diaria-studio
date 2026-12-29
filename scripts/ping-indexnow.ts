@@ -52,7 +52,7 @@
  * com payload não-vazio.
  */
 import { readFileSync } from "node:fs";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import {
   buildIndexNowPayload,
   buildSinglePageIndexNowPayload,
@@ -282,7 +282,8 @@ async function main(): Promise<number> {
   return 0;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "ping-indexnow.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main()
     .then((code) => {
       process.exitCode = code;

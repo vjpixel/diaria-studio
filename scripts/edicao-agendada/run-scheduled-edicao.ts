@@ -53,7 +53,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "../lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "../lib/cli-args.ts";
 import { nextEditionDate } from "../lib/next-edition-date.ts";
 import { resolveClaudeBin } from "../lib/resolve-claude-bin.ts";
 import { assertSentinel } from "../lib/pipeline-state.ts";
@@ -583,4 +583,5 @@ export function runCli(): never {
   process.exit(main(repoRootAbs));
 }
 
-if (isMainModule(import.meta.url)) runCli();
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "edicao-agendada/run-scheduled-edicao.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) runCli();

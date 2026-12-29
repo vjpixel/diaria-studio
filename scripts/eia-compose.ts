@@ -61,7 +61,7 @@ import { CONFIG } from "./lib/config.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { writeEiaAnswerSidecar, eiaAnswerSidecarPath } from "./lib/eia-answer.ts";
 import { runTsx } from "./lib/run-tsx.ts"; // #1811
-import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts"; // #4620
 import { knownAgyVersion } from "./lib/agy-version.ts";
 import { redactSecrets } from "./lib/redact-secrets.ts";
@@ -1948,7 +1948,8 @@ async function main(): Promise<number | void> {
   );
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "eia-compose.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   // #9911: main() devolve o código (1 uso, 0 skip, 2 estado parcial) e
   // runCli grava process.exitCode — process.exit() logo depois do fetch do
   // POTD/Wikipedia sai 127 no Windows. onError mantém o formato do runMain.

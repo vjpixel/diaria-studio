@@ -39,7 +39,7 @@ import { existsSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 
 /** Executa o comando Doppler e retorna stdout; lança em exit code != 0. */
 export type DopplerRunner = (args: string[]) => string;
@@ -361,6 +361,7 @@ async function main() {
 // `fileURLToPath` normaliza o lado da URL pro formato nativo do SO antes de
 // comparar (#5679). O helper `isMainModule` faz isso e também resolve
 // symlink/junction no caminho de invocação (#15026).
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "sync-env.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   void main();
 }

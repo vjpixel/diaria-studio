@@ -62,7 +62,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { GOOGLE_CREDENTIALS_FILE, secretsDir } from "./lib/secret-files.ts";
 import { invalidateGoogleTokenCache } from "./lib/google-auth.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { waitForCode, type WaitForCodeOptions } from "./lib/oauth-local-redirect.ts";
 import { resolveEditorEmail } from "./lib/inbox-stats.ts";
@@ -341,6 +341,7 @@ async function main(): Promise<number | void> {
 // erro fatal) — process.exit() depois do fetch de troca de código sai 127 no
 // Windows. Sem process.exit, o processo só sai quando o loop esvazia: o
 // servidor de callback e o timer de 5 min são liberados em waitForCode.
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "oauth-setup.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   runCli(main, { onError: (err) => console.error("❌ Erro no setup:", (err as Error).message) });
 }

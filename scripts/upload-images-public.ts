@@ -45,7 +45,7 @@ loadProjectEnv(); // #1157 — carrega .env antes de process.env access (CLOUDFL
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readDestaqueCount } from "./lib/invariant-checks/stage-3.ts"; // #2352
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts"; // #2834
+import { parseArgsSimple, isMainModule, refuseDryRun } from "./lib/cli-args.ts"; // #2834
 import {
   assertCacheCompleteness,
   uploadPublicImages,
@@ -124,7 +124,8 @@ async function main(): Promise<void> {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "upload-images-public.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error("Fatal error:", e);
     process.exit(1);

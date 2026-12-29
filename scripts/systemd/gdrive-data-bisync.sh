@@ -116,6 +116,21 @@ for a in "$@"; do
   esac
 done
 
+# `RCLONE_DRY_RUN` no ambiente faz o rclone simular sem este script saber, e a
+# rodada carimbaria sucesso (#17747). Recusa em vez de limpar: quem exportou a
+# variável pode estar esperando um ensaio.
+# Definida e vazia o rclone aborta ("invalid value"); sem ela o comportamento é o mesmo (#17747).
+if [ -z "${RCLONE_DRY_RUN:-}" ]; then unset RCLONE_DRY_RUN; fi
+if [ "$DRY_RUN" -eq 0 ]; then
+  case "${RCLONE_DRY_RUN:-}" in
+    ''|0|f|F|false|FALSE|False) ;;
+    *)
+      echo "gdrive-data-bisync: RCLONE_DRY_RUN=$RCLONE_DRY_RUN no ambiente recusado — para simular passe --dry-run. Nada foi feito (#17747)" >&2
+      exit 2
+      ;;
+  esac
+fi
+
 # 1º erro de configuração (vazio = nenhum). Os demais são checados mesmo
 # assim, mas só o 1º é reportado.
 CONFIG_ERROR=""

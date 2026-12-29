@@ -34,7 +34,7 @@ import { execFileSync } from "node:child_process";
 import { isAlreadyRejectLabeled } from "./lib/continuo-reject-owner.ts";
 import { CONTINUO_REJECTED_LABEL_SPEC, ensureContinuoLabel } from "./lib/continuo-labels.ts";
 import { addPrLabelsRest } from "./lib/gh-pr-safe-edit.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 
 export function parseRejectLabelArgs(argv: string[]): { pr: string } | null {
   // #14128: `cli-args.ts#parseArgs`; paridade em test/continuo-cli-args-parity-14128.test.ts.
@@ -115,4 +115,5 @@ function main(): void {
   console.log(JSON.stringify({ firstTime: !alreadyRejected, labelApplied, source: "ok" }));
 }
 
-if (isMainModule(import.meta.url)) main();
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "check-continuo-reject-label.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) main();

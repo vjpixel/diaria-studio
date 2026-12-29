@@ -42,7 +42,7 @@
  * injetável (default `spawnGhSync`), testável sem `gh`/rede real.
  */
 import { spawnGhSync, type GhSpawnResult } from "./shared/gh-run.ts";
-import { isMainModule, parseArgs } from "./cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./cli-args.ts";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { prLabelInRepo, resolveRepoFlag } from "./issue-repos.ts";
@@ -703,6 +703,7 @@ async function main() {
   process.exitCode = 1;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "gh-pr-safe-edit.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main();
 }
