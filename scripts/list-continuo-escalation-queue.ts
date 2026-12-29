@@ -75,7 +75,7 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { isBotPr, type BotPrLike } from "./lib/bot-pr.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { extractClosingIssueNumbers } from "./lib/continuo-superseded-check.ts";
 import { checkSessionsScanHealth, isIssueClaimedByOther, resolveRepoRoot } from "./lib/session-registry.ts";
 import { GH_SPAWN_MAX_BUFFER } from "./lib/shared/gh-run.ts";
@@ -611,6 +611,7 @@ export function originIssueClaim(issue: number, body: string | null, now = Date.
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "list-continuo-escalation-queue.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   const apply = process.argv.includes("--apply");
   const allOpen = process.argv.includes("--all-open");

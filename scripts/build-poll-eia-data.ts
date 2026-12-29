@@ -66,7 +66,7 @@ import type { PollEiaSummary, PollEiaEditionEntry, PollEiaLeaderboardEntry } fro
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { DASHBOARD_KV_NAMESPACE_ID } from "./lib/dashboard-kv.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #3904
 
@@ -665,7 +665,8 @@ export async function pushEiaEngagementToBrevoKv(summary: PollEiaSummary): Promi
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "build-poll-eia-data.ts", ["push"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
 // CLI guard (#cli-guard): só executa main() quando invocado diretamente
-if (isMainModule(import.meta.url)) {
+else if (isMainModule(import.meta.url)) {
   runCli(main, { onError: (e) => console.error(`[poll-eia] ${(e as Error).message}`) });
 }

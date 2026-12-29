@@ -89,7 +89,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule, getIntArg, getStringArg } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, getIntArg, getStringArg, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { listSubscribers, KitApiError } from "./lib/kit-client.ts";
 import { getSubscriberById } from "./lib/kit-subscribers.ts";
@@ -1225,6 +1225,7 @@ async function main(): Promise<void> {
   process.exitCode = result.code;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "sync-kit-sem-abertura-to-brevo.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     process.stderr.write(maskForLog(`[sync-kit-sem-abertura-to-brevo] erro fatal: ${(e as Error).message}\n`));

@@ -24,7 +24,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { requireMonthlyCycleArg, monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import {
   TeaserCutError,
@@ -243,6 +243,7 @@ async function main(): Promise<void> {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "build-article-page.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(`build-article-page: erro fatal: ${(e as Error).message}`);

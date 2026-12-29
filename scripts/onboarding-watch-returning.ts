@@ -44,6 +44,7 @@ import {
   renderWatchDecision,
   type ReturningWatchlist,
 } from "./lib/onboarding-returning-watch.ts";
+import { refuseDryRun } from "./lib/cli-args.ts";
 
 // `fileURLToPath`, nunca `new URL(...).pathname` — no Windows o pathname vem
 // como `/C:/...` e vira caminho inválido (mesmo defeito que quebra
@@ -293,6 +294,7 @@ async function main(): Promise<void> {
   if (!mudouStore && !mudouLista) console.log("[watch-returning] nenhuma mudança.");
 }
 
+if (refuseDryRun(process.argv.slice(2), "onboarding-watch-returning.ts", ["send"])) process.exit(2); // #17730
 main().catch((err) => {
   process.stderr.write(maskForLog(`[watch-returning] falhou: ${err instanceof Error ? err.stack : String(err)}\n`));
   process.exit(1);

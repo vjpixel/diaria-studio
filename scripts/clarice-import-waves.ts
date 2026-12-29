@@ -98,7 +98,7 @@ import { withBrevoTransient5xxRetry } from "./lib/brevo-transient-retry.ts"; // 
 import { pollProcessUntilTerminal, type PollOptions } from "./lib/brevo-process-poll.ts"; // #4577
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { clariceWavesDir, clariceSegmentsDir, parseCycleArg } from "./lib/clarice-paths.ts"; // #1961 / #2916
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { EDITOR_SEED_EMAILS, ensureEditorCopyRow } from "./lib/editor-copy.ts"; // #3455, #14337
 import { dropForgottenCsvRows } from "./lib/clarice-forget.ts"; // #16499
 import { isWaveReleased, waveReleasedRefusal } from "./lib/clarice-wave-released.ts"; // #9761
@@ -1283,6 +1283,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   console.log(JSON.stringify({ mode: "execute", folder_id: args.folderId, label: args.label, results }, null, 2));
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-import-waves.ts", ["execute"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(e);

@@ -83,6 +83,7 @@ import {
 import type { CouponUsageReport, RedemptionRow } from "./lib/stripe-coupons.ts";
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { DASHBOARD_KV_NAMESPACE_ID } from "./lib/dashboard-kv.ts";
+import { refuseDryRun } from "./lib/cli-args.ts";
 
 // #2743: chave KV canônica do relatório de cupons (== COUPONS_KV_KEY no worker).
 const COUPONS_KV_KEY = "coupons:usage";
@@ -389,6 +390,7 @@ export function isMainModule(argv1: string | undefined, moduleUrl: string): bool
   }
 }
 
+if (isMainModule(process.argv[1], import.meta.url) && refuseDryRun(process.argv.slice(2), "stripe-coupon-usage.ts", ["write-kv"])) process.exit(2); // #17730
 if (isMainModule(process.argv[1], import.meta.url)) {
   main().catch((err) => {
     console.error(errorForLog(err, process.argv.includes("--no-pii")));

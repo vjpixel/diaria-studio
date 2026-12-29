@@ -134,7 +134,7 @@ import { parseCycleArg, clariceSegmentsDir } from "./lib/clarice-paths.ts";
 import { applyQueroPhrase, buildContentEnvioHistory, describeQueroApplication, resolveEnvioIndex, type EnvioHistoryEntry } from "./lib/clarice-quero-phrase.ts"; // #10189, #10212
 import { monthlyDir as resolveMonthlyDir, cycleToYymm } from "./lib/mensal/monthly-paths.ts";
 import { assertNoAbTestForSingleHtmlPath } from "./lib/clarice-ab-test.ts";
-import { isMainModule, getArg } from "./lib/cli-args.ts";
+import { isMainModule, getArg, refuseDryRun } from "./lib/cli-args.ts";
 import { renderHaltBanner } from "./lib/gate-banner.ts";
 import { rewriteAmazonAffiliateTagsInText, assertNoAmazonAffiliateTagIssues } from "./lib/amazon-affiliate.ts";
 import { applyHourCellUtm } from "./lib/shared/utm-registry.ts";
@@ -1282,6 +1282,7 @@ export async function main(
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-reapply-scheduled-html.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(String(e?.stack || e));

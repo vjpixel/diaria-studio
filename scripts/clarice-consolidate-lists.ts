@@ -56,7 +56,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getIntArg, getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import {
   assertCampaignQuotaHeadroom,
@@ -352,6 +352,7 @@ async function main(): Promise<void> {
   if (failed > 0) process.exitCode = 2;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-consolidate-lists.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(`❌ ${e instanceof Error ? e.message : String(e)}`);

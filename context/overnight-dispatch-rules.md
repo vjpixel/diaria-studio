@@ -9,7 +9,7 @@ de o coordenador reproduzir o texto das regras a cada dispatch (#3453 Rec 4 /
 
 **Divisão subagente × coordenador (#14043).** Critérios e passos que só o
 coordenador executa vivem em `context/overnight-coordinator-rules.md`, com a
-MESMA numeração: os itens 15, 16, 17, 18, 21, 22, 24, 25, 26, 28 e 38 inteiros, o
+MESMA numeração: os itens 15, 16, 17, 18, 21, 22, 24, 25, 26, 28, 38 e 44 inteiros, o
 procedimento do item 33 e a parte do coordenador dos itens 9, 11, 32, 35, 36, 39 e 41.
 O coordenador lê os dois arquivos; o subagente, só este. Uma citação "item N de
 `context/overnight-dispatch-rules.md`" com um desses números vale para o

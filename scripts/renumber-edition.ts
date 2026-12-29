@@ -107,7 +107,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { deleteFromWorkerQueue } from "./lib/worker-queue-client.ts";
@@ -589,4 +589,5 @@ async function main(): Promise<void> {
   );
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "renumber-edition.ts", ["apply", "unschedule"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) void main();

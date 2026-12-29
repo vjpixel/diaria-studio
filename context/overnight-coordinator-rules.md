@@ -836,3 +836,17 @@ arquivo, então a regra precisa ir no prompt de dispatch.
 
 
 A parte do subagente (onde gravar clone e cache) está no item 41 de `context/overnight-dispatch-rules.md`.
+
+## 44. Comentário que só diz "não trabalhada" abre com `<!-- diaria-sem-trabalho -->` (#17737)
+
+Vale para overnight, develop e continuo. Comentário de rodada cujo único
+recado é que a issue não foi trabalhada (sem pergunta, bloqueio, achado, PR ou
+estado novo; "Dependência ainda aberta: #N" é esse caso) leva na 1ª linha:
+
+```
+<!-- diaria-sem-trabalho -->
+```
+
+Assim o `/diaria-desbloqueia` não revisa e recomenta a issue por causa dele.
+Comentário com conteúdo novo **não** leva o marcador, e outro `<!-- ... -->` no
+corpo o anula. Na dúvida, sem marcador.

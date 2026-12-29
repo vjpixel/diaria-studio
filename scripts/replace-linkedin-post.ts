@@ -33,7 +33,7 @@ loadProjectEnv();
 import { appendFileSync, existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { readSocialPublished, rewriteSocialPosts, type PostEntry } from "./lib/social-published-store.ts";
 import { resolveSocialWorkerToken, resolveSocialWorkerUrl } from "./lib/worker-queue-client.ts";
 import { defaultLinkedInApiVersion } from "./lib/linkedin-personal.ts";
@@ -192,6 +192,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   return result.status === "replaced" || result.status === "dry_run" ? 0 : 1;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "replace-linkedin-post.ts", ["confirm"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().then((c) => (process.exitCode = c)).catch((e) => {
     console.error(`replace-linkedin-post: ${(e as Error).message}`);

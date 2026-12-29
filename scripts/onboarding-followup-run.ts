@@ -170,7 +170,7 @@ import {
   type LiveSubscriberCheck,
   type LookupFailure,
 } from "./lib/onboarding-followup.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -1984,7 +1984,8 @@ async function main(): Promise<void> {
   else if (code === 1) process.exitCode = 1;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "onboarding-followup-run.ts", ["send", "apply", "init-snippets"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   void runCli(main, {
     onError: (e) => process.stderr.write(`${LOG} erro: ${redactEmails((e as Error).message)}\n`),
   });

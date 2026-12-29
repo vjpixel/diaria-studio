@@ -36,7 +36,7 @@ import { existsSync, readFileSync, mkdirSync, openSync, closeSync, unlinkSync } 
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule, getStringArg } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, getStringArg, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { findTagIdByName } from "./lib/kit-broadcasts.ts";
 import { fetchTagMembers } from "./lib/kit-apoio-tag-sync.ts";
@@ -376,6 +376,7 @@ async function main(): Promise<void> {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "voto-tema-open.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

@@ -36,7 +36,7 @@ import { stratify, apportion } from "./clarice-build-edition-sends.ts";
 import { loadSendsSummary } from "./lib/send-plan.ts";
 import { toImportCsv } from "./clarice-import-sends.ts";
 import { dropForgottenCsvRows, type ImportForgetOpts } from "./lib/clarice-forget.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 
 loadProjectEnv();
 
@@ -182,6 +182,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   console.log(JSON.stringify({ mode: "execute", lists: results.length, total }, null, 2));
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-split-cells.ts", ["execute"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(String(e?.stack || e));
