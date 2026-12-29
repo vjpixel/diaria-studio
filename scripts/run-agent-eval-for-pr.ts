@@ -116,7 +116,7 @@
  * recentes sob `--editions-dir` (default `data/editions`, nos layouts flat e
  * nested — #11616, `deriveReferenceEditions`) que já têm
  * `_internal/01-approved.json` em disco e LEGÍVEL — edição ilegível
- * (placeholder do OneDrive só-na-nuvem, #12534) é pulada com aviso e a
+ * (placeholder só-na-nuvem do sync de `data/`, #12534) é pulada com aviso e a
  * derivação segue para a próxima; em `--reference-editions` explícito, edição
  * ilegível aborta com mensagem acionável e sugestão das legíveis
  * (`probeEditionReadable`). Worktree sem a junction `data/` cai
@@ -1190,7 +1190,7 @@ async function main(): Promise<void> {
   let skippedUnreadable: SkippedReferenceEdition[] = [];
   if (values["reference-editions"]) {
     referenceEditions = values["reference-editions"].split(",").map((s) => s.trim()).filter(Boolean);
-    // #12534: edição explícita ilegível (placeholder OneDrive) aborta ANTES do
+    // #12534: edição explícita ilegível (placeholder só-na-nuvem) aborta ANTES do
     // fixture, com as edições legíveis sugeridas — nunca troca em silêncio.
     const unreadable = findUnreadableReferenceEditions(editionsRootDir, referenceEditions);
     if (unreadable.length > 0) {

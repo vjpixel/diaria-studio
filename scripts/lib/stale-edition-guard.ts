@@ -2,7 +2,7 @@
  * stale-edition-guard.ts (#11690) — detecta "data/ defasado, outra máquina à frente".
  *
  * Achado na 261030: gate 4 aprovado no Neo, sentinel ainda não sincronizado
- * (OneDrive) no 300; o Stage 4 re-rodou inteiro por cima e o sync devolveu o
+ * (OneDrive, na época) no 300; o Stage 4 re-rodou inteiro por cima e o sync devolveu o
  * clobber. Quando o sentinel do stage anterior/atual está AUSENTE, só vale
  * re-rodar se nada indicar que outro host está à frente.
  *

@@ -394,7 +394,7 @@ export const SHORT_COVER_MISSING_ERROR = `${SHORT_COVER_FILE} ausente na pasta d
 /**
  * Pure (#11660): sem a capa no disco, o destino que aceitaria capa por arquivo
  * ganha `cover: { method: "missing_local", ok: false }` no registro, em vez de
- * silêncio. Caso real: o timer do 300 publica antes de o OneDrive replicar a
+ * silêncio. Caso real: o timer do 300 publica antes de o sync de `data/` (Google Drive) replicar a
  * capa baixada no Neo. Entrada que já traz `cover` (ex.: veio de outro
  * processo) fica como está.
  */

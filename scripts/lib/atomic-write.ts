@@ -132,8 +132,8 @@ export function writeFileAtomic(
       }
     }
 
-    // #1269: retry rename em EPERM (Windows + OneDrive race). OneDrive sync
-    // segura o target file por ~100-500ms durante operações de sync; rename
+    // #1269: retry rename em EPERM (Windows + race do sync de data/; na época,
+    // OneDrive). O cliente de sync segura o target file por ~100-500ms durante operações de sync; rename
     // atômico falha com EPERM nesse window. 3 tentativas com exponential
     // backoff (100/500/2000ms) cobrem a maioria dos casos sem afetar perf
     // no caminho feliz (1ª tentativa quase sempre passa).
@@ -154,7 +154,7 @@ export function writeFileAtomic(
 /**
  * Rename com retry em EPERM (#1269). Outros erros propagam imediato — só
  * EPERM/EBUSY/EACCES têm evidência empírica de serem transientes
- * (OneDrive sync race).
+ * (race com o cliente de sync de `data/`).
  *
  * `renameFn` é injetável pra testabilidade — default é `renameSync` de
  * node:fs. Tests passam mocks que falham N vezes antes de passar.
