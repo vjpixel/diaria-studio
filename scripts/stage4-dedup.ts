@@ -105,6 +105,8 @@ function resultFrom(list: DedupPairsFile, over: Partial<DedupResult>): DedupResu
     past_items: list.past_items,
     window: list.window,
     study_pairs: list.study_pairs,
+    study_highlights: list.study_highlights,
+    study_skipped: list.study_skipped,
     findings: [],
     preset: list.preset,
     ...over,
@@ -159,7 +161,8 @@ export function prepareDedup(editionDir: string, opts: PrepareOptions = {}, deps
     const past = withPublishedText(readPastItems(readFileSync(pastPath, "utf8"), aammdd, window), editionsDir);
     if (past.length === 0) throw new Error("past-editions.md sem item de edição anterior");
     const byConcept = findCandidatePairs(edition, past);
-    const byStudy = findStudyPairs(edition, readPastHighlights(editionsDir, aammdd), byConcept);
+    const highlights = readPastHighlights(editionsDir, aammdd);
+    const byStudy = findStudyPairs(edition, highlights.items, byConcept);
     const pairs = [...byConcept, ...byStudy].map((p, i) => ({
       id: `p${i + 1}`,
       scope: p.scope,
@@ -182,6 +185,8 @@ export function prepareDedup(editionDir: string, opts: PrepareOptions = {}, deps
       past_items: past.length,
       window,
       study_pairs: byStudy.length,
+      study_highlights: highlights.items.length,
+      study_skipped: highlights.skipped,
       preset,
       preset_error: presetError,
       pairs,

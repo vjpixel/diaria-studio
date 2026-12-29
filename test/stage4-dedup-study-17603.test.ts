@@ -103,6 +103,20 @@ test("#17603: fora dos 30 dias, ou item passado que não é destaque, não vira 
   }
 });
 
+test("#17603: o bloco diz quantos destaques comparou, quantas edições pulou e quando leu zero", () => {
+  const some = setup(radar("Nota sem relação", "https://exemplo.com/x", "Texto."), { "261207": D3_207, "261208": "sem destaque" });
+  const none = setup(radar("Nota sem relação", "https://exemplo.com/x", "Texto."), {});
+  try {
+    some.run();
+    assert.match(readDedupBlock(some.dir), /comparei 1 destaque\(s\).*0 par\(es\).*1 edição\(ões\) sem destaque legível/);
+    none.run();
+    assert.match(readDedupBlock(none.dir), /leu zero destaques/);
+  } finally {
+    some.done();
+    none.done();
+  }
+});
+
 test("#17603: empresa que é assunto de notícia não conta como mesmo estudo", () => {
   const s = setup(
     radar("Estudo da Anthropic mede uso no varejo", "https://exemplo.com/varejo", "Relatório sobre lojas."),

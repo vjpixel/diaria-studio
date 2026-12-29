@@ -57,6 +57,9 @@ export interface DedupPairsFile {
   window: number;
   /** #17603: quantos de `pairs` vieram só da instituição do estudo (destaques de 30 dias). */
   study_pairs?: number;
+  /** Destaques de 30 dias comparados por estudo, e edições da janela puladas. */
+  study_highlights?: number;
+  study_skipped?: number;
   preset: PresetFinding[];
   preset_error: string | null;
   pairs: DedupPair[];
@@ -82,6 +85,8 @@ export interface DedupResult {
   past_items: number;
   window: number;
   study_pairs?: number;
+  study_highlights?: number;
+  study_skipped?: number;
   findings: DedupFinding[];
   preset: PresetFinding[];
 }
@@ -155,6 +160,15 @@ function presetLines(preset: PresetFinding[]): string[] {
   return ["Avisos do preset (heurísticas):", ...preset.map((p) => `⚠️ [${p.rule}] ${oneLine(p.message, 600)}`)];
 }
 
+/** #17603: quanto a comparação por estudo de fato leu. */
+function studyLine(r: DedupResult): string {
+  const skipped = r.study_skipped ? ` ${r.study_skipped} edição(ões) sem destaque legível ficaram de fora.` : "";
+  if (r.study_highlights === 0) {
+    return `⚠️ A comparação por estudo/instituição leu zero destaques dos últimos 30 dias, o que não prova ausência de repetição.${skipped}`;
+  }
+  return `Por estudo/instituição comparei ${r.study_highlights} destaque(s) dos últimos 30 dias: ${r.study_pairs ?? 0} par(es) de mesmo estudo/instituição.${skipped}`;
+}
+
 /** Texto do bloco para um resultado já conferido contra o conteúdo atual. */
 export function renderDedupResult(r: DedupResult): string {
   const rep = r.findings.filter((f) => f.class === "repeticao");
@@ -167,7 +181,7 @@ export function renderDedupResult(r: DedupResult): string {
     lines.push(
       `Li ${r.pairs_read} par(es) candidato(s) (${r.edition_items} itens da edição x ${r.past_items} das últimas ${r.window} edições e entre si).`,
     );
-    if (r.study_pairs) lines.push(`Inclui ${r.study_pairs} par(es) de mesmo estudo/instituição contra destaques dos últimos 30 dias.`);
+    if (r.study_highlights !== undefined) lines.push(studyLine(r));
     if (r.pairs_read === 0) lines.push("Nenhum par passou do mínimo de termos em comum, o que não prova ausência de repetição.");
     else if (r.findings.length === 0) lines.push("A leitura não achou repetição nem continuação.");
     else lines.push(`${rep.length} repetição(ões), ${cont.length} continuação(ões).`);

@@ -251,25 +251,39 @@ export function findCandidatePairs(
   return out.sort((x, y) => y.shared.length - x.shared.length);
 }
 
+export interface PastHighlights {
+  /** Destaques lidos, que entram na comparação por estudo. */
+  items: PairItem[];
+  /** Edições da janela sem `02-reviewed.md` com destaque legível. */
+  skipped: number;
+}
+
 /**
  * #17603: DESTAQUES publicados nos últimos `days` dias, lidos do
- * `02-reviewed.md`. Fail-soft por edição, com aviso no stderr.
+ * `02-reviewed.md`. Fail-soft: edição pulada é contada e sai no stderr.
  */
-export function readPastHighlights(editionsDir: string, beforeAammdd: string, days = STUDY_RECURRENCE_WINDOW_DAYS): PairItem[] {
+export function readPastHighlights(editionsDir: string, beforeAammdd: string, days = STUDY_RECURRENCE_WINDOW_DAYS): PastHighlights {
   const dirs = enumerateEditionDirs(editionsDir);
-  const out: PairItem[] = [];
+  const items: PairItem[] = [];
+  let skipped = 0;
   for (const aammdd of recentEditionDirs(editionsDir, 0, beforeAammdd, days)) {
     const file = resolve(dirs.get(aammdd)!, "02-reviewed.md");
-    if (!existsSync(file)) continue;
+    const before = items.length;
     try {
-      for (const i of readEditionItems(readFileSync(file, "utf8"))) {
-        if (/^D\d$/.test(i.label)) out.push({ label: aammdd, edition: aammdd, title: i.title, url: i.url, fullText: i.fullText });
+      if (existsSync(file)) {
+        for (const i of readEditionItems(readFileSync(file, "utf8"))) {
+          if (/^D\d$/.test(i.label)) items.push({ label: aammdd, edition: aammdd, title: i.title, url: i.url, fullText: i.fullText });
+        }
       }
     } catch (e) {
-      process.stderr.write(`dedup-candidate-pairs: WARN — ${file} ilegível (${(e as Error).message}); destaques fora da comparação.\n`);
+      process.stderr.write(`dedup-candidate-pairs: WARN — ${file} ilegível (${(e as Error).message}).\n`);
     }
+    if (items.length === before) skipped++;
   }
-  return out;
+  if (skipped > 0) {
+    process.stderr.write(`dedup-candidate-pairs: WARN — ${skipped} edição(ões) dos últimos ${days} dias sem destaque legível; fora da comparação por estudo.\n`);
+  }
+  return { items, skipped };
 }
 
 const studyItem = (i: PairItem): StudyItem => ({
@@ -308,7 +322,8 @@ export function formatTable(pairs: CandidatePair[]): string {
   ];
   for (const p of pairs) {
     const b = p.scope === "past" ? `${p.b.edition}: ${cell(p.b.title || p.b.url)}` : `${p.b.label}: ${cell(p.b.title)}`;
-    lines.push(`| ${p.scope === "past" ? "últimas edições" : "própria edição"} | ${p.a.label}: ${cell(p.a.title)} | ${b} | ${p.shared.join(", ")} |`);
+    const scope = p.scope !== "past" ? "própria edição" : p.shared[0]?.startsWith("estudo:") ? "destaques (estudo)" : "últimas edições";
+    lines.push(`| ${scope} | ${p.a.label}: ${cell(p.a.title)} | ${b} | ${p.shared.join(", ")} |`);
   }
   return lines.join("\n");
 }
@@ -336,13 +351,16 @@ function main(): void {
     resolve(args["editions-dir"] ?? "data/editions"),
   );
   const pairs = findCandidatePairs(edition, past, minShared);
-  pairs.push(...findStudyPairs(edition, readPastHighlights(resolve(args["editions-dir"] ?? "data/editions"), aammdd), pairs));
+  const highlights = readPastHighlights(resolve(args["editions-dir"] ?? "data/editions"), aammdd);
+  pairs.push(...findStudyPairs(edition, highlights.items, pairs));
   if (process.argv.includes("--json")) {
     process.stdout.write(JSON.stringify({ edition_items: edition.length, past_items: past.length, pairs }, null, 2) + "\n");
     return;
   }
   process.stdout.write(
-    `dedup-candidate-pairs: ${edition.length} itens da edição x ${past.length} itens das últimas ${window} edições; ${pairs.length} candidato(s).\n` +
+    `dedup-candidate-pairs: ${edition.length} itens da edição x ${past.length} itens das últimas ${window} edições, ` +
+      `mais ${highlights.items.length} destaque(s) dos últimos ${STUDY_RECURRENCE_WINDOW_DAYS} dias por estudo/instituição ` +
+      `(${highlights.skipped} edição(ões) pulada(s)); ${pairs.length} candidato(s).\n` +
       "Só lista candidatos: leia cada par por assunto (não por link) e decida. Lista vazia não prova ausência, só que nenhum termo em comum passou do mínimo.\n\n",
   );
   if (pairs.length > 0) process.stdout.write(formatTable(pairs) + "\n");
