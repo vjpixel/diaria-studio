@@ -71,6 +71,13 @@ test("falha ao gravar o segundo arquivo não deixa conjunto parcial", async () =
   assert.deepEqual(readdirSync(join(root, "data")).filter((n) => n.endsWith(".tmp")), []);
 });
 
+test("dois --out para o mesmo arquivo não se atropelam no temporário", async () => {
+  const root = fakeRoot();
+  const outs = ["data/a.md", "./data/a.md"];
+  await call(root, async () => ok([{ path: "data/a.md", content: "novo" }]), { outs });
+  assert.equal(readFileSync(join(root, "data/a.md"), "utf8"), "novo");
+});
+
 test("erro de preparo é distinto de falha do agente", async () => {
   const root = fakeRoot();
   await assert.rejects(call(root, async () => ok([]), { reads: ["data/nao-existe"] }), prep);

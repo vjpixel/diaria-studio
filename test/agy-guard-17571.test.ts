@@ -144,6 +144,8 @@ test("toda forma que executa a remoção continua negada", () => {
     "git commit \\\n-m 'a' ; rm -rf x",
     // Aspa tipográfica fecha a string do PowerShell que embrulha o comando no Windows.
     "git commit -m 'a\u2019; rm -rf x; \u2018'",
+    // Shell que lê `\'` como aspa dentro de aspas simples (fish) executaria o meio.
+    "git commit -m 'a\\' -m '; rm -rf x #'",
   ]) assert.ok(denied(c), c);
 });
 

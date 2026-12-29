@@ -31,7 +31,7 @@ const CONTINUATION = /\\\r?\n/g;
  * Aspa tipográfica fica de fora: no Windows o PowerShell a lê como fim da
  * string de `wrapForGitBash`, e o resto da mensagem viraria comando.
  */
-const LITERAL = String.raw`(?:'[^'\u2018-\u201f]*'|"[^"$\x60\\!\u2018-\u201f]*")`;
+const LITERAL = String.raw`(?:'[^'\\\u2018-\u201f]*'|"[^"$\x60\\!\u2018-\u201f]*")`;
 const PLAIN_COMMIT = new RegExp(
   String.raw`^[ \t]*git[ \t]+commit(?:[ \t]+(?:-[aqsv]+|--(?:all|amend|allow-empty|quiet|signoff|verbose)))*` +
   String.raw`(?:[ \t]+(?:-[aqsv]*m|--message)(?:[ \t]*|=)${LITERAL})+[ \t]*(?:\r?\n)?$`,
@@ -94,7 +94,7 @@ export function commandParts(command) {
 export function askedByList(settings, command) {
   // Só os pedaços: no comando inteiro o `*` atravessa `&&` e um push inofensivo pediria confirmação.
   const parts = commandParts(command);
-  for(const entry of settings.permissions?.ask ?? []) {
+  for (const entry of settings.permissions?.ask ?? []) {
     const glob = /^Bash\((.*)\)$/.exec(entry)?.[1]?.replace(/:\*$/, "*");
     if (!glob) continue;
     const re = new RegExp(`^${glob.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s");

@@ -91,7 +91,8 @@ function writeOutputs(outputs: readonly { abs: string; content: string }[]): voi
   try {
     for (const { abs, content } of outputs) {
       mkdirSync(dirname(abs), { recursive: true });
-      const tmp = `${abs}.agy-${process.pid}.tmp`;
+      // O índice separa dois `--out` que apontam para o mesmo arquivo.
+      const tmp = `${abs}.agy-${process.pid}-${staged.length}.tmp`;
       staged.push({ abs, tmp, previous: existsSync(abs) && statSync(abs).isFile() ? readFileSync(abs) : undefined });
       writeFileSync(tmp, content);
     }
