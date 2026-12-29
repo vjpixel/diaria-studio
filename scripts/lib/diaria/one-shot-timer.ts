@@ -321,9 +321,10 @@ export interface ChildResult {
 
 /**
  * Contadores do `summary` que não alarmam: os que significam "saiu" e o `total`
- * dos publicadores de redes (#17802), que soma os demais. `draft` alarma.
+ * dos publicadores de redes (#17802), que soma os demais. `draft` alarma;
+ * `rescheduled` é o "agendado" do `publish-facebook.ts --reschedule`.
  */
-const SENT_SUMMARY_KEYS = new Set(["published", "scheduled", "total"]);
+const SENT_SUMMARY_KEYS = new Set(["published", "scheduled", "rescheduled", "total"]);
 
 /**
  * `publish-shorts.ts` sai 0 com `send_unknown`, destino pulado, pendente, guiado

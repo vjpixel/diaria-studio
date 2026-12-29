@@ -1012,7 +1012,8 @@ export function isCliNoiseLine(line: string): boolean {
  * tudo o que houve, caso em que fica (melhor que o placeholder "sem stdout").
  */
 export function summarizeFailure(raw: string): string {
-  const nonEmpty = raw
+  // #17809: ponto único de tarja da saída crua (`response`, stderr, mensagem) que vai para o disco.
+  const nonEmpty = redactDenialSecrets(raw)
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l !== "");

@@ -230,8 +230,10 @@ export async function attemptYouTubeComment(deps: YouTubeCommentDeps, creds: You
       const reason = `commentThreads.list: ${explainYouTubeUploadError(res.status, body, "reread")}`;
       return isFatalStatus(res.status, body) ? { kind: "fatal", reason } : { kind: "wait", reason };
     }
+    // 200 ilegível não é "nenhum comentário": postar em cima disso duplicaria.
     const json = (await res.json().catch(() => null)) as { items?: CommentThreadItem[] } | null;
-    const own = findOwnComment(json?.items ?? [], creds.channelId, job.text);
+    if (!Array.isArray(json?.items)) return { kind: "wait", reason: "commentThreads.list: resposta 200 sem `items` legível" };
+    const own = findOwnComment(json.items, creds.channelId, job.text);
     if (own) return { kind: "already", commentId: own };
   } catch (e) {
     return { kind: "wait", reason: `sem rede para listar os comentários: ${(e as Error).message}` };

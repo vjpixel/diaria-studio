@@ -358,6 +358,7 @@ describe("#17717: rodar", () => {
     const out = (summary: object) => JSON.stringify({ summary }, null, 2);
     assert.equal(hasIncompleteSend(out({ total: 3, draft: 0, scheduled: 3, failed: 0, send_unknown: 0 })), false);
     assert.equal(hasIncompleteSend(out({ total: 3, draft: 1, scheduled: 2, failed: 0, send_unknown: 0 })), true);
+    assert.equal(hasIncompleteSend(out({ rescheduled: 2, skipped: 0, failed: 0 })), false);
   });
 
   it("#17802: claimed vazio e recente é dono gravando; vazio antigo é dono morto", async () => {

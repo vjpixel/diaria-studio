@@ -36,7 +36,8 @@
  * 1 = falhou; 2 = uso inválido.
  */
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,10 +104,19 @@ function defaultDeps(): YouTubeCommentCliDeps {
     fetch: defaultYouTubeUploadDeps.fetch,
     enqueuePin: async (t) => enqueueYouTubePinRequest(join(ROOT, YT_PIN_QUEUE_REL_DIR), t, new Date(), { dataBackend: detectDataSyncBackend({ projectRoot: ROOT }) }),
     sendEmail: (m) => sendPushNotification(m, { platformConfigPath: join(ROOT, "platform.config.json") }),
-    notify: async (n) => {
-      const res = await notifyEditor({ check: "youtube-comment", family: "evento", ...n }, { cwd: ROOT });
-      return res.issue?.action === "failed" ? { ok: false, error: res.issue.error } : { ok: true };
-    },
+    notify: youtubeCommentNotify(),
+  };
+}
+
+/**
+ * Entregue = e-mail enviado OU issue criada/comentada. Com o `gh` fora, o
+ * `urgente` sai só por e-mail; dar por não entregue manteria o timer, e o
+ * próximo boot comentaria por cima do comentário feito à mão.
+ */
+export function youtubeCommentNotify(notifyFn: typeof notifyEditor = notifyEditor): YouTubeCommentNoticeDeps["notify"] {
+  return async (n) => {
+    const res = await notifyFn({ check: "youtube-comment", family: "evento", ...n }, { cwd: ROOT });
+    return res.emailSent || res.issue?.action !== "failed" ? { ok: true } : { ok: false, error: res.issue.error };
   };
 }
 
@@ -149,14 +159,19 @@ function readPosted(jobDir: string): PostedRecord | null {
   }
 }
 
-/** Job concluído: fecha, tira as unidades do disco e apaga a pasta (#15227, requisito 2). */
-function finishJob(jobDir: string, deps: YouTubeCommentCliDeps): void {
+/** Fecha o job e tira as unidades do disco; a pasta fica. */
+function closeJob(jobDir: string, deps: YouTubeCommentCliDeps): void {
   try {
     writeFileSync(join(jobDir, ONE_SHOT_CLOSED_FILE), "ok\n");
   } catch (e) {
     deps.log(`[aviso] não marquei ${jobDir} como concluído: ${(e as Error).message}`);
   }
   if (hasUnitFile(jobDir, deps)) disarmTimerUnits(unitOfJobDir(jobDir), deps);
+}
+
+/** Job concluído: fecha e apaga a pasta (#15227, requisito 2). */
+function finishJob(jobDir: string, deps: YouTubeCommentCliDeps): void {
+  closeJob(jobDir, deps);
   removeJobDir(jobDir, deps);
 }
 
@@ -205,6 +220,40 @@ async function runJob(job: YouTubeCommentJob, jobDir: string | null, deps: YouTu
     else finishJob(ownDir, deps);
   }
   return code;
+}
+
+/**
+ * Toma o `claimed` do job: `false` = outra execução é a dona. Dono morto
+ * (reboot no meio) é assumido, porque a tentativa confere o que já foi postado.
+ * A troca passa por uma marca `wx` presa ao `claimed` lido: só um dos `--run`
+ * que o julgaram morto a cria. Um `rm` + `wx` deixaria o 2º apagar o do 1º.
+ */
+export function takeCommentClaim(jobDir: string, deps: Pick<YouTubeCommentCliDeps, "pid" | "bootId" | "pidAlive" | "now">): boolean {
+  const claim = join(jobDir, ONE_SHOT_CLAIM_FILE);
+  try {
+    if (existsSync(claim)) {
+      // Lido ANTES de julgar o dono: se trocar no meio, o julgamento vê o novo (vivo).
+      const seen = `${deps.bootId()}:${statSync(claim).mtimeMs}:${readFileSync(claim, "utf8")}`;
+      if (claimOwnerAlive(jobDir, deps)) return false;
+      writeFileSync(`${claim}.takeover-${createHash("sha256").update(seen).digest("hex").slice(0, 16)}`, "", { flag: "wx" });
+      rmSync(claim, { force: true });
+    }
+    writeFileSync(claim, JSON.stringify({ pid: deps.pid, boot: deps.bootId() } satisfies OneShotClaim), { flag: "wx" });
+    return true;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    // `ENOENT`: a pasta foi renomeada pela limpeza de outra execução que concluiu.
+    if (code === "EEXIST" || code === "ENOENT") return false;
+    throw e;
+  }
+}
+
+/** Jobs armados deste vídeo com o comentário em execução agora. */
+function runningJobsOf(videoId: string, jobsRoot: string, deps: YouTubeCommentCliDeps): string[] {
+  if (!existsSync(jobsRoot)) return [];
+  return readdirSync(jobsRoot)
+    .filter((n) => n.startsWith(`yt-comment-${videoId}-`) && isYouTubeCommentJobDir(n))
+    .filter((n) => claimOwnerAlive(join(jobsRoot, n), deps));
 }
 
 /** Aviso de falha que não passa pelo desfecho normal (job ilegível, exceção). */
@@ -261,25 +310,9 @@ async function runFromTimer(jobDir: string, deps: YouTubeCommentCliDeps): Promis
     return 0;
   }
   if (early > 0) await deps.sleep(early);
-  if (ownDir) {
-    const claim = join(jobDir, ONE_SHOT_CLAIM_FILE);
-    const busy = () => {
-      deps.log(`[aviso] ${basename(jobDir)} já está em execução; nada a fazer`);
-      return 0;
-    };
-    try {
-      if (existsSync(claim)) {
-        if (claimOwnerAlive(jobDir, deps)) return busy();
-        // Dono morto (reboot no meio): repetir é seguro, a tentativa confere o que já foi postado.
-        rmSync(claim, { force: true });
-      }
-      writeFileSync(claim, JSON.stringify({ pid: deps.pid, boot: deps.bootId() } satisfies OneShotClaim), { flag: "wx" });
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "EEXIST") return busy();
-      // Pasta renomeada pela limpeza de outra execução que acabou de concluir.
-      if (!existsSync(jobDir)) return 0;
-      throw e;
-    }
+  if (ownDir && !takeCommentClaim(jobDir, deps)) {
+    deps.log(`[aviso] ${basename(jobDir)} já está em execução; nada a fazer`);
+    return 0;
   }
   return runJob(lateYouTubeCommentJob(job, deps.now()), jobDir, deps);
 }
@@ -318,7 +351,8 @@ export async function main(argv: string[] = process.argv.slice(2), deps: YouTube
       // Sem isto a exceção derruba o processo sem alarme (#17802).
       const detail = `O timer quebrou antes de registrar o desfecho: ${(e as Error).message}`;
       deps.log(`[erro] ${detail}`);
-      await alarmBrokenJob(jobDir, "excecao", detail, deps);
+      // Aviso entregue manda comentar à mão: o job não pode seguir armado.
+      if ((await alarmBrokenJob(jobDir, "excecao", detail, deps)) && isYouTubeCommentJobDir(jobDir)) closeJob(jobDir, deps);
       return 1;
     }
   }
@@ -337,6 +371,11 @@ export async function main(argv: string[] = process.argv.slice(2), deps: YouTube
     if (err) {
       deps.log(`youtube-post-comment: ${err}`);
       return 2;
+    }
+    const running = runningJobsOf(videoId, values["jobs-root"] ? resolve(values["jobs-root"]) : deps.jobsRoot, deps);
+    if (running.length) {
+      deps.log(`youtube-post-comment: o timer está comentando este vídeo agora (${running.join(", ")}); nada feito`);
+      return 1;
     }
     return runJob(buildYouTubeCommentJob({ videoId, text, at: now.toISOString(), now }), null, deps);
   }

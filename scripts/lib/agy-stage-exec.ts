@@ -178,7 +178,7 @@ export function execWithTreeKill(run: Exec = execFileSync): Exec {
       const stderr = String(err.stderr ?? "").trim();
       const [code, why] = stderr.endsWith(TIMED_OUT) ? ["ETIMEDOUT", "prazo esgotado, grupo de processos encerrado"]
         : stderr.endsWith(NOT_FOUND) ? ["ENOENT", "comando não encontrado"]
-        : [undefined, stderr.slice(-600)];
+        : [undefined, redactDenialSecrets(stderr).slice(-600)]; // tarjar ANTES do corte (#17809)
       // A mensagem original é a linha de comando inteira do supervisor: esconderia a causa.
       err.message = `${command} saiu ${err.status}: ${why}`;
       if (code) err.code = code;

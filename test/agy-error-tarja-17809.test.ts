@@ -3,7 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { execFileSync } from "node:child_process";
-import { createAgyStageExec, toClaudeEnvelope } from "../scripts/lib/agy-stage-exec.ts";
+import { createAgyStageExec, execWithTreeKill, toClaudeEnvelope } from "../scripts/lib/agy-stage-exec.ts";
+import { parseAgentRun } from "../scripts/lib/agy-agent-call.ts";
+import { summarizeFailure } from "../scripts/lib/edition-stage-runner.ts";
 import { applyCliAction, resolveCliAction } from "../scripts/lib/cli-args.ts";
 
 const SECRET = "valorFalsoDeTeste17809";
@@ -44,4 +46,24 @@ test("--h mostra a ajuda em vez de rodar", () => {
   const spec = { script: "scripts/x.ts", booleans: ["push"] };
   assert.deepEqual(resolveCliAction(["--push", "--h"], spec), { kind: "help" });
   assert.equal(applyCliAction(["--push", "--h"], spec, { out: () => {}, err: () => {} }), 0);
+});
+
+test("stderr do agy é tarjado antes do corte de 600 caracteres", () => {
+  // O corte cai dentro do segredo: sem o `token=` na frente, a tarja não o reconheceria.
+  const stderr = `token=${SECRET}${" z".repeat(291)}`;
+  const exec = execWithTreeKill((() => {
+    throw Object.assign(new Error("x"), { status: 1, stderr });
+  }) as unknown as typeof execFileSync);
+  assert.throws(() => exec("agy", [], { timeout: 1000 }), (e: Error) => !e.message.includes(SECRET.slice(4)));
+});
+
+test("resumo da falha da etapa tarja a saída crua (response com SUCCESS e exit != 0)", () => {
+  assert.ok(!summarizeFailure(`ok\nfalhei em ${COMMAND}`).includes(SECRET));
+});
+
+test("erro da chamada de agente único também sai tarjado", () => {
+  assert.throws(
+    () => parseAgentRun({ status: 1, stdout: stream({ status: "ERROR", error: COMMAND }), stderr: COMMAND }),
+    (e: Error) => !e.message.includes(SECRET),
+  );
 });

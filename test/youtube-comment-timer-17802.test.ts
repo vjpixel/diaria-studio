@@ -4,6 +4,15 @@
  * Antes: `systemd-run --user` criava a unidade em tmpfs e o comentário sumia se
  * o 300 reiniciasse antes do horário. `systemctl`, rede, fila, e-mail, alarme e
  * relógio são falsos: nada arma timer, comenta ou avisa de verdade.
+ *
+ * Formas das respostas falsas da YouTube Data API (só os campos lidos):
+ * - `commentThreads.list` (`kind`, `items[]`):
+ *   https://developers.google.com/youtube/v3/docs/commentThreads/list
+ * - `commentThreads.insert` devolve o `commentThread` criado (`id`):
+ *   https://developers.google.com/youtube/v3/docs/commentThreads/insert
+ * - `snippet.topLevelComment` é um `comment` (`snippet.textOriginal`, `snippet.authorChannelId.value`):
+ *   https://developers.google.com/youtube/v3/docs/commentThreads
+ *   https://developers.google.com/youtube/v3/docs/comments
  */
 
 import { describe, it } from "node:test";
@@ -12,7 +21,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { main, type YouTubeCommentCliDeps } from "../scripts/youtube-post-comment.ts";
+import { main, takeCommentClaim, youtubeCommentNotify, type YouTubeCommentCliDeps } from "../scripts/youtube-post-comment.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const NOW = Date.parse("2030-10-15T12:00:00Z");
@@ -78,7 +87,7 @@ async function withHarness(fn: (h: Harness) => Promise<void>): Promise<void> {
         h.comments.push(TEXT);
         return json({ id: "Ugx-novo" });
       }
-      return json({ items: h.comments.map((t) => ({ id: "Ugx-velho", snippet: { topLevelComment: { snippet: { textOriginal: t, authorChannelId: { value: CHANNEL } } } } })) });
+      return json({ kind: "youtube#commentThreadListResponse", items: h.comments.map((t) => ({ id: "Ugx-velho", snippet: { topLevelComment: { snippet: { textOriginal: t, authorChannelId: { value: CHANNEL } } } } })) });
     }) as YouTubeCommentCliDeps["fetch"],
     enqueuePin: async () => (h.pins++, h.delivery.queue ? { ok: true, action: "created" as const } : { ok: false, error: "disco" }),
     sendEmail: async () => ({ ok: h.delivery.email }),
@@ -277,6 +286,85 @@ describe("#17802: rodar", () => {
       h.clock.now = AT_MS;
       assert.equal(await run(h), 0);
       assert.deepEqual([h.inserts, h.systemctl, existsSync(h.jobDir)], [1, [], false]);
+    });
+  });
+
+  it("gh fora: alarme que saiu só por e-mail conta como entregue e o timer sai", async () => {
+    await withHarness(async (h) => {
+      h.deps.notify = youtubeCommentNotify(async () => ({ severity: "urgente", emailPolicy: "urgent_only", emailSent: true, issue: { issueNumber: null, url: null, action: "failed", error: "gh fora" } }) as never);
+      await arm(h);
+      h.public = false;
+      h.clock.now = AT_MS;
+      assert.equal(await run(h), 1);
+      assert.deepEqual([units(h), existsSync(h.jobDir)], [[], false]);
+    });
+  });
+
+  it("sem e-mail e sem issue o aviso não conta como entregue", async () => {
+    const notify = youtubeCommentNotify(async () => ({ severity: "urgente", emailPolicy: "urgent_only", emailSent: false, issue: { issueNumber: null, url: null, action: "failed", error: "gh fora" } }) as never);
+    assert.deepEqual(await notify({ severity: "urgente", fingerprint: "f", subject: "s", body: "b" }), { ok: false, error: "gh fora" });
+  });
+
+  it("exceção com alarme entregue fecha o job e tira as unidades; sem entrega, ficam", async () => {
+    for (const delivered of [true, false]) {
+      await withHarness(async (h) => {
+        await arm(h);
+        h.delivery.issue = delivered;
+        h.clock.now = AT_MS;
+        h.deps.loadEnv = () => {
+          throw new Error("env quebrado");
+        };
+        assert.equal(await run(h), 1);
+        assert.deepEqual([units(h).length, existsSync(join(h.jobDir, "closed"))], delivered ? [0, true] : [2, false]);
+      });
+    }
+  });
+
+  it("listagem 200 ilegível espera e confere de novo; nunca posta em cima dela", async () => {
+    for (const body of ["<html>", "{}"]) {
+      await withHarness(async (h) => {
+        await arm(h);
+        const real = h.deps.fetch;
+        h.deps.fetch = (async (url: string, init?: RequestInit) =>
+          String(url).includes("/commentThreads") && !init?.method ? new Response(body, { status: 200 }) : real(url, init as never)) as YouTubeCommentCliDeps["fetch"];
+        h.clock.now = AT_MS;
+        assert.equal(await run(h), 1);
+        assert.equal(h.inserts, 0);
+      });
+    }
+  });
+
+  it("--run-now recusa enquanto o timer do mesmo vídeo está comentando", async () => {
+    await withHarness(async (h) => {
+      await arm(h);
+      claim(h, JSON.stringify({ pid: 42, boot: "boot-a" }));
+      h.deps.pidAlive = () => true;
+      const runNow = () => main(["--video", VIDEO, "--text-file", h.textFile, "--run-now"], h.deps);
+      assert.equal(await runNow(), 1);
+      assert.equal(h.inserts, 0);
+      h.deps.pidAlive = () => false;
+      assert.equal(await runNow(), 0);
+      assert.equal(h.inserts, 1);
+    });
+  });
+
+  it("dois --run assumindo o mesmo dono morto: só um prossegue", async () => {
+    await withHarness(async (h) => {
+      await arm(h);
+      claim(h, JSON.stringify({ pid: 42, boot: "boot-a" }));
+      const base = { bootId: () => "boot-a", now: h.deps.now };
+      let second: boolean | undefined;
+      // O 2º assume por inteiro enquanto o 1º ainda está julgando o dono.
+      const first = takeCommentClaim(h.jobDir, {
+        ...base,
+        pid: 100,
+        pidAlive: () => {
+          second = takeCommentClaim(h.jobDir, { ...base, pid: 200, pidAlive: () => false });
+          return false;
+        },
+      });
+      assert.deepEqual([first, second], [false, true]);
+      assert.equal(JSON.parse(readFileSync(join(h.jobDir, "claimed"), "utf8")).pid, 200);
     });
   });
 });
