@@ -27,6 +27,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { InvariantViolation } from "../invariant-checks/types.ts";
 import { readPoolDescriptionsApplied, readPoolSourcesManifest } from "./pool-sources.ts";
+import { readEditorLinks } from "./editor-links.ts"; // #17580
 
 /**
  * Vereditos de `verify-accessibility.ts` em que o texto da página não chegou
@@ -383,7 +384,10 @@ export function checkSourceNotRead(editionDir: string): InvariantViolation[] {
   const items = findUnreadItemsInEdition(approved, md, readSourceDownloads(internalDir));
   if (items.length === 0) return dropped;
   const acks = readSourceNotReadAcks(internalDir);
-  const fmt = (i: UnreadItemInEdition) => `${i.highlight ? "[DESTAQUE] " : ""}"${i.title}" (${i.reason}) ${i.url}`;
+  // #17580: quem decide cortar precisa saber que o item é o envio do editor.
+  const fromEditor = new Set(readEditorLinks(internalDir).map((l) => l.url));
+  const fmt = (i: UnreadItemInEdition) =>
+    `${i.highlight ? "[DESTAQUE] " : ""}${fromEditor.has(i.url) ? "[enviado pelo editor] " : ""}"${i.title}" (${i.reason}) ${i.url}`;
   const blocking = items.filter((i) => !i.highlight && !acks.has(i.url));
   const highlights = items.filter((i) => i.highlight);
   const acked = items.filter((i) => !i.highlight && acks.has(i.url));
@@ -394,7 +398,9 @@ export function checkSourceNotRead(editionDir: string): InvariantViolation[] {
       message:
         `fonte não lida: ${blocking.length} item(ns) de pool chegaram ao texto só com título e resumo, sem ninguém ler a página ` +
         `(403, vídeo sem texto ou resumo curto): ${blocking.map(fmt).join("; ")}. ` +
-        `Item de pool sem texto lido não entra sem decisão do editor (#13884): tirar ou trocar o item, ou registrar o aceite com ` +
+        `Item de pool sem texto lido não entra sem decisão do editor (#13884): tirar ou trocar o item ` +
+        `(trocar o link: \`npx tsx scripts/swap-pool-link.ts --edition-dir ${editionDir} --url-file {ARQ}\`, que tenta primeiro ` +
+        `os outros links enviados pelo editor, #17580), ou registrar o aceite com ` +
         `\`npx tsx scripts/ack-source-not-read.ts --edition-dir ${editionDir} --url {URL} --reason "{motivo}"\`. ` +
         `Com --no-gates, halt banner só se drop-unread-pool-items.ts (#13964) não o tirou antes.`,
       source_issue: "#13884",

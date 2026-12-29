@@ -28,6 +28,7 @@ import {
 } from "../diaria/reviewed-integrity.ts"; // #12259, #14657
 import { checkSourceNotRead } from "../diaria/source-readability.ts"; // #12258
 import { checkUnreadableHighlightFallback } from "../diaria/unreadable-highlight-fallback.ts"; // #15131
+import { checkEditorLinkFate } from "../diaria/editor-links.ts"; // #17580
 import { checkPaywallDestaqueConditions } from "./stage-4/paywall.ts"; // #12537
 import { checkHasNegativeImpactHighlight, checkTop3Merit } from "./stage-1.ts"; // #3916, #3918
 import { checkPublicImagesMd5MatchesLocal } from "../public-images-md5-check.ts"; // #11252
@@ -351,6 +352,14 @@ export const STAGE_4_RULES: InvariantRule[] = [
     stage: 4,
     // #15131: + o que a Etapa 2 fez com destaque de página não lida.
     run: (editionDir: string) => [...checkSourceNotRead(editionDir), ...checkUnreadableHighlightFallback(editionDir)],
+  },
+  {
+    id: "editor-link-fate",
+    description:
+      "lista no gate o destino de cada link enviado pelo editor: entrou, trocado por qual, ou cortado e por quê (warning, #17580)",
+    source_issue: "#17580",
+    stage: 4,
+    run: checkEditorLinkFate,
   },
   {
     id: "paywall-destaque-conditions",

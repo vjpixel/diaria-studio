@@ -556,6 +556,12 @@ function phasePreDispatch(ctx: Ctx): Stage2RunResult {
   // #15131: destaque com página não lida ganha fonte equivalente ou é trocado
   // pelo próximo candidato legível (enviado pelo editor fica, com aviso).
   // Roda antes de ler os highlights: pode reescrever os dois approved.
+  // #17580: item de pool do editor com página não lida troca para outro link
+  // dele sobre a mesma história, antes do stitch.
+  const poolSwap = ctx.soft("swap-pool-link --auto", "scripts/swap-pool-link.ts", ["--edition-dir", ctx.dirArg, "--auto"]);
+  if (parseStepJson<{ changed?: boolean }>(poolSwap.stdout)?.changed) {
+    ctx.soft("translate-summaries (pós-troca)", "scripts/translate-summaries.ts", ["--in", capped, "--out", capped]);
+  }
   const unreadStep = ctx.soft("replace-unreadable-highlights", "scripts/replace-unreadable-highlights.ts", ["--edition-dir", ctx.dirArg]);
   const unread = parseStepJson<{
     changed?: boolean;
