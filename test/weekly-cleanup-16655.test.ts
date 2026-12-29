@@ -266,7 +266,9 @@ describe("limpeza semanal (#16655)", () => {
     assert.equal(f.prompts.length, 0);
   });
 
-  it("a task nasce desligada: quem liga é o editor", () => {
-    assert.equal(getScheduledTaskByName("Diaria-Weekly-Cleanup")?.enabled, false);
+  it("a task está ligada (decisão do editor, 28/12/2026)", () => {
+    const task = getScheduledTaskByName("Diaria-Weekly-Cleanup");
+    assert.ok(task);
+    assert.notEqual(task.enabled, false);
   });
 });

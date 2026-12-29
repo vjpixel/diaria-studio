@@ -3983,9 +3983,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       abortMessage: "data/editions ausente (junction data/ nao montada?) -- limpeza semanal abortada.",
     },
     // Sem retryOnTransientNetwork: abre PR e gasta quota; espera a semana seguinte.
-    // Desligada ate o ensaio no 300: quem liga e o editor (sem este campo o
-    // Diaria-Remediate-Never-Armed-Tasks armaria sozinho).
-    enabled: false,
+    // Ligada pelo editor em 28/12/2026, depois do ensaio no 300 (passos scripts e codigo-morto).
     issue: "#16655",
   },
   {
