@@ -150,18 +150,20 @@ export function trackTempDir(dir, { rm, retryMs = 2000 } = {}) {
 }
 
 const HOME_PREFIX = 'agy-home-';
+/** HOME isolado e pastas de trabalho das chamadas do `agy` (imagem, tópicos, agente, pergunta avulsa). */
+const SWEPT_PREFIXES = [HOME_PREFIX, 'antigravity-img-', 'agy-topic-', 'agy-agent-', 'agy-ask-'];
 /** Idade pelo mtime da raiz, que só muda quando algo é criado ou apagado direto nela; o maior timeout do `agy` é de minutos. */
 const STALE_HOME_MS = 24 * 60 * 60 * 1000;
 
 /**
- * #17689: apaga HOMEs isolados que ficaram de execuções anteriores (processo
+ * #17689/#17721: apaga pastas do `agy` que ficaram de execuções anteriores (processo
  * morto à força não roda `cleanup`). Calada e sem insistir: outra execução tenta de novo.
  */
 export function sweepStaleHomes({ tmpDir = os.tmpdir(), now = Date.now() } = {}) {
   let names;
   try { names = fs.readdirSync(tmpDir); } catch { return; }
   for (const name of names) {
-    if (!name.startsWith(HOME_PREFIX)) continue;
+    if (!SWEPT_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
     const dir = path.join(tmpDir, name);
     try {
       const stat = fs.lstatSync(dir);
@@ -179,7 +181,11 @@ export function sweepStaleHomes({ tmpDir = os.tmpdir(), now = Date.now() } = {})
 export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs, tmpDir } = {}) {
   const realHome = env.HOME || env.USERPROFILE || os.homedir();
   // A suíte não apaga nada da pasta temporária real; o teste passa a sua.
-  if (tmpDir || !(process.env.NODE_TEST_CONTEXT || process.env.DIARIA_TEST_SUITE)) sweepStaleHomes({ tmpDir });
+  if (tmpDir || !(process.env.NODE_TEST_CONTEXT || process.env.DIARIA_TEST_SUITE)) {
+    sweepStaleHomes({ tmpDir });
+    // O agente com imagem trabalha em /dev/shm, só no Linux.
+    if (!tmpDir && process.platform === 'linux') sweepStaleHomes({ tmpDir: '/dev/shm' });
+  }
   const home = fs.mkdtempSync(path.join(tmpDir ?? os.tmpdir(), HOME_PREFIX));
   const cleanup = trackTempDir(home, { rm, retryMs });
   try {
