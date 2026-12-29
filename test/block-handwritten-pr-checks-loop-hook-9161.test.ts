@@ -97,10 +97,10 @@ describe("hook entrypoint (#9161)", () => {
   it("silencioso pra comando legítimo", () => {
     assert.equal(run(`gh pr checks 1`).stdout, "");
   });
-  it("fail-open: JSON inválido e tool não-Bash → silencioso, exit 0", () => {
+  it("fail-open: JSON inválido avisa (#17625), tool não-Bash é silencioso, exit 0", () => {
     const bad = spawnSync("node", [HOOK], { input: "not json", encoding: "utf8" });
     assert.equal(bad.status, 0);
-    assert.equal(bad.stdout, "");
+    assert.match(JSON.parse(bad.stdout).systemMessage, /fail-open/);
     const edit = spawnSync("node", [HOOK], {
       input: JSON.stringify({ tool_name: "Edit", tool_input: { command: "until gh pr checks 1; do sleep 1; done" } }),
       encoding: "utf8",

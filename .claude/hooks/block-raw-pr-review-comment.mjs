@@ -39,6 +39,7 @@
 import { pathToFileURL } from "node:url";
 import { parseShellCommands } from "./lib/gh-pr-merge-command.mjs";
 import { stripHeredocSpans } from "./block-handwritten-pr-checks-loop.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /** Marcadores internos do lexer de `gh-pr-merge-command.mjs` (expansões do shell). */
 const MARKER_RE = /[\u0000-\u0004]/g;
@@ -217,7 +218,8 @@ export function runHook(data, write = (s) => process.stdout.write(s)) {
           },
         }),
       );
-    } catch {
-      // Fail-open, sempre: um hook quebrado não pode travar Bash legítimo.
+    } catch (err) {
+      // Fail-open, sempre: um hook quebrado não pode travar Bash legítimo. Avisa (#17625).
+      warnHookFailure("block-raw-pr-review-comment", err, { write });
     }
 }

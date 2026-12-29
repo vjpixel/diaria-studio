@@ -54,6 +54,7 @@ import { existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /**
  * Remove o CONTEÚDO de spans entre aspas (simples ou duplas), preservando
@@ -237,8 +238,9 @@ export function runHook(data, write = (s) => process.stdout.write(s)) {
           },
         }),
       );
-    } catch {
-      // Fail-open, sempre: um hook quebrado não pode travar Bash legítimo.
+    } catch (err) {
+      // Fail-open, sempre: um hook quebrado não pode travar Bash legítimo. Avisa (#17625).
+      warnHookFailure("block-worktree-bare-push", err, { write });
     }
 }
 

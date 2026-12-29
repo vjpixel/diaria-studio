@@ -21,6 +21,7 @@ import {
   protectedPathWriteReason,
   shouldBlockProtectedPathWrite,
 } from "../../scripts/lib/protected-path-bash-write.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 const MAX_SCRIPT_BYTES = 512 * 1024;
 
@@ -92,9 +93,9 @@ export function runHook(data, write = (s) => process.stdout.write(s)) {
         }),
       );
     } catch (err) {
-      // Fail-open, mas nunca calado: o erro vai para o stderr (review da PR
-      // #12846). Erro de UM comando já não chega aqui — o laço da lib isola
-      // por comando e bloqueia o que crashou citando caminho protegido.
-      process.stderr.write(`block-bash-protected-path-write (#12009): erro, comando liberado: ${err?.stack ?? err}\n`);
+      // Fail-open, mas nunca calado (review da PR #12846, #17625). Erro de UM
+      // comando já não chega aqui — o laço da lib isola por comando e bloqueia
+      // o que crashou citando caminho protegido.
+      warnHookFailure("block-bash-protected-path-write", err, { write });
     }
 }

@@ -952,3 +952,31 @@ describe("runStage3 — imagens em paralelo (#14036)", () => {
     assert.deepEqual(result.destaques.map((d) => [d.destaque, d.lintOk]), [["d1", true], ["d2", false], ["d3", true]]);
   });
 });
+
+describe("runStage3 — API paga só na repetição em série (#17649)", () => {
+  const withLastResort = (p: string) =>
+    p.replace(/\\/g, "/").endsWith("platform.config.json")
+      ? JSON.stringify({ image_generator: "codex", image_generator_last_resort: "gemini" })
+      : JSON.stringify({ highlights: [1, 2, 3] });
+
+  it("passe paralelo leva --no-last-resort; a repetição não, mesmo sem sinal de limite de concorrência", async () => {
+    const gen = makeFakeImageGen((args) => (args.includes("--no-last-resort") ? fail(1, "login expirado") : ok("{}")));
+    const { exec } = makeFakeExec(happyHandlers());
+    const base = baseDeps({ exec, execAsync: gen.execAsync });
+    const deps = { ...base, readFile: (p: string) => (p.endsWith("platform.config.json") ? withLastResort(p) : base.readFile(p)) };
+    const result = await runStage3(["--edition", "260423"], deps);
+    assert.equal(result.code, 0);
+    assert.equal(gen.calls.length, 12);
+    assert.ok(gen.calls.slice(0, 6).every((a) => a.includes("--no-last-resort")));
+    assert.ok(gen.calls.slice(6).every((a) => !a.includes("--no-last-resort")));
+  });
+
+  it("--serial não tem passe paralelo: sem a flag", async () => {
+    const gen = makeFakeImageGen();
+    const { exec } = makeFakeExec(happyHandlers());
+    const base = baseDeps({ exec, execAsync: gen.execAsync });
+    const deps = { ...base, readFile: (p: string) => (p.endsWith("platform.config.json") ? withLastResort(p) : base.readFile(p)) };
+    await runStage3(["--edition", "260423", "--serial"], deps);
+    assert.ok(gen.calls.length > 0 && gen.calls.every((a) => !a.includes("--no-last-resort")));
+  });
+});

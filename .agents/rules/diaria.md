@@ -30,7 +30,7 @@ O agente roda sem disco nem shell: os arquivos de entrada vão no comando e os d
 2. Rode `npx tsx scripts/agy-agent.ts --agent X --input-file ARQ --read ENTRADA --out SAIDA`. Repita `--read` para cada arquivo que o prompt cita e `--out` para cada arquivo que o agente grava. O contexto fixo do agente (`context/*`) já entra sozinho.
 3. Agentes que o playbook manda despachar juntos rodam no mesmo comando, com `&` em cada um, guardando o PID, e `wait $pid; echo $?` para cada um (um `wait` sem argumento devolve 0 e esconde a falha). Confira a saída de cada um.
 
-Saída 0 é sucesso. Saída 4 é cota esgotada: pare e avise o editor. Outro código é falha do agente: siga a regra de falha do playbook. Aviso `[aviso] cota do modelo principal esgotada` vai no resumo ao editor.
+Saída 0 é sucesso. Saída 4 é cota esgotada: pare e avise o editor. Saída 3 é erro de preparo (o agente não rodou): corrija o comando ou avise o editor, sem repetir igual. Outro código é falha do agente: siga a regra de falha do playbook. `--out` só grava dentro de `data/`. Toda linha `[aviso]` vai no resumo ao editor.
 
 ## Limites que não mudam
 

@@ -45,6 +45,7 @@ import {
 } from "./lib/carousel-rotation.ts";
 import { editionRotationPlan, effectiveState, FORMAT_LABELS, loadItemState, ROTATION_PLAN, rotationGateLine, type ItemStage, type ItemState } from "./lib/carousel-rotation-edition.ts";
 export { buildPlan, effectiveState, type ItemStage, type ItemState, type RotationItem, type RotationPlan };
+import { formatPaidImageNotice } from "./lib/paid-image-usage.ts";
 import { missingTools } from "./lib/carousel-rotation-tools.ts";
 import { AgentCallError, askProjectAgent } from "./lib/claude-agent-call.ts";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
@@ -534,9 +535,11 @@ export function preview(ed: string): number {
     writeJson(join(i.dir, PREVIEW_HASHES), hashes);
     return `<section>${head}<ol tabindex="0" aria-label="Carrossel do ${i.destaque.toUpperCase()}, ${slides.length} slides">${slides.join("")}</ol></section>`;
   }
-  const html = readFileSync(join(ROOT, "scripts/carrossel/previa.html"), "utf8").replaceAll("{{edicao}}", basename(ed)).replace("{{secoes}}", () => sections.join("\n"));
+  const paid = formatPaidImageNotice(ed); // #17649
+  const notice = paid ? `<p><strong>${esc(paid)}</strong></p>\n` : "";
+  const html = readFileSync(join(ROOT, "scripts/carrossel/previa.html"), "utf8").replaceAll("{{edicao}}", basename(ed)).replace("{{secoes}}", () => notice + sections.join("\n"));
   writeFileSync(join(out, "index.html"), html);
-  console.log(JSON.stringify({ dir: out, arquivos: files, titulo: `Carrosséis ${basename(ed)}`, fora_da_previa: skipped }, null, 2));
+  console.log(JSON.stringify({ dir: out, arquivos: files, titulo: `Carrosséis ${basename(ed)}`, fora_da_previa: skipped, ...(paid ? { api_paga: paid } : {}) }, null, 2));
   return 0;
 }
 

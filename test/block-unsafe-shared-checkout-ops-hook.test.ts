@@ -911,6 +911,12 @@ describe("CLI end-to-end (#8107) — hook real, subprocesso, checkout git de ver
       readFileSync(join(process.cwd(), ".claude", "hooks", "lib", "shell-quote-strip.mjs"), "utf8"),
       "utf8",
     );
+    // #17625: aviso comum de fail-open.
+    writeFileSync(
+      join(root, ".claude", "hooks", "lib", "hook-failure-warning.mjs"),
+      readFileSync(join(process.cwd(), ".claude", "hooks", "lib", "hook-failure-warning.mjs"), "utf8"),
+      "utf8",
+    );
     // `data/` é gitignored no repo real (`data/sessions/*.json` nunca é
     // tracked) — reproduz isso aqui, senão o PRÓPRIO arquivo de registro de
     // sessão apareceria como "??" e seria contado como sujeira alheia

@@ -248,7 +248,7 @@ export interface MainDeps {
   authPreflightFn?: (claudeBin: string, env: NodeJS.ProcessEnv) => AuthPreflightResult;
   assertSentinelFn?: typeof import("./lib/pipeline-state.ts").assertSentinel;
   /** #17260: injetável em teste — default roda o preflight de geradores. */
-  imageCheckFn?: () => ImageGeneratorCheck;
+  imageCheckFn?: (opts?: { edition?: string }) => ImageGeneratorCheck;
   /** #17260: injetável em teste. Separado de `assertSentinelFn` para não
    * somar chamadas ao fake do laço de stages. */
   imagesStageDoneFn?: (editionDir: string) => boolean;
@@ -298,7 +298,7 @@ export function main(
     if (imagesStageDone(dir)) return null;
     let check: ImageGeneratorCheck;
     try {
-      check = imageCheckFn();
+      check = imageCheckFn({ edition: aammdd });
     } catch (e) {
       check = { status: "unverified", reason: (e as Error).message };
     }

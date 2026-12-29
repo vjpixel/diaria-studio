@@ -115,7 +115,7 @@ describe("guard de modelo pesado fora do run-heavy (#16803)", () => {
     runHook("não é json", (s) => (out += s), "linux");
     const parsed = JSON.parse(out);
     assert.equal(parsed.hookSpecificOutput, undefined);
-    assert.match(parsed.systemMessage, /#16803.*sem decisão/);
+    assert.match(parsed.systemMessage, /block-heavy-model-outside-run-heavy.*fail-open/);
   });
 
   it("`rembg i a b` pelo despachante de Bash sai negado", () => {

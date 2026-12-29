@@ -4,7 +4,8 @@
  * Quando várias fontes cobrem a MESMA história dentro de uma edição, o dedup
  * (sub-pass 2b de `scripts/dedup.ts`) agrupa esses artigos num cluster. Em vez
  * de DESCARTAR os perdedores (comportamento pré-#3920), preserva-os como
- * `cluster_sources[]` no artigo vencedor. Esses metadados internos permanecem após #14529 e alimentam:
+ * `cluster_sources[]` no artigo vencedor. O `topic-cluster.ts` faz o mesmo com o
+ * que ele agrupa depois, um por veículo (#17676). Esses metadados internos permanecem após #14529 e alimentam:
  *   - o bônus de score por cobertura ampla (`coverage-bonus.ts`),
  *   - o dedup de edições futuras (URLs contam como "já publicadas"),
  *   - o fact-checker (fontes extras de graça).

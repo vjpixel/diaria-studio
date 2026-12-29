@@ -63,13 +63,18 @@ export interface HumanizerRunRecord {
   /** #11674: subconjunto de `clarice` — run sem mudança, aceito só com `--note`. */
   clarice_unchanged: string[];
   /**
+   * #17635: subconjunto de `clarice` — a Clarice rodou, o texto saiu idêntico
+   * porque as sugestões foram recusadas. Opcional: registro anterior não tem.
+   */
+  clarice_rejected?: Array<{ hash: string; reason: string }>;
+  /**
    * #13848: seções (hash) humanizadas em que a Clarice não pôde rodar (API fora
    * do ar). Não é prova da Clarice: o selo aceita a seção com humanizador +
    * pendência registrada, e o `--provenance` e o gate mostram "Clarice PENDENTE".
    * Opcional: registro gravado antes do #13848 (e literais de teste) não tem o campo.
    */
   clarice_pending?: ClaricePendingEntry[];
-  runs: Array<{ at: string; step: RunStep | "clarice-pending"; sections: string[]; note?: string }>;
+  runs: Array<{ at: string; step: RunStep | "clarice-pending"; sections: string[]; note?: string; rejected?: string }>;
 }
 
 /** #13848: motivos aceitos para registrar a Clarice como pendente (vocabulário do `clarice-pending.ts skip`). */
@@ -95,7 +100,7 @@ export interface ClaricePendingEntry {
 }
 
 export function emptyRunRecord(): HumanizerRunRecord {
-  return { version: 1, humanizador: [], humanizador_unchanged: [], clarice: [], clarice_unchanged: [], clarice_pending: [], runs: [] };
+  return { version: 1, humanizador: [], humanizador_unchanged: [], clarice: [], clarice_unchanged: [], clarice_rejected: [], clarice_pending: [], runs: [] };
 }
 
 export function runRecordPath(editionDir: string): string {
@@ -120,6 +125,11 @@ export function readRunRecord(editionDir: string): HumanizerRunRecord {
       clarice: Array.isArray(raw.clarice) ? raw.clarice.filter((h) => typeof h === "string") : [],
       clarice_unchanged: Array.isArray(raw.clarice_unchanged)
         ? raw.clarice_unchanged.filter((h) => typeof h === "string")
+        : [],
+      clarice_rejected: Array.isArray(raw.clarice_rejected)
+        ? raw.clarice_rejected.filter(
+            (e) => !!e && typeof e === "object" && typeof e.hash === "string" && typeof e.reason === "string",
+          )
         : [],
       clarice_pending: Array.isArray(raw.clarice_pending)
         ? raw.clarice_pending.filter(
@@ -154,6 +164,11 @@ export interface PlanRunOptions {
    * e nunca transforma seção idêntica em prova (#11609, restaurado no #13933).
    */
   note?: string;
+  /**
+   * #17635: a Clarice rodou e as sugestões foram recusadas (motivo). Vale como
+   * prova nas seções do escopo que saíram idênticas. Só para `step` clarice.
+   */
+  rejected?: string;
 }
 
 /** Dica comum às mensagens de "seção ausente": `--pre`/`--post` são o arquivo inteiro. */
@@ -176,6 +191,7 @@ export function planRunRecord(
 ): RunRecordPlan {
   const now = opts.now ?? new Date();
   const note = opts.note?.trim() || undefined;
+  const rejected = step === "clarice" ? opts.rejected?.trim() || undefined : undefined;
   const pre = computeSectionHashes(preMd);
   const post = computeSectionHashes(postMd);
   const only = sections && sections.length > 0 ? new Set(sections) : null;
@@ -184,6 +200,7 @@ export function planRunRecord(
   const noted = new Set(current.humanizador_noted ?? []);
   const clarice = new Set(current.clarice);
   const clariceUnchanged = new Set(current.clarice_unchanged);
+  const clariceRejected = new Map((current.clarice_rejected ?? []).map((e) => [e.hash, e.reason]));
   const recorded: string[] = [];
   const skipped: RunRecordPlan["skipped"] = [];
 
@@ -226,7 +243,7 @@ export function planRunRecord(
       }
       // #11674: --pre e --post iguais em todo o escopo não distinguem "a Clarice
       // rodou sem sugestões" de "a Clarice não rodou". Só com --note explícito.
-      if (noop && !note) {
+      if (noop && !note && !rejected) {
         skipped.push({
           section: name,
           reason:
@@ -235,7 +252,13 @@ export function planRunRecord(
         });
         continue;
       }
-      if (noop) clariceUnchanged.add(postHash);
+      if (rejected && preHash === postHash) {
+        clariceRejected.set(postHash, rejected);
+        clariceUnchanged.delete(postHash);
+      } else if (noop) {
+        clariceUnchanged.add(postHash);
+        clariceRejected.delete(postHash);
+      }
       clarice.add(postHash);
       recorded.push(name);
     }
@@ -257,10 +280,17 @@ export function planRunRecord(
       humanizador_noted: [...noted],
       clarice: [...clarice],
       clarice_unchanged: [...clariceUnchanged],
+      clarice_rejected: [...clariceRejected].map(([hash, reason]) => ({ hash, reason })),
       clarice_pending: current.clarice_pending ?? [],
       runs: [
         ...current.runs,
-        { at: now.toISOString(), step, sections: recorded, ...(note && (noop || step === "humanizador") ? { note } : {}) },
+        {
+          at: now.toISOString(),
+          step,
+          sections: recorded,
+          ...(note && (noop || step === "humanizador") ? { note } : {}),
+          ...(rejected ? { rejected } : {}),
+        },
       ],
     },
     recorded,
@@ -585,7 +615,9 @@ export function describeProvenance(
   kept?: true;
   kept_noted?: true;
   clarice_unchanged?: true;
+  clarice_rejected?: string;
 }> {
+  const rejected = new Map((record.clarice_rejected ?? []).map((e) => [e.hash, e.reason]));
   return Object.entries(computeSectionHashes(currentMd)).map(([section, hash]) => ({
     section,
     ...sectionProof(hash, record),
@@ -594,5 +626,6 @@ export function describeProvenance(
     ...(record.humanizador_noted?.includes(hash) ? { kept_noted: true as const } : {}),
     // #11674: Clarice registrada sem mudança, por --note (prova mais fraca).
     ...(record.clarice_unchanged.includes(hash) ? { clarice_unchanged: true as const } : {}),
+    ...(rejected.has(hash) ? { clarice_rejected: rejected.get(hash)! } : {}), // #17635
   }));
 }

@@ -43,7 +43,7 @@ Aprovar depois da Etapa 5 não muda o que já foi agendado em nenhuma rede. O `m
 
 ## Produção à mão
 
-Script: `scripts/carrossel-narrativo.ts` (uso no cabeçalho). As imagens saem só pela assinatura do Codex, nunca por API paga: 1 por cena no `desenho`, 5 no `video`, ~1 min cada, até 8 em paralelo.
+Script: `scripts/carrossel-narrativo.ts` (uso no cabeçalho). As imagens saem pela assinatura do Codex (com uma repetição); só se ele falhar de novo vai a API do Google, com a mesma imagem de referência (#17649, custo e registro em `docs/antigravity-image.md`): 1 por cena no `desenho`, 5 no `video`, ~1 min cada, até 8 em paralelo.
 
 1. Criar uma pasta com `spec.json`: URL da notícia (a mesma do destaque em `01-approved.json`), personagens fixos, imagem de referência deles e as cenas (título, texto, elenco e ação). O elenco diz quem aparece naquela cena; sem isso o gerador põe todos os personagens em todas. Quantidade que o texto afirma ("quatro de cinco") vai painel a painel na ação.
 2. `roteiro`, e **conferir cada `roteiro-N.jpg` antes de pintar**: rosto trocado, movimento para trás, objeto no lugar errado, quantidade que não bate com o texto, ação ainda em curso na última linha (o final alterna as três últimas pinturas, e a cena andaria para trás). Corrigir a cena na spec e rodar `roteiro --cenas N --refazer`.

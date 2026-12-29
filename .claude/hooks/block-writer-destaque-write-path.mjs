@@ -11,6 +11,7 @@
 import { posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { logHookBlock } from "./lib/hook-block-log.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 const ALLOWED_RE =
   /^data\/editions\/(?:\d{4}\/)?\d{6}\/_internal\/02-d[123]-(?:draft|prompt)\.md$/;
@@ -92,8 +93,9 @@ if (
         WRITER_DESTAQUE_WRITE_BLOCK_REASON,
         WRITER_POOL_WRITE_BLOCK_REASON,
       });
-    } catch {
-      // Fail-open.
+    } catch (err) {
+      // Fail-open com aviso (#17625).
+      warnHookFailure("block-writer-destaque-write-path", err);
     }
   });
 }

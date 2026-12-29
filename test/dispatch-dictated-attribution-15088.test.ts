@@ -166,7 +166,7 @@ describe("hook block-dispatch-dictated-attribution (#15088)", () => {
 
     const garbage = spawnSync(process.execPath, [HOOK], { input: "{nao json", encoding: "utf8" });
     assert.equal(garbage.status, 0);
-    assert.equal(garbage.stdout, "");
+    assert.match(JSON.parse(garbage.stdout).systemMessage, /fail-open/);
   });
 
   it("registrado no settings.json como PreToolUse Agent|Task", () => {
