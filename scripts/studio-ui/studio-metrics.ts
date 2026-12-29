@@ -97,7 +97,7 @@ import {
 } from "../lib/subscriber-state-snapshot.ts";
 import { ABERTURA_DEFINICAO_DESDE, fimJanelaSafraMs, loadAberturaDataSafe } from "../lib/primeira-abertura.ts";
 import { classifyAcquisition, type AcquisitionClass } from "../lib/metrics/acquisition-class.ts";
-import { aggregateMeasuredRowsByCanal, normalizeEmail } from "../lib/cac.ts";
+import { aggregateMeasuredRowsByCanal, isInternalOrTestEmail, normalizeEmail } from "../lib/cac.ts";
 import { readMonthCacheDetailed } from "../lib/apoia-se.ts";
 import { loadAmazonRevenueConfig } from "../lib/amazon-revenue-config.ts";
 import { loadHotmartMonthRevenue } from "../lib/hotmart-revenue-source.ts";
@@ -130,6 +130,7 @@ import {
   getStoreCounts,
   getKitActiveSummary,
   getCrossPlatformActiveSummary,
+  getAllAliasesBySubscriber,
 } from "../lib/diaria-subscribers-db.ts";
 import {
   latestSnapshotDate,
@@ -507,8 +508,7 @@ function loadCrossPlatformActiveLayer(db: DatabaseSync | null): MetricsKitActive
 }
 
 interface KitSubscriptionRow {
-  email: string | null;
-  external_id: string | null;
+  subscriber_id: number;
   entered_at: string | null;
   utm_source: string | null;
   utm_medium: string | null;
@@ -530,19 +530,25 @@ interface KitSubscriptionRow {
  * `"organico"`/outro default inventado) quando a Kit genuinamente não tem o
  * custom field preenchido pra aquele assinante, ou pra linhas ingeridas
  * antes do #7207 existir. `email` cai pra um identificador sintético quando
- * o alias não tem e-mail populado, nunca descarta a linha silenciosamente.
+ * o alias Kit não tem e-mail populado, nunca descarta a linha silenciosamente.
+ *
+ * **1 `subscription` = 1 registro (#17846).** Os aliases são lidos à parte
+ * (mesma pessoa tem várias linhas em `identity_alias`; JOIN solto multiplica o
+ * cadastro). Se QUALQUER e-mail da pessoa, de qualquer plataforma, é interno
+ * ou de teste, é ele que sai em `email`, para o
+ * `filterInternalAndTestSubscribers` do registry excluir a pessoa.
  */
 function queryKitRegistros(db: DatabaseSync, janela: Janela): AcquisitionRecordInput[] {
   const dias = new Set(enumerarDiasInclusive(janela.de, janela.ate));
   const rows = allRows<KitSubscriptionRow>(db
     .prepare(
-      `SELECT ia.email AS email, ia.external_id AS external_id, s.entered_at AS entered_at,
+      `SELECT s.subscriber_id AS subscriber_id, s.entered_at AS entered_at,
               s.utm_source AS utm_source, s.utm_medium AS utm_medium, s.utm_channel AS utm_channel,
               s.referring_site AS referring_site
        FROM subscription s
-       LEFT JOIN identity_alias ia ON ia.subscriber_id = s.subscriber_id AND ia.platform = s.platform
        WHERE s.platform = 'kit' AND s.entered_at IS NOT NULL`,
     ));
+  const aliasesBySubscriber = getAllAliasesBySubscriber(db);
   const out: AcquisitionRecordInput[] = [];
   for (const r of rows) {
     if (!r.entered_at) continue;
@@ -550,8 +556,14 @@ function queryKitRegistros(db: DatabaseSync, janela: Janela): AcquisitionRecordI
     if (Number.isNaN(createdMs)) continue;
     const dia = brtDateFromMs(createdMs);
     if (!dias.has(dia)) continue;
+    const aliases = aliasesBySubscriber.get(r.subscriber_id) ?? [];
+    const kitAliases = aliases.filter((a) => a.platform === "kit");
+    const email =
+      aliases.find((a) => a.email && isInternalOrTestEmail(a.email))?.email ??
+      kitAliases.find((a) => a.email)?.email ??
+      `kit-id:${kitAliases.find((a) => a.external_id)?.external_id ?? "desconhecido"}`;
     out.push({
-      email: r.email ?? `kit-id:${r.external_id ?? "desconhecido"}`,
+      email,
       dia,
       utm_source: r.utm_source ?? null,
       utm_medium: r.utm_medium ?? null,
