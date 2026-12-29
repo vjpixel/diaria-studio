@@ -35,7 +35,7 @@ import type { DatabaseSync } from "node:sqlite";
 import Papa from "papaparse";
 import { buildUniverse } from "./merge-clarice-subscribers.ts";
 import { classifyResult } from "./verify-emails-mv.ts";
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { isValidCycle } from "./lib/clarice-paths.ts";
 import {
   openClariceDb,
@@ -48,6 +48,7 @@ import {
 } from "./lib/clarice-db.ts";
 import { DEFAULT_FORGET_LEDGER_PATH, importForgetLedger } from "./lib/clarice-forget.ts";
 import { loadForgetGuard } from "./lib/lgpd-forget-ledger.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-build-db.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DATA_DIR = resolve(ROOT, "data/clarice-subscribers");

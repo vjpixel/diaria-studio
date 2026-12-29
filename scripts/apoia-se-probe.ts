@@ -33,7 +33,8 @@ import {
   ApoiaSeAuthError,
   ApoiaSeApiError,
 } from "./lib/apoia-se.ts";
-import { getArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "apoia-se-probe.ts"); // #17821
 
 // .env — loader canônico do projeto (#923, consolidado pra arquivo único #4820).
 loadProjectEnv();

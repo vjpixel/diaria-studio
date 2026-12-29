@@ -93,7 +93,7 @@ import { findFactRecurrences } from "./lib/fact-recurrence.ts";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { runMain } from "./lib/exit-handler.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   tokenizeForJaccard,
   jaccardSimilarity,
@@ -140,6 +140,7 @@ import type { CategorizedJson } from "./lib/types/categorized-json.ts";
 // (jaccard/entity/domain/cross_vehicle/product_code + os 2 sinais adicionais de
 // `crossEditionMode`) em vez de desenhar um detector novo — ver checkFullBodyThemes.
 import { isIntraEditionDuplicate } from "./dedup-intra-edition.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-highlight-themes.ts"); // #17821
 
 // ---------------------------------------------------------------------------
 // Entity stopwords — entidades tão genéricas que não discriminam tema

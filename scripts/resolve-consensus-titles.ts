@@ -15,8 +15,9 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveConsensusTitles, type FetchLike } from "./lib/consensus-title-resolve.ts";
+refuseDryRunEntrypoint(import.meta.url, "resolve-consensus-titles.ts"); // #17821
 
 export const RESOLVED_TITLES_FILE = "newsletter-resolved-titles.json";
 const readJson = (path: string): unknown => { try { return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined; } catch { return undefined; } };

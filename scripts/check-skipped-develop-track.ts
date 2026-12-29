@@ -15,7 +15,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   findUnroutedSkipKeys,
   planIssueKeysRequiringRouting,
@@ -25,6 +25,7 @@ import {
 import { normalizeIssues } from "./lib/plan-issues-normalize.ts";
 import { ISSUE_REPOS_CONFIG_ROOT, loadIssueRepos } from "./lib/issue-repos.ts";
 import { issueKeyLabel, issueNumberInRepo, repoOfIssueKey, type IssueKey } from "./lib/issue-key.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-skipped-develop-track.ts"); // #17821
 
 if (isMainModule(import.meta.url)) {
   const { values } = parseArgs(process.argv.slice(2));

@@ -66,7 +66,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { resolve, join } from "node:path";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandFileArgs, getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, getArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { applyVideoOverride, readVideoOverrideMarker, resolveVideoOverride } from "./lib/weekly-video-override.ts"; // #13820
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import { readReviewedMdScrubbed } from "./lib/intentional-error-scrub.ts";
@@ -103,6 +103,7 @@ import { normalizeUrl } from "./lib/weekly-linkedin-clicks.ts";
 import { hasSuspiciousCommercialLanguage } from "./lib/weekly-linkedin-filter.ts";
 import { parseDestaques } from "./extract-destaques.ts";
 import { checkSharedFileForProduct, validateOverrides } from "./lib/weekly-shared-ranking.ts";
+refuseDryRunEntrypoint(import.meta.url, "select-linkedin-weekly.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

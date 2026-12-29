@@ -71,7 +71,7 @@ import {
   type UseMelhorCarouselOutcome,
 } from "./lib/use-melhor-carousel-gen.ts"; // #14001
 import { parseArgs } from "node:util";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
 import {
   agentUseMelhorCoverTitleTranslator,
@@ -112,6 +112,7 @@ import {
   type CarouselSourceHashes,
   type CarouselCardParagraphs, // #11211
 } from "./lib/daily-carousel-card.ts";
+refuseDryRunEntrypoint(import.meta.url, "gen-carousel-cards.ts"); // #17821
 
 // #14001: o carrossel do 4º post (`genUseMelhorCarousel`,
 // `refreshStaleUseMelhorCarousel` e tipos) mora em

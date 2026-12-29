@@ -27,9 +27,10 @@
  * `check-continuo-workdir.ts` / `sensitive-path-guard.ts`).
  */
 
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveRepoRoot, requireCoordinatorKind, grantMergeWindow, listActiveSessions } from "./lib/session-registry.ts";
 import { isTerritoryDisjoint, type Territory } from "./lib/coordinator-territory.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-coordinator-territory.ts"); // #17821
 
 const LOG_PREFIX = "[check-coordinator-territory]";
 

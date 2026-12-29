@@ -24,6 +24,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { constants } from "node:os";
 import { runHeavy, type SpawnOutcome } from "./lib/heavy-job.ts";
+import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "run-heavy.ts", { beforeSeparator: true }); // #17821
 
 const STOP_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
 

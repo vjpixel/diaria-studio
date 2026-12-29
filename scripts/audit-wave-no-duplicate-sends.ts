@@ -45,7 +45,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getStringArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { requireCycleArg, clariceSegmentsDir, cycleSendMonthStartIso, CLARICE_BASE } from "./lib/clarice-paths.ts";
 import { archivedListsInWindow } from "./lib/clarice-list-consolidation.ts"; // #9532
 import { assertCampaignQuotaHeadroom, exitAfterCampaignQuotaKvFlush, fetchCampaignsByStatus, refreshCampaignQuotaStateFromKv } from "./lib/brevo-client.ts"; // #12870
@@ -60,6 +60,7 @@ import {
   type WaveContact,
   type WaveCollision,
 } from "./lib/clarice-wave-audit.ts";
+refuseDryRunEntrypoint(import.meta.url, "audit-wave-no-duplicate-sends.ts"); // #17821
 
 loadProjectEnv();
 

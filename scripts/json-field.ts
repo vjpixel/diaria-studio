@@ -15,8 +15,9 @@
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { isProtectedPath } from "./lib/protected-path-bash-write.mjs";
+refuseDryRunEntrypoint(import.meta.url, "json-field.ts"); // #17821
 
 export function getField(data: unknown, path: string): unknown {
   let cur: unknown = data;

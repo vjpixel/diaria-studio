@@ -32,7 +32,7 @@ import { CONFIG } from "./lib/config.ts";
 import { canonicalize, dedupUrlKey } from "./lib/url-utils.ts";
 import { runMain } from "./lib/exit-handler.ts";
 import { logEvent } from "./lib/run-log.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   detectEntityDuplicates,
   extractPastHighlights,
@@ -101,6 +101,7 @@ import { extractBeehiivArchiveUrlsBeforeWindow } from "./lib/beehiiv-archive-url
 import { extractPastOfficialLaunches, findLaunchCoverage, type PastOfficialLaunch } from "./lib/launch-coverage-dedup.ts"; // #15260
 import { extractEditorRejectedItems, type EditorRejectedItem } from "./lib/editor-rejected-items.ts";
 import { dedupComparisonTitle, proxyNote } from "./lib/placeholder-dedup-title.ts"; // #10641
+refuseDryRunEntrypoint(import.meta.url, "dedup.ts"); // #17821
 
 export { canonicalize };
 export {

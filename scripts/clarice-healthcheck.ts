@@ -42,8 +42,9 @@ import "dotenv/config";
 import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-healthcheck.ts"); // #17821
 
 const CLARICE_ENDPOINT = "https://cortex.clarice.ai/api-correction";
 const PROBE_TEXT = "ola";

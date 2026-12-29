@@ -32,7 +32,8 @@
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "extract-eia-description.ts"); // #17821
 
 /** Pure: extrai `wikimedia.description` de um `01-eia-meta.json` já
  * parseado. `null` quando o campo está ausente/vazio ou o shape não bate —

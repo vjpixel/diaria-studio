@@ -7,7 +7,8 @@
  */
 
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "file-util.ts"); // #17821
 
 export function decodeBase64File(input: string, out: string): void {
   writeFileSync(out, Buffer.from(readFileSync(input, "utf8").replace(/\s+/g, ""), "base64"));

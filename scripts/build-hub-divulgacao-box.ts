@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { hubCoverageWindow } from "./lib/shared/hub-page.ts";
 import {
   selectHubIndexForRotation,
@@ -32,6 +32,7 @@ import {
 } from "./lib/shared/hub-divulgacao-box.ts";
 import { HUB_LOADERS } from "./build-hub-page.ts";
 import { HUB_META } from "./lib/shared/hub-meta.ts";
+refuseDryRunEntrypoint(import.meta.url, "build-hub-divulgacao-box.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

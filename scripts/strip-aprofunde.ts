@@ -18,8 +18,9 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
-import { isMainModule, parseArgsSimple } from "./lib/cli-args.ts";
+import { isMainModule, parseArgsSimple, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { removeAprofundeBlocksCounted } from "./lib/aprofunde-removal.ts";
+refuseDryRunEntrypoint(import.meta.url, "strip-aprofunde.ts"); // #17821
 
 export class StripAprofundeRefused extends Error {}
 

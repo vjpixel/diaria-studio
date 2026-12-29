@@ -9,7 +9,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { removeEmdashes } from "./normalize-newsletter.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "strip-emdashes-reviewed.ts"); // #17821
 
 export function stripEmdashesInFile(path: string): { changed: boolean; count: number } {
   const text = readFileSync(path, "utf8");

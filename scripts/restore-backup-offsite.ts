@@ -38,7 +38,7 @@ import { randomBytes } from "node:crypto";
 import { resolve, join } from "node:path";
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { BACKUP_KEY_ENV, backupFormatVersion, decryptBackup, parseBackupKey, type BackupKey } from "./lib/backup-offsite-crypto.ts";
 import {
@@ -60,6 +60,7 @@ import {
   type TarRunner,
 } from "./lib/backup-offsite.ts";
 import type { R2UploadDeps } from "./lib/r2-object-upload.ts";
+refuseDryRunEntrypoint(import.meta.url, "restore-backup-offsite.ts"); // #17821
 
 export { kindFromKey };
 

@@ -67,7 +67,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { getStringArg } from "./lib/cli-args.ts";
+import { getStringArg, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { addSitemapEntry, archiveUrlForSlug } from "./lib/site-archive-pages.ts";
 import { ARCHIVE_CARD_LIMIT, HOME_VIDEO_LIMIT, buildHomeFeed, buildIndexHtml, buildVideoFeed } from "./lib/site-home-page.ts";
 import {
@@ -81,6 +81,7 @@ import {
   locForPublicPath,
   slugsInSitemap,
 } from "./lib/site-sitemap-orphans.ts";
+refuseDryRunEntrypoint(import.meta.url, "reconcile-site-sitemap.ts"); // #17821
 
 /**
  * #14128: valores via `getStringArg` (`cli-args.ts`). Antes, o

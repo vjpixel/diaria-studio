@@ -23,7 +23,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 import {
   findNewLitter,
@@ -31,6 +31,7 @@ import {
   parseSnapshot,
   type PorcelainEntry,
 } from "./lib/review-checkout-litter.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-review-checkout-litter.ts"); // #17821
 
 function readStatus(repo: string): PorcelainEntry[] {
   const r = spawnSync("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], {

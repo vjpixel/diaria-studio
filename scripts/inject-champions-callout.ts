@@ -60,7 +60,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #3491: layout flat+nested
 import {
   editionToMonthSlug,
@@ -73,6 +73,7 @@ import {
   type RaffleConfig,
 } from "./lib/build-champions-callout.ts";
 import { extractIntroCallout } from "./lib/newsletter-parse.ts";
+refuseDryRunEntrypoint(import.meta.url, "inject-champions-callout.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

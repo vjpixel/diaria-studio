@@ -19,9 +19,10 @@
  */
 
 import { readFileSync } from "node:fs";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { GmailReplyError, replyInThread, type ReplyDeps } from "./lib/gmail-reply.ts";
 import { gFetch } from "./lib/google-auth.ts";
+refuseDryRunEntrypoint(import.meta.url, "gmail-reply.ts"); // #17821
 
 const USAGE = "uso: npx tsx scripts/gmail-reply.ts --message-id ID --body-file ARQUIVO --from EMAIL [--send --draft-id ID]";
 

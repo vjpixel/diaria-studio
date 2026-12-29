@@ -29,8 +29,9 @@ import { lintSocialMd } from "./lint-social-md.ts";
 import { validateLancamentos } from "./validate-lancamentos.ts";
 import { extractDestaqueUrls, extractPromptUrl, computeSwaps } from "./match-prompts-to-destaques.ts";
 import { inferIsPublished } from "./verify-facebook-posts.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { parseApprovedJson } from "./lib/schemas/edition-state.ts"; // #1031
+refuseDryRunEntrypoint(import.meta.url, "smoke-test.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FIXTURE_DIR = resolve(ROOT, "test/fixtures/edition-sample");

@@ -38,8 +38,9 @@
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { dohFetch } from "./lib/doh-fetch.ts"; // #1365 — DoH fallback pra UDP/53 broken
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #3904
+refuseDryRunEntrypoint(import.meta.url, "fetch-leaderboard-top1.ts"); // #17821
 
 const WORKER_URL =
   process.env.POLL_WORKER_URL ?? DIARIA_EIA_URL;

@@ -4,6 +4,8 @@
 
 import fs from 'fs';
 import sharp from 'sharp';
+import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "comfyui-run.js"); // #17821
 
 const [sdPromptPath, outPath, filenamePrefix] = process.argv.slice(2);
 

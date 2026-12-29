@@ -53,7 +53,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { gitEnv } from "./lib/git-env.ts";
 import { writeReceipt, type ReceiptInput } from "./lib/pr-preflight-receipt.mjs";
 import { getDiffLineStats, type DiffLineStats } from "./lib/diff-line-stats.ts";
@@ -91,6 +91,7 @@ import {
   sessionsRegistryUnverifiableReason,
 } from "./lib/session-registry.ts";
 import { resolveRepoRoot } from "./lib/sessions/cli-support.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-pr-create-preflight.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

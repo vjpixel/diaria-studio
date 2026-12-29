@@ -14,8 +14,9 @@
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { isMainModule, parseArgsSimple } from "./lib/cli-args.ts";
+import { isMainModule, parseArgsSimple, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { hashFromApprovedFile, writeSocialSourceHash } from "./lib/social-source-hash.ts";
+refuseDryRunEntrypoint(import.meta.url, "refresh-social-hash.ts"); // #17821
 
 export function refreshSocialHash(editionDir: string): { path: string; hash: string } {
   const internalDir = resolve(editionDir, "_internal");

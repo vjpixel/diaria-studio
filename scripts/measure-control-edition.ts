@@ -35,7 +35,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseArgsLib, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { loadDoc } from "./update-stage-status.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import { editionsRoot } from "./lib/edition-paths.ts";
@@ -45,6 +45,7 @@ import {
   type ControlEditionMeasurementWithContamination,
 } from "./lib/control-edition-metrics.ts";
 import { assessConcurrentNoise } from "./lib/control-edition-guard.ts";
+refuseDryRunEntrypoint(import.meta.url, "measure-control-edition.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

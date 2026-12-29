@@ -3,12 +3,13 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isMainModule, parseArgs } from './lib/cli-args.ts';
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from './lib/cli-args.ts';
 import { normalizeIssues } from './lib/plan-issues-normalize.ts';
 import { notePlanWrite, reconcilePlanWithLocalShadow } from './lib/plan-local-shadow.ts';
 import { planEntryKey, planEntryRef } from './lib/plan-issue-ref.ts';
 import { PR_ACCOUNTED_STATUSES } from './lib/pr-terminal-state.ts';
 import { resolveAgainstMainCheckout } from './lib/main-checkout-root.ts';
+refuseDryRunEntrypoint(import.meta.url, "plan-record-merge.ts"); // #17821
 
 type Entry = { number?: number; ref?: string; repo?: string; status?: string; pr?: number; branch?: string; wave?: string; timeline?: { started?: string; merged?: string }; fleet_review?: string; [key: string]: unknown };
 type Plan = { issues: Entry[] | Record<string, Entry>; [key: string]: unknown };

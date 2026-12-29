@@ -139,7 +139,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { canonicalizeGmail, parseFromAddress } from "./lib/canonicalize-gmail.ts";
 import { formatCapturedLintReport, lintCapturedReplies } from "./lib/captured-replies-lint.ts";
 import {
@@ -170,6 +170,7 @@ import {
   findSubscriberIdsByEmail,
   openDiariaSubscribersDbSafe,
 } from "./lib/diaria-subscribers-db.ts";
+refuseDryRunEntrypoint(import.meta.url, "filter-subscriber-replies.ts"); // #17821
 
 export interface CapturedReply {
   message_id?: string;

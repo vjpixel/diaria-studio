@@ -46,7 +46,8 @@ import { verifyDate, type DateVerifyResult } from "./verify-dates.ts";
 import type { VerifyDateOptions } from "./lib/verify-options.ts";
 import { loadCache as loadVerifyCache } from "./lib/url-verify-cache.ts";
 import { filterDateWindow } from "./filter-date-window.ts";
-import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "research-review-dates.ts"); // #17821
 
 /** Local copy do ArticleInput de verify-dates.ts (interface não-exportada lá). */
 interface ArticleInput {

@@ -27,7 +27,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   classifyImportProbe,
   formatIntegrityReport,
@@ -36,6 +36,7 @@ import {
   type ImportProbe,
   type ImportVerdict,
 } from "./lib/node-modules-integrity.ts";
+refuseDryRunEntrypoint(import.meta.url, "check-node-modules-integrity.ts"); // #17821
 
 const MARKER = "__NM_INTEGRITY__";
 

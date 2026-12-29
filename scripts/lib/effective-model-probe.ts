@@ -33,9 +33,10 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { getIntArg, getStringArg, isMainModule } from "./cli-args.ts";
+import { getIntArg, getStringArg, isMainModule, refuseDryRunEntrypoint } from "./cli-args.ts";
 import { logEvent } from "./run-log.ts";
 import { recordModelProbe } from "./overnight-model-probe-record.ts";
+refuseDryRunEntrypoint(import.meta.url, "lib/effective-model-probe.ts"); // #17821
 
 /** Par-alvo do coordenador do /diaria-overnight (#9530, decisão do editor 03/10/2026). */
 export const EXPECTED_MODEL = "claude-sonnet-5-6";

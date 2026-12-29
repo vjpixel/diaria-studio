@@ -36,7 +36,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { readCapturedSender } from "./lib/captured-reply-lookup.ts";
 import { loadIntentionalErrors, type IntentionalError } from "./lib/intentional-errors.ts";
 import {
@@ -49,6 +49,7 @@ import {
   type IntentionalErrorForMatch,
   type RaffleEntry,
 } from "./lib/raffle-numbers.ts";
+refuseDryRunEntrypoint(import.meta.url, "raffle-reply-match.ts"); // #17821
 
 export type ErrorSource = "error_file" | "local_json" | "jsonl" | "none";
 

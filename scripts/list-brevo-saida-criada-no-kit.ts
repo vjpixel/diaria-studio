@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { brevoGetWithNetworkRetry } from "./lib/brevo-client.ts";
@@ -26,6 +26,7 @@ import { listAllKitSubscribers, type KitSubscriberSummary } from "./lib/kit-subs
 import { readStore, normalizeEmail, DEFAULT_STORE_PATH, type BrevoDiariaContact } from "./lib/brevo-diaria-store.ts";
 import { KIT_ORIGEM_CADASTRO_FIELD_NAME, KIT_BEEHIIV_SYNC_SIGNUP_MARKER } from "./lib/shared/kit-signup-origin.ts";
 import { hasUserUnsubscription, hasComplaint } from "./evaluate-brevo-diaria.ts";
+refuseDryRunEntrypoint(import.meta.url, "list-brevo-saida-criada-no-kit.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_OUT_PATH = "data/brevo-diaria/saida-criada-no-kit-16421.json";

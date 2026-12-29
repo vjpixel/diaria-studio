@@ -24,8 +24,9 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { COLORS, FONTS } from "./lib/shared/design-tokens.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
+refuseDryRunEntrypoint(import.meta.url, "gen-story-card.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_OUT = resolve(ROOT, "data", "lancamento", "assets", "stories", "lancamento-2607-story.png");

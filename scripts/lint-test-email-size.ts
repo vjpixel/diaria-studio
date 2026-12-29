@@ -44,7 +44,8 @@
  */
 
 import { existsSync, statSync, writeFileSync } from "node:fs";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+refuseDryRunEntrypoint(import.meta.url, "lint-test-email-size.ts"); // #17821
 
 /** Corte de clipping do Gmail — mesmo valor de `KIT_HTML_SIZE_ERROR_BYTES` (#6506). */
 export const GMAIL_CLIP_BYTES = 102 * 1024;

@@ -17,7 +17,7 @@
  * Só lê a edição; a única escrita é esse evento de override.
  */
 import { basename, resolve } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
 import {
   STAGE5_PROBLEM_ACTIONS,
@@ -25,6 +25,7 @@ import {
   type Stage5FreshnessResult,
   type Stage5Problem,
 } from "./lib/stage5-freshness.ts";
+refuseDryRunEntrypoint(import.meta.url, "stage5-freshness.ts"); // #17821
 
 /** Uma linha por problema, com o tipo e a ação daquele tipo. */
 export function describeProblems(problems: Stage5Problem[]): string {

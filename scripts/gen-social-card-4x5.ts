@@ -20,7 +20,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { DAILY_CAROUSEL_BODY_SIZE } from "./lib/daily-carousel-body-size.ts";
@@ -31,6 +31,7 @@ import {
   generateCard,
 } from "./lib/social-card-4x5.ts";
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893
+refuseDryRunEntrypoint(import.meta.url, "gen-social-card-4x5.ts"); // #17821
 
 export * from "./lib/social-card-4x5.ts";
 

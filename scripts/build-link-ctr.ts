@@ -22,7 +22,7 @@ import Papa from 'papaparse';
 import { categorize, resolveNewsletterSection } from './lib/link-ctr-categorize.ts';
 import { baseUrl } from './lib/link-ctr-base-url.ts';
 import { ehNossoVideo, idsDosNossosVideos } from './lib/link-ctr-nosso-video.ts'; // #17496
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { DIARIA_FACEBOOK_PAGE_SLUG, DIARIA_LINKEDIN_PAGE_SLUG, DIARIA_INSTAGRAM_SLUG } from './lib/canonical-urls.ts'; // #2695/#2790 fonte única
 import { MIN_AGE_DAYS_FOR_CLICKS } from './lib/shared/ctr-config.ts'; // #3146: fonte única do cutoff de estabilização (era duplicado local aqui)
 // #4836 item 3: distingue "nunca tentei buscar clicks" de "tentei e confirmei zero" — ver docstring do módulo.
@@ -43,6 +43,7 @@ import {
 // processando só Beehiiv até esse dia, mas passa a herdar Kit automaticamente
 // quando o cache existir, sem precisar de outra mudança aqui.
 import { loadUnifiedEditionCache } from './lib/shared/edition-cache-reader.ts';
+refuseDryRunEntrypoint(import.meta.url, "build-link-ctr.ts"); // #17821
 
 const POSTS_DIR = path.join(process.cwd(), 'data/beehiiv-cache/posts');
 const KIT_BROADCASTS_DIR = path.join(process.cwd(), 'data/kit-cache/broadcasts');

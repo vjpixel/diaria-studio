@@ -15,13 +15,14 @@
  * Exit: 0 ok; 1 erro; 2 argumento inválido.
  */
 
-import { isMainModule } from "../lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "../lib/cli-args.ts";
 import { loadProjectEnv } from "../lib/env-loader.ts";
 import { DEFAULTS, flagValue } from "../lib/aula-delegue.ts";
 import { comTurma, turmaAtualDoRepo } from "../lib/aula-inscritos-atualizacao.ts";
 import { runAdsCalc } from "./ads-calc.ts";
 import { runAdsColeta } from "./ads-coleta.ts";
 import { ROOT, runInscritos } from "./inscritos.ts";
+refuseDryRunEntrypoint(import.meta.url, "aula-delegue/atualizar.ts"); // #17821
 
 export type Parte = "inscritos" | "anuncios";
 

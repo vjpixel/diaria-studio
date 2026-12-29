@@ -40,7 +40,7 @@
  */
 
 import { dashboardRequestInit } from "./lib/clarice-dashboard-auth.ts"; // #16360
-import { getArg, getIntArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import {
   DEFAULT_DASHBOARD_URL,
@@ -53,6 +53,7 @@ import {
 import type { BrevoCampaign } from "./lib/shared/brevo-dashboard-types.ts";
 import type { Semaphore } from "./lib/shared/clarice-weekly-plan.ts";
 import type { DashboardStaleInfo } from "./clarice-schedule-ramp.ts";
+refuseDryRunEntrypoint(import.meta.url, "clarice-check-semaphore.ts"); // #17821
 
 export interface SemaphoreCheckResult {
   ok: boolean; // false = ABORTAR a rodada (semáforo vermelho)

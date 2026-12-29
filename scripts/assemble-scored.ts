@@ -26,7 +26,7 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ScorePair } from "./merge-scored-chunks.ts";
-import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts"; // #2834
+import { parseArgsWithTrueDefault as parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts"; // #2834
 import { ensureNegativeImpactHighlight, type FinalistLike } from "./lib/negative-impact-promotion.ts"; // #3916, #3918
 import {
   demotePlaceholderTitleHighlights,
@@ -47,6 +47,7 @@ import {
   type ExplorationFinalistLike,
   type ExplorationPromotion,
 } from "./lib/exploration-quota.ts"; // #8370 Peça 2
+refuseDryRunEntrypoint(import.meta.url, "assemble-scored.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");
 

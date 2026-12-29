@@ -26,8 +26,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { comTurma, turmaAtualDoRepo } from "../lib/aula-inscritos-atualizacao.ts";
-import { isMainModule } from "../lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "../lib/cli-args.ts";
 import { DEFAULTS, parseAdsCalcArgs, parseAulaDelegueConfig, renderRanking, type AdLido, type AdsCalcArgs } from "../lib/aula-delegue.ts";
+refuseDryRunEntrypoint(import.meta.url, "aula-delegue/ads-calc.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 

@@ -23,12 +23,13 @@
  */
 import { hostname } from "node:os";
 import { basename, resolve } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { editionLockUnreadable, readEditionLock } from "./lib/edition-lock.ts";
 import { sentinelExists } from "./lib/pipeline-state.ts";
 import { findNewestFile, formatNewestFileEvidence } from "./lib/sentinel-absence-hint.ts";
 import { logEvent } from "./lib/run-log.ts";
 import { assessStaleEdition, describeSignals, isPublicaVideoFile } from "./lib/stale-edition-guard.ts";
+refuseDryRunEntrypoint(import.meta.url, "stale-edition-guard.ts"); // #17821
 
 export interface GuardCliOpts {
   /** Raiz para resolver o run-log (default cwd). Injetável em teste. */

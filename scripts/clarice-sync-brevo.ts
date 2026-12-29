@@ -75,7 +75,7 @@ import {
   deferWalCheckpoints,
   checkpointWal,
 } from "./lib/clarice-db.ts";
-import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, hasFlag, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { retryOnSqliteBusy } from "./lib/sqlite-busy-retry.ts";
 import { ISO_LIKE_DATE_RE } from "./lib/iso-like-date.ts";
 import { maskForLog } from "./lib/shared/email-mask.ts";
@@ -91,6 +91,7 @@ import {
   type CampaignCache,
   type SentCampaignRef,
 } from "./clarice-engagement-cohorts-v2.ts"; // #4688: reusa a infra de export por campanha (#4451)
+refuseDryRunEntrypoint(import.meta.url, "clarice-sync-brevo.ts"); // #17821
 
 /**
  * #4205: caminho dos 2 arquivos de checkpoint (full + incremental — #2928,

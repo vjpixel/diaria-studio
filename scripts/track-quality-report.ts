@@ -155,8 +155,9 @@
  * @uso-manual: qualidade por trilha de execução, sob demanda
  */
 import { spawnSync } from "node:child_process";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+refuseDryRunEntrypoint(import.meta.url, "track-quality-report.ts"); // #17821
 
 export type Trail = "continuo" | "overnight" | "develop" | "other";
 export const TRAILS: Trail[] = ["continuo", "overnight", "develop", "other"];

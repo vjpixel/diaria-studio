@@ -40,7 +40,7 @@
 import { readFileSync, writeFileSync, existsSync, renameSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import {
   parseExitHistoryPage,
   mergeExitHistoryRecords,
@@ -52,6 +52,7 @@ import {
   type ExitHistoryManifest,
   type ExitHistoryPageMeta,
 } from "./lib/beehiiv-exit-history.ts";
+refuseDryRunEntrypoint(import.meta.url, "apply-mcp-exit-history.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_OUT_DIR = resolve(ROOT, "data/beehiiv-backup/exit-history");

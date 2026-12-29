@@ -51,7 +51,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
   IG_FOLLOWS_DAILY_PATH,
@@ -83,6 +83,7 @@ import {
 } from "./lib/mandala-semana.ts";
 import { parseSocialFollowersJsonl } from "./lib/social-followers.ts";
 import { metaGraphBase, safeNextPageUrl } from "./lib/shared/meta-graph.ts"; // #14124
+refuseDryRunEntrypoint(import.meta.url, "mandala-semana.ts"); // #17821
 
 const GRAPH_API = metaGraphBase();
 const GRAPH_MAX_PAGES = 20;
