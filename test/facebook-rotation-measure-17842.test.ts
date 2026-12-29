@@ -3,6 +3,9 @@
  * Formas das respostas (insights com `period` lifetime e day, reações `{}`,
  * erro `(#10)`) lidas na Graph v25.0 da página em 29/12/2026; métricas em
  * https://developers.facebook.com/docs/graph-api/reference/insights/
+ * Sucesso dos comentários (`summary.total_count`), pela documentação, sem
+ * resposta real porque o token é recusado:
+ * https://developers.facebook.com/docs/graph-api/reference/object/comments/
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
