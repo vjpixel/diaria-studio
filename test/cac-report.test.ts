@@ -797,6 +797,19 @@ describe("#8238 — detectTeste2608BeehiivStoreMismatch: guard warn-before-zero 
     }
   });
 
+  it("#17880: só conta interna/de teste no store -> sem aviso de divergência", async () => {
+    const { openDiariaSubscribersDb, ensureSubscriber, upsertSubscription } = await import("../scripts/lib/diaria-subscribers-db.ts");
+    const { detectTeste2608BeehiivStoreMismatch, buildCacReport } = await import("../scripts/cac-report.ts").then(async (m) => ({
+      detectTeste2608BeehiivStoreMismatch: m.detectTeste2608BeehiivStoreMismatch,
+      buildCacReport: (await import("../scripts/lib/cac.ts")).buildCacReport,
+    }));
+    const db = openDiariaSubscribersDb(":memory:");
+    const t = "2026-09-10T00:00:00.000Z";
+    const id = ensureSubscriber(db, "kit", "kit-1", "vjpixel+test-ficticio@example.com", t);
+    upsertSubscription(db, id, "kit", { status: "active", enteredAt: t, exitedAt: null, source: "kit", utmSource: "google-ads" }, t);
+    assert.deepEqual(detectTeste2608BeehiivStoreMismatch(buildCacReport([], []), "x", () => db), []);
+  });
+
   it("store ausente/ilegível -> checagem falha silenciosamente (fail-soft), relatório principal continua saindo normal", async () => {
     const root = mkdtempSync(join(tmpdir(), "cac-report-mismatch-nostore-"));
     try {

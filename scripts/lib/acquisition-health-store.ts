@@ -80,6 +80,7 @@ import {
   type SubscriptionRecord,
 } from "./diaria-subscribers-db.ts";
 import type { BeehiivBackupSubscriber } from "./beehiiv-backup-snapshots.ts";
+import { loadInternalSubscriberEmails } from "./internal-subscribers.ts";
 import {
   KIT_NATIVE_SIGNUP_MARKER,
   KIT_SCORE_PROMOTION_SIGNUP_MARKER,
@@ -123,6 +124,8 @@ export interface StoreChannelReadResult {
   totalSubscriptions: number;
   /** Quantas linhas foram excluídas por `isMigratedFromBeehiiv`. */
   excludedMigrated: number;
+  /** #17880: linhas de pessoa interna/de teste (qualquer e-mail dela), fora de `subscribers`. */
+  excludedInternal: number;
   /** `getSubscriptionAsOf` sobre as `platforms` cobertas — frescor do
    *  store, para o caller decidir se avalia ou não (ver
    *  `STORE_STALENESS_MAX_DAYS`). `null` se `subscription` não tem
@@ -152,11 +155,18 @@ export function buildKitChannelSubscribersFromStore(
   const subscribers: BeehiivBackupSubscriber[] = [];
   let totalSubscriptions = 0;
   let excludedMigrated = 0;
+  let excludedInternal = 0;
+  const internal = loadInternalSubscriberEmails(db);
 
   for (const [subscriberId, subs] of subscriptionsBySubscriber) {
     const covered = subs.filter((s) => platformSet.has(s.platform));
     if (covered.length === 0) continue;
     totalSubscriptions += covered.length;
+
+    if (internal.has(subscriberId)) {
+      excludedInternal += covered.length;
+      continue;
+    }
 
     // Migrada se QUALQUER subscription coberta for migrada — uma pessoa
     // com >1 subscription nas `platforms` avaliadas (hoje só "kit", então
@@ -198,7 +208,7 @@ export function buildKitChannelSubscribersFromStore(
     });
   }
 
-  return { subscribers, totalSubscriptions, excludedMigrated, asOf };
+  return { subscribers, totalSubscriptions, excludedMigrated, excludedInternal, asOf };
 }
 
 /** Pure: `true` quando `asOf` (ISO) está mais velho que `maxAgeDays` dias em

@@ -284,6 +284,56 @@ export function unconfirmedShortDestinations(file: ShortsPublishedFile): string[
   return file.entries.filter((e) => e.status === "send_unknown" && !e.cancelled_at).map((e) => e.destination);
 }
 
+/** #17879: histórico das entradas tiradas pelo `--mark-not-sent`. Nome fora do padrão do registro. */
+export const SHORTS_NOT_SENT_FILE = "_internal/06-shorts-not-sent.json";
+
+/**
+ * #17879: tira de TODOS os arquivos do registro (cópias de conflito incluídas)
+ * a entrada `send_unknown`/`failed` de `destination`, guardando cada uma no
+ * histórico antes. Recusa sem `send_unknown` na visão unida, ou se algum arquivo
+ * diz que o destino saiu (`published`/`scheduled`): aí não é caso de reenvio.
+ */
+export function removeUnconfirmedShortEntry(
+  editionDir: string,
+  aammdd: string,
+  destination: string,
+  at: string,
+  lockTimeoutMs = 30_000,
+): { ok: true } | { ok: false; error: string } {
+  const current = readShortsRegistry(editionDir, aammdd).entries.find((e) => e.destination === destination);
+  if (!current || current.cancelled_at || current.status !== "send_unknown") {
+    return { ok: false, error: `--mark-not-sent só libera um envio sem confirmação (send_unknown): ${destination} está ${current ? (current.cancelled_at ? "cancelado" : current.status) : "fora do registro"}` };
+  }
+  const corte = isCorteDir(editionDir);
+  const files = listShortsRegistryFiles(editionDir).map((path) => ({ path, entries: readOne(path, aammdd, corte).entries.filter((e) => e.destination === destination) }));
+  const sent = files.find((f) => f.entries.some((e) => !e.cancelled_at && (e.status === "published" || e.status === "scheduled")));
+  if (sent) return { ok: false, error: `${sent.path} registra ${destination} como enviado: confira à mão antes de reenviar` };
+  const removable = (e: ShortPublishedEntry) => e.destination === destination && (e.status === "send_unknown" || e.status === "failed");
+
+  const history = join(editionDir, SHORTS_NOT_SENT_FILE);
+  withFileLock(
+    `${history}.lock`,
+    () => {
+      const prev = existsSync(history) ? (JSON.parse(readFileSync(history, "utf8")) as { removed: unknown[] }).removed : [];
+      const added = files.flatMap((f) => f.entries.filter(removable).map((entry) => ({ removed_at: at, file: basename(f.path), entry })));
+      writeFileAtomic(history, JSON.stringify({ removed: [...prev, ...added] }, null, 2) + "\n");
+    },
+    lockTimeoutMs,
+  );
+  for (const { path, entries } of files) {
+    if (!entries.some(removable)) continue;
+    withFileLock(
+      `${path}.lock`,
+      () => {
+        const file = readOne(path, aammdd, corte);
+        writeFileAtomic(path, JSON.stringify({ ...file, entries: file.entries.filter((e) => !removable(e)) }, null, 2) + "\n");
+      },
+      lockTimeoutMs,
+    );
+  }
+  return { ok: true };
+}
+
 /**
  * #12279: histórico das substituições de post agendado (`--replace-scheduled`).
  * Cada linha é um par destino/ID que a plataforma confirmou cancelado (ou que

@@ -25,7 +25,7 @@ import {
 import { loadShortsConfig } from "../lib/diaria/short-video.ts";
 import { shortsRegistryWriterFor, type ShortsRegistryWriter } from "../lib/diaria/shorts-published-store.ts";
 import { ROOT, nonCanonicalEditionDir, canonicalShortsEditionDir, checkEditionDir } from "./_shared.ts";
-import { USAGE, replaceScheduledArgsError, parseShortsCliArgs } from "./cli.ts";
+import { USAGE, markNotSentArgsError, replaceScheduledArgsError, parseShortsCliArgs } from "./cli.ts";
 import {
   CORTE_FORBIDDEN_FLAGS,
   type CorteRevocation,
@@ -102,6 +102,12 @@ export async function resolveShortsRunTarget(argv: string[]): Promise<number | S
   const requireAuthArgsErr = corteRequireAuthArgsError(flags, values);
   if (requireAuthArgsErr) {
     console.error(`publish-shorts: ${requireAuthArgsErr}`);
+    return 2;
+  }
+  // #17879: antes dos demais, para nenhum outro modo engolir o --mark-not-sent em silêncio.
+  const notSentErr = markNotSentArgsError(flags, values);
+  if (notSentErr) {
+    console.error(`publish-shorts: ${notSentErr}`);
     return 2;
   }
   // #13000: --cancel/--reschedule do corte — conferido antes de qualquer leitura ou gravação.
