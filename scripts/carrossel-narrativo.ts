@@ -261,6 +261,11 @@ export function isAgyQuotaError(e: unknown): boolean {
   return /HTTP 429|RESOURCE_EXHAUSTED|quota will reset/i.test(e instanceof Error ? e.message : String(e));
 }
 
+/** `true` = servidor do Google sem capacidade na hora: falha em ~35 s e costuma passar na repetição. */
+export function isAgyCapacityError(e: unknown): boolean {
+  return /HTTP 503|No capacity available/i.test(e instanceof Error ? e.message : String(e));
+}
+
 /** Cota do `agy` esgotada neste processo: as imagens seguintes vão direto ao Codex. */
 const agyState = { exhausted: false };
 
@@ -325,7 +330,12 @@ export async function generateCarouselImage(
         // O agy não faz 4:5 (sai 3:4): na pintura única o corte é pequeno. A folha
         // de quadros do vídeo mantém a tolerância, porque o corte desalinha a grade.
         const agySd = use === "carrossel" ? { ...sd, max_aspect_mismatch: undefined } : sd;
-        await (deps.agy ?? generateWithAntigravity)(agySd, out, config.antigravity ?? {});
+        const agy = () => (deps.agy ?? generateWithAntigravity)(agySd, out, config.antigravity ?? {});
+        await agy().catch((e: unknown) => {
+          if (!isAgyCapacityError(e)) throw e;
+          console.warn(`${basename(out)}: agy sem capacidade no servidor; repetindo uma vez`);
+          return agy();
+        });
       } catch (e) {
         if (isAgyQuotaError(e)) quota.exhausted = true;
         throw e;

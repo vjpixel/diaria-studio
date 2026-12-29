@@ -63,6 +63,12 @@ describe("#17645 gerador do carrossel por uso", () => {
     assert.deepEqual(t.who(), ["agy", "codex", "agy", "codex"]);
   });
 
+  it("servidor sem capacidade (503): repete o agy uma vez antes do Codex", async () => {
+    const t = setup(AGY, "NO_IMAGE_FILE: transport error (Unavailable, HTTP 503): No capacity available for model");
+    await t.run(1);
+    assert.deepEqual(t.who(), ["agy", "agy", "codex"]);
+  });
+
   it("a API paga só roda depois do agy e das 2 tentativas do Codex", async () => {
     const t = setup({ ...AGY, image_generator_last_resort: "gemini" }, QUOTA, "CODEX_FAILED exit=1");
     await t.run(1);
