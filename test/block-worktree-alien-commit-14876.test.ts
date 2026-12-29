@@ -181,9 +181,10 @@ describe("#14876: `<<` que o bash não lê como heredoc", () => {
       const tSmall = time(small);
       const tBig = time(big);
       // 4× a entrada: linear dá razão ~4, quadrático ~16 (4000 marcadores
-      // levavam ~4 s). Abaixo de 100 ms a razão é ruído de relógio.
+      // levavam ~4 s). Abaixo de 1 s a razão é ruído: o linear chegou a ~250 ms
+      // com a máquina ocupada, 4× menos que o piso e o quadrático (#17869).
       assert.ok(
-        tBig < 100 || tBig < 8 * tSmall,
+        tBig < 1000 || tBig < 8 * tSmall,
         `${tSmall.toFixed(1)} ms (N=1000) → ${tBig.toFixed(1)} ms (N=4000) para ${JSON.stringify(big.slice(0, 30))}`,
       );
     }

@@ -126,34 +126,43 @@ test("remoção forçada: redirecionamento com & e substituição com separador 
 });
 
 test("custo linear em comando de dezenas de KB", () => {
-  const big = [
-    "sudo ".repeat(12_000) + "curl x",
-    "nohup ".repeat(12_000) + "curl x",
-    "stdbuf -oL ".repeat(6_000),
-    "sudo " + "-u a ".repeat(12_000),
-    "sudo -" + "u".repeat(60_000) + "x",
-    "timeout " + "1".repeat(60_000) + " x",
-    "$(".repeat(30_000),
-    "`".repeat(60_000),
-    "rm $(".repeat(10_000) + ")".repeat(10_000),
-    '"$('.repeat(20_000),
-    "'".repeat(60_001),
-    '\\"'.repeat(30_000),
-    'a""'.repeat(20_000),
-    "( ".repeat(30_000),
-    "rm >& ".repeat(10_000),
-    '.e""'.repeat(15_000),
-    "bash -c 'rm $(a;b)' ".repeat(3_000),
-    "bash -c '" + "$(".repeat(20_000) + "'",
-    "env " + "-uu ".repeat(12_000),
+  /** `k` divide o tamanho de cada entrada. */
+  const inputs = (k: number) => [
+    "sudo ".repeat(12_000 / k) + "curl x",
+    "nohup ".repeat(12_000 / k) + "curl x",
+    "stdbuf -oL ".repeat(6_000 / k),
+    "sudo " + "-u a ".repeat(12_000 / k),
+    "sudo -" + "u".repeat(60_000 / k) + "x",
+    "timeout " + "1".repeat(60_000 / k) + " x",
+    "$(".repeat(30_000 / k),
+    "`".repeat(60_000 / k),
+    "rm $(".repeat(10_000 / k) + ")".repeat(10_000 / k),
+    '"$('.repeat(20_000 / k),
+    "'".repeat(60_000 / k + 1),
+    '\\"'.repeat(30_000 / k),
+    'a""'.repeat(20_000 / k),
+    "( ".repeat(30_000 / k),
+    "rm >& ".repeat(10_000 / k),
+    '.e""'.repeat(15_000 / k),
+    "bash -c 'rm $(a;b)' ".repeat(3_000 / k),
+    "bash -c '" + "$(".repeat(20_000 / k) + "'",
+    "env " + "-uu ".repeat(12_000 / k),
   ];
-  for (const c of big) {
+  const time = (c: string) => {
     const started = performance.now();
     reason(c);
     rule(c);
-    const ms = performance.now() - started;
-    assert.ok(ms < 3_000, `${c.slice(0, 20)}… levou ${Math.round(ms)} ms`);
-  }
+    return performance.now() - started;
+  };
+  const small = inputs(4);
+  inputs(1).forEach((c, i) => {
+    const ms = time(c);
+    // O linear leva ~1 s no pior caso e passou de 3 s com a máquina ocupada
+    // (#17869); acima disso vale a razão: 4× a entrada dá ~4 linear, ~16 quadrático.
+    if (ms < 3_000) return;
+    const tSmall = time(small[i]);
+    assert.ok(ms < 8 * tSmall, `${c.slice(0, 20)}… ${Math.round(tSmall)} ms → ${Math.round(ms)} ms`);
+  });
 });
 
 test("aviso de imagem ignora nome que só aparece dentro de URL", () => {
