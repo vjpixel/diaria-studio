@@ -29,6 +29,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { getBroadcast, KitApiError, listAllBroadcasts } from "./lib/kit-client.ts";
+import { checkKitScheduled } from "./lib/kit-scheduled-reread.ts";
 import {
   assertNoCorruptedText,
   buildTagFilter,
@@ -262,9 +263,11 @@ export async function runApoioSemanal(opts: ApoioSemanalRunOptions): Promise<Apo
     try {
       const reread = await deps.getBroadcast(id, kit.config);
       const audience = verifyAudienceFilter(reread.subscriber_filter, filter);
+      const schedule = checkKitScheduled(reread, sendAt);
       if (audience.verified !== true) motivo = `audiência não confirmada (${audience.reason})`;
-      else if (reread.status !== "scheduled" || !reread.send_at) motivo = `não ficou agendado (status ${String(reread.status)})`;
+      else if (!schedule.ok) motivo = `não ficou agendado (${schedule.reason})`;
       else if (reread.public === true) motivo = "ficou público";
+      else if (schedule.warning) log(`AVISO: ${schedule.warning}`);
     } catch (e) {
       motivo = `releitura falhou (${(e as Error).message})`;
     }

@@ -75,6 +75,7 @@ import {
   type CreateBroadcastInput,
 } from "./lib/kit-broadcasts.ts";
 import { getBroadcast, KitApiError, listAllBroadcasts } from "./lib/kit-client.ts";
+import { checkKitScheduled } from "./lib/kit-scheduled-reread.ts";
 import { findKitBroadcastsByDescription } from "./lib/kit-create-reconcile.ts"; // #16449
 import { resolveVerifiedAudience, type ResolvedAudience } from "./lib/shared/kit-apoio-tag.ts";
 import {
@@ -245,27 +246,26 @@ export function buildClaudeSemanalBroadcastInput(
 }
 
 /**
- * Pura: confere a releitura — filtro igual ao enviado, agendado E não
- * público. O Kit já foi visto zerando `send_at` em silêncio (`kit-client.ts`).
+ * Pura: confere a releitura — filtro igual ao enviado, agendado para o
+ * horário pedido (`checkKitScheduled`, #17592) E não público. O Kit já foi visto zerando `send_at` em silêncio (`kit-client.ts`).
  *
  * @pure
  */
 export function verifyClaudeSemanalReread(
   reread: { subscriber_filter?: unknown; status?: string; send_at?: string | null; public?: unknown },
   expectedTagId: number,
-): AudienceVerification {
+  expectedSendAt: string,
+): AudienceVerification & { warning?: string } {
   const filter = verifyAudienceFilter(reread.subscriber_filter, buildTagFilter(expectedTagId));
   if (filter.verified !== true) return filter;
-  if (reread.status !== "scheduled" || typeof reread.send_at !== "string" || Number.isNaN(Date.parse(reread.send_at))) {
-    return {
-      verified: null,
-      reason: `a releitura não mostra o broadcast agendado (status ${String(reread.status)}, send_at ${String(reread.send_at)}).`,
-    };
+  const schedule = checkKitScheduled(reread, expectedSendAt);
+  if (!schedule.ok) {
+    return { verified: null, reason: `a releitura não mostra o broadcast agendado: ${schedule.reason}.` };
   }
   if (reread.public === true) {
     return { verified: false, reason: "a releitura mostra o broadcast PÚBLICO (public: true) — o pedido foi public: false." };
   }
-  return { verified: true };
+  return schedule.warning ? { verified: true, warning: schedule.warning } : { verified: true };
 }
 
 export interface ClaudeSemanalDeps {
@@ -683,10 +683,10 @@ async function sendLocked(a: SendArgs): Promise<ClaudeSemanalResult> {
       `id=${audience.tagId} (${audience.memberCount} membro(s)), public: false.`,
   );
 
-  let verification: AudienceVerification = { verified: null, reason: "releitura não tentada." };
+  let verification: ReturnType<typeof verifyClaudeSemanalReread> = { verified: null, reason: "releitura não tentada." };
   for (let tentativa = 1; tentativa <= 2; tentativa++) {
     try {
-      verification = verifyClaudeSemanalReread(await deps.getBroadcast(created.id, kitConfig), audience.tagId);
+      verification = verifyClaudeSemanalReread(await deps.getBroadcast(created.id, kitConfig), audience.tagId, a.sendAt);
       break;
     } catch (e) {
       verification = { verified: null, reason: `a releitura do broadcast falhou em ${tentativa} tentativa(s) (${(e as Error).message}).` };
@@ -695,6 +695,8 @@ async function sendLocked(a: SendArgs): Promise<ClaudeSemanalResult> {
   }
   if (verification.verified !== true) {
     await cancelUnverified(a, created.id, verification, kitConfig, writeRecord, priorRaw);
+  } else if (verification.warning) {
+    log(`AVISO: ${verification.warning}`);
   }
 
   const record: ClaudeSemanalSent = {

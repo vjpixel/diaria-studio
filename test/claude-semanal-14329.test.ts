@@ -707,10 +707,10 @@ describe("payload e releitura puros (#14329)", () => {
 
   it("releitura: rascunho (sem agendamento) não confirma; filtro diferente diverge", () => {
     const filter = [{ all: [{ type: "tag", ids: [5] }] }];
-    assert.equal(verifyClaudeSemanalReread({ subscriber_filter: filter, status: "draft", send_at: null }, 5).verified, null);
-    assert.equal(verifyClaudeSemanalReread({ subscriber_filter: [], status: "scheduled", send_at: "2026-11-29T11:00:00Z" }, 5).verified, false);
+    assert.equal(verifyClaudeSemanalReread({ subscriber_filter: filter, status: "draft", send_at: null }, 5, "2026-11-29T11:00:00Z").verified, null);
+    assert.equal(verifyClaudeSemanalReread({ subscriber_filter: [], status: "scheduled", send_at: "2026-11-29T11:00:00Z" }, 5, "2026-11-29T11:00:00Z").verified, false);
     assert.equal(
-      verifyClaudeSemanalReread({ subscriber_filter: filter, status: "scheduled", send_at: "2026-11-29T11:00:00Z", public: false }, 5).verified,
+      verifyClaudeSemanalReread({ subscriber_filter: filter, status: "scheduled", send_at: "2026-11-29T11:00:00Z", public: false }, 5, "2026-11-29T11:00:00Z").verified,
       true,
     );
   });
