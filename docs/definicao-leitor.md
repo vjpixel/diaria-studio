@@ -188,7 +188,7 @@ Medição: 7 a 8 de 1.316 assinantes, que respondem por pelo menos 34% dos cliqu
 - Quem agrega cliques por link subtrai essas contagens na leitura. Os caches e o `link-ctr-table.csv` ficam crus.
 - Cada saída diz quantos assinantes e cliques foram descontados. Artefato ausente ou inválido aparece como **não descontados**, nunca como zero.
 - **Comparação entre edições é tudo ou nada.** Se alguma edição diária com clique da janela comparada (10 ou mais links clicados) estiver fora da medição (posterior a ela, da Beehiiv ou anterior ao store), todas entram com os valores crus e a saída diz por quê. Descontar só parte favoreceria as edições não descontadas. Testes, avisos e envios sem clique não contam. A janela é a de cada consumidor: `last_n` das caixas, o mês, a semana, as 20 datas do "mais clicados" do painel, o período do relatório de WhatsApp, a amostra do viral score.
-- Por isso o que compara o histórico inteiro (categorias e Use Melhor do painel, viral score) segue cru enquanto a janela alcançar edição sem medida.
+- Por isso o que compara o histórico inteiro (categorias e Use Melhor do painel, viral score, perfil de audiência e afinidade) segue cru enquanto a janela alcançar edição sem medida.
 
 | Desconta | Não desconta |
 |---|---|
@@ -198,7 +198,7 @@ Medição: 7 a 8 de 1.316 assinantes, que respondem por pelo menos 34% dos cliqu
 | Leitura do CSV em `build-diaria-dashboard-data.ts` e `whatsapp-share-report.ts` | `analyze-h4.ts`, `analyze-scorer-impact.ts`, `check-calibration-regression.ts` (estudos e linha de base) |
 | Amostra do viral score (`calibrate-viral-score.ts`) | Painéis da Brevo e `kit-provider-split.ts` (sem a medida) |
 
-Fora: muda a pontuação dos artigos, depende de aprovação do editor: `update-audience.ts` (gera o `audience-profile.md` que o scorer lê) e `lib/audience-affinity.ts`.
+A pontuação dos artigos também lê o desconto (#17495, decisão do editor de 29/12/2026): `update-audience.ts` (perfil de audiência) e `lib/audience-affinity.ts`. As duas comparam o histórico inteiro, então pelo tudo ou nada abaixo **seguem cruas** enquanto o CSV tiver edição diária sem medida (em 29/12/2026, 24 edições até 04/09/2026).
 
 **O desconto é um piso:** só alcança os cliques que o store capturou por link (10.209 de 15.445 na medição). Edição diária nova deixa crua a janela que a contém até uma nova medição, que hoje é manual.
 

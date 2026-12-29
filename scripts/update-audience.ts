@@ -64,6 +64,7 @@ import {
   formatH4Trend,
 } from "./analyze-h4.ts";
 import { ehNossoVideo, idsDosNossosVideos } from "./lib/link-ctr-nosso-video.ts"; // #17496
+import { descontarCsv } from "./lib/desconto-cliques-automaticos.ts"; // #17495
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = resolve(ROOT, "context/audience-profile.md");
@@ -511,9 +512,18 @@ export function parseCtrFromCsv(csv: string, today: Date = new Date()): CtrParse
   };
 }
 
-function parseCtr(ctrCsvPath: string = CTR_CSV): CtrParseResult | null {
-  if (!existsSync(ctrCsvPath)) return null;
-  return parseCtrFromCsv(readFileSync(ctrCsvPath, "utf8"));
+/** `nota` = a linha que diz se os cliques de verificador foram descontados (#17495). */
+function parseCtr(ctrCsvPath: string, avisar: (linha: string) => void): { ctr: CtrParseResult | null; nota: string } {
+  if (!existsSync(ctrCsvPath)) return { ctr: null, nota: "" };
+  let nota = "";
+  const csv = descontarCsv(readFileSync(ctrCsvPath, "utf8"), {
+    dataDir: dirname(ctrCsvPath),
+    avisar: (linha) => {
+      nota = linha;
+      avisar(`[update-audience] ${linha}`);
+    },
+  });
+  return { ctr: parseCtrFromCsv(csv), nota };
 }
 
 // ─── Archive guard (#4366) ─────────────────────────────────────────────────────
@@ -912,7 +922,7 @@ export function main(deps: UpdateAudienceDeps = {}): UpdateAudienceResult {
   const subscriberWarning = subscriberResolution.warning;
 
   // CTR data (primary)
-  const ctr = parseCtr(ctrCsvPath);
+  const { ctr, nota: notaDesconto } = parseCtr(ctrCsvPath, warnFn);
 
   // Survey data (secondary)
   const surveyPath = surveyPathArg ?? (existsSync(surveyJsonPath) ? surveyJsonPath : null);
@@ -954,6 +964,7 @@ export function main(deps: UpdateAudienceDeps = {}): UpdateAudienceResult {
       ? [
           `**links analisados:** ${ctr.totalLinks} (${ctr.totalEditions} edições, 7+ dias de idade)`,
           `**filtros aplicados (#1564):** ${ctr.filteredAprofunde} rows com anchor "Aprofunde" excluídas (regime pré-mar/2026); **(#4839):** ${ctr.filteredNonEditorial} rows de hosts não-editoriais excluídas (rodapé LinkedIn, crédito de imagem Wikimedia/Wikidata, afiliado Amazon, links de casa, apoia.se); **(#17496):** ${ctr.filteredNossoVideo} rows do nosso vídeo excluídas; exponential decay com time constant ${DECAY_TIME_CONSTANT_DAYS}d aplicado (half-life ~${Math.round(DECAY_TIME_CONSTANT_DAYS * Math.log(2))}d)`,
+          `**${notaDesconto.replace(":", ":**")}`,
         ]
       : []),
   ];

@@ -27,6 +27,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { descontarCsv } from "./desconto-cliques-automaticos.ts"; // #17495
 import { mtimeMs } from "./mtime.ts";
 import { parseCtrFromCsv } from "../update-audience.ts";
 import { isTutorialAcademy, hasHowToBrSignal, isHowtoBrAllowlisted } from "./use-melhor-curation.ts"; // #2276 #2278
@@ -248,7 +249,12 @@ export function loadAudienceSignals(root?: string): AudienceSignals {
 
   if (existsSync(ctrPath)) {
     try {
-      const csv = readFileSync(ctrPath, "utf8");
+      // #17495: mesmo desconto de verificadores das análises por link (#17332),
+      // com o mesmo tudo ou nada: edição diária fora da medição = valores crus.
+      const csv = descontarCsv(readFileSync(ctrPath, "utf8"), {
+        dataDir: resolve(base, "data"),
+        rotulo: "afinidade de audiência",
+      });
       const parsed = parseCtrFromCsv(csv);
       if (parsed) {
         // Compute average CTR across all categories
