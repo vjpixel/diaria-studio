@@ -36,7 +36,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import {
   ClariceTutorialError,
   docJsonToMarkedText,
@@ -154,6 +154,7 @@ export function run(argv: string[], now: Date = new Date()): RunResult {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-tutorial-next.ts", ["record"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   const r = run(process.argv.slice(2));
   if (r.stdout) process.stdout.write(r.stdout);

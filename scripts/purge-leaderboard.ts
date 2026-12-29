@@ -142,6 +142,7 @@ import {
   readStateForUpsert,
   writeLeaderboardPurgeState,
 } from "./lib/leaderboard-purge-state.ts"; // #11311
+import { refuseDryRun } from "./lib/cli-args.ts";
 
 // #2265: NAMESPACE_ID do POLL (KV). Acesso pelo WRANGLER (OAuth) quando há login,
 // senão pela API REST com CLOUDFLARE_API_TOKEN (#11253) — ver o docstring do topo.
@@ -609,6 +610,7 @@ async function finish(totalKeys: number, reasons: string[]): Promise<void> {
   process.exitCode = 1;
 }
 
+if (refuseDryRun(process.argv.slice(2), "purge-leaderboard.ts", ["execute"])) process.exit(2); // #17730
 (checkAuthOnly ? checkAuth() : main()).catch((e) => {
   console.error("[purge] erro:", e);
   const motivo = `erro: ${(e as Error)?.message ?? String(e)}`.split("\n")[0];

@@ -41,7 +41,7 @@
 import "dotenv/config";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { createKvRestOps, type KvOps } from "./lib/cloudflare-kv-rest.ts";
 import {
   applyRedatePlan,
@@ -254,6 +254,7 @@ export async function main(argv: string[], deps: Partial<MainDeps> = {}): Promis
   return 0;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "redate-edition.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main(process.argv.slice(2)).then(
     (code) => process.exit(code),

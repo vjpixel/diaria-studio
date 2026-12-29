@@ -389,7 +389,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, posix, win32 } 
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { brtStamp, chooseConflictCopy, conflictCopiesOf, missingFileConflictHint, restoreFromConflictCopy, type ConflictCopyFs } from "./lib/sync-conflict-copy.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { editionDir as editionDirFor, editionsRoot as editionsRootDir } from "./lib/edition-paths.ts";
@@ -8271,6 +8271,7 @@ export async function cliMain(argv = process.argv.slice(2), deps?: MontageDriveD
   return withGpuLock(lockable ? cmd : undefined, edition, () => main(argv, deps), { ...gpuLock, flags });
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "video-montagem.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   runCli(() => cliMain(), { onError: (e) => console.error("video-montagem:", e instanceof Error ? e.message : e) });
 }

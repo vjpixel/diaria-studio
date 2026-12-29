@@ -85,7 +85,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { getArg, hasFlag, isMainModule } from "./cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRun } from "./cli-args.ts";
 import { brtHourToUtcHourSameDay } from "./clarice-wave-plan.ts";
 import type { ClariceHourTestKvState } from "./dashboard-kv-types.ts"; // #5189
 
@@ -414,6 +414,7 @@ async function pushStateToKvFailSoft(rootDir: string): Promise<void> {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-hour-test.ts", ["start", "close", "mark-invalid"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   const argv = process.argv.slice(2);
   const rootDir = process.cwd();

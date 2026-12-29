@@ -31,7 +31,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { LGPD_FORGOTTEN_METADATA_KEY } from "./lib/stripe-coupons.ts"; // #16499
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
   appendForgetRequest,
@@ -380,6 +380,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   return 0;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "lgpd-forget.ts", ["execute"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().then(
     (code) => process.exit(code),

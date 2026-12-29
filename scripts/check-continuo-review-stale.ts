@@ -31,7 +31,7 @@
  *       MAX_PRE_REVIEW_FAILURES falhas o `--peek` sai 0 e a PR vai ao portão.
  */
 import { spawnSync } from "node:child_process";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -201,4 +201,5 @@ function main(): void {
   process.exit(reReview ? STALE_EXIT_CODE : 0);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "check-continuo-review-stale.ts", ["record"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) main();

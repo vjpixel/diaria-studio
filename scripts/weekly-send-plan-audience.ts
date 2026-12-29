@@ -54,7 +54,7 @@ import Papa from "papaparse";
 import { openClariceDb, DEFAULT_DB_PATH } from "./lib/clarice-db.ts";
 import type { StoreRow } from "./lib/clarice-segment.ts";
 import { CLARICE_BASE, ensureDir, clariceSegmentsDir } from "./lib/clarice-paths.ts";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { brevoGet, fetchCommittedCampaignListIds } from "./lib/brevo-client.ts";
 import { firstName } from "./lib/clarice-name.ts";
 import { loadSentOrQueuedEmails } from "./clarice-build-segment.ts";
@@ -266,6 +266,7 @@ async function run(
   console.log("Próximo passo: importar cada CSV como lista no Brevo (mesmo fluxo manual de clarice-import-waves.ts) e agendar os envios.");
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "weekly-send-plan-audience.ts", ["write"])) process.exit(2); // #17730
 // Guard de execução direta Windows-safe (mesmo padrão de clarice-build-segment.ts):
 // process.argv[1] usa backslashes no Windows e import.meta.url usa file:/// —
 // normalizar pra não virar no-op silencioso quando rodado via `npx tsx ...`.

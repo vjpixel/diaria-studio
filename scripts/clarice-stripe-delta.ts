@@ -78,7 +78,7 @@ import { resolve } from "node:path";
 import Papa from "papaparse";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { clariceBaseFile } from "./lib/clarice-paths.ts";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { openClariceDb, DEFAULT_DB_PATH } from "./lib/clarice-db.ts";
 
@@ -422,7 +422,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   console.log(JSON.stringify(summary, null, 2));
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-stripe-delta.ts", ["execute"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   // #9911: runCli grava process.exitCode (process.exit depois de fetch sai 127 no Windows).
   runCli(() => main(), { onError: (e) => console.error(String((e as Error)?.stack || e)) });
 }

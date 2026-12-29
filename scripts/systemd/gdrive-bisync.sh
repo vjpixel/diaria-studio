@@ -91,6 +91,19 @@ MOUNTPOINT_CMD="${GDRIVE_MOUNTPOINT_CMD:-mountpoint -q}"
 # default do rclone (~/.cache/rclone/bisync), sem `--workdir` na linha.
 WORKDIR="${GDRIVE_WORKDIR:-}"
 
+# `--dry-run=1` e `-vn` passam pelo `case` abaixo como rodada real, mas o rclone
+# os entende como simulação: carimbaria sucesso de um sync que não aconteceu e,
+# com `--resync`, trocaria o filtro instalado (#17730). Recusa antes de tudo.
+for a in "$@"; do
+  case "$a" in
+    -n) ;;
+    --dry-run=*|-[!-]*n*|-n?*)
+      echo "gdrive-bisync: $a recusado — para simular passe só --dry-run ou -n. Nada foi feito (#17730)" >&2
+      exit 2
+      ;;
+  esac
+done
+
 DRY_RUN=0
 RESYNC=0
 FORCE=0

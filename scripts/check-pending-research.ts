@@ -40,7 +40,7 @@
 
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import {
   writePendingResearch,
   resolvePendingResearch,
@@ -117,6 +117,7 @@ function main(): void {
   usage();
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "check-pending-research.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

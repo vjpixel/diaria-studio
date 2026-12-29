@@ -20,7 +20,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 import { lerTrechoInserido, migrarTrechoInserido } from "./lib/diaria/trecho-inserido-formato.ts";
 import { ROTEIRO_FALAS_FILE } from "./lib/diaria/roteiro-videos.ts";
@@ -89,6 +89,7 @@ export function main(
   return r.erros.length ? 1 : 0;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "migrar-trecho-inserido.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   process.exit(main());
 }

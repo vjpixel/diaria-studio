@@ -27,7 +27,7 @@ import { maskForLog } from "./lib/shared/email-mask.ts";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { runKitApoioTagSync } from "./lib/kit-apoio-tag-sync.ts";
 import { loadSyncOptOut } from "./lib/apoio-preferencias-store.ts";
@@ -68,6 +68,7 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   if (result.blastRadiusBlocked || result.failed > 0) process.exit(1);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "sync-apoio-claude-semanal-tag-kit.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     const guard = e instanceof ClaudeSemanalGuardError;
