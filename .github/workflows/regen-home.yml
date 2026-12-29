@@ -181,7 +181,10 @@ jobs:
       - name: Testar artefatos do site antes do merge
         # #8105: falha cedo, antes de abrir a PR, nos testes que leem os
         # artefatos gerados. A suíte completa roda depois, na CI da própria PR.
-        if: steps.diff.outputs.changed == 'true'
+        # #17760: roda mesmo sem mudança (um gerador que esqueça a edição do dia
+        # pode não gerar diff) e sem tolerância: acabou de gerar.
+        env:
+          DIARIA_ARCHIVE_STRICT: "1"
         run: >-
           npx tsx --test
           test/site-home-archive-cards-7022.test.ts
@@ -271,6 +274,8 @@ jobs:
           bash .github/scripts/apply-bot-patch.sh "$RUNNER_TEMP/regen.patch" \
             workers/site/public/index.html workers/site/public/archive \
             workers/site/public/feed.xml workers/site/public/videos workers/site/public/p
+          # #17760: em public/p, só nav de página existente.
+          bash .github/scripts/check-regen-pages.sh
           git commit -m "chore(#7686): regenera home das 06:00 BRT" \
                      -m "Regeneração automática de workers/site/public/index.html e do índice do acervo (workers/site/public/archive/, #8353) e da nav entre edições (workers/site/public/p/, #17756) para incluir a edição cuja data de envio chegou. Gerado por .github/workflows/regen-home.yml."
           git push --force origin "$BRANCH"

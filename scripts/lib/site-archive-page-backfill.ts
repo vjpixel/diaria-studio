@@ -107,7 +107,7 @@ export interface BackfillResult {
  * arbitrário de terceiros). `&amp;` por último — se viesse antes, `&amp;lt;`
  * desescaparia pra `<` em vez do `&lt;` correto.
  */
-function unescapeHtmlEntities(s: string): string {
+export function unescapeHtmlEntities(s: string): string {
   return s
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")

@@ -1356,6 +1356,9 @@ export function buildSitePagePrBody(slug: string): string {
       "vier vermelho, o PR fica aberto pra revisão manual — mesmo fallback que era o " +
       "comportamento único antes do #8158.",
     "",
+    "**Nav das vizinhas (#17756):** a edição anterior só aponta para ela quando a data da edição já chegou; " +
+      "antes disso quem grava o link é o `regen-home.yml` das 06:00 BRT.",
+    "",
     "Refs #6202, #6598, #8158",
     "",
     "removal-declaration: nada — artefato gerado por template (página da edição + regen de home/archive/sitemap)",
