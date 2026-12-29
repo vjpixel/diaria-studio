@@ -109,6 +109,30 @@ await runForwardingSignals(process.execPath, ["-e", ${JSON.stringify(spawner(pid
   assert.ok(await waitFor(() => !alive(pidIn(pidFile))));
 });
 
+test("runForwardingSignals encerra o filho antes de a limpeza de quem chama rodar", { skip: process.platform !== "linux" }, async () => {
+  const dir = tmp(), pidFile = join(dir, "pid"), seen = join(dir, "seen");
+  const agy = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60000);`;
+  // A limpeza já está registrada quando o repasse entra, como a do HOME isolado.
+  const caller = `import { readFileSync, writeFileSync } from "node:fs";
+import { runForwardingSignals } from ${JSON.stringify(join(ROOT, "scripts/lib/tree-kill-signals.ts"))};
+const alive = () => { try { return !/\\) Z/.test(readFileSync("/proc/" + readFileSync(${JSON.stringify(pidFile)}, "utf8") + "/stat", "utf8")); } catch { return false; } };
+const cleanup = () => {
+  for (const end = Date.now() + 1000; alive() && Date.now() < end; );
+  writeFileSync(${JSON.stringify(seen)}, alive() ? "vivo" : "morto");
+  process.removeListener("SIGTERM", cleanup);
+  process.kill(process.pid, "SIGTERM");
+};
+process.on("SIGTERM", cleanup);
+await runForwardingSignals(process.execPath, ["-e", ${JSON.stringify(agy)}], { timeoutMs: 60000, env: process.env });`;
+  const file = join(dir, "caller.mts");
+  writeFileSync(file, caller);
+  const child = spawn(process.execPath, ["--import", "tsx", file], { cwd: ROOT, stdio: "ignore" });
+  assert.ok(await waitFor(() => pidIn(pidFile) > 0));
+  child.kill("SIGTERM");
+  assert.ok(await waitFor(() => child.exitCode !== null || child.signalCode !== null), "quem chama não encerrou");
+  assert.equal(readFileSync(seen, "utf8"), "morto");
+});
+
 test("pipe preso por descendente fora do grupo não segura o supervisor", { skip: process.platform !== "linux" }, () => {
   const pidFile = join(tmp(), "pid");
   const script = `const c = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { detached: true, stdio: "inherit" });

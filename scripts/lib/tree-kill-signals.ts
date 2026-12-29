@@ -13,10 +13,12 @@ export async function runForwardingSignals(cmd: string, args: string[], opts: Om
   const forward = (signal: NodeJS.Signals) => {
     if (child) killProcessTree(child);
     stopForwarding();
-    // Sem o listener, o sinal repassado volta a ter o efeito padrão.
-    process.kill(process.pid, signal);
+    // Com outro listener (a limpeza do HOME isolado), é ele que repassa o sinal
+    // ao terminar: repassar aqui também o perderia quando ele se remover.
+    if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
   };
-  SIGNALS.forEach((s) => process.on(s, forward));
+  // Na frente: o filho morre antes de a limpeza apagar o que ele usa.
+  SIGNALS.forEach((s) => process.prependListener(s, forward));
   try {
     return await runWithTreeKill(cmd, args, { ...opts, spawnFn: ((c: string, a: string[], o: SpawnOptions) => (child = spawn(c, a, o))) as unknown as typeof spawn });
   } finally {

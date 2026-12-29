@@ -6,6 +6,7 @@
  * No prazo ou num sinal, manda SIGTERM ao grupo que ele abriu (por PID, nunca
  * por nome), espera e só então SIGKILL. Descendente que criou grupo próprio só
  * morre se o repassar (`scripts/agy-agent.ts` repassa). No Windows é `taskkill /T`.
+ * O que o comando escreve durante os 5 s de tolerância não é devolvido.
  *
  * Sai com o código do comando. Prazo e comando ausente saem 124 e 127 com a
  * marca (`TIMED_OUT`, `NOT_FOUND`) na última linha do stderr: o código sozinho

@@ -184,6 +184,7 @@ test("máscara de aspas: igual ao regex que substituiu, e linear", () => {
 test("oauth…token segue negado", () => {
   for (const c of ["cat google-oauth-token.json", "cat oauthx_oauth_token", "cat OAUTH_TOKEN"]) assert.ok(reason(c), c);
   assert.equal(reason("cat oauth notas token"), undefined);
+  for (const c of ["cat docs/token-oauth-notas.md", "cat token-oauth-x", "cat refresh-token-oauth.ts"]) assert.equal(reason(c), undefined, c);
 });
 
 // Recusa a mais, aceita: sem os caracteres de aspas não se distingue texto de argumento.

@@ -19,7 +19,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BUDGET_MS = 140_000;
 
 // Fronteira é "não é letra": `@.env`, `{.env,a}` e `.env*` contam; `process.env` não.
-const SECRET = /(?<![\w-])(\.env(?!\.example(?![\w.-]))(?![\w-])|\.(fb-)?credentials|\.(e|en)[*?[{])|(?<![\w-])[\w-]*credentials\.json|\[\.\]env\b|(?<![\w-])(?=([\w-]*?oauth))\2[\w-]*token|\.config[/\\]+diaria\b/i;
+const SECRET = /(?<![\w-])(\.env(?!\.example(?![\w.-]))(?![\w-])|\.(fb-)?credentials|\.(e|en)[*?[{])|(?<![\w-])[\w-]*credentials\.json|\[\.\]env\b|(?<![\w-])(?=(?<o>[\w-]*?oauth))\k<o>[\w-]*token|\.config[/\\]+diaria\b/i;
 
 const CONTINUATION = /\\\r?\n/g;
 
