@@ -29,7 +29,7 @@
 
 import "dotenv/config";
 
-import { parseArgs as parseCliArgs } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { dohFetch } from "./lib/doh-fetch.ts"; // #1365 — DoH fallback pra UDP/53 broken
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #3904
 
@@ -87,7 +87,8 @@ async function main(): Promise<void> {
   console.log(JSON.stringify({ ...result, status_label: "vote_accepted" }, null, 2));
 }
 
-main().catch((err) => {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "smoke-test-vote.ts")) process.exitCode = 2; // #17747
+else main().catch((err) => {
   console.error(`[smoke-test-vote] unexpected error: ${err}`);
   process.exit(3);
 });

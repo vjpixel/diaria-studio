@@ -23,7 +23,7 @@ import { maskForLog } from "./lib/shared/email-mask.ts";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { runKitApoioTagSync, type KitApoioTagSyncOptions } from "./lib/kit-apoio-tag-sync.ts";
 import { loadSyncOptOut, type PrefStoreDeps } from "./lib/apoio-preferencias-store.ts";
@@ -120,6 +120,7 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   if (result.blastRadiusBlocked || result.failed > 0) process.exit(1);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "sync-apoio-manual-de-bolso-tag-kit.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     const guard = e instanceof ManualDeBolsoGuardError;

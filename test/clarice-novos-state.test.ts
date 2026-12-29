@@ -578,3 +578,8 @@ test("touchLastRunAt: state ausente (1ª rodada) -> cria state mínimo só com l
   assert.equal(depois!.sentCount, 0);
   assert.equal(depois!.pendingSend, null);
 });
+
+test("resolveNovosKey: buraco na sequência não é preenchido (#17687)", () => {
+  assert.equal(resolveNovosKey(["novos-260730-2"], "260730"), "novos-260730-3");
+  assert.equal(resolveNovosKey(["novos-260730", "novos-260730-4"], "260730"), "novos-260730-5");
+});

@@ -21,7 +21,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import {
   POOL_DESCRIPTIONS_INPUT,
@@ -73,6 +73,7 @@ async function main(): Promise<number | void> {
   console.log(JSON.stringify(out, null, 2));
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "pool-descriptions.ts", ["input", "apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   runCli(main, { onError: (e) => console.error(`pool-descriptions: ${(e as Error).message}`) });
 }

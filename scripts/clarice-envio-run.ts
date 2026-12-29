@@ -79,7 +79,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { maskForLog } from "./lib/shared/email-mask.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { detectExecMode } from "./lib/exec-mode.ts";
 import {
   isClariceEnvioEnabled,
@@ -1872,7 +1872,8 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
 // CLI
 // ---------------------------------------------------------------------------
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-envio-run.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   // #5985 — `--plan-only`/`--volume N` são o caminho MANUAL (ver
   // .claude/skills/diaria-clarice-envio/SKILL.md). A task agendada
   // `Diaria-Clarice-Envio` continua rodando SEM nenhuma flag — nenhum

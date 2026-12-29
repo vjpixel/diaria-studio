@@ -9,6 +9,7 @@
  * Uso, um passo por vez (cada um pula o que já está pronto):
  *   npx tsx scripts/carrossel-narrativo.ts personagens --dir DIR [--refazer]   (gera a `referencia` da spec)
  *   npx tsx scripts/carrossel-narrativo.ts roteiro --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4]
+ *   npx tsx scripts/carrossel-narrativo.ts revisao --dir DIR [--cenas …]   (grava `revisao-N.jpg`, o que o revisor vê; folha recusada descarta o roteiro)
  *   npx tsx scripts/carrossel-narrativo.ts pintar  --dir DIR [--cenas …] [--refazer] [--paralelo 4]
  *   npx tsx scripts/carrossel-narrativo.ts montar  --dir DIR [--cenas …] [--cta CTA.jpg] [--python EXE]
  *   npx tsx scripts/carrossel-narrativo.ts juntar  --dir DIR   (só `"formato": "video"`: os slides viram um vídeo)
@@ -232,7 +233,7 @@ function runPython(python: string, args: string[], script = PY): Promise<string>
     p.on("error", (e) => fail(new Error(`${python}: ${e.message}`)));
     p.on("close", (code) => {
       if (code === 0) ok(out.trim());
-      else fail(new Error(`${basename(script)} ${args[0]} (exit ${code}): ${out.trim().slice(-600)}`));
+      else fail(Object.assign(new Error(`${basename(script)} ${args[0]} (exit ${code}): ${out.trim().slice(-600)}`), { pyExit: code }));
     });
   });
 }
@@ -402,6 +403,9 @@ export function keepProductionAlive(dir: string, parentPid: number = process.ppi
   }
 }
 
+/** Entra no hash da pintura: mudar o recorte das poses no pintura.py pede valor novo, senão a pintura antiga é reaproveitada. */
+const ENQUADRAMENTO = "pe-inteiro-17653";
+
 const sha = (...parts: Array<string | Buffer>) => {
   const h = createHash("sha256");
   for (const p of parts) h.update(createHash("sha256").update(p).digest());
@@ -449,6 +453,30 @@ export function collectSlides(dir: string, cenas: NarrativeScene[], acceptWarnin
     if (rec.avisos && !acceptWarnings) throw new Error(`slide ${n} com aviso: ${rec.avisos}\nConferir prova-${n}.jpg e repetir com --aceitar-avisos, ou refazer a pintura (aviso de enquadramento: refazer o roteiro)`);
   });
   return slides;
+}
+
+/** Exit do `revisao` do pintura.py (RECUSADA) quando a folha não serve; ambiente quebrado sai com outro código. */
+export const SHEET_REFUSED = 3;
+
+/**
+ * Grava a folha que o revisor vê: recortada como o quadro final, ou como está no `desenho`. `false` = o pintura.py
+ * recusou a folha, que não dá para pintar nem montar. Outra falha (Python ou OpenCV) sobe (#17653).
+ */
+export async function writeReviewSheet(sheet: string, out: string, n: number, still: boolean, run: (args: string[]) => Promise<string | void>): Promise<boolean> {
+  // `desenho` é uma pintura parada.
+  if (still) {
+    await sharp(sheet).resize(1600).jpeg({ quality: 85 }).toFile(out);
+    return true;
+  }
+  try {
+    const avisos = await run(["revisao", sheet, out]);
+    if (avisos) console.warn(`cena ${n}: ${avisos}`);
+    return true;
+  } catch (e) {
+    if ((e as { pyExit?: number }).pyExit !== SHEET_REFUSED) throw e;
+    console.warn(`cena ${n}: ${(e as Error).message}; roteiro descartado`);
+    return false;
+  }
 }
 
 async function upload(dir: string, spec: NarrativeSpec, editionDir: string, acceptWarnings: boolean): Promise<number> {
@@ -505,8 +533,8 @@ async function main(): Promise<number> {
   }
   const { positional, values, flags } = parseArgs(process.argv.slice(2));
   const step = positional[0];
-  if (!values.dir || !["personagens", "roteiro", "pintar", "montar", "juntar", "subir"].includes(step ?? "")) {
-    console.error("Uso: carrossel-narrativo.ts personagens|roteiro|pintar|montar|juntar|subir --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4] [--cta F] [--edition-dir E] [--aceitar-avisos]");
+  if (!values.dir || !["personagens", "roteiro", "revisao", "pintar", "montar", "juntar", "subir"].includes(step ?? "")) {
+    console.error("Uso: carrossel-narrativo.ts personagens|roteiro|revisao|pintar|montar|juntar|subir --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4] [--cta F] [--edition-dir E] [--aceitar-avisos]");
     return 2;
   }
   const dir = resolve(values.dir);
@@ -562,7 +590,16 @@ async function main(): Promise<number> {
   if (step !== "subir" && step !== "juntar" && absent.length) throw new Error(`sem roteiro das cenas ${absent.join(", ")}`);
 
   const paintedFrom = (n: number) => join(wip, `tinta-${n}.sha`);
-  const storyboardHash = (n: number) => sha(readFileSync(at(`roteiro-${n}.jpg`)));
+  const storyboardHash = (n: number) => sha(ENQUADRAMENTO, readFileSync(at(`roteiro-${n}.jpg`)));
+
+  if (step === "revisao") {
+    for (const n of scenes) {
+      const [sheet, out] = [at(`roteiro-${n}.jpg`), at(`revisao-${n}.jpg`)];
+      // Sem o roteiro, o `roteiro` gera outro; o `produce` conta a ausência como reprovação.
+      if (!(await writeReviewSheet(sheet, out, n, still, (args) => runPython(python(), args)))) [sheet, out].forEach((f) => rmSync(f, { force: true }));
+    }
+    return 0;
+  }
 
   if (step === "pintar" && still) {
     console.log("formato desenho: o roteiro já é a pintura final, nada a pintar");
@@ -573,7 +610,9 @@ async function main(): Promise<number> {
     const badStoryboards: Array<{ item: unknown; error: Error }> = [];
     for (const n of scenes) {
       // Roteiro trocado (até à mão) invalida a pintura.
-      if (redo || staleScenes([n], (i) => readText(paintedFrom(i)), storyboardHash).length) dropPaint(n);
+      const outdated = staleScenes([n], (i) => readText(paintedFrom(i)), storyboardHash).length > 0;
+      if (outdated && !redo) console.warn(`[aviso] cena ${n}: pintura de outro roteiro ou de um enquadramento anterior, pintando de novo`);
+      if (redo || outdated) dropPaint(n);
       writeFileSync(paintedFrom(n), storyboardHash(n));
       const ks = [0, 1, 2, 3].filter((k) => !existsSync(paintFile(dir, n, k)));
       if (!ks.length) skipped([n]);
@@ -593,7 +632,7 @@ async function main(): Promise<number> {
 
   if (step === "montar") {
     const old = staleScenes(scenes, (n) => readText(paintedFrom(n)), storyboardHash);
-    if (old.length) throw new Error(`pintura feita de outro roteiro nas cenas ${old.join(", ")}: rode "pintar --cenas ${old.join(",")}"`);
+    if (old.length) throw new Error(`pintura feita de outro roteiro, ou de um enquadramento anterior, nas cenas ${old.join(", ")}: rode "pintar --cenas ${old.join(",")}"`);
     await assertBrandSerifAvailable("carrossel-narrativo");
     const py = still ? "" : python();
     // Só o vídeo lê as pinturas sem texto: desenho e animado não as gravam (#16773).

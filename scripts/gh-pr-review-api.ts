@@ -64,7 +64,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { DEFAULT_ISSUE_REPO, resolveRepoFlag } from "./lib/issue-repos.ts";
 import { withAutoReviewMarker } from "./lib/auto-review-marker.ts";
 
@@ -304,7 +304,8 @@ export function runCli(
   return { exitCode: EXIT_OK, stdout: r.out, stderr: "" };
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "gh-pr-review-api.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const r = runCli(process.argv.slice(2), (args) => spawnGhSync(args, process.cwd(), 60_000));
   if (r.stdout) console.log(r.stdout);
   if (r.stderr) console.error(r.stderr);

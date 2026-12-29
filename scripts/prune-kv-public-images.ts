@@ -34,7 +34,7 @@ loadProjectEnv();
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts";
 import { loadR2UploadConfig } from "./lib/r2-object-upload.ts";
@@ -159,6 +159,7 @@ async function main(): Promise<number> {
   return pruneExitCode(report);
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "prune-kv-public-images.ts", ["apply"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   runCli(main, { onError: (e) => console.error("prune-kv-public-images:", e) });
 }

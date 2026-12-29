@@ -41,7 +41,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
@@ -235,6 +235,7 @@ export async function main(deps: Partial<PageOauthDeps> = {}): Promise<number> {
   );
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "linkedin-page-oauth.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   runCli(() => main(), { onError: (e) => console.error(`✖ ${(e as Error).message}`) });
 }

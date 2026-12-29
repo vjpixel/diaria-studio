@@ -35,7 +35,7 @@
  * isolado, sessão cloud) OU toda unit node-based encontrada é
  * "cannot-verify" (nenhuma below-floor nem ok pra basear um plano).
  */
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ASK_BEFORE_RESTART, resolveNodeVersionForPath, scanArmedUnitsNodeFloor } from "./lib/systemd-node-floor-guard.ts";
@@ -156,6 +156,7 @@ export function main(argv: string[]): number {
   return errors.length > 0 ? 1 : 0;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "repair-node-floor-units.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   process.exit(main(process.argv.slice(2)));
 }

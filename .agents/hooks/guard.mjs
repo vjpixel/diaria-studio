@@ -134,7 +134,59 @@ function forcedRmInWords(command, depth = 0) {
       word += ch;
     }
   }
-  return endCommand() || (depth < MAX_NESTING && quotedWords.some((w) => forcedRmInWords(w, depth + 1)));
+  // O trecho citado é relido como comando, também sem as substituições dele
+  // (`bash -c 'rm x $(a; b) -rf'`); cada nível no máximo dobra o texto lido.
+  const reread = (w) => forcedRmInWords(w, depth + 1) ||
+    (SUBSTITUTION.test(w) && outerAndInner(w.replace(REDIRECT, " > ")).some((p) => forcedRmInWords(p, depth + 1)));
+  return endCommand() || (depth < MAX_NESTING && quotedWords.some(reread));
+}
+
+/** `&` e `|` de redirecionamento (`2>&1`, `&>log`, `>|f`) não encerram o comando. */
+const REDIRECT = /&>>?|[<>]&|>\|/g;
+
+const SUBSTITUTION = /\$[({]|`|[<>]\(/;
+
+/**
+ * O comando como o `rm` o enxerga: cada `$(…)`, crase, `<(…)` e `${…}` vira uma
+ * palavra (`_`), para o separador de dentro não encerrar o comando de fora.
+ * Devolve também o miolo de cada um. Uma passada; o que não fecha volta como era.
+ * Não reconhece `case … ;;`, `[;]` nem `@(a|b)` antes das flags.
+ */
+function outerAndInner(command) {
+  const frames = [{ parts: [], opener: "", close: "", dq: false }], inner = [];
+  let single = true;
+  const push = (opener, close) => frames.push({ parts: [], opener, close, dq: false });
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i], next = command[i + 1], f = frames[frames.length - 1];
+    if (ch === "\\") {
+      f.parts.push(ch, next ?? "");
+      i++;
+    } else if (ch === f.close && !f.dq) {
+      frames.pop();
+      inner.push(f.parts.join(""));
+      frames[frames.length - 1].parts.push("_");
+    } else if (ch === "$" && (next === "(" || next === "{")) {
+      push(ch + next, next === "(" ? ")" : "}");
+      i++;
+    } else if (ch === "`") {
+      push(ch, ch);
+    } else if (!f.dq && (ch === "<" || ch === ">") && next === "(") {
+      push(ch + next, ")");
+      i++;
+    } else if (!f.dq && ch === "(" && f.close === ")") {
+      push(ch, ")");
+    } else if (ch === "'" && !f.dq && single) {
+      const end = command.indexOf("'", i + 1);
+      // Sem par: depois da primeira, não se procura de novo (custo linear).
+      single = end >= 0;
+      f.parts.push(single ? command.slice(i, end + 1) : ch);
+      if (single) i = end;
+    } else {
+      if (ch === '"') f.dq = !f.dq;
+      f.parts.push(ch);
+    }
+  }
+  return [frames.map((f) => f.opener + f.parts.join("")).join(""), ...inner];
 }
 
 /** Campos de texto livre: citar o nome de um arquivo num texto não é abri-lo. */
@@ -148,13 +200,18 @@ function strings(v) {
 export function secretReason(tool, args) {
   const targets = Object.entries(args).filter(([k]) => !FREE_TEXT.has(k)).flatMap(([, v]) => strings(v));
   const command = tool === "run_command" ? String(args.CommandLine ?? "") : "";
-  for (const t of [...targets, ...variants(command)]) {
+  // O comando também é lido sem os caracteres de aspas (`.e""nv`). Nome montado por
+  // variável, `$'\x2e…'` ou coringa no meio não é reconhecido: limite do leitor de texto.
+  const spellings = variants(command).flatMap((c) => [c, c.replace(QUOTE_SYNTAX, "")]);
+  for (const t of [...targets, ...spellings]) {
     if (SECRET.test(t)) return "Arquivo de credencial: leitura e escrita bloqueadas pelo projeto.";
   }
-  // Três leituras somadas: crua, sem os caracteres de aspas e por palavras. Só
-  // ACRESCENTAR: nenhuma substitui a crua. Com aspas retiradas, texto na mesma
-  // linha que cite `rm` e as flags entre aspas também é negado.
-  const forced = (c) => destructive(c) || destructive(c.replace(QUOTE_SYNTAX, "")) || forcedRmInWords(c);
+  // Leituras somadas: crua, sem os caracteres de aspas, por palavras, e sem
+  // redirecionamentos e substituições. Só ACRESCENTAR: nenhuma substitui a crua.
+  // Com aspas retiradas, texto na mesma linha que cite `rm` e as flags entre aspas
+  // também é negado.
+  const read = (c) => destructive(c) || destructive(c.replace(QUOTE_SYNTAX, "")) || forcedRmInWords(c);
+  const forced = (c) => read(c) || outerAndInner(c.replace(REDIRECT, " > ")).some(read);
   if (!PLAIN_COMMIT.test(command) && variants(command).some(forced)) return "Remoção recursiva forçada: bloqueada pelo projeto.";
   return undefined;
 }
@@ -172,7 +229,7 @@ export function toClaude(tool, args) {
 }
 
 /** Prefixos que não mudam o que roda: palavra do shell, embrulho (`timeout 5`) e atribuição. */
-const PREFIX = /^(?:[({!]|(?:then|do|else|elif|if|while|until|nohup|time|nice|env|exec|command)\s|timeout\s+(?:-\S+\s+)*\d+\w?\s|\w+=(?:"[^"]*"|'[^']*'|\S*)\s)\s*/;
+const PREFIX = /(?:[({!]|(?:then|do|else|elif|if|while|until|nohup|time|nice|env|exec|command)\s|timeout\s+(?:-\S+\s+)*\d+\w?\s|\w+=(?:"[^"]*"|'[^']*'|\S*)\s)\s*/y;
 
 /** Opções do embrulho: a que leva valor o consome, e só ela. Uma leitura por token, sem retrocesso exponencial. */
 const options = (valued) => String.raw`(?:(?:${valued})\s+\S+\s+|(?!(?:${valued})\s)-\S*\s+)*`;
@@ -182,23 +239,43 @@ const options = (valued) => String.raw`(?:(?:${valued})\s+\S+\s+|(?!(?:${valued}
  * `env -i`, `time -p`, `timeout 0.5`). É uma leitura a mais, ao lado da de
  * `PREFIX`, para nunca deixar de casar o que ela já casava.
  */
-const WRAPPER = new RegExp(
-  "^(?:" +
+const wrapper = (timeoutFlag, envFlag, timeFlag) => new RegExp(
+  "(?:" +
   [
-    String.raw`timeout\s+${options("-[a-z]*[sk]|--signal|--kill-after")}(?:\d+(?:\.\d+)?|\.\d+)[smhd]?\s`,
+    String.raw`timeout\s+${options(`${timeoutFlag}|--signal|--kill-after`)}(?:(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?[smhd]?|inf(?:inity)?)(?:\s+--)?\s`,
     String.raw`nice\s+${options("-n|--adjustment")}`,
-    String.raw`env\s+${options("-[a-z0-9]*[uC]|--unset|--chdir")}`,
-    String.raw`time\s+${options("-[a-z]*[of]|--output|--format")}`,
+    String.raw`env\s+${options(`${envFlag}|--unset|--chdir`)}`,
+    String.raw`time\s+${options(`${timeFlag}|--output|--format`)}`,
     String.raw`exec\s+${options("-[cl]*a")}`,
     String.raw`command\s+(?:(?:-p|--)\s+)*`,
+    String.raw`sudo\s+${options("-[^-CDRTUghprtu\s]*[CDRTUghprtu]|--user|--group|--prompt|--chdir|--host|--role|--type|--other-user|--close-from|--command-timeout|--chroot")}`,
+    String.raw`stdbuf\s+${options("-[ioe]|--input|--output|--error")}`,
   ].join("|") +
   String.raw`)\s*`,
+  "y",
 );
+/**
+ * A primeira letra do grupo que leva valor o leva colado (`sudo -uroot`, `env -uTZ`)
+ * e a palavra seguinte já é o comando. A leitura antiga (qualquer grupo terminado na
+ * letra consome a palavra seguinte) fica ao lado: nada que ela negava passa a passar.
+ */
+const WRAPPERS = [
+  wrapper("-[a-z]*[sk]", "-[a-z0-9]*[uC]", "-[a-z]*[of]"),
+  wrapper(String.raw`-[^-sk\s]*[sk]`, String.raw`-[^-uC\s]*[uC]`, String.raw`-[^-of\s]*[of]`),
+];
 
+/** Os padrões são `y` (só casam no início) e o corte é `slice`: `sudo sudo …` longo segue linear. */
 function bare(part, patterns) {
-  let s = part.replace(/\s+/g, " ").trim();
-  for (let hit; (hit = patterns.find((p) => p.test(s))); ) s = s.replace(hit, "");
-  return s;
+  const s = part.replace(/\s+/g, " ").trim();
+  let at = 0;
+  const strip = (p) => {
+    p.lastIndex = at;
+    if (!p.test(s)) return false;
+    at = p.lastIndex;
+    return true;
+  };
+  while (patterns.some(strip));
+  return s.slice(at);
 }
 
 const SEPARATOR = /&&|\|\||(?<![>&])&(?![&>])|[;|\n]/;
@@ -237,6 +314,39 @@ export function maskQuoted(command) {
 }
 
 /**
+ * `c"ur"l`, `\gh`, `"-e"` sem as aspas, como o shell entrega o nome. Trecho citado
+ * com espaço ou separador é argumento e continua citado; o miolo dele é lido do
+ * mesmo jeito (`bash -c 'c""url x'`).
+ */
+function unquoteWords(command, depth = 0) {
+  const out = [], open = { "'": true, '"': true };
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (ch === "\\") {
+      if (!/[\w-]/.test(command[i + 1] ?? "")) out.push(ch, command[++i] ?? "");
+    } else if (ch === "'" || ch === '"') {
+      let end = -1;
+      if (open[ch]) {
+        for (let j = i + 1; j < command.length; j++) {
+          if (command[j] === ch) { end = j; break; }
+          if (ch === '"' && command[j] === "\\") j++;
+        }
+        open[ch] = end >= 0;
+      }
+      if (end < 0) { out.push(ch); continue; }
+      let inner = command.slice(i + 1, end);
+      if (ch === '"') inner = inner.replace(/\\(["\\$`])/g, "$1");
+      if (!/[\s;&|()<>`'"]/.test(inner)) out.push(inner);
+      else out.push(ch, depth < MAX_NESTING ? unquoteWords(inner, depth + 1) : inner, ch);
+      i = end;
+    } else if (ch !== "$" || !/["']/.test(command[i + 1] ?? "")) {
+      out.push(ch);
+    }
+  }
+  return out.join("");
+}
+
+/**
  * Pedaços de um comando, cada um candidato a casar a lista. São três leituras
  * somadas (aspas mascaradas, cruas e abertas) porque nenhuma sozinha basta:
  * apóstrofos soltos fazem a máscara engolir o comando do meio. Pedaço a mais só
@@ -246,13 +356,18 @@ export function maskQuoted(command) {
  * (`--reason 'falhou (gh pr view 3)'`), assim como o valor de `MSG="falhou curl
  * x"`: recusa a mais, aceita, porque `bash -c '…'` e `X="curl …"; $X` rodam
  * esse texto. Texto assim vai por arquivo.
+ *
+ * Não reconhece: nome montado por variável ou `$(…)`, caminho (`/usr/bin/curl`),
+ * redirecionamento antes do nome e embrulho fora de `PREFIX`/`wrapper`.
  */
 export function commandParts(command) {
-  return [command.replace(CONTINUATION, " "), command.replace(CONTINUATION, "")].flatMap((c) => {
+  const joined = [command.replace(CONTINUATION, " "), command.replace(CONTINUATION, "")];
+  // As leituras sem aspas só se somam às cruas.
+  return [...new Set([...joined, ...joined.map((c) => unquoteWords(c))])].flatMap((c) => {
     // Separador dentro de aspas, crase ou `$(...)` não encerra o comando.
     const masked = maskQuoted(c);
     return [masked, c].flatMap((s) => s.split(SEPARATOR)).concat(c.split(OPENING_SEPARATOR));
-  }).flatMap((part) => [bare(part, [PREFIX]), bare(part, [WRAPPER, PREFIX])]);
+  }).flatMap((part) => [bare(part, [PREFIX]), ...WRAPPERS.map((w) => bare(part, [w, PREFIX]))]);
 }
 
 /** Primeira regra `Bash(...)` do Claude Code que casa algum pedaço do comando. */

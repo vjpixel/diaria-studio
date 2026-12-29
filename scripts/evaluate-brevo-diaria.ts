@@ -393,7 +393,7 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { loadForgetGuard, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts"; // #16499
 import { loadBeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { brevoGet, brevoPut } from "./lib/brevo-client.ts";
 import { syncTransactionalUnsubs, transactionalUnsubDeps } from "./sync-brevo-transactional-unsubs-to-kit.ts";
@@ -4223,7 +4223,8 @@ export async function main(): Promise<number> {
   return resolveEvaluateExitCode(result);
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "evaluate-brevo-diaria.ts", ["push"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   // Windows fix (#4651/#9911): main() pode lançar depois de já ter feito
   // await fetch — runCli grava process.exitCode (1 no erro fatal), nunca
   // process.exit().

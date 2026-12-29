@@ -52,7 +52,7 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts"; // #16183
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { describeHtmlDivergence, normalizeHtmlForVerify } from "./lib/brevo-html-verify.ts"; // #16856
@@ -647,4 +647,5 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   }
 }
 
-if (isMainModule(import.meta.url)) main();
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "monthly-relink-to-diaria.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) main();

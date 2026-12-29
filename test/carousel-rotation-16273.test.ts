@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import sharp from "sharp";
-import { applyCoverTitle, approvedCoverTitle, buildPlan, effectiveState, parseReview, repaintable, sourceText, textProblems, textZonePct, toMeasurement, writeSpec, type ItemState } from "../scripts/carrossel-rodizio.ts";
-import { composeStill } from "../scripts/carrossel-narrativo.ts";
+import { applyCoverTitle, approvedCoverTitle, buildPlan, effectiveState, parseReview, PE_FOLGA, repaintable, reviewStoryboards, sheetNote, sourceText, textProblems, textZonePct, toMeasurement, writeSpec, type ItemState } from "../scripts/carrossel-rodizio.ts";
+import { composeStill, SHEET_REFUSED, writeReviewSheet } from "../scripts/carrossel-narrativo.ts";
 import { AgentCallError, askProjectAgent, parseJsonReply } from "../scripts/lib/claude-agent-call.ts";
 import { ClaudeCliError } from "../scripts/lib/claude-cli-subprocess.ts";
 import { formatRotationReport, FULL_ROTATION_EDITIONS, readRotationConfig, rotationFor, summarizeRotation, type RotationMeasurement } from "../scripts/lib/carousel-rotation.ts";
@@ -131,6 +131,108 @@ describe("#16273 produção automática", () => {
     const longo = await textZonePct({ titulo: "Um título que ocupa duas linhas do slide", texto: "palavra ".repeat(10) }, 2, "desenho");
     assert.ok(curto < longo, `${curto} < ${longo}`);
     assert.ok(curto > 10 && longo < 50, `${curto} ${longo}`);
+  });
+  it("#17653: PE_FOLGA é igual no TypeScript e no pintura.py", () => {
+    const py = readFileSync(new URL("../scripts/carrossel/pintura.py", import.meta.url), "utf8");
+    assert.equal(Number(/^PE_FOLGA = ([\d.]+)/m.exec(py)?.[1]), PE_FOLGA);
+  });
+  it("#17653: no video, a área do texto é medida na folha já recortada", async () => {
+    const cena = { titulo: "Um título que ocupa duas linhas do slide", texto: "palavra ".repeat(10) };
+    const desenho = await textZonePct(cena, 2, "desenho");
+    const video = await textZonePct(cena, 2, "video");
+    // Desfaz a conta do desenho (3% + 94%) para achar o pé do texto, com o erro do arredondamento.
+    const t = (desenho / 100 - 0.03) / 0.94;
+    const esperado = (100 * (t + 0.07)) / 1.07 / (1 - PE_FOLGA);
+    assert.ok(Math.abs(video - esperado) <= 1.5, `${video} != ${esperado}`);
+  });
+  it("#17653: folha do revisor é recortada no video, cópia no desenho e recusada volta false", async (t) => {
+    t.mock.method(console, "warn", () => {});
+    const dir = mkdtempSync(join(tmpdir(), "folha-"));
+    const sheet = join(dir, "roteiro-1.jpg");
+    writeFileSync(sheet, await sharp({ create: { width: 800, height: 1000, channels: 3, background: "#a00" } }).jpeg().toBuffer());
+    const calls: string[][] = [];
+    const recorte = async (args: string[]) => {
+      calls.push(args);
+      writeFileSync(args[2], "recortada");
+    };
+    const video = join(dir, "video.jpg");
+    assert.equal(await writeReviewSheet(sheet, video, 1, false, recorte), true);
+    assert.deepEqual(calls, [["revisao", sheet, video]]);
+    assert.equal(readFileSync(video, "utf8"), "recortada");
+    const desenho = join(dir, "desenho.jpg");
+    assert.equal(await writeReviewSheet(sheet, desenho, 1, true, recorte), true);
+    assert.equal(calls.length, 1);
+    assert.equal((await sharp(desenho).metadata()).width, 1600);
+    const recusada = join(dir, "recusada.jpg");
+    const recusa = async () => Promise.reject(Object.assign(new Error("folha recusada"), { pyExit: SHEET_REFUSED }));
+    assert.equal(await writeReviewSheet(sheet, recusada, 3, false, recusa), false);
+    assert.ok(!existsSync(recusada), "a folha crua não vai ao revisor");
+  });
+  it("#17653: falha de ambiente no recorte sobe e não grava folha", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "folha-"));
+    for (const erro of [new Error("python: ENOENT"), Object.assign(new Error("No module named cv2"), { pyExit: 1 })]) {
+      const out = join(dir, "revisao.jpg");
+      await assert.rejects(writeReviewSheet(join(dir, "roteiro-1.jpg"), out, 1, false, async () => Promise.reject(erro)), (e) => e === erro);
+      assert.ok(!existsSync(out));
+    }
+  });
+  it("#17653: os avisos do recorte que dá certo aparecem", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    await writeReviewSheet("a.jpg", "b.jpg", 4, false, async () => "[aviso] linha 2 do roteiro: pode haver salto");
+    assert.match(String(warn.mock.calls[0]?.arguments[0]), /^cena 4: \[aviso\] linha 2/);
+  });
+  /** Dublês da rodada: `paint` grava os roteiros que faltam, `revisao` apaga os recusados, `ask` reprova os pedidos. */
+  function round(refuse: (round: number) => number[], reject: (round: number) => number[]) {
+    const dir = mkdtempSync(join(tmpdir(), "rodada-"));
+    const cena = { titulo: "Um título", texto: "Uma frase.", elenco: "the MAN", cena: "original" };
+    writeFileSync(join(dir, "spec.json"), JSON.stringify({ formato: "video", source_url: "https://n.test/a", personagens: "p", cenas: Array(5).fill(cena) }));
+    const painted: string[] = [];
+    const asked: string[] = [];
+    let k = 0;
+    const scenes = (args: string[]) => args[args.indexOf("--cenas") + 1].split(",").map(Number);
+    const deps = {
+      step: () => {},
+      paint: (...args: string[]) => {
+        k++;
+        painted.push(args[args.indexOf("--cenas") + 1]);
+        for (const n of scenes(args)) writeFileSync(join(dir, `roteiro-${n}.jpg`), "x");
+      },
+      narrativo: (...args: string[]) => {
+        assert.equal(args[0], "revisao");
+        for (const n of refuse(k)) rmSync(join(dir, `roteiro-${n}.jpg`), { force: true });
+      },
+      ask: <T,>(_agent: string, input: string): T => {
+        asked.push(input);
+        const ns = [...input.matchAll(/^CENA (\d+):/gm)].map((m) => Number(m[1]));
+        return { cenas: ns.map((n) => (reject(k).includes(n) ? { n, ok: false, problema: "cortado", cena: "reescrita" } : { n, ok: true })) } as T;
+      },
+    };
+    const cenas = () => (JSON.parse(readFileSync(join(dir, "spec.json"), "utf8")).cenas as Array<{ cena: string }>).map((c) => c.cena);
+    return { dir, deps, painted, asked, cenas };
+  }
+
+  it("#17653: folha recusada refaz o roteiro sem ir ao revisor; a reprovada leva descrição nova", async (t) => {
+    t.mock.method(console, "log", () => {});
+    const r = round((k) => (k === 1 ? [2] : []), (k) => (k === 1 ? [4] : []));
+    await reviewStoryboards(r.dir, "video", r.deps);
+    assert.deepEqual(r.painted, ["1,2,3,4,5", "2,4"]);
+    assert.ok(!r.asked[0].includes("revisao-2.jpg"));
+    assert.ok(r.asked[0].includes(sheetNote("video")));
+    const pct = await textZonePct({ titulo: "Um título", texto: "Uma frase." }, 2, "video");
+    assert.ok(r.asked[1].includes(`CENA 2: arquivo revisao-2.jpg\ntexto: cobre os ${pct}% de cima`), r.asked[1]);
+    assert.deepEqual(r.cenas(), ["original", "original", "original", "reescrita", "original"]);
+    assert.equal(readFileSync(join(r.dir, "revisao.json"), "utf8").replace(/\s/g, ""), "[]");
+  });
+  it("#17653: folha sempre recusada para no limite de rodadas, sem chamar o revisor", async (t) => {
+    t.mock.method(console, "log", () => {});
+    const r = round(() => [1, 2, 3, 4, 5], () => []);
+    await assert.rejects(reviewStoryboards(r.dir, "video", r.deps), /reprovado 3 vezes: cena 1 \(folha recusada/);
+    assert.equal(r.painted.length, 3);
+    assert.equal(r.asked.length, 0);
+  });
+  it("#17653: o aviso ao revisor usa PE_FOLGA e não sai no desenho", () => {
+    assert.match(sheetNote("video"), new RegExp(`sem os ${Math.round(PE_FOLGA * 100)}% do pé`));
+    assert.equal(sheetNote("desenho"), "");
   });
   it("veredito do revisor: cena sem resposta ou reprovada sem conserto é erro, nunca aprovação", () => {
     assert.deepEqual(parseReview({ cenas: [{ n: 2, ok: true }] }, [2]).map((c) => c.ok), [true]);

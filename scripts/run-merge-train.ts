@@ -95,7 +95,7 @@
  *       `screenTrainPrs`).
  */
 
-import { isMainModule, parseArgs, getIntArg, getStringArg } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, getIntArg, getStringArg, refuseDryRun } from "./lib/cli-args.ts";
 import { composeTrainBatches, summarizeTrainCiRuns, type TrainCandidate, type TrainPrInfo } from "./lib/merge-train.ts";
 import { formatPendingDataWrite, type PrPendingDataWrites } from "./lib/pending-data-writes.ts";
 import { filesForPr, discoverOpenPrs, parsePrsArg } from "./lib/merge-train-discovery.ts";
@@ -567,6 +567,7 @@ async function main() {
   finish(hasRealFailure ? 1 : 0);
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "run-merge-train.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main();
 }

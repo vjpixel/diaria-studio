@@ -129,7 +129,7 @@
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { detectExecMode } from "./lib/exec-mode.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { isClariceEnvioEnabled } from "./lib/clarice-envio-enabled.ts";
@@ -788,7 +788,8 @@ export async function runEnvioGuard(deps: EnvioGuardDeps): Promise<EnvioGuardRes
 // CLI
 // ---------------------------------------------------------------------------
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-envio-guard.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const deps = productionGuardDeps(ROOT);
   runEnvioGuard(deps)
     .then((r) => {

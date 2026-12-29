@@ -30,7 +30,7 @@ import {
 } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 
 // ---------------------------------------------------------------------------
 // Pure helpers — exported for tests
@@ -213,6 +213,7 @@ function main(): void {
   console.error(`✓ Deleted ${editionPath} (${summaryLine}).`);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "safe-delete-edition.ts", ["confirm"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

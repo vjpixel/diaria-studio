@@ -58,7 +58,7 @@ import {
   summarizeSemanalFrioForSchedule,
   type SemanalFrioPublishDeps,
 } from "../scripts/publish-kit-semanal-frio.ts";
-import { collectRestoreTargets, decideKitRestore, runKitSemAberturaRestore } from "../scripts/restore-kit-sem-abertura-frio.ts";
+import { collectRestoreTargets, decideKitRestore, runKitSemAberturaRestore, readKitSemAberturaLogs } from "../scripts/restore-kit-sem-abertura-frio.ts";
 import { runStage5BrevoDispatch, type Stage5BrevoDeps } from "../scripts/brevo-diaria-stage5-dispatch.ts";
 import { runBrevoDiaria, type ExecFn } from "../scripts/brevo-diaria-run.ts";
 import { resolveDailyBrevoIntro } from "../scripts/publish-daily-brevo.ts";
@@ -1283,5 +1283,16 @@ describe("intro da semanal (#11226)", () => {
       /brevo-diaria-semanal-intro\.md/,
     );
     assert.equal(resolveDailyBrevoIntro(undefined, undefined, undefined, 0, { enabled: true, render: () => "<SEMANAL>" }), "<SEMANAL>");
+  });
+});
+
+describe("readKitSemAberturaLogs — cópias de conflito (#17687)", () => {
+  it("lê .jsonl.conflictN e -safeBackup-, e ignora outros arquivos", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-sem-abertura-conflict-"));
+    writeFileSync(join(dir, "kit-sem-abertura-log.jsonl"), "a");
+    writeFileSync(join(dir, "kit-sem-abertura-log.jsonl.conflict1"), "b");
+    writeFileSync(join(dir, "kit-sem-abertura-log-300-safeBackup-0001.jsonl"), "c");
+    writeFileSync(join(dir, "outro.jsonl.conflict1"), "x");
+    assert.deepEqual(readKitSemAberturaLogs(dir).sort(), ["a", "b", "c"]);
   });
 });

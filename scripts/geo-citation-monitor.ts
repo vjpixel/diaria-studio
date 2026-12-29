@@ -626,7 +626,7 @@ export function resolveMonthlyCostGuardOutcome(
 
 /**
  * Lista, no diretório do log, arquivos que batem o padrão de conflito de
- * escrita do cliente OneDrive (#4900 item c) — wrapper de I/O em volta de
+ * sync de data/ (#4900 item c, #17687) — wrapper de I/O em volta de
  * `detectSafeBackupConflictFiles` (pure). Fail-soft: diretório ausente (ex:
  * sessão cloud sem o junction `data/`) devolve `[]`, nunca lança. Exportada
  * pra teste via diretório temporário real.
@@ -775,13 +775,13 @@ async function main(): Promise<number> {
     );
   }
 
-  // #4900 item c: aviso (NÃO resolução) de conflito de escrita OneDrive —
+  // #4900 item c: aviso (NÃO resolução) de conflito de sync de data/ —
   // roda sempre, inclusive em --dry-run, porque é barato e independe de
   // fazer alguma chamada de rede nesta execução.
   const conflictFiles = listSafeBackupConflictFiles(outPath);
   if (conflictFiles.length > 0) {
     console.warn(
-      `[geo-citation-monitor] AVISO: arquivo(s) de conflito de escrita OneDrive em ${dirname(outPath)}: ${conflictFiles.join(", ")}. ` +
+      `[geo-citation-monitor] AVISO: arquivo(s) de conflito de sync em ${dirname(outPath)}: ${conflictFiles.join(", ")}. ` +
         "Indica 2+ máquinas escrevendo o log na mesma janela — dado pode estar órfão nesse(s) arquivo(s) (#4900 item c). " +
         "NÃO resolvido automaticamente; reconciliar manualmente antes de confiar na série.",
     );

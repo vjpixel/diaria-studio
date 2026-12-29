@@ -88,7 +88,7 @@ import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
-import { hasFlag, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { evaluateModelPromotionGuard } from "./lib/continuo-model-promotion-guard.ts";
 import { defaultWorkdirRoots, isPathAllowed } from "./lib/continuo-workdir-allowlist.ts";
 import {
@@ -392,6 +392,7 @@ function main(): void {
   process.exit(0);
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "write-hermes-config.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main();
 }

@@ -50,6 +50,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { ALARM_DEADLINE_UTC_HOUR } from "./regen-home-watchdog.ts";
 import { escHtml } from "./html-escape.ts";
 import { renderAnalyticsHead, renderSeoMeta } from "./shared/seo-meta.ts";
 import { COLORS } from "./shared/design-tokens.ts";
@@ -65,6 +66,7 @@ import {
   extractHeroImage,
   formatDateLong,
   isFutureEditorialDate,
+  brtDateString,
   type BuildHomeFeedOptions,
   type HomeFeedEntry,
 } from "./site-home-page.ts";
@@ -293,6 +295,17 @@ export function createPagePublishedAtResolver(
     bySlug ??= load();
     return bySlug.get(segments[1]) ?? null;
   };
+}
+
+/**
+ * #17760 — último dia cuja edição já tem de estar no índice e na nav: o de hoje
+ * só a partir das 07:00 BRT, quando o watchdog do regen alarma. Antes disso, a
+ * página da noite pode estar no repo com o regen ainda por rodar. É o que os
+ * testes passam como `todayBrt` às funções abaixo.
+ */
+export function requiredEditionDay(now: Date = new Date()): string {
+  const graceMs = (ALARM_DEADLINE_UTC_HOUR - 3) * 3_600_000; // BRT = UTC-3
+  return brtDateString(new Date(now.getTime() - graceMs));
 }
 
 /**

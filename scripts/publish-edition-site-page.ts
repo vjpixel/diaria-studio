@@ -175,7 +175,9 @@
 * `backfill-archive-page-links-seo.ts` já usava em lote (#8352/#8353/
 * #8359/#8390), agora restrito a 1 slug (ver docstring de `runBackfill`
 * pra por que — rodar as ~270 páginas do acervo a cada publicação diária
-* seria I/O desperdiçado); (2) `gen-archive-index.ts` `main()` importado e
+* seria I/O desperdiçado; desde o #17756 ele também reescreve a nav das
+ * edições vizinhas, que entram no mesmo commit, sem apontar "Próxima" para
+ * edição com data futura: isso fica com o `regen-home.yml`); (2) `gen-archive-index.ts` `main()` importado e
 * chamado em processo (nunca subprocesso) contra o MESMO sitemap/pages-dir
 * já atualizados — regenera o índice inteiro (barato, ~9 páginas com
 * `ARCHIVE_INDEX_PAGE_SIZE=30`), incluindo a poda de páginas órfãs e a
@@ -475,11 +477,24 @@ export interface PublishPageDeps {
   backfillAndReindexArchive?(
     slug: string,
     sitemapRelPath: string,
-  ): { seoImageAdded: boolean; archiveIndexRegenerated: boolean; archiveIndexDeferred?: boolean };
+  ): {
+    seoImageAdded: boolean;
+    archiveIndexRegenerated: boolean;
+    archiveIndexDeferred?: boolean;
+    /** #17756: páginas vizinhas com a nav reescrita; entram no mesmo commit. */
+    neighborPaths?: string[];
+  };
   /** Commit + push. Nunca é `wrangler deploy` — ver docstring do módulo.
    * `editionDir` (#9593) só serve pro waiter em background saber qual state
    * file atualizar quando o CI não fecha dentro da espera síncrona. */
-  publish(slug: string, sitemapRelPath?: string, editionDir?: string, removedPaths?: string[], redirect?: SlugRedirect): PublishResult;
+  publish(
+    slug: string,
+    sitemapRelPath?: string,
+    editionDir?: string,
+    removedPaths?: string[],
+    redirect?: SlugRedirect,
+    updatedPaths?: string[],
+  ): PublishResult;
   /**
    * #10194: a republicação mudou o slug da página desta edição (o título do D1
    * mudou no loop do Stage 5 depois do §5b-site). Fecha o PR antigo, sinaliza o
@@ -1336,10 +1351,13 @@ export function buildSitePagePrBody(slug: string): string {
     "",
     "**Auto-merge (#8158, revoga o #6598):** o próprio script espera o CI e mergeia " +
       "sozinho quando fica verde — o diff é sempre 100% artefato gerado por template " +
-      "(HTML + 1 linha de `sitemap.xml`), sem julgamento editorial, mesma categoria de " +
+      "(HTML, a nav das edições vizinhas e 1 linha de `sitemap.xml`), sem julgamento editorial, mesma categoria de " +
       "isenção de review do PR-trem/PR de resgate. Se o CI não convergir a tempo ou " +
       "vier vermelho, o PR fica aberto pra revisão manual — mesmo fallback que era o " +
       "comportamento único antes do #8158.",
+    "",
+    "**Nav das vizinhas (#17756):** a edição anterior só aponta para ela quando a data da edição já chegou; " +
+      "antes disso quem grava o link é o `regen-home.yml` das 06:00 BRT.",
     "",
     "Refs #6202, #6598, #8158",
     "",
@@ -2119,6 +2137,9 @@ export function commitAndPushSitePage(
   // conteúdo certo já está no worktree, e copiar do checkout compartilhado
   // sobrescreveria com o estado (defasado) de lá.
   worktreePrepared = false,
+  // #17756: diretórios de outras páginas reescritas nesta publicação (a nav
+  // das edições vizinhas), no MESMO commit.
+  updatedPaths: readonly string[] = [],
 ): { committed: boolean; pushed: boolean; prUrl?: string; prNumber?: number; prCreated: boolean; fetchStale: boolean; noChanges?: boolean } {
   // #8636: no caminho legado, salva o branch original pra voltar depois.
   let originalBranch = "";
@@ -2150,7 +2171,7 @@ export function commitAndPushSitePage(
   // é o formato em que `git status --porcelain`/`git diff --name-only`
   // devolvem paths (necessário pra comparação exata abaixo).
   const relPageDir = ["workers", "site", "public", "p", slug].join("/");
-  const pathsToStage = [relPageDir, SHARED_ASSETS_REL_DIR];
+  const pathsToStage = [relPageDir, SHARED_ASSETS_REL_DIR, ...updatedPaths];
   // #6454: sitemap.xml E index.html (a home regenerada a partir dele) são
   // escritos juntos por `updateSitemapAndHome` ANTES desta função rodar —
   // aqui só precisam entrar no mesmo commit/push da página. Rastreados à
@@ -2653,6 +2674,8 @@ export function productionDeps(
   // ainda pendente, delega na hora ao waiter em background — o dispatch da
   // Etapa 5 não fica 2min parado esperando um CI que leva ~12min.
   syncWaitMs: number = SITE_PAGE_CI_SYNC_WAIT_MS,
+  // #17756: "hoje" em BRT pro corte da nav, injetável pra teste.
+  todayBrt?: string,
 ): PublishPageDeps {
   // #11673: com `worktreeDir`, a página, o sitemap, a home, o backfill e a
   // limpeza do slug velho escrevem DENTRO do worktree de publicação, criado
@@ -2750,13 +2773,14 @@ export function productionDeps(
       const pagesDirAbs = resolve(base, "workers", "site", "public", "p");
 
       let seoImageAdded = false;
+      let neighborPaths: string[] = [];
       try {
         const sitemapXml = readFileSync(sitemapAbsPath, "utf8");
-        // `onlySlug` (#8645): restringe o backfill a ESTA página — rodar o
-        // lote inteiro (~270 páginas) a cada publicação seria I/O
-        // desperdiçado, ver docstring de `runBackfill`.
-        const result = runBackfill(pagesDirAbs, sitemapXml, { onlySlug: slug });
+        // `onlySlug` (#8645): restringe o backfill a ESTA página (e à nav das
+        // vizinhas, #17756), ver docstring de `runBackfill`.
+        const result = runBackfill(pagesDirAbs, sitemapXml, { onlySlug: slug, todayBrt });
         seoImageAdded = result.jsonLdImageChanged > 0;
+        neighborPaths = result.neighborsChanged.map((s) => ["workers", "site", "public", "p", s].join("/"));
       } catch (e) {
         process.stderr.write(
           `[site-page] aviso: backfill de SEO (#8645) falhou pra /p/${slug} (${(e as Error).message}) — ` +
@@ -2767,10 +2791,10 @@ export function productionDeps(
       // #11126: no modo isolado, o índice só é escrito após criar o worktree.
       const archiveIndexRegenerated = !worktreeDir && regenerateArchiveIndex(rootDir, sitemapRelPath);
 
-      return { seoImageAdded, archiveIndexRegenerated, archiveIndexDeferred: !!worktreeDir };
+      return { seoImageAdded, archiveIndexRegenerated, archiveIndexDeferred: !!worktreeDir, neighborPaths };
     },
     supersedePrevious: (args) => supersedePreviousSitePage(rootDir, gh, args, git, writeRoot(args.newSlug)),
-    publish: (slug, sitemapPath?: string, editionDir?: string, removedPaths?: string[], redirect?: { oldSlug: string; newSlug: string }) => {
+    publish: (slug, sitemapPath?: string, editionDir?: string, removedPaths?: string[], redirect?: SlugRedirect, updatedPaths?: string[]) => {
       // #11673: garante o worktree mesmo se nenhuma escrita o criou (deps de teste).
       writeRoot(slug);
       const committedResult = commitAndPushSitePage(
@@ -2786,6 +2810,7 @@ export function productionDeps(
         redirect,
         sitemapPath ? (dir) => { regenerateArchiveIndex(dir, sitemapPath); } : undefined,
         !!worktreeDir,
+        updatedPaths,
       );
       const { pushed, prUrl, prNumber, prCreated } = committedResult;
       const fetchStale = committedResult.fetchStale || preparedFetchStale;
@@ -2983,6 +3008,7 @@ export function publishEditionSitePage(
   // localmente (sitemap + home) é parte de "escrita", não de "publicar"
   // (commit/push), mesma distinção que `writePage` já faz acima.
   const sitemapRelPath = opts.sitemap;
+  let neighborPaths: string[] = []; // #17756
   if (sitemapRelPath && deps.updateSitemapAndHome) {
     try {
       const { sitemapChanged } = deps.updateSitemapAndHome(built.post, sitemapRelPath);
@@ -3008,10 +3034,9 @@ export function publishEditionSitePage(
     // publicação da página em si, que já aconteceu.
     if (deps.backfillAndReindexArchive) {
       try {
-        const { seoImageAdded, archiveIndexRegenerated, archiveIndexDeferred } = deps.backfillAndReindexArchive(
-          built.post.slug,
-          sitemapRelPath,
-        );
+        const backfill = deps.backfillAndReindexArchive(built.post.slug, sitemapRelPath);
+        const { seoImageAdded, archiveIndexRegenerated, archiveIndexDeferred } = backfill;
+        neighborPaths = backfill.neighborPaths ?? [];
         deps.log(
           `backfill/reindex do acervo (#8645): ${seoImageAdded ? "image adicionada ao JSON-LD" : "JSON-LD já tinha image (ou página sem hero)"}; ` +
             `${archiveIndexDeferred ? "índice paginado será regenerado no worktree antes do commit" : archiveIndexRegenerated ? "índice paginado regenerado" : "índice paginado NÃO regenerado (ver aviso acima)"}`,
@@ -3031,7 +3056,7 @@ export function publishEditionSitePage(
 
   let publishResult: PublishResult;
   try {
-    publishResult = deps.publish(built.post.slug, sitemapRelPath, editionDir, removedPaths, redirect);
+    publishResult = deps.publish(built.post.slug, sitemapRelPath, editionDir, removedPaths, redirect, neighborPaths);
   } catch (e) {
     if (e instanceof SitePrHeadMismatch) {
       // O push passou: falta só o GitHub refletir o head (ou alguém conferir a PR).

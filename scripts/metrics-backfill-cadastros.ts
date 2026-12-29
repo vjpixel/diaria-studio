@@ -61,7 +61,7 @@
 
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
-import { getArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { listSnapshotDates } from "./lib/beehiiv-backup-snapshots.ts";
 import { DEFAULT_BACKUP_ROOT, DEFAULT_ORIGEM_MAP_PATH, loadOrigemIndex, loadPreparedSubscribers } from "./cac-report.ts";
 import {
@@ -325,6 +325,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   await runBackfill(argv);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "metrics-backfill-cadastros.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(`[metrics-backfill-cadastros] erro fatal: ${e instanceof Error ? e.message : String(e)}`);

@@ -98,6 +98,26 @@ export const ARCHIVE_BASE_URL = "https://diar.ia.br";
  */
 export const ARCHIVE_ROBOTS_META = '<meta name="robots" content="max-image-preview:large">';
 
+/** #17734: sem ela o celular desenha a página em largura de desktop e reduz. */
+export const VIEWPORT_META = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+
+/**
+ * #17734: o que o HTML de e-mail não encolhe sozinho no celular e no tablet
+ * (imagem sem largura, tabela de 600px sem media query, URL ou comando sem
+ * ponto de quebra). Tudo dentro de media query: o desktop não muda.
+ * O marcador é como a migração reconhece uma versão anterior deste CSS.
+ */
+export const MOBILE_FIX_MARKER = "/* diaria:mobile-fix */";
+export const MOBILE_FIX_STYLE =
+  `<style>${MOBILE_FIX_MARKER} ` +
+  "@media only screen and (max-width: 1023px) { img { max-width: 100% !important; } } " +
+  "@media only screen and (max-width: 640px) { " +
+  "table.container { width: 100% !important; } " +
+  // "É IA?" de 2026-06: as duas células de 50% não empilham sozinhas
+  "td.poll-col { display: block; width: 100% !important; padding: 0 0 12px !important; } " +
+  "p, li, code, pre, h1, h2, h3 { overflow-wrap: anywhere; } " +
+  "}</style>";
+
 /**
  * Só posts publicados de verdade entram no acervo — nunca rascunho (ex: o
  * `new-post` duplicado achado no cache). Type predicate (não só `boolean`)
@@ -719,6 +739,8 @@ export function buildArchivePageHtml(post: ArchivePost, opts: BuildArchivePageHt
 
   const headInject =
     `<meta charset="utf-8">` +
+    (/<meta[^>]+name=["']viewport["']/i.test(html) ? "" : VIEWPORT_META) +
+    MOBILE_FIX_STYLE +
     `<title>${title}</title>` +
     // #8390: pré-requisito do Google Discover (ver ARCHIVE_ROBOTS_META).
     ARCHIVE_ROBOTS_META +

@@ -92,12 +92,12 @@ export async function main(
     return 1;
   }
   if (!existsSync(dbDir)) mkdirSync(dbDir, { recursive: true });
-  // Escritor único (#10746): cópia de conflito do OneDrive ao lado do banco
+  // Escritor único (#10746): cópia de conflito de sync ao lado do banco
   // indica que outra máquina gravou nele. Mesmo guard do roster.
   if (shouldWrite) {
     const conflicts = detectSiblingConflictFiles(readdirSync(dbDir), basename(dbPath));
     if (conflicts.length > 0) {
-      console.error(`❌ cópias de conflito do OneDrive em ${dbDir}: ${conflicts.join(", ")} — abortando a escrita (escritor único).`);
+      console.error(`❌ cópias de conflito de sync em ${dbDir}: ${conflicts.join(", ")} — abortando a escrita (escritor único). Conferir as cópias e mover para _conflitos-AAMMDD/.`);
       return 1;
     }
   }

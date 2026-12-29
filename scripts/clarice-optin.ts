@@ -28,7 +28,7 @@ import {
   findContactByEmail,
   DEFAULT_DB_PATH,
 } from "./lib/clarice-db.ts";
-import { getArg, parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { getArg, parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 
 function normalizeEmail(e: string): string {
   return e.trim().toLowerCase();
@@ -200,6 +200,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   db.close();
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-optin.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main();
 }

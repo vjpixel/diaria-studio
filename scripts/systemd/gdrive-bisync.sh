@@ -91,6 +91,25 @@ MOUNTPOINT_CMD="${GDRIVE_MOUNTPOINT_CMD:-mountpoint -q}"
 # default do rclone (~/.cache/rclone/bisync), sem `--workdir` na linha.
 WORKDIR="${GDRIVE_WORKDIR:-}"
 
+# `--dry-run=1` e `-vn` passam pelo `case` abaixo como rodada real, mas o rclone
+# os entende como simulação: carimbaria sucesso de um sync que não aconteceu e,
+# com `--resync`, trocaria o filtro instalado (#17730). Recusa antes de tudo.
+for a in "$@"; do
+  case "$a" in
+    -n) ;;
+    --dry-run=*|-n=*)
+      echo "gdrive-bisync: $a recusado — para simular passe só --dry-run ou -n. Nada foi feito (#17730)" >&2
+      exit 2
+      ;;
+    # Valor de outra flag (`--filter "- *.json"`) começa com `-` e não é grupo.
+    -*[!A-Za-z0-9]*) ;;
+    -[!-]*n*|-n?*)
+      echo "gdrive-bisync: $a recusado — para simular passe só --dry-run ou -n. Nada foi feito (#17730)" >&2
+      exit 2
+      ;;
+  esac
+done
+
 DRY_RUN=0
 RESYNC=0
 FORCE=0
@@ -118,6 +137,21 @@ for a in "$@"; do
   esac
   set -- "$@" "$a"
 done
+
+# `RCLONE_DRY_RUN` no ambiente faz o rclone simular sem este script saber, e a
+# rodada carimbaria sucesso (#17747). Recusa em vez de limpar: quem exportou a
+# variável pode estar esperando um ensaio.
+# Definida e vazia o rclone aborta ("invalid value"); sem ela o comportamento é o mesmo (#17747).
+if [ -z "${RCLONE_DRY_RUN:-}" ]; then unset RCLONE_DRY_RUN; fi
+if [ "$DRY_RUN" -eq 0 ]; then
+  case "${RCLONE_DRY_RUN:-}" in
+    ''|0|f|F|false|FALSE|False) ;;
+    *)
+      echo "gdrive-bisync: RCLONE_DRY_RUN=$RCLONE_DRY_RUN no ambiente recusado — para simular passe --dry-run. Nada foi feito (#17747)" >&2
+      exit 2
+      ;;
+  esac
+fi
 
 # Grava um carimbo de forma atômica (tmp + mv). Falha de escrita só avisa:
 # o carimbo é sinal pro alarme, nunca motivo pra mudar o exit do sync.

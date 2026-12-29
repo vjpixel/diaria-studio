@@ -35,7 +35,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { isMainModule, parseArgs } from "./cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./cli-args.ts";
 import { getMachineId } from "./machine-id.ts";
 import { logEvent } from "./run-log.ts";
 
@@ -446,7 +446,8 @@ export function recordClariceEnvioCreditCap(
 }
 
 // CLI guard: só executa como main module, importável sem efeito colateral.
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-envio-halt.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const { values, flags } = parseArgs(process.argv.slice(2));
   const root = process.cwd();
   if (flags.has("accept-base") || "accept-base" in values) {

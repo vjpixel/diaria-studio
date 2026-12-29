@@ -33,7 +33,7 @@
  */
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
@@ -203,4 +203,5 @@ async function main(): Promise<number> {
   return 0;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-video-do-mes.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) runCli(main);

@@ -119,7 +119,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunValue, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
@@ -1644,6 +1644,7 @@ async function runCortesOnly(dirs: string[], cortesDir: string, dryRun: boolean)
   return exit;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "shorts-corte-timer.ts", ["clear-sending"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   runCli(main, { onError: (e) => console.error("shorts-corte-timer:", e instanceof Error ? e.message : e) });
 }

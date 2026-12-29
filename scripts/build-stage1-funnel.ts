@@ -23,7 +23,7 @@
 
 import { existsSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import { FUNNEL_MANIFEST_FILE, buildStage1FunnelFromDisk, type Stage1FunnelManifest } from "./lib/stage1-funnel.ts";
 
@@ -71,4 +71,5 @@ function main(): void {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "build-stage1-funnel.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) main();

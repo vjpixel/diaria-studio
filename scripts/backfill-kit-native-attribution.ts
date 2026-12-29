@@ -43,7 +43,7 @@
  */
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule, parseArgs as parseCliArgs } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, parseArgs as parseCliArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { montarPlanoNativo, type KitSubscriberComAtribuicao } from "./lib/kit-attribution.ts";
 import { listAllKitSubscribers, updateSubscriberFields } from "./lib/kit-subscribers.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
@@ -134,6 +134,7 @@ export async function main(rootDirOverride?: string): Promise<void> {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "backfill-kit-native-attribution.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     process.stderr.write(

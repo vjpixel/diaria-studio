@@ -1,7 +1,7 @@
 /** #16273 + #16431: o vídeo único entra na conferência de hashes entre a prévia e o `aprovar`. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { slideInputsHash, slideRecordPath, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
@@ -36,6 +36,13 @@ describe("aprovar confere o vídeo único da prévia", () => {
       t.mock.method(console, "log", () => {});
       preview(ed);
       assert.ok(existsSync(join(dir, PREVIEW_HASHES)));
+      // #17653: o aviso do slide aparece na página, não só no `status`.
+      const page = () => readFileSync(join(ed, "_internal/carrossel/previa/index.html"), "utf8");
+      assert.ok(!page().includes("corta 9% do pé"));
+      const aviso = JSON.stringify({ hash: slideInputsHash(dir, cena, 3, "video"), avisos: "[aviso] o quadro pronto corta 9% do pé" });
+      writeFileSync(slideRecordPath(dir, 3), aviso);
+      preview(ed);
+      assert.ok(page().includes("slide 3: [aviso] o quadro pronto corta 9% do pé"), "aviso fora da prévia");
       const check = () => assertMatchesPreview({ destaque: "d1", dir });
 
       assert.doesNotThrow(check);

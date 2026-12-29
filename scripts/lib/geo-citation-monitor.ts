@@ -87,6 +87,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { appendFileWithRetry } from "./source-runs.ts";
 import { estimateCallCostUsd } from "./pricing.ts";
+import { isSyncConflictCopyName } from "./sync-conflict-copy.ts";
 
 /** Perguntas fixas, pt-BR, relevantes ao posicionamento da diar.ia.br —
  * newsletter diária de IA, cursos, livros, jogo "É IA?". Fixo de propósito
@@ -1847,7 +1848,7 @@ export function detectProviderDrop(
  * escopo de qualquer PR de código (ver docstring de `listSafeBackupConflictFiles`
  * em `scripts/geo-citation-monitor.ts` pro wrapper de I/O). */
 export function detectSafeBackupConflictFiles(filenames: readonly string[]): string[] {
-  return filenames.filter((f) => f.includes("-safeBackup-"));
+  return filenames.filter(isSyncConflictCopyName); // #17687: também `.conflictN` (rclone)
 }
 
 // ---------------------------------------------------------------------------

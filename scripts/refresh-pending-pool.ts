@@ -89,7 +89,7 @@ import { fileURLToPath } from "node:url";
 import Papa from "papaparse";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { loadBeehiivConfig } from "./lib/beehiiv-config.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { maskForLog } from "./lib/shared/email-mask.ts";
 import { fetchPendingBeehiivSubscriptions, type BeehiivPendingSubscription } from "./sync-pending-to-brevo.ts";
 import { parseLimitArg } from "./verify-pending-emails-mv.ts";
@@ -322,6 +322,7 @@ async function main(): Promise<void> {
   );
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "refresh-pending-pool.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     process.stderr.write(`[refresh-pending-pool] erro fatal: ${(e as Error).message}\n`);

@@ -70,7 +70,7 @@ import { monthlyDir as resolveMonthlyDir, cycleToYymm } from "./lib/mensal/month
 import { assertNoAbTestForSingleHtmlPath } from "./lib/clarice-ab-test.ts";
 import { loadSendsSummary, parseBlocksArg, type SendsSummaryEntry } from "./lib/send-plan.ts";
 import { CELLS } from "./clarice-split-cells.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { SEND_HOUR_UTC } from "./lib/clarice-wave-plan.ts"; // #7047
 import { assertScheduleLeadTime } from "./lib/schedule-guard.ts"; // #7047
 import { rewriteAmazonAffiliateTagsInText, assertNoAmazonAffiliateTagIssues } from "./lib/amazon-affiliate.ts"; // #8059
@@ -769,6 +769,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   console.log(JSON.stringify({ created: campaigns.length, scheduled: campaigns.filter((c) => c.status === "scheduled").length }, null, 2));
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-schedule-sends.ts", ["create", "schedule", "send-test", "update-html"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(String(e?.stack || e));

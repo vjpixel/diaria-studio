@@ -51,7 +51,7 @@
  *
  * Exit: 0 ok; 1 erro de API/credencial ausente; 2 uso.
  */
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { BING_API_BASE } from "./lib/bing.ts";
 
@@ -253,7 +253,8 @@ async function main(): Promise<number> {
   return 0;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "bing-add-site.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main()
     .then((code) => {
       process.exitCode = code;

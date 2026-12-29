@@ -69,7 +69,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { renderHaltBanner, renderWarningBanner } from "./lib/gate-banner.ts";
-import { readFileArgs, parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { readFileArgs, parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import {
   sendPushNotification,
@@ -324,6 +324,7 @@ async function main(): Promise<void> {
 // `exit` de DENTRO do parser (`parseHaltBannerArgs` devolve `null`, quem sai
 // é `main()`). O que não pode rodar na importação é `main()` — e é ela que
 // o guard protege.
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "render-halt-banner.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main();
 }

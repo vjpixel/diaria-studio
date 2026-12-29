@@ -407,6 +407,14 @@ describe("escritor único e task agendada (#10746)", () => {
     assert.equal(await ingestMain(["--db", join(dbDir, "store.db"), "--write"], fetchW, envVars), 1);
   });
 
+  it("cópia .conflictN do banco aborta a escrita (#17687)", async () => {
+    const fetchW = await workerWith(new FakeKv());
+    const dbDir = join(mkdtempSync(join(tmpdir(), "kit-webhooks-conflictn-")), "diaria-subscribers");
+    mkdirSync(dbDir, { recursive: true });
+    writeFileSync(join(dbDir, "store.db.conflict1"), "");
+    assert.equal(await ingestMain(["--db", join(dbDir, "store.db"), "--write"], fetchW, envVars), 1);
+  });
+
   it("#10788: --write sem KIT_EVENTS_* sai 1 (canal ligado, nunca no-op silencioso)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kit-webhooks-noenv-10788-"));
     const dbPath = join(dir, "diaria-subscribers", "store.db");

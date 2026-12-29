@@ -819,6 +819,16 @@ describe("detectSiblingConflictFiles", () => {
     assert.deepEqual(detectSiblingConflictFiles(["captura-log.jsonl", "outro.json"], "captura-log.jsonl"), []);
   });
 
+  it("detecta .conflictN do rclone bisync, inclusive em cadeia e de cópia por máquina (#17687)", () => {
+    const copies = [
+      "captura-log.jsonl.conflict1",
+      "captura-log.jsonl.conflict2.conflict1",
+      "captura-log-Neo.jsonl.conflict1",
+    ];
+    const files = ["captura-log.jsonl", "outro.jsonl.conflict1", "_conflitos-261117", ...copies];
+    assert.deepEqual(detectSiblingConflictFiles(files, "captura-log.jsonl"), copies);
+  });
+
   it("funciona pro .db (diaria-subscribers-safeBackup-0001.db)", () => {
     const files = ["diaria-subscribers.db", "diaria-subscribers-safeBackup-0001.db"];
     assert.deepEqual(detectSiblingConflictFiles(files, "diaria-subscribers.db"), ["diaria-subscribers-safeBackup-0001.db"]);
@@ -1024,6 +1034,38 @@ describe("main() — Passo 1, ingestão de roster (#7174)", () => {
     });
     assert.equal(process.exitCode, 1);
     assert.equal(calledRoster, false, "guard de conflito roda ANTES de listar o roster");
+    process.exitCode = originalExit;
+  });
+
+  it("cópia .conflictN do captura-log aborta a escrita do roster (#17687)", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "diaria-kit-roster-conflictn-"));
+    const metricsDir = resolve(tmp, "data/metrics");
+    mkdirSync(metricsDir, { recursive: true });
+    writeFileSync(resolve(metricsDir, "captura-log.jsonl.conflict1"), "");
+
+    let calledRoster = false;
+    const originalExit = process.exitCode;
+    await main(
+      [
+        "--db", resolve(tmp, "data/diaria-subscribers/diaria-subscribers.db"),
+        "--manifest", resolve(tmp, "data/diaria-subscribers/kit-ingest-manifest.json"),
+        "--captura-log", resolve(metricsDir, "captura-log.jsonl"),
+        "--write",
+      ],
+      {
+        listAllBroadcasts: async () => [],
+        readOnboardingExclusion: neutralOnboardingExclusion,
+        fetchAudience: async () => ({ emails: [], descartadas: 0 }),
+        getBroadcastStats: async () => makeStats(0),
+        sleep: async () => {},
+        listAllRosterSubscribers: async () => {
+          calledRoster = true;
+          return [makeKitSub()];
+        },
+      },
+    );
+    assert.equal(process.exitCode, 1);
+    assert.equal(calledRoster, false);
     process.exitCode = originalExit;
   });
 
