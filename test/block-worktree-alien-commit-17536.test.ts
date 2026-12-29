@@ -108,7 +108,7 @@ describe("#17536: git mais lento que o prazo não libera o commit em silêncio",
   it("só a leitura do HEAD estoura: branch trocada por baixo segue negada", () => {
     withFixture(({ wt, hook }) => {
       git(["checkout", "-q", "-b", "develop/outra"], wt);
-      assert.equal(hook("sessao-dona", "--abbrev-ref").deny, BLOCK_REASON_BRANCH_DIVERGE);
+      assert.equal(hook("sessao-dona", "symbolic-ref").deny, BLOCK_REASON_BRANCH_DIVERGE);
     });
   });
 

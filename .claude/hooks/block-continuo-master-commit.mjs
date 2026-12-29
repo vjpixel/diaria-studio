@@ -18,8 +18,10 @@
 // `eval`/`$(...)` dinâmicos, scripts que chamam git internamente, git em
 // arquivo .sh executado. Fail-open em erro do hook.
 import { execFileSync } from "node:child_process";
-import { resolve as resolvePath } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
+import { headStateFromFs } from "./lib/git-head-fs.mjs";
 
 const GUARDED = new Set(["commit", "merge", "cherry-pick", "revert", "am"]);
 const PREFIXES = new Set(["env", "command", "sudo", "time", "nohup", "exec", "!"]);
@@ -180,19 +182,42 @@ export function isProtectedBranch(branch) {
   return branch === "master" || branch === "main";
 }
 
-export function getHeadBranch(cwd) {
+/** Raiz do checkout que contém `cwd`, pelo disco; `null` se `cwd` não existe. */
+function checkoutRootFromFs(cwd) {
+  // Sem isto um `cd` para pasta ainda não criada herdaria a branch do repo de cima.
+  if (!existsSync(cwd)) return null;
+  for (let cur = resolvePath(cwd); ; ) {
+    if (existsSync(join(cur, ".git"))) return cur;
+    const parent = dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
+}
+
+/**
+ * Branch do HEAD em `cwd`; `null` com HEAD destacado. Com o git em falha ou
+ * além do prazo, lê o disco (#17582); sem resposta dos dois, devolve `null`
+ * (fail-open) e chama `onUnverified`.
+ */
+export function getHeadBranch(cwd, onUnverified = () => {}) {
   try {
-    const out = execFileSync("git", ["symbolic-ref", "--short", "-q", "HEAD"], {
+    // Sem `--short`: com tag homônima ele devolve `heads/master`.
+    const out = execFileSync("git", ["symbolic-ref", "-q", "HEAD"], {
       cwd,
       encoding: "utf8",
       timeout: 1000,
       windowsHide: true,
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
-    return out || null;
-  } catch {
-    return null;
+    if (out) return out.replace(/^refs\/heads\//, "");
+  } catch (err) {
+    // status 1 com `-q` é o git respondendo "HEAD destacado".
+    if (err?.status === 1) return null;
   }
+  const root = checkoutRootFromFs(cwd);
+  const state = root ? headStateFromFs(root) : { kind: "error" };
+  if (state.kind === "error") onUnverified(cwd);
+  return state.kind === "branch" ? state.name : null;
 }
 
 export const BLOCK_REASON =
@@ -201,12 +226,12 @@ export const BLOCK_REASON =
   "(`.claude/worktrees/`) antes de commitar — commit em master do checkout compartilhado vira " +
   "commit órfão concorrente com outras sessões.";
 
-export function decide(payload, env = process.env, headBranch = getHeadBranch) {
+export function decide(payload, env = process.env, headBranch = getHeadBranch, onUnverified = () => {}) {
   if (!isContinuoSession(env)) return null;
   if (payload?.tool_name && payload.tool_name !== "Bash") return null;
   const base = typeof payload?.cwd === "string" && payload.cwd !== "" ? payload.cwd : process.cwd();
   for (const op of findGuardedOps(payload?.tool_input?.command, base)) {
-    if (isProtectedBranch(headBranch(op.dir))) return BLOCK_REASON;
+    if (isProtectedBranch(headBranch(op.dir, onUnverified))) return BLOCK_REASON;
   }
   return null;
 }
@@ -243,7 +268,19 @@ if (_argv1 && import.meta.url === pathToFileURL(_argv1).href) {
  */
 export function runHook(data, write = (s) => process.stdout.write(s)) {
     try {
-      const reason = decide(JSON.parse(data || "{}"));
+      // #17582: o que não deu para conferir vira `systemMessage` se o commit passar.
+      const unverified = new Set();
+      const reason = decide(JSON.parse(data || "{}"), process.env, getHeadBranch, (dir) =>
+        unverified.add(
+          `block-continuo-master-commit: operação git em ${dir} liberada sem conferir a branch ` +
+            "(git falhou ou estourou o prazo, e o disco não respondeu; #17582).",
+        ),
+      );
+      if (!reason && unverified.size > 0) {
+        const message = [...unverified].join("\n");
+        process.stderr.write(message + "\n");
+        write(JSON.stringify({ systemMessage: message }));
+      }
       if (reason) {
         write(
           JSON.stringify({
