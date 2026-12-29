@@ -9,9 +9,11 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { submitSignup } from "./_helpers/signup-submit.ts";
-import { addMobileHead, patchSignupEmailHash } from "../scripts/migrate-p-viewport-email.ts";
-import { buildArchivePageHtml, MOBILE_FIX_STYLE, VIEWPORT_META } from "../scripts/lib/site-archive-pages.ts";
+import { addMobileHead, fixNavOrder, patchSignupEmailHash } from "../scripts/migrate-p-viewport-email.ts";
+import { buildArchivePageHtml, MOBILE_FIX_MARKER, MOBILE_FIX_STYLE, VIEWPORT_META } from "../scripts/lib/site-archive-pages.ts";
 import { externalizeInlineBlocks } from "../scripts/lib/site-shared-assets.ts";
+import { backfillArchivePageOnDisk } from "../scripts/lib/site-archive-page-backfill.ts";
+import { injectSiteNavAfterBodyOpen } from "../scripts/lib/shared/site-nav.ts";
 
 const PUBLIC = resolve(import.meta.dirname, "..", "workers/site/public");
 const asset = (name: string) => readFileSync(resolve(PUBLIC, "assets/comum", name), "utf8");
@@ -73,10 +75,62 @@ describe("viewport e CSS de celular (#17734)", () => {
     }
   });
 
+  it("toda página de edição tem um só link do CSS de celular", () => {
+    const wrong = pages.filter(({ html }) => {
+      const links = [...html.matchAll(/href="\/assets\/comum\/([0-9a-f]+\.css)"/g)];
+      return links.filter(([, name]) => asset(name).includes(MOBILE_FIX_MARKER)).length !== 1;
+    });
+    assert.deepEqual(wrong.map((p) => p.slug), []);
+  });
+
+  const none = () => undefined;
+
   it("addMobileHead é idempotente", () => {
-    const once = addMobileHead('<head><meta charset="utf-8"></head>');
+    const once = addMobileHead('<head><meta charset="utf-8"></head>', none)!;
     assert.ok(once.includes(VIEWPORT_META));
-    assert.equal(addMobileHead(once), once);
+    assert.equal(addMobileHead(once, none), once);
+  });
+
+  it("addMobileHead troca o link de uma versão anterior em vez de somar", () => {
+    const current = addMobileHead('<head><meta charset="utf-8"></head>', none)!;
+    const old = current.replace(/[0-9a-f]{16}\.css/, "aaaaaaaaaaaaaaaa.css");
+    const other = '<link rel="stylesheet" href="/assets/comum/bbbbbbbbbbbbbbbb.css">';
+    const cssOf = (n: string) => (n.startsWith("aaaa") ? `${MOBILE_FIX_MARKER} a{}` : "b{}");
+    assert.equal(addMobileHead(old + other, cssOf), current + other);
+  });
+
+  it("addMobileHead devolve null sem o <meta charset> esperado", () => {
+    assert.equal(addMobileHead("<head></head>", none), null);
+  });
+});
+
+describe("menu do site antes da nav de edições (#17751)", () => {
+  const order = (html: string) => [html.indexOf('<nav class="dnav"'), html.indexOf('<nav class="archive-nav"')];
+
+  it("vale para todas as páginas de edição publicadas", () => {
+    const wrong = pages.filter(({ html }) => {
+      const [site, edition] = order(html);
+      return edition >= 0 && (site < 0 || edition < site);
+    });
+    assert.deepEqual(wrong.map((p) => p.slug), []);
+  });
+
+  it("o backfill da edição nova põe a nav depois do menu que a página já tem", () => {
+    const page = injectSiteNavAfterBodyOpen(
+      '<html lang="pt-BR"><head><title>x</title></head><body><h1>x</h1></body></html>',
+      { active: "edicoes" },
+    );
+    const { html } = backfillArchivePageOnDisk(page, { slug: "x", prev: { slug: "y", title: "Y" } });
+    const [site, edition] = order(html);
+    assert.ok(site >= 0 && edition > site, `menu em ${site}, nav de edições em ${edition}`);
+  });
+
+  it("fixNavOrder só troca a posição e é idempotente", () => {
+    const menu = '<nav class="dnav" data-site-nav="global"><a>m</a></nav>';
+    const edition = '<nav class="archive-nav"><a>a</a></nav>';
+    const fixed = fixNavOrder(`<body>${edition}\n${menu}<h1></h1></body>`);
+    assert.equal(fixed, `<body>\n${menu}${edition}<h1></h1></body>`);
+    assert.equal(fixNavOrder(fixed), fixed);
   });
 });
 
