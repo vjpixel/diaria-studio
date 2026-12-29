@@ -157,3 +157,43 @@ describe("limpeza da cópia do trem (#17448)", () => {
     assert.deepEqual(runner.warnings, []);
   });
 });
+
+describe("cleanupIntegrationBranch de dentro de um worktree (#17873)", () => {
+  it("remoção parcial resgata para o data/ do checkout principal, não do worktree", () =>
+    withRepo(({ main, copies, git }) => {
+      const linked = join(copies, "..", "linked");
+      git("worktree", "add", "-q", "--detach", linked);
+      mkdirSync(join(main, "data"));
+      mkdirSync(join(linked, "data"));
+      // Sobra da remoção parcial: sem `.git`, com um arquivo que o repo não tem.
+      const leftover = join(copies, "merge-train-parcial");
+      mkdirSync(leftover, { recursive: true });
+      writeFileSync(join(leftover, "so-aqui.txt"), "conteúdo fora do repositório\n");
+
+      const warnings: string[] = [];
+      const runner: TrainRunner = {
+        ...createRealTrainRunner(main),
+        exec: (_cmd, args) =>
+          args[0] === "worktree" && args[1] === "remove"
+            ? { ok: false, stdout: "", stderr: "falha parcial" }
+            : { ok: true, stdout: "", stderr: "" },
+        warn: (m) => void warnings.push(m),
+      };
+
+      const previous = process.cwd();
+      process.chdir(linked);
+      try {
+        const res = cleanupIntegrationBranch(runner, "merge-train/x", leftover, process.cwd());
+        assert.equal(res.ok, true, warnings.join("\n"));
+      } finally {
+        process.chdir(previous);
+      }
+
+      const rescueRoot = join(main, "data", "worktree-rescue");
+      assert.equal(existsSync(rescueRoot), true, warnings.join("\n"));
+      const saved = readdirSync(rescueRoot, { recursive: true }).map(String);
+      assert.ok(saved.some((f) => basename(f) === "so-aqui.txt"), saved.join(", "));
+      assert.equal(existsSync(join(linked, "data", "worktree-rescue")), false);
+      assert.equal(existsSync(leftover), false);
+    }));
+});
