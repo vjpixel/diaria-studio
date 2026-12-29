@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Mon, 28 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Tue, 29 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Usa o Claude no Desktop? Ele podia vasculhar sua máquina</title>
+      <link>https://diar.ia.br/p/usa-o-claude-no-desktop-ele-podia-vasculhar-sua-maquina</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/usa-o-claude-no-desktop-ele-podia-vasculhar-sua-maquina</guid>
+      <pubDate>Tue, 29 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Criptografia que protege a internet corre mais risco | De carteiro a desenvolvedor web: os cargos que devem encolher</description>
+    </item>
     <item>
       <title>Quem manda nos agentes da Anthropic? Outros agentes</title>
       <link>https://diar.ia.br/p/quem-manda-nos-agentes-da-anthropic-outros-agentes</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/meta-ai-gera-flavio-22-e-trava-com-lula</guid>
       <pubDate>Thu, 15 Oct 2026 09:00:00 GMT</pubDate>
       <description>Você pagaria US$ 30 por Grok, Cursor e X juntos? | Google Play agora roda o app que você mesmo criou</description>
-    </item>
-    <item>
-      <title>OAB-SP vai à Justiça contra a startup Enter</title>
-      <link>https://diar.ia.br/p/oab-sp-vai-a-justica-contra-a-startup-enter</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/oab-sp-vai-a-justica-contra-a-startup-enter</guid>
-      <pubDate>Wed, 14 Oct 2026 09:00:00 GMT</pubDate>
-      <description>Anthropic roda modelo em 15 TV boxes de US$ 55 | Assina o Gemini Pro? O Argon já chegou para você</description>
     </item>
   </channel>
 </rss>
