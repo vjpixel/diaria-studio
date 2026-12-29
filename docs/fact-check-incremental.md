@@ -35,6 +35,20 @@ fora do escopo. Também recusa sem plano parcial, sem `fact-check.json` anterior
 ou com parcial anterior ao plano. Recusado: `npx tsx scripts/run-fact-checker.ts
 --edition-dir {EDITION_DIR}/ --full` e refazer completo.
 
+## Pool incremental por item (#17634)
+
+O carimbo guarda os segmentos do pool (`unit_hashes.pool_segments`): cada item
+das seções secundárias (texto + fontes lidas), o `## um`, o `rest` (tudo o mais)
+e os boxes de divulgação. Box isolado por `---`, com link e sem linha de corpo
+de destaque, fica fora do hash: trocar o box não pede agente. Cada claim
+`secondary` pertence aos segmentos checados que contêm o `context` dele:
+
+- item removido ou box trocado: os claims dele saem no passo 2, sem agente;
+- item novo ou alterado: `PARCIAL` com `pool_items`, e o parcial precisa ecoar
+  a mesma lista;
+- `rest` mudado, claim sem segmento identificável ou carimbo sem
+  `pool_segments`: o pool inteiro é checado de novo.
+
 O `--check-blocking`, o DEFASADO e o exit 2 valem iguais nos três casos,
 sempre sobre o conteúdo final. Na dúvida sobre um claim que cruza destaques,
 `--full`.
