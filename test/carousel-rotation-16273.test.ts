@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import sharp from "sharp";
-import { applyCoverTitle, approvedCoverTitle, buildPlan, effectiveState, parseReview, repaintable, sourceText, textProblems, textZonePct, toMeasurement, writeSpec, type ItemState } from "../scripts/carrossel-rodizio.ts";
-import { composeStill } from "../scripts/carrossel-narrativo.ts";
+import { applyCoverTitle, approvedCoverTitle, buildPlan, effectiveState, parseReview, PE_FOLGA, repaintable, sourceText, textProblems, textZonePct, toMeasurement, writeSpec, type ItemState } from "../scripts/carrossel-rodizio.ts";
+import { composeStill, writeReviewSheet } from "../scripts/carrossel-narrativo.ts";
 import { AgentCallError, askProjectAgent, parseJsonReply } from "../scripts/lib/claude-agent-call.ts";
 import { ClaudeCliError } from "../scripts/lib/claude-cli-subprocess.ts";
 import { formatRotationReport, FULL_ROTATION_EDITIONS, readRotationConfig, rotationFor, summarizeRotation, type RotationMeasurement } from "../scripts/lib/carousel-rotation.ts";
@@ -131,6 +131,42 @@ describe("#16273 produção automática", () => {
     const longo = await textZonePct({ titulo: "Um título que ocupa duas linhas do slide", texto: "palavra ".repeat(10) }, 2, "desenho");
     assert.ok(curto < longo, `${curto} < ${longo}`);
     assert.ok(curto > 10 && longo < 50, `${curto} ${longo}`);
+  });
+  it("#17653: PE_FOLGA é igual no TypeScript e no pintura.py", () => {
+    const py = readFileSync(new URL("../scripts/carrossel/pintura.py", import.meta.url), "utf8");
+    assert.equal(Number(/^PE_FOLGA = ([\d.]+)/m.exec(py)?.[1]), PE_FOLGA);
+  });
+  it("#17653: no video, a área do texto é medida na folha já recortada", async () => {
+    const cena = { titulo: "Um título que ocupa duas linhas do slide", texto: "palavra ".repeat(10) };
+    const desenho = await textZonePct(cena, 2, "desenho");
+    const video = await textZonePct(cena, 2, "video");
+    // Desfaz a conta do desenho (3% + 94%) para achar o pé do texto, com o erro do arredondamento.
+    const t = (desenho / 100 - 0.03) / 0.94;
+    const esperado = (100 * (t + 0.07)) / 1.07 / (1 - PE_FOLGA);
+    assert.ok(Math.abs(video - esperado) <= 1.5, `${video} != ${esperado}`);
+  });
+  it("#17653: folha do revisor é recortada no video, cópia no desenho e no recorte que falha", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "folha-"));
+    const sheet = join(dir, "roteiro-1.jpg");
+    writeFileSync(sheet, await sharp({ create: { width: 800, height: 1000, channels: 3, background: "#a00" } }).jpeg().toBuffer());
+    const calls: string[][] = [];
+    const recorte = async (args: string[]) => {
+      calls.push(args);
+      writeFileSync(args[2], "recortada");
+    };
+    const video = join(dir, "video.jpg");
+    await writeReviewSheet(sheet, video, 1, false, recorte);
+    assert.deepEqual(calls, [["revisao", sheet, video]]);
+    assert.equal(readFileSync(video, "utf8"), "recortada");
+    const desenho = join(dir, "desenho.jpg");
+    await writeReviewSheet(sheet, desenho, 1, true, recorte);
+    assert.equal(calls.length, 1);
+    assert.equal((await sharp(desenho).metadata()).width, 1600);
+    const falha = join(dir, "falha.jpg");
+    await writeReviewSheet(sheet, falha, 1, false, async () => {
+      throw new Error("folha recusada");
+    });
+    assert.equal((await sharp(falha).metadata()).width, 1600);
   });
   it("veredito do revisor: cena sem resposta ou reprovada sem conserto é erro, nunca aprovação", () => {
     assert.deepEqual(parseReview({ cenas: [{ n: 2, ok: true }] }, [2]).map((c) => c.ok), [true]);

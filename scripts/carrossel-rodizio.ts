@@ -204,7 +204,7 @@ export function coverTitleProblem(ed: string, item: { destaque: string; id: stri
 }
 
 /** Igual a PE_FOLGA em pintura.py: a folha do revisor vem sem essa fração do pé. */
-const PE_FOLGA = 0.06;
+export const PE_FOLGA = 0.06;
 
 /**
  * Quanto do alto da PINTURA o texto real do slide cobre, em %, com 30 px de folga. A montagem corta a

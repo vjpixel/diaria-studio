@@ -330,6 +330,17 @@ export function collectSlides(dir: string, cenas: NarrativeScene[], acceptWarnin
   return slides;
 }
 
+/** Folha que o revisor vê: recortada como o quadro final, ou a crua no `desenho` e quando o recorte falha. */
+export async function writeReviewSheet(sheet: string, out: string, n: number, still: boolean, run: (args: string[]) => Promise<unknown>): Promise<void> {
+  // `desenho` é uma pintura parada: vai como está.
+  const cropped = !still && (await run(["revisao", sheet, out]).then(() => true, (e: Error) => {
+    // Folha que o recorte recusa: o revisor vê a crua, e o `pintar` acusa o mesmo erro.
+    console.warn(`cena ${n}: ${e.message}`);
+    return false;
+  }));
+  if (!cropped) await sharp(sheet).resize(1600).jpeg({ quality: 85 }).toFile(out);
+}
+
 async function upload(dir: string, spec: NarrativeSpec, editionDir: string, acceptWarnings: boolean): Promise<number> {
   const edition = basename(editionDir);
   if (!/^\d{6}$/.test(edition) || !existsSync(join(editionDir, "_internal"))) throw new Error(`--edition-dir: ${editionDir} não é uma edição`);
@@ -443,17 +454,7 @@ async function main(): Promise<number> {
   const storyboardHash = (n: number) => sha(readFileSync(at(`roteiro-${n}.jpg`)));
 
   if (step === "revisao") {
-    for (const n of scenes) {
-      const sheet = at(`roteiro-${n}.jpg`);
-      const out = at(`revisao-${n}.jpg`);
-      // `desenho` é uma pintura parada: vai como está.
-      const cropped = !still && (await runPython(python(), ["revisao", sheet, out]).then(() => true, (e: Error) => {
-        // Folha que o recorte recusa: o revisor vê a crua, e o `pintar` acusa o mesmo erro.
-        console.warn(`cena ${n}: ${e.message}`);
-        return false;
-      }));
-      if (!cropped) await sharp(sheet).resize(1600).jpeg({ quality: 85 }).toFile(out);
-    }
+    for (const n of scenes) await writeReviewSheet(at(`roteiro-${n}.jpg`), at(`revisao-${n}.jpg`), n, still, (args) => runPython(python(), args));
     return 0;
   }
 
