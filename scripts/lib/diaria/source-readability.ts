@@ -27,6 +27,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { InvariantViolation } from "../invariant-checks/types.ts";
 import { readPoolDescriptionsApplied, readPoolSourcesManifest } from "./pool-sources.ts";
+import { readEditorLinks } from "./editor-links.ts"; // #17580
 
 /**
  * Vereditos de `verify-accessibility.ts` em que o texto da página não chegou
@@ -383,7 +384,10 @@ export function checkSourceNotRead(editionDir: string): InvariantViolation[] {
   const items = findUnreadItemsInEdition(approved, md, readSourceDownloads(internalDir));
   if (items.length === 0) return dropped;
   const acks = readSourceNotReadAcks(internalDir);
-  const fmt = (i: UnreadItemInEdition) => `${i.highlight ? "[DESTAQUE] " : ""}"${i.title}" (${i.reason}) ${i.url}`;
+  // #17580: quem decide cortar precisa saber que o item é o envio do editor.
+  const fromEditor = new Set(readEditorLinks(internalDir).map((l) => l.url));
+  const fmt = (i: UnreadItemInEdition) =>
+    `${i.highlight ? "[DESTAQUE] " : ""}${fromEditor.has(i.url) ? "[enviado pelo editor] " : ""}"${i.title}" (${i.reason}) ${i.url}`;
   const blocking = items.filter((i) => !i.highlight && !acks.has(i.url));
   const highlights = items.filter((i) => i.highlight);
   const acked = items.filter((i) => !i.highlight && acks.has(i.url));

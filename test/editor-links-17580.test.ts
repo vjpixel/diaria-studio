@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { clusterCategorized } from "../scripts/topic-cluster.ts";
 import { collectAutoExtraCandidates } from "../scripts/lib/fact-check-extra-sources.ts";
 import { checkEditorLinkFate, resolveEditorLinkFates } from "../scripts/lib/diaria/editor-links.ts";
+import { checkSourceNotRead } from "../scripts/lib/diaria/source-readability.ts";
 import { swapPoolLink, swapUnreadEditorLinks } from "../scripts/swap-pool-link.ts";
 
 // #17580 (261229): dois links do editor sobre a mesma história; o ilegível
@@ -98,6 +99,21 @@ describe("#17580 — destino de cada link no gate", () => {
     const e = edition({ "tmp-articles-raw.json": [] }, "");
     try {
       assert.deepEqual(checkEditorLinkFate(e.dir), []);
+    } finally {
+      e.done();
+    }
+  });
+});
+
+describe("#17580 — source-not-read marca o envio do editor", () => {
+  it("item ilegível enviado pelo editor sai identificado", () => {
+    const item = { ...RAW[0], source_readable: false, source_unreadable_reason: "403" };
+    const e = edition(
+      { "tmp-articles-raw.json": RAW, "01-approved.json": { radar: [item] } },
+      `**RADAR**\n\n**[Device check disabled](${BLOCKED})**\nResumo.\n`,
+    );
+    try {
+      assert.match(checkSourceNotRead(e.dir).map((v) => v.message).join("\n"), /\[enviado pelo editor\] /);
     } finally {
       e.done();
     }
