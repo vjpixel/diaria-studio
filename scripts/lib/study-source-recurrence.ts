@@ -206,6 +206,32 @@ function daysBetween(from: string, to: string): number {
   return (ms(to) - ms(from)) / 86_400_000;
 }
 
+/**
+ * Publicadores que são assunto de notícia o tempo todo: "mesma instituição" com
+ * eles não indica o mesmo estudo (medição do #17603: 4,4 pares extras por
+ * edição com eles, 0,06 sem).
+ */
+const NEWSMAKERS = new Set(["anthropic", "openai", "deepmind", "google", "microsoft", "meta", "nvidia", "amazon", "apple"]);
+
+function studyPublishers(it: StudyItem): string[] {
+  const text = textOf(it);
+  if (!DOC_RE.test(norm(text)) && detectReports(text).size === 0) return [];
+  const ids = detectPublishers(text);
+  for (const p of PUBLISHERS) if (isPublisherHost(it.url, p.id)) ids.add(p.id);
+  return [...ids].filter((id) => !NEWSMAKERS.has(id));
+}
+
+/**
+ * #17603: instituições de pesquisa em comum entre dois itens que falam de um
+ * estudo/relatório. Só serve para LISTAR o par para o `dedup-judge` julgar, por
+ * isso não exige número nem nome do relatório (a matéria da Exame na 261229 não
+ * citava "Future of Jobs") e conta a fonte primária (host).
+ */
+export function sharedStudyPublishers(a: StudyItem, b: StudyItem): string[] {
+  const other = new Set(studyPublishers(b));
+  return studyPublishers(a).filter((id) => other.has(id));
+}
+
 const warningOf = (it: StudyItem, m: PastStudyItem, publisher: string) => ({
   item_label: it.label, item_title: it.title, item_url: it.url,
   matched_edition: m.aammdd, matched_label: m.label, matched_title: m.title, matched_url: m.url,
