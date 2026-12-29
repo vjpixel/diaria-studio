@@ -8,3 +8,7 @@ export declare const TEST_SUITE_EMPTY_DIR_ENV: "DIARIA_TEST_SUITE_EMPTY_DIR";
 export declare function withTestSuiteBarrier(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 export declare function isLocalHost(host: string | null | undefined): boolean;
 export declare function isRealDataPath(p: string | Buffer | URL): boolean;
+export declare function linkTarget(
+  p: string,
+  deps?: { platform?: string; readlink?: (p: string) => string; realpath?: (p: string) => string },
+): string | null;

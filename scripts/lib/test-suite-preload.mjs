@@ -29,7 +29,7 @@ import net from "node:net";
 import os from "node:os";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep, win32 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const TEST_SUITE_ENV = "DIARIA_TEST_SUITE";
@@ -141,16 +141,36 @@ function mainCheckoutOf(root) {
 
 const fold = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
 
-/** `data/` deste checkout e do principal, com os realpaths (junção do Drive). */
-function realDataDirs(roots) {
-  const realpathOrNull = (p) => {
-    try {
-      return fs.realpathSync(p);
-    } catch {
-      return null;
+/**
+ * Alvo real de `p`, ou `null`. No Windows só lê o link, que fica no disco local:
+ * `realpath` abre o alvo a partir da raiz de `H:`, e o driver do Google Drive às
+ * vezes não devolve essa abertura (#17142, #17681).
+ */
+export function linkTarget(p, { platform = process.platform, readlink = fs.readlinkSync, realpath = fs.realpathSync } = {}) {
+  if (platform === "win32") {
+    let at = p;
+    for (let i = 0; i < 8; i++) {
+      let target;
+      try {
+        target = win32.resolve(win32.dirname(at), String(readlink(at)).replace(/^\\\\\?\\/, "")).replace(/\\$/, "");
+      } catch {
+        break; // não é link (ou não existe)
+      }
+      at = target;
+      // link para link só se segue no mesmo disco: ler o de fora já o abriria
+      if (win32.parse(at).root.toLowerCase() !== win32.parse(p).root.toLowerCase()) return at;
     }
-  };
-  return roots.flatMap((r) => [join(r, "data"), realpathOrNull(join(r, "data"))]).filter(Boolean).map(fold);
+  }
+  try {
+    return realpath(p);
+  } catch {
+    return null;
+  }
+}
+
+/** `data/` deste checkout e do principal, com os alvos reais (junção do Drive). */
+function realDataDirs(roots) {
+  return roots.flatMap((r) => [join(r, "data"), linkTarget(join(r, "data"))]).filter(Boolean).map(fold);
 }
 
 const checkoutRoots = () => [ROOT, mainCheckoutOf(ROOT)].filter(Boolean);
