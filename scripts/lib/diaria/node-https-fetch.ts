@@ -13,6 +13,41 @@ import https from "node:https";
 /** Inatividade do socket (sem byte indo nem vindo) antes de desistir. */
 export const NODE_HTTPS_IDLE_TIMEOUT_MS = 300_000;
 
+/**
+ * O corpo sai em fatias deste tamanho: num write só, no Windows o socket não
+ * registra atividade até o write inteiro terminar e o teto de inatividade
+ * estoura com o envio andando.
+ */
+const WRITE_CHUNK_BYTES = 256 * 1024;
+
+/**
+ * Escreve respeitando `drain` e fecha o request. Para se o request for
+ * destruído ou a resposta chegar antes; quem resolve a promessa é a resposta,
+ * o erro ou o timeout, nunca o `drain`.
+ */
+function writeInChunks(req: http.ClientRequest, body: Uint8Array): void {
+  let offset = 0;
+  let answered = false;
+  req.once("response", () => {
+    answered = true;
+  });
+  const pump = (): void => {
+    while (!answered && !req.destroyed) {
+      if (offset >= body.length) {
+        req.end();
+        return;
+      }
+      const chunk = body.subarray(offset, offset + WRITE_CHUNK_BYTES);
+      offset += chunk.length;
+      if (!req.write(chunk)) {
+        req.once("drain", pump);
+        return;
+      }
+    }
+  };
+  pump();
+}
+
 export function nodeHttpsFetch(url: string, init: RequestInit = {}, idleTimeoutMs = NODE_HTTPS_IDLE_TIMEOUT_MS): Promise<Response> {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
@@ -22,9 +57,13 @@ export function nodeHttpsFetch(url: string, init: RequestInit = {}, idleTimeoutM
       return;
     }
     const lib = target.protocol === "http:" ? http : https;
+    const bytes = typeof body === "string" ? Buffer.from(body) : body;
+    const headers: Record<string, string> = Object.fromEntries(new Headers(init.headers));
+    // Sem o tamanho declarado, escrever em fatias viraria `chunked`.
+    if (bytes) headers["content-length"] = String(bytes.byteLength);
     const req = lib.request(target, {
       method: init.method ?? "GET",
-      headers: Object.fromEntries(new Headers(init.headers)),
+      headers,
       // Conexão nova a cada ida: não herda o estado da que acabou de cair.
       agent: false,
     });
@@ -53,6 +92,7 @@ export function nodeHttpsFetch(url: string, init: RequestInit = {}, idleTimeoutM
         req.destroy();
       });
     });
-    req.end(body);
+    if (bytes) writeInChunks(req, bytes);
+    else req.end();
   });
 }

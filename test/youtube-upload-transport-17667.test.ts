@@ -165,6 +165,52 @@ describe("#17667 nodeHttpsFetch contra servidor local", () => {
     assert.equal(await res.text(), "forbidden");
   });
 
+  it("envio lento e contínuo, mais longo que o teto de inatividade, completa", async () => {
+    const size = 32 * 1024 * 1024;
+    const rate = 10 * 1024 * 1024; // ~3 s no total, com teto de 1 s
+    let got = 0;
+    let started = 0;
+    let lengthHeader: string | undefined;
+    let encoding: string | undefined;
+    const url = await listen((req, res) => {
+      lengthHeader = req.headers["content-length"];
+      encoding = req.headers["transfer-encoding"];
+      started = Date.now();
+      req.on("data", (d: Buffer) => {
+        got += d.length;
+        const ahead = (got / rate) * 1000 - (Date.now() - started);
+        if (ahead > 20) {
+          req.pause();
+          setTimeout(() => req.resume(), ahead);
+        }
+      });
+      req.on("end", () => res.end("ok"));
+      req.on("error", () => {});
+    });
+    const res = await nodeHttpsFetch(url, { method: "PUT", body: new Uint8Array(size) }, 1000);
+    assert.equal(res.status, 200);
+    assert.equal(got, size);
+    assert.equal(lengthHeader, String(size));
+    assert.equal(encoding, undefined);
+    assert.ok(Date.now() - started > 2000, "o envio precisa durar mais que o teto");
+  });
+
+  it("403 antecipado com corpo grande chega como resposta e o envio para", async () => {
+    const size = 32 * 1024 * 1024;
+    let got = 0;
+    const url = await listen((req, res) => {
+      req.on("data", (d: Buffer) => (got += d.length));
+      req.on("error", () => {});
+      // Sem `end`: fechar com o corpo por ler vira RST no Windows.
+      res.writeHead(403, { "content-length": "9" });
+      res.write("forbidden");
+    });
+    const res = await nodeHttpsFetch(url, { method: "PUT", body: new Uint8Array(size) }, 5000);
+    assert.equal(res.status, 403);
+    assert.equal(await res.text(), "forbidden");
+    assert.ok(got < size);
+  });
+
   it("servidor mudo estoura o tempo de inatividade", async () => {
     const url = await listen(() => {});
     await assert.rejects(nodeHttpsFetch(url, { method: "PUT" }, 100), /ETIMEDOUT/);
