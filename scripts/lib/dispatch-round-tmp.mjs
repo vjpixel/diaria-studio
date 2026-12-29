@@ -8,7 +8,8 @@
 //
 // A recusa mira ORDEM (imperativo ou comando de shell), por cláusula, e ignora
 // cláusula negada: proibir `/tmp`, ou contar o que aconteceu, não é mandar.
-// Material colado (bloco cercado, citação, recuo) também não conta.
+// Material colado (bloco cercado, citação, recuo, frase entre aspas duplas)
+// também não conta. Na dúvida, deixa passar.
 // É rede para engano, não barreira: ordem escrita de outro jeito passa.
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -34,11 +35,17 @@ const AUX = String.raw`(?:deve|devem|pode|podem|precisa|precisam|vai|v[ãa]o|fav
 const COPY_VERB = String.raw`(?<![\p{L}-])(?:extraia|extraiam|extract|copie|copiem|copy|descompacte|descompactem|${AUX}(?:extrair|copiar|descompactar))(?![\p{L}-])`;
 // `clone` também é substantivo: depois de artigo não conta.
 const CLONE_VERB = String.raw`(?<![\p{L}-])(?:(?<!\b(?:o|os|um|uns|do|dos|no|nos|seu|num|cada|de|em|the|a|this|that|your)\s)clone|clonem|${AUX}(?:clonar|clone)|(?:fa[çc]a|fa[çc]am|crie|criem|make|create)\s+(?:um\s+|uma\s+|a\s+)?(?:clone|c[óo]pia\s+do\s+repo(?:sit[óo]rio)?|copy\s+of\s+the\s+repo(?:sitory)?))(?![\p{L}-])`;
-const REPO_OBJECT = String.raw`(?<![\p{L}-])(?:commit|repo|reposit[óo]rio|repository|[áa]rvore|tree|checkout|worktree|branch|c[óo]digo)(?![\p{L}-])`;
+// Objeto do verbo de cópia: o próprio repo, logo após o verbo. "a lista do
+// commit" e "o código de erro" não copiam o repo.
+const DET = String.raw`(?:(?:o|a|os|as|um|uma|todo|toda|esse|essa|este|esta|seu|sua|the|this|that|your|whole)\s+){0,3}`;
+const COPY_OF = String.raw`(?:(?:c[óo]pia|conte[úu]do|copy|contents)\s+(?:completa\s+)?(?:d[eoa]|of)\s+${DET})?`;
+const REPO_OBJECT = String.raw`${DET}${COPY_OF}(?:commit|repo|reposit[óo]rio|repository|[áa]rvore|tree|checkout|worktree|branch|c[óo]digo(?!\s+d[aeo]\s))(?![\p{L}-])`;
+// Do verbo ao destino, sem atravessar outra ordem de gravação ("… e grave em /tmp").
+const GAP = String.raw`(?:(?!\s(?:e|and)\s+(?:grave|salve|escreva|anote|registre|redirecione|save|write)(?![\p{L}])).)*?`;
 
 const PROSE_PATTERNS = [
-  new RegExp(String.raw`${CLONE_VERB}.*?${TMP_DEST}`, "iu"),
-  new RegExp(String.raw`${COPY_VERB}(?=.*?${REPO_OBJECT}).*?${TMP_DEST}`, "iu"),
+  new RegExp(String.raw`${CLONE_VERB}${GAP}${TMP_DEST}`, "iu"),
+  new RegExp(String.raw`${COPY_VERB}\s+${REPO_OBJECT}${GAP}${TMP_DEST}`, "iu"),
 ];
 
 // Fim do comando: o destino de `clone`/`cp` é o último argumento.
@@ -52,6 +59,15 @@ const COMMAND_PATTERNS = [
 
 const NEGATION_BEFORE = /(?<![\p{L}])(?:n[ãa]o|nunca|jamais|nada\s+de|sem|evite|evitem|em\s+vez\s+de|em\s+lugar\s+de|never|don['’]?t|do\s+not|instead\s+of|without|avoid)(?![\p{L}])/iu;
 const FORBIDDEN_ANYWHERE = /(?<![\p{L}])(?:proibid\p{L}*|vedad\p{L}*|negad[oa]s?|forbidden|not\s+allowed)(?![\p{L}])/iu;
+
+// A negação antes de `:` é de outro assunto ("Não precisa de rede: clone …"),
+// salvo quando o `:` anuncia o que ela proíbe ("Nunca faça assim: …").
+const NEW_SUBJECT = /(?<!(?<![\p{L}])(?:isto|isso|assim|seguinte|this|following|nunca|never)):\s+/iu;
+
+/** Tira frases citadas entre aspas; caminho citado (sem espaço) fica. */
+function stripQuotedPhrases(text) {
+  return text.replace(/"[^"]{0,200}"|“[^”]{0,200}”/g, (q) => (/\s/.test(q) ? '""' : q));
+}
 
 /** Frases/cláusulas do prompt, com a quebra de linha mole reunida. */
 function clauses(prompt) {
@@ -68,13 +84,14 @@ function clauses(prompt) {
 /** Cláusula que manda clonar/extrair cópia do repo em `/tmp`, ou `null`. */
 export function findTmpCopyInstruction(prompt) {
   if (typeof prompt !== "string") return null;
-  for (const clause of clauses(stripPastedMaterial(prompt))) {
+  for (const clause of clauses(stripQuotedPhrases(stripPastedMaterial(prompt)))) {
     if (FORBIDDEN_ANYWHERE.test(clause)) continue;
     for (const pattern of [...PROSE_PATTERNS, ...COMMAND_PATTERNS]) {
       const m = pattern.exec(clause);
       if (!m) continue;
       // Negação antes da ordem ou no meio dela ("copie o repo, não para /tmp").
-      if (NEGATION_BEFORE.test(clause.slice(0, m.index + m[0].length))) continue;
+      const upToOrder = clause.slice(0, m.index + m[0].length);
+      if (NEGATION_BEFORE.test(upToOrder.split(NEW_SUBJECT).at(-1))) continue;
       return clause.trim().slice(0, 200);
     }
   }

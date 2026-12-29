@@ -37,6 +37,7 @@ describe("findTmpCopyInstruction (#17598)", () => {
     "Você pode clonar em /tmp se precisar.",
     "Não use o checkout principal; clone em /tmp/x.",
     "Extraia o commit no\nscratchpad.",
+    "Não precisa de rede: clone em /tmp/x.",
   ]) {
     it(`recusa: ${JSON.stringify(prompt)}`, () => assert.notEqual(findTmpCopyInstruction(prompt), null));
   }
@@ -55,6 +56,9 @@ describe("findTmpCopyInstruction (#17598)", () => {
     "git clone /tmp/bare.git /home/u/.cache/diaria-rodadas/261229/c",
     "> Clone o repo em /tmp.",
     "```\nExtraia o commit para /tmp.\n```",
+    "Extraia a lista de arquivos do commit e grave em /tmp/lista.txt.",
+    "Copie o código de erro para o scratchpad.",
+    'O teste cobre a frase "Clone o repo em /tmp." como caso de recusa.',
   ]) {
     it(`não recusa: ${JSON.stringify(prompt)}`, () => assert.equal(findTmpCopyInstruction(prompt), null));
   }
@@ -99,6 +103,19 @@ describe("/tmp nos guards de onda (#17598)", () => {
     assert.equal(entry.tmp_alarm, true);
     assert.ok(warns.some((w) => w.includes("/tmp em 79%")));
     assert.ok(warns.some((w) => w.includes("/tmp/claude-1000/s/1")));
+  });
+
+  it("falha ao listar os ocupantes mantém a porcentagem e o alarme", () => {
+    const lines: string[] = [];
+    const warns: string[] = [];
+    const listTmpOccupants = () => {
+      throw new Error("EACCES");
+    };
+    assert.equal(runMemoryGuard({}, {}, { ...deps(21, lines, warns), listTmpOccupants }), 0);
+    const entry = JSON.parse(lines[0]);
+    assert.equal(entry.tmp_occupancy_pct, 79);
+    assert.equal(entry.tmp_alarm, true);
+    assert.ok(warns.some((w) => w.includes("não listei os ocupantes")));
   });
 
   it("abaixo do limiar só registra", () => {

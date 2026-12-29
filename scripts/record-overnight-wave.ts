@@ -93,7 +93,7 @@ export function withWaveMemoryCheck(
   }
   try {
     let line = "";
-    runMemoryGuard({ "units-in-flight": "0" }, process.env, { ...deps, log: (m) => (line = m), warn: () => {} });
+    runMemoryGuard({ "units-in-flight": "0" }, process.env, { ...deps, log: (m) => (line = m), warn: () => {}, listTmpOccupants: undefined });
     const entry = { ...JSON.parse(line), units_in_flight: null, vagas: null, source: "record-overnight-wave" };
     console.error(`[record-overnight-wave] medição de memória: veredito=${entry.veredito}, mem_available_gib=${entry.mem_available_gib}`);
     // O guard roda com `warn` mudo aqui; o alarme do /tmp sai à parte (#17598).

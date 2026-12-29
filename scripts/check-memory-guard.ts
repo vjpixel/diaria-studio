@@ -98,6 +98,17 @@ export function tmpAlarmMessage(pct: number): string {
   );
 }
 
+/** Falha aqui não descarta a medição já feita. */
+function warnTmpOccupants(deps: MemoryGuardDeps): void {
+  try {
+    for (const line of formatTmpOccupants(selectTmpOccupants(deps.listTmpOccupants?.() ?? []))) {
+      deps.warn(`[mem-guard] ${line}`);
+    }
+  } catch (e) {
+    deps.warn(`[mem-guard] não listei os ocupantes do /tmp: ${(e as Error).message}`);
+  }
+}
+
 /** Mede o `/tmp`. `null` = não mediu. Nunca lança: falha só avisa. */
 function checkTmp(deps: MemoryGuardDeps): { pct: number; alarm: boolean } | null {
   if (!deps.readTmpUsage) return null;
@@ -106,9 +117,7 @@ function checkTmp(deps: MemoryGuardDeps): { pct: number; alarm: boolean } | null
     const pct = Math.round(evaluation.occupancyPct * 100);
     if (evaluation.triggered) {
       deps.warn(`[mem-guard] ${tmpAlarmMessage(pct)}`);
-      for (const line of formatTmpOccupants(selectTmpOccupants(deps.listTmpOccupants?.() ?? []))) {
-        deps.warn(`[mem-guard] ${line}`);
-      }
+      warnTmpOccupants(deps);
     }
     return { pct, alarm: evaluation.triggered };
   } catch (e) {
