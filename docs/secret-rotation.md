@@ -97,7 +97,7 @@ rede transitório: ler a saída, não só o código).
      Abre browser → consent screen → grava `~/.config/diaria/.credentials.json` (0600) com `access_token` + `refresh_token`.
 - **Onde atualizar:** o arquivo `~/.config/diaria/.credentials.json` desta máquina (#16377: um token por máquina, fora de `data/`; rodar o setup em cada uma). `data/.credentials.json` só é lido enquanto o novo não existir; depois da cópia, editar ou apagar o de `data/` não tem efeito.
 - **Trocar o login (revogar e refazer)**, fora do horário da edição: entre o passo 1 e o 2 nada que usa o Google funciona.
-  1. **Revogar o token antigo desta máquina**, antes de rodar o setup de novo (depois dele o arquivo já guarda o token novo). O token vai pelo stdin, sem aparecer na tela nem na linha de comando; esperado: `200`.
+  1. **Revogar os tokens antigos, em todas as máquinas, antes de refazer o login em qualquer uma** (depois do setup o arquivo já guarda o token novo, e uma revogação tardia pode derrubar o acesso recém-emitido). O token vai pelo stdin, sem aparecer na tela nem na linha de comando; esperado: `200` (`400` se o acesso já tinha sido revogado por outra máquina).
      ```bash
      T=$(node -p 'JSON.parse(require("fs").readFileSync(require("os").homedir()+"/.config/diaria/.credentials.json","utf8")).refresh_token || process.exit(1)') \
        && [ -n "$T" ] && printf 'token=%s' "$T" | curl -s -o /dev/null -w '%{http_code}\n' --data @- https://oauth2.googleapis.com/revoke; unset T
@@ -106,6 +106,7 @@ rede transitório: ler a saída, não só o código).
   2. **Refazer o login** com `npx tsx scripts/oauth-setup.ts`, em cada máquina. No `300`, sem navegador local, abra antes o túnel na máquina onde está o navegador, rode o setup dentro dessa sessão e abra ali a URL que ele imprimir:
      ```bash
      ssh -L 8765:localhost:8765 <usuario>@<endereco-do-300>
+     # já dentro da sessão no 300:
      cd ~/diaria-studio && npx tsx scripts/oauth-setup.ts
      ```
      Se o consentimento terminar em `ERR_CONNECTION_REFUSED`, o túnel faltou: com o setup ainda esperando, abra o túnel em outro terminal e recarregue a página.
@@ -113,7 +114,7 @@ rede transitório: ler a saída, não só o código).
   4. **Conferir o resto:** `npx tsx scripts/check-google-token.ts` em cada máquina e o token do YouTube (abaixo).
 - **Cópia fora das máquinas: Worker `infra-watchdog` (#16491).** O vigia externo do 300 manda os e-mails "[infra] 300 sem heartbeat", "sem acesso a {host}" e "voltou" com os secrets `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` (escopo `gmail.send`) e `EDITOR_EMAIL`, gravados no próprio Worker. Ele não lê arquivo nem `.env`: **revogado o token antigo, o aviso de queda do 300 deixa de sair, e isso só aparece no log do Worker.** É o único consumidor do token fora das máquinas (nenhum outro Worker nem secret do GitHub Actions o usa). Depois de reemitir o token, na máquina onde o `oauth-setup.ts` rodou (sem o arquivo ou sem o campo, o comando para antes de gravar; o `wrangler` aceitaria um valor vazio). O `wrangler` pede `CLOUDFLARE_API_TOKEN`, que o terminal não tem: o comando o monta a partir do `CLOUDFLARE_WORKERS_TOKEN` do Doppler, num subshell que descarta tudo ao terminar.
   ```bash
-  cd ~/diaria-studio/workers/infra-watchdog
+  cd workers/infra-watchdog   # a partir da raiz do repo
   (
     CLOUDFLARE_API_TOKEN=$(doppler secrets get CLOUDFLARE_WORKERS_TOKEN --plain --project diaria-studio --config dev) \
       && CLOUDFLARE_ACCOUNT_ID=$(doppler secrets get CLOUDFLARE_ACCOUNT_ID --plain --project diaria-studio --config dev) \
