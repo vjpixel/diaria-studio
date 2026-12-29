@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (216 arquivos)
+## Índice (217 arquivos)
 
-### `docs/` (200)
+### `docs/` (201)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
