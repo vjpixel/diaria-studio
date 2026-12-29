@@ -261,7 +261,8 @@ jobs:
     # inicial) — só falha quando aparece um erro NOVO (arquivo+código sem
     # entry em tsc-baseline.json, ou mais ocorrências de um erro já
     # conhecido). Ver scripts/lib/tsc-baseline.ts pro contrato exato e
-    # scripts/typecheck-ratchet.ts pra como baixar a baseline.
+    # scripts/typecheck-ratchet.ts pra como baixar a baseline. Cobre também
+    # cada workers/*/tsconfig.json (#17601).
     name: "Typecheck ratchet (test/**, #6217)"
     runs-on: ubuntu-latest
     steps:
