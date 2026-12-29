@@ -293,6 +293,10 @@ export function parseMarkArg(raw: string): { destination: string; url: string | 
  * Entrada que o `--mark` grava (#10772 F6). `x=buffer:{id}` vira `scheduled`
  * com o `--scheduled-at` (ISO) — sem ele, `scheduled_at` null (estado
  * `unknown` até conferir). Os demais viram `published` com a URL.
+ *
+ * #17879: com URL, o `scheduled_at` do registro anterior (`previous`) fica em
+ * qualquer destino; ainda no futuro, a entrada segue `scheduled` (e guarda o id
+ * da plataforma, que o `--cancel`/`--update-scheduled` usam).
  */
 export function buildMarkEntry(
   mark: ReturnType<typeof parseMarkArg>,
@@ -303,6 +307,7 @@ export function buildMarkEntry(
    * Buffer (`--thumbnail-offset`). O `--mark` só registra, não confere a Buffer.
    */
   bufferThumbnailOffset: number | null = null,
+  previous?: ShortPublishedEntry,
 ): { ok: true; entry: ShortPublishedEntry } | { ok: false; error: string } {
   if (scheduledAt !== undefined && (!mark.bufferId || Number.isNaN(Date.parse(scheduledAt)))) {
     return { ok: false, error: "--scheduled-at só vale com --mark x=buffer:{id} (ou tiktok=buffer:{id}) e precisa ser ISO 8601" };
@@ -316,7 +321,25 @@ export function buildMarkEntry(
       ),
     };
   }
-  return { ok: true, entry: { destination: mark.destination, status: "published", id: mark.url!, url: mark.url!, at } };
+  const marked: ShortPublishedEntry = { destination: mark.destination, status: "published", id: mark.url!, url: mark.url!, at };
+  // Agendamento cancelado não empresta horário nem id ao registro novo.
+  const prev = previous && !previous.cancelled_at ? previous : undefined;
+  const facebook = mark.destination.startsWith("facebook:");
+  if (!prev || (!prev.scheduled_at && !facebook)) return { ok: true, entry: marked };
+  const pending = Date.parse(prev.scheduled_at ?? "") > Date.parse(at);
+  // `send_unknown-{ISO}` é id de preenchimento, não da plataforma.
+  const keepId = facebook || (pending && !prev.id.startsWith("send_unknown-"));
+  return {
+    ok: true,
+    entry: {
+      // Página do Facebook: o registro inteiro fica (`video_id`, capa), o `--cancel` precisa dele.
+      ...(facebook ? prev : {}),
+      ...marked,
+      ...(keepId ? { id: prev.id } : {}),
+      scheduled_at: prev.scheduled_at,
+      status: pending ? "scheduled" : "published",
+    },
+  };
 }
 
 /**

@@ -711,7 +711,8 @@ export function detectTeste2608BeehiivStoreMismatch(
   try {
     db = openDb(storeDbPath);
     if (!db) return [];
-    const storeSubs = buildCacCompatibleSubscribersFromStore(db);
+    // #17880: mesmo filtro da coorte do relatório — conta interna não vira aviso de divergência.
+    const { kept: storeSubs } = filterInternalAndTestSubscribers(buildCacCompatibleSubscribersFromStore(db));
     const testeCanais: readonly string[] = ADS_TEST_2608_BRACOS;
     const warnings: string[] = [];
     // Soma TODAS as linhas do canal: desde #10679 um canal com gasto em

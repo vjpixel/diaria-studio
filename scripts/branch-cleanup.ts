@@ -76,6 +76,12 @@
  *      este script, com ou sem --push — fica só no relatório, pra decisão
  *      humana.
  *
+ * ## Exit code (#17878)
+ *
+ * 3 (`EXIT_REGISTRY_UNREADABLE`): varredura pulada porque o registro de
+ * sessões (ou um arquivo dele) está ilegível; nada foi limpo. 1: remoção ou
+ * listagem falhou. 0: rodou, ou pulou por sessão coordenadora ativa.
+ *
  * ## Fail-closed em erro de LISTAGEM (review da PR #6852, P2)
  *
  * `git worktree list`/`git for-each-ref` que FALHAM (não "saída vazia",
@@ -96,6 +102,7 @@ import { citeOwnDataFiles, rescueOwnData } from "./lib/orphan-rescue.ts"; // #17
 import { listProcessesStrict } from "./lib/list-processes.ts"; // #14335
 import { describeRescue, makeOrphanRescuer } from "./lib/orphan-rescue.ts"; // #14335
 import {
+  EXIT_REGISTRY_UNREADABLE, // #17878
   classifyBranchForCleanup,
   classifyWorktreeForCleanup,
   hasRemovalFailure,
@@ -112,6 +119,7 @@ import {
   requireSessionRegistryRoot,
   normalizeWorktreePath,
   shouldSkipForSharedSession,
+  skippedSessionFilesReason,
 } from "./lib/shared-session-guard.ts";
 
 const LOG_PREFIX = "[branch-cleanup]";
@@ -263,12 +271,21 @@ async function main(): Promise<void> {
   // compartilhado.
   // #17864: registro do checkout principal; ilegível não é "ninguém".
   let registryRoot = resolveMainCheckoutRoot(cwd);
+  let unreadable: string | null;
   try {
     registryRoot = requireSessionRegistryRoot(cwd);
+    unreadable = skippedSessionFilesReason(registryRoot); // #17878
   } catch (e) {
-    console.warn(`${LOG_PREFIX} ${(e as Error).message}`);
+    unreadable = (e as Error).message;
+  }
+  if (unreadable) {
+    console.warn(`${LOG_PREFIX} ${unreadable}`);
     if (!confirmShared) {
-      console.warn(`${LOG_PREFIX} pulando a varredura inteira (#17864). --confirm-shared prossegue mesmo assim.`);
+      console.warn(
+        `${LOG_PREFIX} pulando a varredura inteira (#17864), saindo com ${EXIT_REGISTRY_UNREADABLE}. ` +
+          "--confirm-shared prossegue mesmo assim.",
+      );
+      process.exitCode = EXIT_REGISTRY_UNREADABLE;
       return;
     }
   }

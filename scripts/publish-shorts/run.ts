@@ -63,7 +63,7 @@ import { type ShortsEnqueueItem, type ShortsPublishItem, type ShortsRunResult, t
 import { recheckBeforePublish } from "./run-checks.ts";
 import { sendBufferItem } from "./buffer.ts";
 import { runUpdateScheduled } from "./update-scheduled.ts";
-import { runMark, runMarkReplaced } from "./mark.ts";
+import { runMark, runMarkNotSent, runMarkReplaced } from "./mark.ts";
 import { configuredThreadsViaTimer, configuredInstagramBackend } from "./cli.ts";
 import { syncCorteAgendamento, syncCorteAgendamentoFailSoft } from "./corte.ts";
 import { runUpdatePublished } from "./update-published.ts";
@@ -299,7 +299,8 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     }
   }
 
-  // #14327: --mark-replaced e --mark moram em mark.ts.
+  // #14327: --mark-replaced, --mark e --mark-not-sent moram em mark.ts.
+  if (values["mark-not-sent"] !== undefined) return runMarkNotSent({ dir, aammdd, destination: values["mark-not-sent"] });
   if (values["mark-replaced"] !== undefined) return runMarkReplaced({ dir, aammdd, markReplaced: values["mark-replaced"] });
   if (values["mark"]) {
     return runMark({ dir, aammdd, markArg: values["mark"], values, corte, linkedinTimer, instagramTimer, threadsTimer, published, persist, cleanup });

@@ -330,7 +330,7 @@ const SENT_SUMMARY_KEYS = new Set(["published", "scheduled", "rescheduled", "tot
 /** Publicadores que sempre imprimem `summary` ao publicar. */
 const SUMMARY_SCRIPTS = new Set(["facebook", "instagram", "linkedin", "threads", "shorts"].map((n) => `scripts/publish-${n}.ts`));
 /** Modos do `publish-shorts.ts` que não publicam e não imprimem `summary`. */
-const NO_SUMMARY_FLAGS = /^--(cancel|reschedule|mark|mark-replaced|update-published)(=|$)/;
+const NO_SUMMARY_FLAGS = /^--(cancel|reschedule|mark|mark-replaced|mark-not-sent|update-published)(=|$)/;
 
 /**
  * `publish-shorts.ts` sai 0 com `send_unknown`, destino pulado, pendente, guiado

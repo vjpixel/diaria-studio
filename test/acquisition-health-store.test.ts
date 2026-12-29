@@ -146,6 +146,23 @@ describe("buildKitChannelSubscribersFromStore (#8243)", () => {
     }
   });
 
+  it("#17880: pessoa com qualquer e-mail de teste fica fora, mesmo com o externo antes", () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    try {
+      seedKitSubscriber(db, { email: "externo@example.com", status: "active", enteredAt: "2026-09-10T00:00:00.000Z", utmSource: "meta-ads" });
+      const id = ensureSubscriber(db, "kit", "externo@example.com", "externo@example.com");
+      db.prepare(
+        "INSERT INTO identity_alias (subscriber_id, platform, external_id, email, created_at) VALUES (?, 'beehiiv', NULL, ?, ?)",
+      ).run(id, "vjpixel+test-ficticio@example.com", "2026-09-10T00:00:00.000Z");
+      const result = buildKitChannelSubscribersFromStore(db, ["kit"]);
+      assert.deepEqual(result.subscribers, []);
+      assert.equal(result.excludedInternal, 1);
+      assert.equal(result.totalSubscriptions, 1);
+    } finally {
+      db.close();
+    }
+  });
+
   it("linha sem email não entra no resultado (mesmo critério de leitor-store.ts)", () => {
     const db = openDiariaSubscribersDb(":memory:");
     try {

@@ -461,6 +461,10 @@ export interface AcquisitionCohortData {
  * propaga pro `try/catch` de `handleApiSubscribersCohortOrigem`, que
  * vira 500.
  */
+// #17880: decisão — as telas do Studio (busca por e-mail e coortes daqui) NÃO
+// tiram conta interna/de teste: são a visão do que está no store, e a busca
+// precisa achar a conta interna. Métrica de decisão (CAC, funil, saúde de
+// aquisição, leitor) filtra na própria fonte (`internal-subscribers.ts`).
 export function buildAcquisitionCohortData(
   rootDir: string,
   opts: AcquisitionCohortOptions = {},
@@ -659,6 +663,7 @@ export interface ApoiadorCohortData {
  * fatia 5/N — completa "receita confirmada por coorte, tempo até primeiro
  * apoio" do critério de aceite original).
  */
+// #17880: sem filtro de conta interna, mesma decisão de `buildAcquisitionCohortData`.
 export function buildApoiadorCohortData(
   rootDir: string,
   opts: ApoiadorCohortOptions = {},

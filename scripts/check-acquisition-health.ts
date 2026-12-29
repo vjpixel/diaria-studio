@@ -195,7 +195,7 @@ export async function runOverStore(
   }
 
   try {
-    const { subscribers, totalSubscriptions, excludedMigrated, asOf } = buildKitChannelSubscribersFromStore(db);
+    const { subscribers, totalSubscriptions, excludedMigrated, excludedInternal, asOf } = buildKitChannelSubscribersFromStore(db);
 
     if (isStoreStale(asOf)) {
       console.warn(
@@ -207,7 +207,7 @@ export async function runOverStore(
 
     console.log(
       `${LOG_PREFIX} store: ${totalSubscriptions} subscription(s) kit total, ${excludedMigrated} excluída(s) ` +
-        `(migração Beehiiv #7386), ${subscribers.length} nativa(s) avaliada(s). asOf=${asOf}.`,
+        `(migração Beehiiv #7386), ${excludedInternal} interna(s)/teste (#17880), ${subscribers.length} nativa(s) avaliada(s). asOf=${asOf}.`,
     );
     // #8236: identidade partida do Kit zera `total_received` para todo
     // cadastro nativo — CTR por canal fica sempre `amostraVazia` (guard

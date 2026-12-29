@@ -35,7 +35,13 @@
  *    commitar/pushar e está em wrap-up — comentar na issue, reivindicar a
  *    próxima, escrever relatório).
  */
-import { isCoordinatorKind, listActiveSessions, sessionsRegistryUnverifiableReason, type SessionRecord } from "./session-registry.ts";
+import {
+  isCoordinatorKind,
+  listActiveSessions,
+  listSkippedSessionFiles,
+  sessionsRegistryUnverifiableReason,
+  type SessionRecord,
+} from "./session-registry.ts";
 import { resolveMainCheckoutRoot } from "./main-checkout-root.ts";
 
 /**
@@ -94,6 +100,20 @@ export function requireSessionRegistryRoot(repoRoot: string): string {
   const reason = sessionsRegistryUnverifiableReason(root);
   if (reason) throw new Error(reason);
   return root;
+}
+
+/**
+ * #17878 — motivo para não confiar na lista de sessões: há arquivo ilegível.
+ * Separado de `requireSessionRegistryRoot` porque as sessões legíveis seguem
+ * valendo como proteção (inclusive sob `--confirm-shared`).
+ */
+export function skippedSessionFilesReason(root: string): string | null {
+  const skipped = listSkippedSessionFiles(root);
+  if (skipped.length === 0) return null;
+  return (
+    `registro de sessões INCOMPLETO (#17878): ${skipped.length} arquivo(s) ilegível(is) — ${skipped.join(", ")}. ` +
+    "Não dá pra saber se a sessão está viva; corrija ou mova o arquivo para liberar a limpeza."
+  );
 }
 
 /** `listActiveSessions` fail-soft — qualquer exceção (data/ ausente,

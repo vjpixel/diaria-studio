@@ -15,6 +15,7 @@ import { buildRealCheckers, runMainWithCheckers } from "../scripts/cleanup-merge
 import { realTriageDeps } from "../scripts/triage-preserved-worktrees.ts";
 import { registerSession } from "../scripts/lib/session-registry.ts";
 import { gitEnv } from "../scripts/lib/git-env.ts";
+import { EXIT_REGISTRY_UNREADABLE } from "../scripts/lib/branch-cleanup.ts";
 import { fakeGhEnv, writeFakeGh } from "./_helpers/fake-gh.ts";
 
 const BRANCH = "overnight/fix-2-victim";
@@ -118,15 +119,31 @@ function branchCleanupFromHost(root: string, repo: string, host: string) {
 
 const linux = { skip: process.platform !== "linux" && "usa gh falso em bash" };
 
-for (const [nome, prepare] of [
-  ["coordenadora viva no principal", (repo: string) => registerLive(repo, "develop")],
-  ["registro ilegível no principal", breakRegistry],
+/** Um arquivo de sessão corrompido, sem cópia legível (#17878). */
+function corruptSessionFile(repo: string): void {
+  mkdirSync(join(repo, "data", "sessions"), { recursive: true });
+  writeFileSync(join(repo, "data", "sessions", "develop-pc-quebrada.json"), "{ truncado");
+}
+
+test("#17878: cleanup com um arquivo de sessão ilegível preserva tudo", (t) => {
+  const { repo, host, victim } = makeFixture(t);
+  corruptSessionFile(repo);
+  assert.equal(buildRealCheckers(host).listActiveSessions().readable, false);
+  assert.equal(realTriageDeps(host).listActiveSessions().readable, false);
+  cleanupFromHost(host);
+  assert.equal(existsSync(victim), true);
+});
+
+for (const [nome, prepare, status] of [
+  ["coordenadora viva no principal", (repo: string) => registerLive(repo, "develop"), 0],
+  ["registro ilegível no principal", breakRegistry, EXIT_REGISTRY_UNREADABLE],
+  ["arquivo de sessão ilegível (#17878)", corruptSessionFile, EXIT_REGISTRY_UNREADABLE],
 ] as const) {
   test(`#17864: branch-cleanup rodado de um worktree preserva com ${nome}`, linux, (t) => {
     const { root, repo, host, victim } = makeFixture(t);
     prepare(repo);
     const r = branchCleanupFromHost(root, repo, host);
-    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(r.status, status, r.stdout + r.stderr);
     assert.equal(existsSync(victim), true, r.stdout + r.stderr);
   });
 }
