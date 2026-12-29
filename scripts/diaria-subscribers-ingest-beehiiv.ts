@@ -209,6 +209,7 @@ import {
   openDiariaSubscribersDb,
   getStoreCounts,
 } from "./lib/diaria-subscribers-db.ts";
+import { dbConflictAbortMessage } from "./lib/single-writer-guard.ts";
 import { runCanonicalEdicaoBackfillFailSoft } from "./lib/diaria-subscribers-edicao-canonica.ts";
 import {
   ingestPostEngagement,
@@ -580,6 +581,13 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     return;
   }
   if (!existsSync(dbDir)) mkdirSync(dbDir, { recursive: true });
+  // #17767: escritor único, antes de apagar o manifest (`--reset`) ou gravar.
+  const dbConflict = dbConflictAbortMessage(dbPath);
+  if (dbConflict) {
+    console.error(dbConflict);
+    process.exitCode = 1;
+    return;
+  }
 
   // Reingestão do zero (#7181) — nunca limpar in-place, ver docstring do
   // módulo. Apaga só o manifest PRÓPRIO desta ingestão; o manifest da fatia
