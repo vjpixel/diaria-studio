@@ -22,6 +22,26 @@ const BUDGET_MS = 140_000;
 const SECRET = /(?<![\w-])(\.env(?!\.example(?![\w.-]))(?![\w-])|\.(fb-)?credentials|\.(e|en)[*?[{])|(?<![\w-])[\w-]*credentials\.json|\[\.\]env\b|(?<![\w-])[\w-]*oauth[\w-]*token|\.config[/\\]+diaria\b/i;
 const DESTRUCTIVE = /\brm\b(?=[^;&|\n]*\s(-\w*r|--recursive\b))(?=[^;&|\n]*\s(-\w*f|--force\b))|\bRemove-Item\b(?=.*-Recurse)(?=.*-Force)/i;
 
+const CONTINUATION = /\\\r?\n/g;
+
+/**
+ * O ÚNICO comando isento de `DESTRUCTIVE`: um `git commit` sozinho com mensagem
+ * literal, que o shell não executa (aspas duplas só sem `$`, crase, barra nem
+ * `!`), sem nada antes nem depois. Alargar isto abre bypass: na dúvida, negar.
+ * Aspa tipográfica fica de fora: no Windows o PowerShell a lê como fim da
+ * string de `wrapForGitBash`, e o resto da mensagem viraria comando.
+ */
+const LITERAL = String.raw`(?:'[^'\u2018-\u201f]*'|"[^"$\x60\\!\u2018-\u201f]*")`;
+const PLAIN_COMMIT = new RegExp(
+  String.raw`^[ \t]*git[ \t]+commit(?:[ \t]+(?:-[aqsv]+|--(?:all|amend|allow-empty|quiet|signoff|verbose)))*` +
+  String.raw`(?:[ \t]+(?:-[aqsv]*m|--message)(?:[ \t]*|=)${LITERAL})+[ \t]*(?:\r?\n)?$`,
+);
+
+/** O bash apaga `\` + quebra de linha, até no meio de uma palavra: testar colado também. */
+function variants(command) {
+  return [command, command.replace(CONTINUATION, ""), command.replace(CONTINUATION, " ")];
+}
+
 /** Campos de texto livre: citar o nome de um arquivo num texto não é abri-lo. */
 const FREE_TEXT = new Set(["Content", "Target", "Replacement", "Prompt", "Message", "query", "questions", "toolSummary", "Subagents", "system_prompt"]);
 
@@ -32,10 +52,11 @@ function strings(v) {
 
 export function secretReason(tool, args) {
   const targets = Object.entries(args).filter(([k]) => !FREE_TEXT.has(k)).flatMap(([, v]) => strings(v));
-  for (const t of targets) {
+  const command = tool === "run_command" ? String(args.CommandLine ?? "") : "";
+  for (const t of [...targets, ...variants(command)]) {
     if (SECRET.test(t)) return "Arquivo de credencial: leitura e escrita bloqueadas pelo projeto.";
   }
-  if (tool === "run_command" && DESTRUCTIVE.test(args.CommandLine ?? "")) return "Remoção recursiva forçada: bloqueada pelo projeto.";
+  if (!PLAIN_COMMIT.test(command) && variants(command).some((c) => DESTRUCTIVE.test(c))) return "Remoção recursiva forçada: bloqueada pelo projeto.";
   return undefined;
 }
 
@@ -51,15 +72,29 @@ export function toClaude(tool, args) {
   }
 }
 
+const SEPARATOR = /&&|\|\||(?<![>&])&(?![&>])|[;|\n]/;
+/** Corta também em aspas, crase e parênteses: alcança `bash -c '…'`, `$(…)` e crases. */
+const OPENING_SEPARATOR = /&&|\|\||(?<![>&])&(?![&>])|[;|\n'"`()]/;
+
+/**
+ * Pedaços de um comando, cada um candidato a casar a lista. São três leituras
+ * somadas (aspas mascaradas, cruas e abertas) porque nenhuma sozinha basta:
+ * apóstrofos soltos fazem a máscara engolir o comando do meio. Pedaço a mais só
+ * pede confirmação a mais; pedaço a menos libera.
+ */
+export function commandParts(command) {
+  return [command.replace(CONTINUATION, " "), command.replace(CONTINUATION, "")].flatMap((c) => {
+    // Separador dentro de aspas, crase ou `$(...)` não encerra o comando.
+    const masked = c.replace(/"(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\$\([^()]*\)/g, (q) => q.replace(/[;|&\n]/g, "_"));
+    return [masked, c].flatMap((s) => s.split(SEPARATOR)).concat(c.split(OPENING_SEPARATOR));
+  }).map((c) => c.replace(/^[\s({]+/, "").trim());
+}
+
 /** `permissions.ask` do Claude Code (só as entradas de Bash): o `agy` não lê essa lista. */
 export function askedByList(settings, command) {
   // Só os pedaços: no comando inteiro o `*` atravessa `&&` e um push inofensivo pediria confirmação.
-  const flat = command
-    .replace(/\\\r?\n/g, " ")
-    // Separador dentro de aspas ou `$(...)` não encerra o comando.
-    .replace(/"(?:\\.|[^"\\])*"|'[^']*'|\$\([^()]*\)/g, (q) => q.replace(/[;|&\n]/g, "_"));
-  const parts = flat.split(/&&|\|\||(?<![>&])&(?![&>])|[;|\n]/).map((c) => c.replace(/^[\s({]+/, "").trim());
-  for (const entry of settings.permissions?.ask ?? []) {
+  const parts = commandParts(command);
+  for(const entry of settings.permissions?.ask ?? []) {
     const glob = /^Bash\((.*)\)$/.exec(entry)?.[1]?.replace(/:\*$/, "*");
     if (!glob) continue;
     const re = new RegExp(`^${glob.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s");

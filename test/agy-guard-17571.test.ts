@@ -102,3 +102,69 @@ test("guard chamado por um caminho com symlink continua decidindo", () => {
   const r = spawnSync(process.execPath, [join(link, ".agents/hooks/guard.mjs")], { input: "lixo", encoding: "utf8" });
   assert.equal(JSON.parse(r.stdout).decision, "deny");
 });
+
+// #17652: os comandos perigosos abaixo são só strings entregues ao guard.
+const denied = (CommandLine: string) => secretReason("run_command", { CommandLine });
+
+test("git commit com a remoção só na mensagem literal passa", () => {
+  for (const c of [
+    "git commit -m 'evita rm -rf'",
+    'git commit -m "evita rm -rf"',
+    "git commit -am 'evita rm -rf' -m 'e Remove-Item -Recurse -Force'",
+    "git commit --amend --message='rm -rf'",
+    "git commit -q -m 'linha 1\nrm -rf na linha 2'\n",
+  ]) assert.equal(denied(c), undefined, c);
+});
+
+test("toda forma que executa a remoção continua negada", () => {
+  for (const c of [
+    "rm -rf x",
+    "rm \\\n-rf x",
+    "rm \\\r\n -rf x",
+    "r\\\nm -rf x",
+    "rm -r\\\nf x",
+    "bash -c 'rm -rf x'",
+    'bash -c "rm -rf x"',
+    "echo `rm -rf x`",
+    "echo it's; rm -rf x; echo it's",
+    "cat <<'EOF'\nit's\nEOF\nrm -rf x",
+    "bash <<'EOF'\nrm -rf x\nEOF",
+    "git commit -m 'a' && rm -rf x",
+    "git commit -m 'a'; rm -rf x",
+    "git commit -m 'a'\nrm -rf x",
+    "git commit -m 'a' | rm -rf x",
+    "git commit -m 'a' 'b'; rm -rf 'x'",
+    'git commit -m "$(rm -rf x)"',
+    'git commit -m "`rm -rf x`"',
+    "git commit -m 'it'; rm -rf x; echo 'fim'",
+    'git commit -m "a\\" ; rm -rf x ; echo \\"b"',
+    "git commit -m $'a\\'; rm -rf x; echo '",
+    "git commit -F - <<'EOF'\nrm -rf x\nEOF",
+    "bash -c \"git commit -m 'x'; rm -rf y\"",
+    "git commit \\\n-m 'a' ; rm -rf x",
+    // Aspa tipográfica fecha a string do PowerShell que embrulha o comando no Windows.
+    "git commit -m 'a\u2019; rm -rf x; \u2018'",
+  ]) assert.ok(denied(c), c);
+});
+
+test("nome de arquivo de segredo partido por quebra de linha é negado", () => {
+  assert.ok(denied("cat .e\\\nnv"));
+});
+
+test("push da lista pede confirmação atrás de apóstrofo solto, bash -c e crase", async () => {
+  const real = JSON.parse((await import("node:fs")).readFileSync(join(ROOT, ".claude/settings.json"), "utf8"));
+  for (const c of [
+    "echo it's fine; git push --force; echo it's done",
+    "# it's\ngit push --force\n# it's",
+    "cat <<'EOF'\nit's\nEOF\ngit push --force\necho 'x'",
+    "bash -c 'git push --force'",
+    "bash -c 'cd x && git push origin master'",
+    'sh -c "git push --force"',
+    "echo `git push --force`",
+    "x=$(git push --force)",
+    "git pu\\\nsh --force",
+  ]) assert.ok(askedByList(real, c), c);
+  for (const c of ["git status", "git push -u origin feat/x && gh pr create --base master --title t", "bash -c 'git push -u origin feat/x'"]) {
+    assert.equal(askedByList(real, c), undefined, c);
+  }
+});
