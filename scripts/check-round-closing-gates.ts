@@ -129,6 +129,15 @@ export const GATES: readonly GateDef[] = [
     action: "Adicionar cada issue a issues[] com status nao-tentada (e soltar a claim, se houver).",
   },
   {
+    id: "thread-lida",
+    script: "check-develop-thread-read.ts",
+    kinds: ["develop"],
+    args: planArgs,
+    timeoutMs: MIN,
+    itemLines: [/sem leitura da thread nesta sessão: (.*)$/],
+    action: "Ler cada thread com read-issue-thread.ts --plan, reavaliar o dispatch e só então manter pulada.",
+  },
+  {
     id: "cobertura-do-exec-track",
     script: "check-develop-exec-track-coverage.ts",
     kinds: ["develop"],

@@ -52,6 +52,7 @@ comentário, com a claim solta se houver. No relatório, uma linha com a lista.
 
 1. Núcleo, seção 1. Depois, `npx tsx scripts/lib/effective-model-probe.ts --expect-model claude-sonnet-5-6 --expect-effort medium`. 1: erro, halt. 2: pedir ao editor `/model` com esse par. 3: repetir no turno seguinte.
 2. **Herdar a triagem** do `plan.json` mais recente do overnight: `source: "inherited-overnight"`. Se `npx tsx scripts/lib/session-registry.ts list-active` mostra essa rodada viva: `inherited-overnight-in-flight`, e o que ela tem em voo não se toca. Bloqueio herdado passa por `npx tsx scripts/check-inherited-block-stale.ts --plan {plano da noite}`. Triagem nova vence a herdada.
+   **Outra sessão develop do dia** (`data/develop/{AAMMDD}*`, `plan.json` ou relatório): vale o mesmo, `source: "inherited-develop"`. **Antes de pular** issue `develop`, herdada ou não, ler com `npx tsx scripts/read-issue-thread.ts --issue N --plan {plano}` (`--repo` se for de outro repo).
 3. Núcleo, seção 2, com `--all-open` na fila de escaladas.
 4. Repartir em `goal.tiers`: **1a** bugs; **1b** bloqueadas que dá para destravar; **2** `P0` e `P1` restantes; **3** o resto. Fora do alvo: `on-hold`, `not-this-week`, `agendada`, `fora-do-escopo`, `elegivel_especial`.
 5. Aplicar o filtro do 300 e os da invocação. Gravar `goal`: `policy`, `tiers`, `current_tier: "1a"`, `target_set` (todas as que sobraram), `remaining`, `reached: false`, `rescans_done: 0`, `findings_depth: 0`, `tier3_gate: []`. Cada issue leva `exec_track_painel`, `block_category`, `what_unblocks`, `source` e `status: "pendente"`.
@@ -170,6 +171,7 @@ fazer quando ele aponta:
 |---|---|
 | `validate-develop-plan-motivo.ts` | reclassificar com motivo e evidência válidos |
 | `check-develop-target-set-coverage.ts` | gravar `nao-tentada` e soltar a claim |
+| `check-develop-thread-read.ts` | ler cada uma com `--plan` e reavaliar antes de manter `pulada` |
 | `check-surfaced-live.ts` | avisar o editor agora e preencher `surfaced_live` |
 | label `develop` que ficou | rotear, ou gravar `develop_track_justificado` com o porquê |
 
