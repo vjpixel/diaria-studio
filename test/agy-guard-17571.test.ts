@@ -42,14 +42,24 @@ test("segredo é negado por leitura, escrita e shell; exemplo e texto comum pass
 test("bloqueio do hook do Claude Code vira deny, com a sessão raiz no payload", () => {
   let seen: { session_id?: string; tool_name?: string } = {};
   const run = (_h: unknown, p: typeof seen) => { seen = p; return { status: 2, stderr: "não pode" }; };
-  assert.deepEqual(decide(sh("git push"), { settings, run, bash: null }), { decision: "deny", reason: "não pode" });
+  assert.deepEqual(decide(sh("git push"), { settings, run, bash: null, env: {} }), { decision: "deny", reason: "não pode" });
   assert.equal(seen.session_id, "raiz");
   assert.equal(seen.tool_name, "Bash");
 });
 
 test("comando reescrito pelo hook chega ao shell", () => {
   const run = () => ({ status: 0, stdout: JSON.stringify({ hookSpecificOutput: { updatedInput: { command: "x --session-id raiz" } } }) });
-  assert.deepEqual(decide(sh("x"), { settings, run, bash: null }), { overwrite: { CommandLine: "x --session-id raiz" } });
+  const opts = { settings, run, bash: null, env: {}, platform: "linux" };
+  assert.deepEqual(decide(sh("x"), opts), {
+    overwrite: { CommandLine: "export DIARIA_EDITION_BACKEND=agy CLAUDE_CODE_SESSION_ID=raiz; x --session-id raiz" },
+  });
+});
+
+test("o id do runner vence o da conversa; sem Git Bash no Windows o comando não muda", () => {
+  const run = () => ({ status: 0, stdout: "" });
+  const r = decide(sh("x"), { settings, run, bash: null, env: { DIARIA_AGY_SESSION_ID: "do-runner" }, platform: "linux" });
+  assert.match(r.overwrite.CommandLine, /CLAUDE_CODE_SESSION_ID=do-runner; x$/);
+  assert.deepEqual(decide(sh("x"), { settings, run, bash: null, env: {}, platform: "win32" }), {});
 });
 
 test("hook que não termina, prazo estourado e chamada malformada negam", () => {

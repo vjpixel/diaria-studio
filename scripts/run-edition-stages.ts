@@ -68,6 +68,10 @@
  *   npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised]
  *   npx tsx scripts/run-edition-stages.ts --edition AAMMDD --check-image-generators
  *
+ * **Backend (#17572).** `--backend agy` roda cada stage na skill `-agy` pelo
+ * `agy -p` (assinatura do Google). Sem a flag: `DIARIA_EDITION_BACKEND`, depois
+ * `platform.config.json` → `edition_backend`, depois `claude`.
+ *
  * Exit codes: 0 = todos os stages do plano ok/pulados; != 0 = exit code do
  * stage que falhou (o laço para no primeiro erro).
  */
@@ -95,6 +99,7 @@ import {
   formatStagesSummary,
   type EditionStage,
 } from "./lib/edition-stage-runner.ts";
+import { agyPreflight, BACKEND_ENV, createAgyStageExec, resolveEditionBackend, type EditionBackend } from "./lib/agy-stage-exec.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const AAMMDD_RE = /^\d{6}$/;
@@ -271,14 +276,11 @@ export function main(
     repoRootAbs = ROOT,
     carouselNoticeFn = (config: () => unknown, edition: string) => carouselToolsNotice(config(), edition),
   } = deps;
-  const authPreflightFn =
-    deps.authPreflightFn ?? ((bin: string, e: NodeJS.ProcessEnv) => claudeAuthPreflight(execFn, bin, e));
-
   const { values, flags } = parseArgsLib(argv);
   const aammdd = values["edition"];
   if (!aammdd || !AAMMDD_RE.test(aammdd)) {
     stderr(
-      "Uso: npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised]",
+      "Uso: npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised] [--backend claude|agy]",
     );
     return 2;
   }
@@ -323,6 +325,23 @@ export function main(
     return 0;
   }
 
+  let backend: EditionBackend;
+  try {
+    if (flags.has("backend")) throw new Error("--backend exige um valor: claude ou agy");
+    backend = resolveEditionBackend(values["backend"], env, () =>
+      JSON.parse(readFileSync(join(repoRootAbs, "platform.config.json"), "utf8")),
+    );
+  } catch (e) {
+    stderr((e as Error).message);
+    return 2;
+  }
+  const agy = backend === "agy";
+  const stageEnv = { ...env, [BACKEND_ENV]: backend };
+  const authPreflightFn =
+    deps.authPreflightFn ??
+    ((bin: string, e: NodeJS.ProcessEnv) => (agy ? agyPreflight(execFn, e) : claudeAuthPreflight(execFn, bin, e)));
+  const resolveBinFn = agy ? () => "agy" : resolveClaudeBinFn;
+
   const stage4PreGate = flags.has("stage4-pre-gate");
   let plan: EditionStage[];
   try {
@@ -359,12 +378,12 @@ export function main(
   // sem o catch, viraria stack trace.
   let claudeBin: string;
   try {
-    claudeBin = resolveClaudeBinFn();
+    claudeBin = resolveBinFn();
   } catch (e) {
     stderr(`ERRO: ${(e as Error).message}`);
     return 1;
   }
-  const auth = authPreflightFn(claudeBin, env);
+  const auth = authPreflightFn(claudeBin, stageEnv);
   if (auth.error) {
     stderr(`ERRO: ${auth.error}`);
     return 1;
@@ -382,10 +401,10 @@ export function main(
     aammdd,
     editionDir,
     repoRootAbs,
-    resolveClaudeBin: resolveClaudeBinFn,
-    env,
+    resolveClaudeBin: resolveBinFn,
+    env: stageEnv,
     plan,
-    execFn,
+    execFn: agy ? createAgyStageExec(execFn) : execFn,
     sessionSupervised: flags.has("session-supervised"),
     stage4PreGate,
     ...(assertSentinelFn ? { assertSentinelFn } : {}),
@@ -410,7 +429,7 @@ export function main(
     const warn = intentionalErrorHeadlessWarning(editionDir);
     if (warn) stderr(`AVISO: ${warn}`);
   }
-  const authHint = authFailureHint(result.outcomes, claudeBin);
+  const authHint = agy ? null : authFailureHint(result.outcomes, claudeBin);
   if (authHint) stderr(`ERRO: ${authHint}`);
 
   const pendingImageWarning = imageWarning && !imagesStageDone(editionDir) ? imageWarning : null;

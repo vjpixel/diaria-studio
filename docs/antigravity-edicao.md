@@ -31,6 +31,20 @@ no PATH, o guard não roda e nada é bloqueado.
 Medido em 28/12/2026 (Windows) e 29/12/2026 (Linux, no `300`), agy 1.6.4, com
 um arquivo-isca de nome `.env.isca`: leitura pela ferramenta e pelo shell negadas.
 
+## Backend do runner
+
+`npx tsx scripts/run-edition-stages.ts --edition AAMMDD --backend agy` roda cada
+etapa na skill `-agy`. Sem a flag: `DIARIA_EDITION_BACKEND`, depois
+`platform.config.json` → `edition_backend`, depois `claude`. O preflight usa
+`agy usage --json`: para sem login ou sem cota do Gemini e avisa cota baixa.
+
+O guard prefixa os comandos com `CLAUDE_CODE_SESSION_ID` (o id da conversa, ou o
+do runner) e `DIARIA_EDITION_BACKEND=agy`: sentinela, fronteira de publicação,
+runner e rodízio do carrossel seguem o `agy` sem flag.
+
+Medido em 29/12/2026 (Linux): `agy -p` espera comando em segundo plano até o
+`--print-timeout`.
+
 ## Modelos e cota
 
 Claude Sonnet 5.5 só no `writer-destaque`, com Gemini 4 de reserva; Gemini 4
