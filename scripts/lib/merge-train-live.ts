@@ -909,13 +909,20 @@ export function confirmMerged(runner: TrainRunner, prNumber: number): boolean {
  *   4. pull recusado por cópia local idêntica ao que o merge trouxe (snapshot
  *      de audiência, #12223): descarta essas cópias e repete o pull uma vez.
  *
+ * O aviso leva a linha `error:`/`fatal:` do stderr, não a 1ª (que costuma ser
+ * o `From https://…` do fetch). Se o pull falha mas o HEAD já é o de
+ * `origin/{base}` recém-buscado, é sucesso (#17600).
+ *
  * Nunca bloqueia: o merge no GitHub já é fato consumado. Devolve `null`
  * quando tudo foi atualizado, ou o aviso (uma linha) a reportar.
  */
 export function syncLocalCheckoutAfterMerge(runner: TrainRunner, baseBranch: string = TRAIN_BASE_BRANCH): string | null {
-  const firstLine = (s: string): string => s.trim().split(/\r?\n/)[0] ?? "";
+  const errorLine = (s: string): string => {
+    const lines = s.trim().split(/\r?\n/);
+    return lines.find((l) => /^(error|fatal):/.test(l)) ?? lines[0] ?? "";
+  };
   const fetch = runner.exec("git", ["fetch", "origin", baseBranch]);
-  const fetchNote = fetch.ok ? "" : ` (git fetch origin ${baseBranch} também falhou: ${firstLine(fetch.stderr)})`;
+  const fetchNote = fetch.ok ? "" : ` (git fetch origin ${baseBranch} também falhou: ${errorLine(fetch.stderr)})`;
   const head = runner.exec("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
   const branch = head.ok ? head.stdout.trim() : "";
   if (!head.ok || !branch) {
@@ -928,7 +935,17 @@ export function syncLocalCheckoutAfterMerge(runner: TrainRunner, baseBranch: str
   if (pull.ok) return null;
   const retried = retryPullAfterDiscardingIdenticalCopies(runner, baseBranch, pull.stderr);
   if (retried.ok) return null;
-  return `git pull local falhou: ${firstLine(retried.stderr)}${retried.note}`;
+  // Só vale com o fetch ok: sem ele, `origin/{base}` pode ser o antigo e a
+  // igualdade esconderia a falha de rede.
+  if (fetch.ok && headMatchesRemote(runner, baseBranch)) return null;
+  return `git pull local falhou: ${errorLine(retried.stderr)}${retried.note}`;
+}
+
+function headMatchesRemote(runner: TrainRunner, baseBranch: string): boolean {
+  const head = runner.exec("git", ["rev-parse", "HEAD"]);
+  const remote = runner.exec("git", ["rev-parse", `origin/${baseBranch}`]);
+  const sha = head.stdout.trim();
+  return head.ok && remote.ok && sha !== "" && sha === remote.stdout.trim();
 }
 
 /**

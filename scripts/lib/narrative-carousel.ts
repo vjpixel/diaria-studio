@@ -20,10 +20,13 @@ export const NARRATIVE_MIN_SLIDES = 6;
 export const NARRATIVE_MAX_SLIDES = 10;
 /** Vídeo único, em segundos (iguais a CAPA, CARD, FECHO e TETO de `scripts/carrossel/video_unico.py`). */
 export const VIDEO_SECONDS = { capa: 4, card: 6.5, convite: 4.5 } as const;
-/** A API do Instagram recusa Reels acima de cerca de 40 s (#10893). */
-export const REELS_MAX_SECONDS = 40;
 export const videoSeconds = (cenas: number): number => VIDEO_SECONDS.capa + (cenas - 1) * VIDEO_SECONDS.card + VIDEO_SECONDS.convite;
-export const VIDEO_MAX_SCENES = Math.floor((REELS_MAX_SECONDS - VIDEO_SECONDS.capa - VIDEO_SECONDS.convite) / VIDEO_SECONDS.card) + 1;
+/**
+ * Escolha editorial (#17599), não teto da API: o teto técnico do Reels é o do
+ * publicador (`publishing.shorts.instagram_api_max_seconds_by_account`),
+ * conferido em `scripts/carrossel-narrativo.ts`.
+ */
+export const VIDEO_MAX_SCENES = 5;
 
 export interface NarrativeScene {
   titulo: string;
@@ -77,7 +80,7 @@ export function parseNarrativeSpec(raw: unknown): NarrativeSpec {
   if (total < NARRATIVE_MIN_SLIDES || total > NARRATIVE_MAX_SLIDES) {
     errors.push(`cenas: ${cenas.length}; use de ${NARRATIVE_MIN_SLIDES - 1} a ${NARRATIVE_MAX_SLIDES - 1} (o convite é o último slide)`);
   }
-  if (s.formato === "video" && videoSeconds(cenas.length) > REELS_MAX_SECONDS) errors.push(`cenas: ${cenas.length}; o vídeo daria ${videoSeconds(cenas.length)} s, use até ${VIDEO_MAX_SCENES} (limite de ${REELS_MAX_SECONDS} s do Reels)`);
+  if (s.formato === "video" && cenas.length > VIDEO_MAX_SCENES) errors.push(`cenas: ${cenas.length}; no formato video use até ${VIDEO_MAX_SCENES} (escolha editorial)`);
   cenas.forEach((c, i) => {
     // A capa não mostra texto de apoio: vazio vale (#16773).
     for (const k of ["titulo", "texto", "elenco", "cena"] as const) if (!(i === 0 && k === "texto") && !nonEmpty(c?.[k])) errors.push(`cenas[${i + 1}].${k} vazio`);
