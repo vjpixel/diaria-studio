@@ -41,10 +41,10 @@
  *      escopo "rodada" em vez de "dia rotacionado")
  */
 
-import { resolve } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { resolveRunLogPath } from "./lib/run-log.ts";
 import { readRunLogLines } from "./lib/run-log-segments.ts";
+import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 
 /** Os 2 tipos de evento mandatados pelo SKILL.md do `continuo` (escopo diário — ver docstring). */
 export const TRACKED_CONTINUO_TOKEN_INSTRUMENTATION_MESSAGES = [
@@ -165,7 +165,7 @@ export function buildContinuoTokenInstrumentationSection(
  */
 export function checkContinuoTokenInstrumentation(
   edition: string,
-  rootDir: string = process.cwd(),
+  rootDir: string = resolveMainCheckoutRoot(), // #17819
 ): ContinuoTokenInstrumentationResult {
   const logPath = resolveRunLogPath(rootDir);
   const lines = readRunLogLines(logPath);
@@ -186,7 +186,7 @@ if (isMainModule(import.meta.url)) {
     console.error("[check-continuo-token-instrumentation] uso: --edition {AAMMDD}");
     process.exit(2);
   }
-  const result = checkContinuoTokenInstrumentation(edition, resolve(process.cwd()));
+  const result = checkContinuoTokenInstrumentation(edition, resolveMainCheckoutRoot());
   console.log(result.section);
   // Advisory — nunca falha a sessão; o veredito é informativo.
   process.exit(0);

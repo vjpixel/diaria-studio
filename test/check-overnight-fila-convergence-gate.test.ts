@@ -175,3 +175,37 @@ describe("check-overnight-fila-convergence-gate CLI (#6435)", () => {
     assert.doesNotMatch(r.stdout, /convergência confirmada/);
   });
 });
+
+describe("check-overnight-fila-convergence-gate — rescans_done (#17819)", () => {
+  const read = (p: string) => JSON.parse(readFileSync(p, "utf8"));
+
+  it("cada varredura executada soma 1 no contador da raiz do plano", () => {
+    const { planPath, env } = setupFakeGh({ stdout: "[]" });
+    writeFileSync(planPath, JSON.stringify({ rescans_done: 0, goal: { target_set: [] } }), "utf8");
+    assert.equal(run(["--plan", planPath], env).status, 0);
+    assert.equal(run(["--plan", planPath], env).status, 0);
+    assert.equal(read(planPath).rescans_done, 2);
+    assert.equal(read(planPath).goal.rescans_done, undefined);
+  });
+
+  it("plano com goal.rescans_done (develop) soma ali", () => {
+    const { planPath, env } = setupFakeGh({ stdout: "[]" });
+    writeFileSync(planPath, JSON.stringify({ goal: { target_set: [], rescans_done: 3 } }), "utf8");
+    assert.equal(run(["--plan", planPath], env).status, 0);
+    assert.equal(read(planPath).goal.rescans_done, 4);
+    assert.equal(read(planPath).rescans_done, undefined);
+  });
+
+  it("contador alto não muda o desfecho (#5272)", () => {
+    const { planPath, env } = setupFakeGh({ stdout: "[]" });
+    writeFileSync(planPath, JSON.stringify({ rescans_done: 99, goal: { target_set: [] } }), "utf8");
+    assert.equal(run(["--plan", planPath], env).status, 0);
+  });
+
+  it("gh indisponível não conta: a varredura não aconteceu", () => {
+    const { planPath, env } = setupFakeGh({ stdout: "", exitCode: 1 });
+    writeFileSync(planPath, JSON.stringify({ rescans_done: 1 }), "utf8");
+    assert.equal(run(["--plan", planPath], env).status, 0);
+    assert.equal(read(planPath).rescans_done, 1);
+  });
+});

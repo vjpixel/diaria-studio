@@ -117,7 +117,7 @@ import { backfillPlanTimeline } from "./backfill-overnight-timeline.ts";
 import { spawnGhSync } from "./lib/shared/gh-run.ts";
 import { basename, dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { existsSync } from "node:fs";
-import { readGitCommonDir } from "./lib/main-checkout-root.ts";
+import { readGitCommonDir, resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 import { recordTrainMergedTimeline } from "./lib/overnight-unit-timeline.ts";
 import { evaluateGitIdentity, formatGitIdentityProblem, readGitIdentity } from "./lib/git-identity-guard.ts";
 
@@ -258,6 +258,7 @@ export function printOutcome(o: TrainBatchOutcome): string {
 
 async function main() {
   const cwd = process.cwd();
+  const runLogRoot = resolveMainCheckoutRoot(cwd); // #17819: eventos merge_train no run-log do checkout principal
   const argv = process.argv.slice(2);
   const { values, flags } = parseArgs(argv);
 
@@ -423,7 +424,7 @@ async function main() {
         level: rep.exitCode === THREADS_EXIT_OK ? "info" : "warn",
         message: "merge_train_low_severity_threads",
         details: { pr, resolved: rep.resolved.length, held: rep.held, skipped: rep.skipped, findings: rep.resolvedFindings, exit_code: rep.exitCode },
-      });
+      }, runLogRoot);
     }
   }
 
@@ -437,7 +438,7 @@ async function main() {
       level: ex.retido === true ? "info" : "warn",
       message: "merge_train_pr_retido_excluido",
       details: { pr: ex.pr, retido: ex.retido, reason: ex.reason },
-    });
+    }, runLogRoot);
   }
   const retidoReadFailure = excluded.some((ex) => ex.retido === null);
   if (eligible.length === 0) {
@@ -498,7 +499,7 @@ async function main() {
   for (const o of allOutcomes) console.log(printOutcome(o));
   const sourceWarnings = allOutcomes.flatMap((o) => o.warnings ?? []);
   if (sourceWarnings.length > 0) {
-    logEvent({ edition: null, stage: null, agent: kind, level: "warn", message: "merge_train_hub_source_warnings", details: { warnings: sourceWarnings } });
+    logEvent({ edition: null, stage: null, agent: kind, level: "warn", message: "merge_train_hub_source_warnings", details: { warnings: sourceWarnings } }, runLogRoot);
   }
 
   // #12026: fail-soft — o merge já aconteceu (ou não); isto é só o rastro da
@@ -514,7 +515,7 @@ async function main() {
         level: "warn",
         message: "merge_train_pending_data_writes",
         details: { prs: pending.map((p) => ({ pr: p.pr, writes: p.writes.map((w) => w.line) })) },
-      });
+      }, runLogRoot);
     }
   } catch (err) {
     console.error(`run-merge-train: AVISO — coleta de "Escrita pendente em data/" falhou (#12026), conferir o corpo das PRs mergeadas à mão: ${err instanceof Error ? err.message : String(err)}`);
@@ -545,7 +546,7 @@ async function main() {
       solo_prs: ciRunsSummary.soloPrs,
       batches: batches.length,
     },
-  });
+  }, runLogRoot);
 
   // "abandoned" NUNCA é status final por si só — todo lote abandoned é
   // sempre bissectado e reprocessado até virar um dos status terminais
