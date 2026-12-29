@@ -217,7 +217,7 @@ function assertImagePaths(home, tmp, refPaths) {
     throw new Error(`ANTIGRAVITY_FOREIGN_IMAGE: o gerador recebeu em ImagePaths arquivo de fora desta execução: ${names.join(', ').slice(0, 120)}`);
   }
   const missing = refPaths.filter((ref) => calls.some((paths) => !paths.some((p) => isInside(p, [brain]))
-    && !paths.some((p) => path.relative(path.resolve(localPath(p)), ref) === '')));
+    && !paths.some((p) => pathForms(localPath(p)).some((got) => pathForms(ref).some((want) => path.relative(got, want) === '')))));
   if (missing.length) {
     throw new Error(`ANTIGRAVITY_MISSING_REFERENCE: o gerador não recebeu em ImagePaths: ${missing.map((f) => path.basename(f)).join(', ').slice(0, 120)}`);
   }
