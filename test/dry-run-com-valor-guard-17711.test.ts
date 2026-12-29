@@ -307,6 +307,7 @@ const ACT_BY_DEFAULT = [
   "close-poll", "d1-locks-setup", "drive-sync", "edicao-agendada/run-scheduled-edicao", "edition-lock", "eia-compose",
   "facebook-page-token-setup", "gh-pr-update-branch", "google-ads-associate-token", "gsc-submit-sitemaps",
   "inbox-drain", "kit-refresh-social-edition-url", "lib/ads-kill-switch-enabled", "lib/clarice-envio-enabled",
+  "lib/clarice-envio-halt", "lib/clarice-envio-lock",
   "lib/clarice-envio-override", "lib/clarice-novos-enabled", "lib/gh-pr-safe-edit", "link-video-d1",
   "linkedin-page-oauth", "linkedin-personal-oauth", "linkedin-weekly-postpublish-check",
   "maintain-valid-editions-window", "mark-continuo-ci-fix-attempted", "mark-retrospectiva-channel",
