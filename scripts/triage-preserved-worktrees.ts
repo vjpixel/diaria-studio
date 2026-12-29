@@ -46,7 +46,7 @@ import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "./lib/git-env.ts";
 import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts"; // #17864
-import { requireSessionRegistryRoot } from "./lib/shared-session-guard.ts"; // #17864
+import { requireSessionRegistryRoot, skippedSessionFilesReason } from "./lib/shared-session-guard.ts"; // #17864
 import { parseArgsWithTrueDefault as parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { listActiveSessions, type SessionRecord } from "./lib/session-registry.ts";
 import { annotateLiveSessions } from "./lib/worktree-cwd-guard.ts";
@@ -576,7 +576,8 @@ export function realTriageDeps(repoRoot: string): TriageDeps {
       try {
         // #17815: mesmo critério do cleanup (sessão com processo vivo conta como em uso).
         const root = requireSessionRegistryRoot(repoRoot); // #17864
-        return { sessions: annotateLiveSessions(listActiveSessions(root, Date.now(), Infinity)), readable: true };
+        const readable = skippedSessionFilesReason(root) === null; // #17878
+        return { sessions: annotateLiveSessions(listActiveSessions(root, Date.now(), Infinity)), readable };
       } catch {
         return { sessions: [], readable: false };
       }

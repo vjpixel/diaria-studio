@@ -85,6 +85,13 @@
  * (`ENOENT`, cwd inexistente) sem correlação nenhuma com a causa.
  */
 
+/**
+ * #17878 — exit code de `scripts/branch-cleanup.ts` quando a varredura é pulada
+ * por registro de sessões ilegível (nada foi limpo). Mesmo 3 que o
+ * `session-registry` usa para `data/sessions/` indisponível (#14009).
+ */
+export const EXIT_REGISTRY_UNREADABLE = 3;
+
 export type CleanupVerdict = "safe-delete" | "needs-review";
 
 /** Vocabulário real de `gh pr list --json state` (#6802, review da PR

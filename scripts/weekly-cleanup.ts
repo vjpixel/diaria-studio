@@ -30,6 +30,7 @@ import { checkWorkspaceTrust, EXIT_WORKSPACE_UNTRUSTED } from "./lib/claude-work
 import { DISABLE_CLAUDEAI_CONNECTORS_ENV, headlessTrimSettingsArgs, listSyncedPluginNames } from "./lib/headless-context-trim.ts";
 import { resolveClaudeBin } from "./lib/resolve-claude-bin.ts";
 import { runTsx } from "./lib/run-tsx.ts";
+import { EXIT_REGISTRY_UNREADABLE } from "./lib/branch-cleanup.ts";
 import {
   BRANCH_PREFIX,
   branchFor,
@@ -84,6 +85,19 @@ export interface Deps {
   /** Entradas já gravadas em `runs.jsonl`. */
   history: () => { week?: string; prs?: number[] }[];
   log: (message: string) => void;
+}
+
+/**
+ * #17878 — registro ilegível faz o `branch-cleanup` pular e sair com código
+ * próprio; aqui é aviso (o alarme é o da unit diária), o resto continua falhando.
+ */
+export function runBranchCleanupGc(run: () => unknown, log: (message: string) => void): void {
+  try {
+    run();
+  } catch (e) {
+    if ((e as { status?: number }).status !== EXIT_REGISTRY_UNREADABLE) throw e;
+    log("branch-cleanup pulou a varredura: registro de sessões ilegível (nada foi limpo).");
+  }
 }
 
 export function collectCandidates(step: CleanupStep, root: string, now: Date = new Date()): string[] {
@@ -360,7 +374,9 @@ function realDeps(): Deps {
     },
     runGc: (root) => {
       runTsx(resolve(root, "scripts/cleanup-merged-worktrees.ts"), [], { cwd: root });
-      runTsx(resolve(root, "scripts/branch-cleanup.ts"), ["--push"], { cwd: root });
+      runBranchCleanupGc(() => runTsx(resolve(root, "scripts/branch-cleanup.ts"), ["--push"], { cwd: root }), (m) =>
+        console.warn(`${LOG_PREFIX} ${m}`),
+      );
     },
     record: (entry) => {
       mkdirSync(dirname(runsFile), { recursive: true });

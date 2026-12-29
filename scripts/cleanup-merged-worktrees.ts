@@ -222,7 +222,7 @@ import {
 import { checkTrainClosedUnit } from "./lib/merge-train-branch-delete.ts"; // #15809
 import { citeOwnDataFiles, describeRescue, listOwnDataFiles, makeOrphanRescuer, rescueOwnData, type OrphanRescueFn } from "./lib/orphan-rescue.ts"; // #14335, #17815
 import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts"; // #17864
-import { requireSessionRegistryRoot } from "./lib/shared-session-guard.ts"; // #17864
+import { requireSessionRegistryRoot, skippedSessionFilesReason } from "./lib/shared-session-guard.ts"; // #17864
 import {
   annotateLiveSessions,
   describeCwdHolder,
@@ -1586,7 +1586,8 @@ export function shouldSkipEntireScanForUnreadableRegistry(registryReadable: bool
 
 interface ActiveSessionsProbe {
   sessions: SessionRecord[];
-  /** `false` só quando `listActiveSessions` lançou — nunca quando o
+  /** `false` quando `listActiveSessions` lançou ou há arquivo de sessão
+   *  ilegível (#17878) — nunca quando o
    *  diretório está simplesmente vazio (isso é `sessions: []` normal). */
   readable: boolean;
 }
@@ -1596,7 +1597,9 @@ function listActiveSessionsSafe(repoRoot: string): ActiveSessionsProbe {
     // Sem teto de idade (#17815): sessão parada há mais de 24h com o processo
     // vivo tem de entrar; a sem processo segue fora por `stale`.
     const root = requireSessionRegistryRoot(repoRoot); // #17864
-    return { sessions: annotateLiveSessions(listActiveSessions(root, Date.now(), Infinity)), readable: true };
+    const skipped = skippedSessionFilesReason(root); // #17878
+    if (skipped) console.warn(`[cleanup-merged-worktrees] ${skipped}`);
+    return { sessions: annotateLiveSessions(listActiveSessions(root, Date.now(), Infinity)), readable: !skipped };
   } catch (e) {
     console.warn(
       `[cleanup-merged-worktrees] listActiveSessions lançou (registro ILEGÍVEL, tratando como indeterminado — fallback conservador): ${(e as Error).message}`,

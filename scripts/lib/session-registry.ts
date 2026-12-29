@@ -394,6 +394,8 @@ export {
   SESSIONS_DIR_RETRY_DELAYS_MS,
   TRANSIENT_SESSIONS_DIR_ERRNOS,
   listActiveSessions,
+  listSkippedSessionFiles,
+  readMergedSessionGroups,
 } from "./sessions/registry.ts";
 export type {
   RegisterSessionOutcome,
