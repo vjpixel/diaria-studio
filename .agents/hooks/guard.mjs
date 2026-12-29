@@ -17,7 +17,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** Menor que o timeout do hooks.json: estourar lá fora liberaria a ação. */
 const BUDGET_MS = 140_000;
 
-const SECRET = /(^|[\s"'`=:(<>/\\])(\.env(?!\.example\b)(\.[\w.-]+)?|\.(fb-)?credentials[\w.-]*|[\w-]*oauth[\w-]*token[\w.-]*)(?=$|[\s"'`;|&)<>/\\])|\.config[/\\]+diaria\b/i;
+// Fronteira é "não é letra": `@.env`, `{.env,a}` e `.env*` contam; `process.env` não.
+const SECRET = /(?<![\w-])(\.env(?!\.example(?![\w.-]))(?![\w-])|\.(fb-)?credentials|\.(e|en)[*?[{])|(?<![\w-])[\w-]*oauth[\w-]*token|\.config[/\\]+diaria\b/i;
 const DESTRUCTIVE = /\brm\b(?=[^;&|\n]*\s(-\w*r|--recursive\b))(?=[^;&|\n]*\s(-\w*f|--force\b))|\bRemove-Item\b(?=.*-Recurse)(?=.*-Force)/i;
 
 /** Campos de texto livre: citar o nome de um arquivo num texto não é abri-lo. */
@@ -56,13 +57,19 @@ export function hooksFor(settings, claudeTool) {
 }
 
 /** Resposta de um hook do Claude Code → decisão. Código 2 é bloqueio; outro erro não bloqueia lá, e aqui também não. */
-export function readClaudeHook(r) {
+export function readClaudeHook(r, log = (m) => process.stderr.write(`guard do agy: ${m}\n`)) {
   if (r.error || r.status === null) return { deny: `hook não terminou: ${r.error?.message ?? r.signal}` };
   if (r.status === 2) return { deny: (r.stderr || "bloqueado por hook do projeto").trim() };
+  if (r.status !== 0) {
+    if (/Cannot find module/.test(r.stderr ?? "")) return { deny: `hook do projeto não existe: ${r.stderr.trim().slice(0, 300)}` };
+    log(`hook saiu ${r.status}: ${(r.stderr ?? "").trim().slice(0, 300)}`);
+  }
   const text = (r.stdout ?? "").trim();
   if (!text.startsWith("{")) return {};
   let out;
-  try { out = JSON.parse(text); } catch { return {}; }
+  try { out = JSON.parse(text); } catch { return { deny: "resposta de hook do projeto ilegível" }; }
+  // Aviso de guard que quebrou dentro do dispatcher (#3 da review): nunca some em silêncio.
+  if (out.systemMessage) log(out.systemMessage);
   const h = out.hookSpecificOutput ?? {};
   if (h.permissionDecision === "deny" || out.decision === "block") return { deny: h.permissionDecisionReason ?? out.reason ?? "bloqueado por hook do projeto" };
   return { ask: h.permissionDecision === "ask" ? h.permissionDecisionReason ?? "confirmação pedida por hook do projeto" : undefined, input: h.updatedInput };
@@ -86,19 +93,25 @@ export function findGitBash(platform = process.platform, exists = existsSync) {
 function runHook(hook, payload, timeoutMs) {
   const sub = (s) => s.replaceAll("${CLAUDE_PROJECT_DIR}", ROOT);
   return spawnSync(sub(hook.command), (hook.args ?? []).map(sub), {
+    killSignal: "SIGKILL",
     input: JSON.stringify(payload), encoding: "utf8", cwd: payload.cwd, windowsHide: true,
     shell: !hook.args, timeout: timeoutMs, env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT },
   });
 }
 
-export function decide(event, { settings, run = runHook, now = Date.now, bash = findGitBash() } = {}) {
+export function decide(event, { settings, run = runHook, now = Date.now, bash = findGitBash(), platform = process.platform } = {}) {
   const tool = event?.toolCall?.name;
   const args = event?.toolCall?.args ?? {};
   if (typeof tool !== "string") return { decision: "deny", reason: "guard do agy: chamada sem nome de ferramenta" };
   const secret = secretReason(tool, args);
   if (secret) return { decision: "deny", reason: secret };
+  const text = (v) => typeof v === "string" && v !== "";
+  if (tool === "run_command" && !text(args.CommandLine)) return { decision: "deny", reason: "guard do agy: run_command sem CommandLine" };
+  if ((tool === "write_file" || tool === "edit_file") && !text(args.Path)) return { decision: "deny", reason: `guard do agy: ${tool} sem Path` };
+  if (tool === "manage_task" && args.Input) return { decision: "deny", reason: "guard do agy: entrada para tarefa em execução não passa pelos hooks" };
   const claude = toClaude(tool, args);
   if (!claude) return {};
+  if (!settings?.hooks?.PreToolUse) return { decision: "deny", reason: "guard do agy: settings sem hooks.PreToolUse" };
   const deadline = now() + BUDGET_MS;
   const payload = {
     hook_event_name: "PreToolUse", tool_name: claude.name, tool_input: claude.input, tool_use_id: event.toolCall.id,
@@ -118,9 +131,10 @@ export function decide(event, { settings, run = runHook, now = Date.now, bash = 
       payload.tool_input = { ...payload.tool_input, command };
     }
   }
+  if (claude.name === "Bash" && !bash && platform === "win32") return { decision: "deny", reason: "guard do agy: Git Bash não encontrado" };
   if (claude.name === "Bash" && bash) command = wrapForGitBash(command ?? args.CommandLine ?? "", bash);
   return {
-    ...(ask ? { decision: "ask", reason: ask } : {}),
+    ...(ask ? { decision: "force_ask", reason: ask } : {}),
     ...(command !== undefined && command !== args.CommandLine ? { overwrite: { CommandLine: command } } : {}),
   };
 }

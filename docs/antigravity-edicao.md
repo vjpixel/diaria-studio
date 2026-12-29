@@ -20,6 +20,9 @@ projeto é o guard, então confira com `/hooks` que `diaria-guard` está ativo.
 
 ## Guard
 
+O filtro de segredo olha o texto do comando: `printenv` ou `grep -r` amplo passam.
+A lista `permissions.ask` do `.claude/settings.json` não é traduzida.
+
 Traduz cada chamada para o formato do Claude Code e roda os hooks `PreToolUse`
 de `.claude/settings.json`. Hook que quebra no `agy` libera a ação, por isso o
 guard responde `deny` em qualquer erro próprio. Limite: se o `node` não existir

@@ -156,7 +156,10 @@ export function parseAgentRun(r: AgyRun): { files: { path: string; content: stri
   const res = findAgyResult(r.stdout);
   if (r.error || r.status !== 0 || res?.status !== "SUCCESS") {
     const why = [r.error?.message, res?.status, res?.error && (typeof res.error === "string" ? res.error : JSON.stringify(res.error)), r.stderr.trim()].filter(Boolean).join(" | ").slice(0, 600);
-    throw new AgyAgentError(`agy falhou (exit ${r.status}): ${why || "sem saída"}`, QUOTA.test(why));
+    // Só o erro do próprio agy classifica; timeout e login nunca são cota.
+    const cause = res?.error ? JSON.stringify(res.error) : r.stderr;
+    const quota = !r.error && !/authentication|log ?in/i.test(why) && QUOTA.test(cause);
+    throw new AgyAgentError(`agy falhou (exit ${r.status}): ${why || "sem saída"}`, quota);
   }
   let out = res.structured_output as { files?: unknown; reply?: unknown } | undefined;
   if (!out) {
@@ -175,7 +178,9 @@ export function matchOutputs(files: { path: string; content: string }[], outs: r
   const matched = new Map<string, string>();
   for (const out of outs) {
     const hits = files.filter((f) => norm(f.path) === norm(out));
-    const byName = hits.length ? hits : files.filter((f) => basename(norm(f.path)) === basename(norm(out)));
+    // Nome solto só vale se é único entre os pedidos: senão um arquivo iria para dois destinos.
+    const unique = outs.filter((o) => basename(norm(o)) === basename(norm(out))).length === 1;
+    const byName = hits.length || !unique ? hits : files.filter((f) => basename(norm(f.path)) === basename(norm(out)));
     if (byName.length !== 1) throw new AgyAgentError(`agy não devolveu ${out} (veio: ${files.map((f) => f.path).join(", ") || "nada"})`);
     if (!byName[0].content.trim()) throw new AgyAgentError(`agy devolveu ${out} vazio`);
     if (out.endsWith(".json")) {

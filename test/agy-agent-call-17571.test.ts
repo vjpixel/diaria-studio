@@ -92,3 +92,7 @@ test("modelos: só o destaque usa o Claude do agy", () => {
   assert.deepEqual(agyModelsFor("fact-checker", "medium"), ["gemini-4-neon-medium"]);
   assert.deepEqual(agyModelsFor("writer-destaque", "xhigh"), ["claude-sonnet-5-5-high", "gemini-4-neon-high"]);
 });
+
+test("um arquivo devolvido nunca vai para dois destinos", () => {
+  assert.throws(() => matchOutputs([{ path: "x/a.md", content: "1" }, { path: "q/z.md", content: "2" }], ["x/a.md", "y/a.md"]), /y\/a\.md/);
+});
