@@ -7,6 +7,10 @@ Regra para todo fluxo que cria post no X pela Buffer (Etapa 5 §5c-3b, Etapa 6, 
 - **Recusa explícita** da Buffer (a resposta traz o erro): `--status failed --reason "{erro}"`. Pode repetir.
 - **Erro de transporte, timeout ou resposta sem `id`:** o post pode existir. `--status send_unknown --reason "{erro}" --scheduled-at {dueAt}` e conferir antes de qualquer novo `create_post`.
 
+## Entregue ao editor
+
+Entrada de `to_check` com `manual: true` (o `reason` começa com `entregue ao editor`, usado quando não há Buffer): **não usar `list_posts`**, que não vê o que foi postado direto no X. Perguntar ao editor se postou ou agendou e manter `send_unknown` até a resposta; só o "não" dele libera `failed`.
+
 ## O que conferir
 
 Tudo o que está em `send_unknown`: o da rodada atual e o que já estava no store (`to_check: [{destaque, dueAt, channelId}]` do `prep-twitter-posts.ts`, que vem preenchido mesmo com `posts` vazio).

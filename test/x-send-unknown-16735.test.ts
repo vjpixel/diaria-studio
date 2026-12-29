@@ -81,6 +81,13 @@ describe("#16735: X com envio ambíguo (send_unknown)", () => {
     });
   });
 
+  it("post entregue ao editor sai em to_check com manual: list_posts não decide (#17715)", () => {
+    withEdition((editionDir, publishedPath) => {
+      append(publishedPath, ["--status", "send_unknown", "--reason", "entregue ao editor para postar à mão", "--scheduled-at", DUE_AT]);
+      assert.deepEqual(prep(editionDir).to_check, [{ destaque: "d1", dueAt: DUE_AT, channelId: null, manual: true }]);
+    });
+  });
+
   it("send_unknown exige --reason e --scheduled-at (chave da conferência)", () => {
     withEdition((_dir, publishedPath) => {
       assert.notEqual(append(publishedPath, ["--status", "send_unknown", "--scheduled-at", DUE_AT]).status, 0);
