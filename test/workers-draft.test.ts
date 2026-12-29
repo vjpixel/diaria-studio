@@ -13,6 +13,10 @@ import {
   handlePut,
   TTL_SECONDS,
 } from "../workers/draft/src/index.ts";
+import { DRAFT_LEGACY_SIGNATURE_UNTIL_MS } from "../scripts/lib/shared/draft-auth.ts";
+
+// Os PUT daqui usam a assinatura antiga, que o relógio real passa a recusar (#17780).
+const NOW = DRAFT_LEGACY_SIGNATURE_UNTIL_MS - 60_000;
 
 interface MockKVNamespace {
   get(key: string, type: "text"): Promise<string | null>;
@@ -90,7 +94,7 @@ describe("handlePut (#1239)", () => {
       method: "PUT",
       body: "<html>x</html>",
     });
-    const res = await handlePut("/260514", req, env as never);
+    const res = await handlePut("/260514", req, env as never, NOW);
     assert.equal(res.status, 401);
   });
 
@@ -100,7 +104,7 @@ describe("handlePut (#1239)", () => {
       body: "<html>x</html>",
       headers: { Authorization: "Bearer deadbeef" },
     });
-    const res = await handlePut("/260514", req, env as never);
+    const res = await handlePut("/260514", req, env as never, NOW);
     assert.equal(res.status, 403);
   });
 
@@ -111,7 +115,7 @@ describe("handlePut (#1239)", () => {
       body: "",
       headers: { Authorization: `Bearer ${sig}` },
     });
-    const res = await handlePut("/260514", req, env as never);
+    const res = await handlePut("/260514", req, env as never, NOW);
     assert.equal(res.status, 400);
   });
 
@@ -122,7 +126,7 @@ describe("handlePut (#1239)", () => {
       body: "<html>x</html>",
       headers: { Authorization: `Bearer ${sig}` },
     });
-    const res = await handlePut("/", req, env as never);
+    const res = await handlePut("/", req, env as never, NOW);
     assert.equal(res.status, 400);
   });
 
@@ -134,7 +138,7 @@ describe("handlePut (#1239)", () => {
       body: bigBody,
       headers: { Authorization: `Bearer ${sig}` },
     });
-    const res = await handlePut("/260514", req, env as never);
+    const res = await handlePut("/260514", req, env as never, NOW);
     assert.equal(res.status, 413);
   });
 
@@ -146,7 +150,7 @@ describe("handlePut (#1239)", () => {
       body: html,
       headers: { Authorization: `Bearer ${sig}` },
     });
-    const res = await handlePut("/260514", req, env as never);
+    const res = await handlePut("/260514", req, env as never, NOW);
     assert.equal(res.status, 200);
     const body = (await res.json()) as { ok: boolean; key: string; bytes: number; ttl_seconds: number };
     assert.equal(body.ok, true);
@@ -180,7 +184,7 @@ describe("handlePut (#1239)", () => {
       body: "<html>x</html>",
       headers: { Authorization: `bearer ${sig}` },
     });
-    const res = await handlePut("/260514", req, env as never);
+    const res = await handlePut("/260514", req, env as never, NOW);
     assert.equal(res.status, 200);
   });
 });
