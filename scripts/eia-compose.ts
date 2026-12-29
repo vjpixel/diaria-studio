@@ -64,7 +64,10 @@ import { runTsx } from "./lib/run-tsx.ts"; // #1811
 import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts"; // #4620
 import { redactSecrets } from "./lib/redact-secrets.ts";
-import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, type ImageGeneratorName } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125
+import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, resolveImageLastResort, LAST_RESORT_SCRIPT, type ImageGeneratorName } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125, #17649
+import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
+// @ts-expect-error — módulo JS sem tipos
+import { PIPELINE_LAST_RESORT_FLAG } from "./lib/paid-image-flag.js";
 import { parsePlatformConfig } from "./lib/schemas/platform-config.ts"; // #4625 item 4
 
 // Geradores de `platform.config.json > image_generator` que este arquivo
@@ -1442,9 +1445,9 @@ function runNode(cmd: string, args: string[]): void {
         " — possíveis causas: gerador de imagem sem login (Codex/agy) ou " +
         "arquivo de prompt sd não existe.";
     }
-    throw new Error(
+    throw Object.assign(new Error(
       `[runNode FATAL] ${cmd} exited ${status === null ? "abnormal" : `with code ${status}`}.${hint}`,
-    );
+    ), { signal: r.signal });
   }
 }
 
@@ -1680,7 +1683,25 @@ async function main(): Promise<number | void> {
   // login expirado, `agy` ausente, deslogado ou sem imagem válida). Falha dos
   // dois segue sendo erro, sem API paga (#16277). O backend que de fato
   // gerou vai para o 01-eia-meta.json (#16032).
+  const lastResort = resolveImageLastResort(platformCfg, edition); // #17649
   const outcome = await runWithImageFallback({
+    lastResort,
+    runLastResort: () => {
+      const before = readPaidImageUsage(outDir).length;
+      try {
+        runNode(`scripts/${LAST_RESORT_SCRIPT}`, [
+          sdPromptPath, iaPath, "diaria_eia_", PIPELINE_LAST_RESORT_FLAG,
+          "--usage-ledger", paidImageLedgerPath(outDir), "--usage-use", "eia",
+        ]);
+      } finally {
+        logPaidImageUsage(outDir, before, { edition, stage: 1, agent: "eia-compose" });
+      }
+      // #17649: o fallback pode ter reescrito o prompt; o arquivo em disco é o usado.
+      usedSdPromptPositive = (JSON.parse(readFileSync(sdPromptPath, "utf8")) as { positive: string }).positive;
+    },
+    onLastResort: (causes) => {
+      console.error(`eia-compose: todos os geradores por assinatura falharam — último recurso: API paga do Google. ${causes.join(" | ")}`);
+    },
     generator: effectiveImageBackend(imageGenerator),
     fallback: resolveImageFallbackForUse(platformCfg, "eia"),
     runPrimary: () => runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_"]),
@@ -1713,7 +1734,7 @@ async function main(): Promise<number | void> {
       runNode(fbScript, [sdPromptPath, iaPath, "diaria_eia_"]);
     },
   }).catch((e: unknown) => {
-    console.error(`eia-compose: ${noPaidFallbackMessage(effectiveImageBackend(imageGenerator), resolveImageFallbackForUse(platformCfg, "eia"))}`);
+    console.error(`eia-compose: ${noPaidFallbackMessage(effectiveImageBackend(imageGenerator), resolveImageFallbackForUse(platformCfg, "eia"), lastResort)}`);
     throw e;
   });
   usedBackend = outcome.backend; // #16032: só depois do gerador (ou do fallback) ter gerado de fato

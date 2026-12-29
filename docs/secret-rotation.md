@@ -72,7 +72,7 @@ rede transitório: ler a saída, não só o código).
 
 ### `GEMINI_API_KEY`
 
-- **Para que serve:** texto apenas (tradução do É IA? e monitor GEO). Nenhuma imagem sai por ela na pipeline (#16277); `gemini-image.js` só roda à mão, com `--allow-paid-api`.
+- **Para que serve:** texto apenas (tradução do É IA? e monitor GEO). Imagem só como último recurso, depois de todos os geradores por assinatura falharem (#17649); à mão, `gemini-image.js --allow-paid-api`.
 - **Onde gerar:** [Google AI Studio → Get API key](https://aistudio.google.com/app/apikey).
 - **Onde atualizar:** `.env` local.
 - **Como testar:**

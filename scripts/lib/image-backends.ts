@@ -6,17 +6,25 @@
  * inline equivalente — dois lugares pra divergir ao adicionar um backend.
  * Caminhos relativos a `scripts/`.
  */
+import { redactSecrets } from "./redact-secrets.ts";
+
 /**
- * #16277 (regra do editor, 22/12/2026): nenhuma imagem sai por API paga, nem
- * como fallback. Geradores aceitos: assinatura (`codex`, `antigravity`) e o
- * ComfyUI local. `gemini`, `openai` e `cloudflare` são APIs cobradas por uso e
- * são recusados no schema, no resolvedor, no preflight e no invariante; o uso
- * manual dos scripts deles exige `--allow-paid-api`
+ * #16277/#17649: imagem sai por assinatura (`codex`, `antigravity`) ou pelo
+ * ComfyUI local. `gemini`, `openai` e `cloudflare` são APIs cobradas por uso:
+ * recusados como gerador ou fallback no schema, no resolvedor, no preflight e
+ * no invariante. Única exceção (#17649): `gemini` em
+ * `image_generator_last_resort`, o degrau depois de TODOS os outros falharem.
+ * Uso manual dos scripts pagos: `--allow-paid-api`
  * (`scripts/lib/paid-image-flag.js`).
  */
 export const PAID_IMAGE_GENERATORS = ["gemini", "openai", "cloudflare"] as const;
 
 export type ImageFallback = "codex" | "antigravity" | "comfyui";
+
+/** #17649: a única API paga aceita, e só como último degrau da cadeia. */
+export const LAST_RESORT_GENERATOR = "gemini";
+export type ImageLastResort = typeof LAST_RESORT_GENERATOR;
+export const LAST_RESORT_SCRIPT = "gemini-image.js";
 
 /**
  * Fonte única dos scripts usáveis como fallback (#9088, #15090). Só geradores
@@ -77,6 +85,10 @@ export interface ImageGeneratorConfig {
   image_generator_by_use?: Partial<Record<string, string>>;
   codex?: { fallback?: string };
   antigravity?: { fallback?: string };
+  /** #17649: `"gemini"` liga a API do Google como último recurso; ausente = desligada. */
+  image_generator_last_resort?: string;
+  /** #17649: AAMMDD da 1ª edição em que o último recurso vale (ausente = todas). */
+  image_generator_last_resort_from?: string;
 }
 
 /** #16277: mensagem de recusa de um valor de gerador, ou `null` se aceito. */
@@ -84,6 +96,9 @@ function generatorError(key: string, value: unknown): string | null {
   const name = typeof value === "string" ? value.toLowerCase() : "";
   if ((IMAGE_GENERATORS as readonly string[]).includes(name)) return null;
   const valid = IMAGE_GENERATORS.join(", ");
+  if (name === LAST_RESORT_GENERATOR) {
+    return `${key}: "${String(value)}" é API paga e não pode vir antes de um gerador por assinatura; só vale em image_generator_last_resort (#16277, #17649; válidos aqui: ${valid})`;
+  }
   if ((PAID_IMAGE_GENERATORS as readonly string[]).includes(name)) {
     return `${key}: "${String(value)}" é API paga e não pode gerar imagem, nem como fallback (#16277; válidos: ${valid})`;
   }
@@ -105,6 +120,14 @@ export function imageGeneratorConfigErrors(cfg: ImageGeneratorConfig): string[] 
   check("image_generator", cfg.image_generator);
   check("codex.fallback", cfg.codex?.fallback);
   check("antigravity.fallback", cfg.antigravity?.fallback);
+  const last = cfg.image_generator_last_resort;
+  if (last !== undefined && last !== LAST_RESORT_GENERATOR) {
+    errors.push(`image_generator_last_resort: só aceita "${LAST_RESORT_GENERATOR}" (recebido "${String(last)}", #17649)`);
+  }
+  const from = cfg.image_generator_last_resort_from;
+  if (from !== undefined && !(typeof from === "string" && /^\d{6}$/.test(from))) {
+    errors.push(`image_generator_last_resort_from: precisa ser AAMMDD (recebido "${String(from)}")`);
+  }
   const byUse = cfg.image_generator_by_use;
   if (byUse !== undefined && byUse !== null) {
     if (typeof byUse !== "object" || Array.isArray(byUse)) {
@@ -166,42 +189,90 @@ export function resolveImageFallbackForUse(cfg: ImageGeneratorConfig, use?: Imag
   return use === "4x5" && fb === "antigravity" ? undefined : fb;
 }
 
+/**
+ * #17649: o último recurso deste contexto, ou `undefined` (desligado, ou
+ * edição anterior a `image_generator_last_resort_from`). Sem edição (mensal,
+ * avulso) o corte por data não se aplica. Config inválida lança.
+ */
+export function resolveImageLastResort(cfg: ImageGeneratorConfig, edition?: string | null): ImageLastResort | undefined {
+  assertImageGeneratorConfig(cfg);
+  if (cfg.image_generator_last_resort !== LAST_RESORT_GENERATOR) return undefined;
+  const from = cfg.image_generator_last_resort_from;
+  if (from && edition && /^\d{6}$/.test(edition) && edition < from) return undefined;
+  return LAST_RESORT_GENERATOR;
+}
+
 /** #16277: texto do erro quando a geração falha sem sobrar gerador. */
-export function noPaidFallbackMessage(generator: string, fallback: ImageFallback | undefined): string {
+export function noPaidFallbackMessage(generator: string, fallback: ImageFallback | undefined, lastResort?: ImageLastResort): string {
   const tried = fallback ? `${generator} e a reserva ${fallback} falharam` : `${generator} falhou e não há gerador de reserva para este formato`;
+  if (lastResort) return `${tried}, e a API do Google (último recurso, #17649) também falhou: conferir GEMINI_API_KEY, o teto do AI Studio e o login do Codex/agy.`;
   return `${tried}. Nenhuma API paga de imagem é usada (#16277): conferir o login do Codex/agy e rodar de novo.`;
+}
+
+function causeOf(e: unknown): string {
+  return redactSecrets(e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim().slice(-300);
+}
+
+/** Filho morto por sinal (Ctrl+C, encerramento): não é falha do gerador. */
+function killedBySignal(e: unknown): boolean {
+  return typeof (e as { signal?: unknown } | null)?.signal === "string";
 }
 
 /**
  * #16125: roda o gerador do uso e, se falhar, o fallback; devolve o backend
  * que de fato gerou. Falha do primário sem fallback relança o erro do
  * primário; falha dos dois relança o erro do fallback (com `cause` = erro do
- * primário). Nunca engole: erro dos dois geradores continua sendo erro.
- * Os executores são injetados (o teste usa executores falsos, nunca gera
- * imagem de verdade).
+ * primário). #17649: com `lastResort`, a API paga só roda depois da falha de
+ * todos os anteriores (este é o único ponto que autoriza o gasto); falha dela
+ * também lança com a causa de cada gerador. Processo morto por sinal nunca
+ * sobe para a API. Os executores são injetados (o teste usa executores falsos,
+ * nunca gera imagem de verdade).
  */
 export async function runWithImageFallback(opts: {
   generator: string;
   fallback: ImageFallback | undefined;
   runPrimary: () => void | Promise<void>;
-  runFallback: (fb: ImageFallback) => void | Promise<void>;
+  runFallback?: (fb: ImageFallback) => void | Promise<void>;
   /** Chamado depois da falha do primário, antes do fallback. */
   onFallback?: (fb: ImageFallback, primaryError: unknown) => void | Promise<void>;
+  lastResort?: ImageLastResort;
+  runLastResort?: () => void | Promise<void>;
+  /** #17649: chamado antes de gastar, com a causa de cada gerador que falhou. */
+  onLastResort?: (causes: string[]) => void | Promise<void>;
 }): Promise<{ backend: string; fellBack: boolean; primaryError?: unknown }> {
+  const causes: string[] = [];
+  let primaryError: unknown;
+  let lastError: unknown;
   try {
     await opts.runPrimary();
     return { backend: opts.generator, fellBack: false };
-  } catch (primaryError) {
-    if (!opts.fallback) throw primaryError;
+  } catch (e) {
+    primaryError = lastError = e;
+    causes.push(`${opts.generator}: ${causeOf(e)}`);
+  }
+  if (opts.fallback && opts.runFallback) {
     await opts.onFallback?.(opts.fallback, primaryError);
     try {
       await opts.runFallback(opts.fallback);
+      return { backend: opts.fallback, fellBack: true, primaryError };
     } catch (fallbackError) {
       if (fallbackError !== null && typeof fallbackError === "object" && !("cause" in fallbackError)) {
         (fallbackError as { cause?: unknown }).cause = primaryError;
       }
-      throw fallbackError;
+      lastError = fallbackError;
+      causes.push(`${opts.fallback}: ${causeOf(fallbackError)}`);
     }
-    return { backend: opts.fallback, fellBack: true, primaryError };
   }
+  if (!opts.lastResort || !opts.runLastResort || killedBySignal(lastError)) throw lastError;
+  await opts.onLastResort?.(causes);
+  try {
+    await opts.runLastResort();
+  } catch (e) {
+    causes.push(`${opts.lastResort}: ${causeOf(e)}`);
+    throw Object.assign(new Error(`todos os geradores de imagem falharam. ${causes.join(" | ")}`), {
+      status: (e as { status?: number }).status,
+      cause: primaryError,
+    });
+  }
+  return { backend: opts.lastResort, fellBack: true, primaryError };
 }

@@ -1,7 +1,8 @@
 #!/usr/bin/env tsx
 /**
  * carrossel-narrativo.ts (#16273) — produz o carrossel narrativo pintado de um
- * destaque, só pela assinatura do Codex (nunca por API paga).
+ * destaque, pela assinatura do Codex; a API do Google só entra como último
+ * recurso, depois da falha real do Codex (#17649).
  *
  * Uso, um passo por vez (cada um pula o que já está pronto):
  *   npx tsx scripts/carrossel-narrativo.ts personagens --dir DIR [--refazer]   (gera a `referencia` da spec)
@@ -25,7 +26,8 @@
  * cena: o `roteiro` já é a pintura final e o `pintar` não se aplica. Com `"video"`
  * (até 5 cenas), 5 imagens por cena e o `juntar` faz o vídeo único, sem som e sem
  * numeração (`scripts/carrossel/video_unico.py`). Cada chamada do Codex que termina
- * sem imagem repete 1 vez.
+ * sem imagem repete 1 vez. Falhando de novo, vai a API do Google (#17649);
+ * uso registrado em `_internal/paid-image-usage.jsonl` da edição.
  */
 import "dotenv/config";
 import { spawn } from "node:child_process";
@@ -37,6 +39,10 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 // @ts-expect-error — módulo JS sem tipos
 import { generateWithCodex } from "./codex-image.js";
+// @ts-expect-error — módulo JS sem tipos
+import { generateWithGemini } from "./gemini-image.js";
+import { LAST_RESORT_GENERATOR, resolveImageLastResort, runWithImageFallback, type ImageGeneratorConfig } from "./lib/image-backends.ts";
+import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadInstagramApiMaxSeconds } from "./lib/diaria/short-video.ts";
@@ -71,6 +77,7 @@ const H = 1350;
 /** Última linha de base do texto, que vai sobre a pintura em tela cheia. */
 const TEXT_BOTTOM = 560;
 const PAD = 80;
+const STORY_SIZE = [1728, 2160];
 
 /**
  * Teto técnico do Reels, da mesma fonte que o publicador (#17599). O carrossel
@@ -236,9 +243,40 @@ export async function retryNoImage(fn: () => Promise<unknown>, warn: (msg: strin
   }
 }
 
-/** Uma imagem do Codex. As referências vão por uma pasta temporária: o CLI não aceita espaço no caminho. */
-async function codex(prompt: string, out: string, refs: string[], [final_width, final_height] = [1728, 2160]): Promise<void> {
-  const cfg = (JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as { codex?: object }).codex ?? {};
+/** Com a API paga ligada, a repetição do Codex roda uma por vez: falha em
+ * paralelo pode ser só limite de concorrência, que não autoriza gasto. */
+let serialRetry: Promise<unknown> = Promise.resolve();
+function retryAlone<T>(fn: () => Promise<T>): Promise<T> {
+  const run = serialRetry.then(fn);
+  serialRetry = run.catch(() => {});
+  return run;
+}
+
+/** Edição de `{edicao}/_internal/carrossel/{item}`; rodada avulsa usa a própria pasta. */
+export function carouselEditionContext(dir: string): { editionDir: string; edition: string | null } {
+  const inside = basename(dirname(dir)) === "carrossel" && basename(dirname(dirname(dir))) === "_internal";
+  const editionDir = inside ? dirname(dirname(dirname(dir))) : dir;
+  const name = basename(editionDir);
+  return { editionDir, edition: /^\d{6}$/.test(name) ? name : null };
+}
+
+export interface CarouselImageDeps {
+  codex?: (sd: object, out: string, cfg: object) => Promise<unknown>;
+  gemini?: (sd: object, out: string, opts: object) => Promise<unknown>;
+  config?: ImageGeneratorConfig & { codex?: object; gemini?: { model?: string } };
+}
+
+/**
+ * Uma imagem: Codex (com a repetição) e, só se ele falhar, a API do Google
+ * (#17649). As referências vão por uma pasta temporária: o CLI não aceita
+ * espaço no caminho.
+ */
+export async function generateCarouselImage(
+  prompt: string, out: string, refs: string[], [final_width, final_height]: number[], dir: string, deps: CarouselImageDeps = {},
+): Promise<void> {
+  const config = deps.config ?? (JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as NonNullable<CarouselImageDeps["config"]>);
+  const { editionDir, edition } = carouselEditionContext(dir);
+  const lastResort = resolveImageLastResort(config, edition);
   // Folha de 16 poses com a máquina ocupada passa dos 300 s do padrão.
   const timeout_seconds = 600;
   const tmp = mkdtempSync(join(tmpdir(), "carrossel-"));
@@ -249,7 +287,47 @@ async function codex(prompt: string, out: string, refs: string[], [final_width, 
       return f;
     });
     const t0 = Date.now();
-    await retryNoImage(() => generateWithCodex({ raw_prompt: prompt, final_width, final_height, max_aspect_mismatch: 1.04, reference_images }, out, { ...cfg, timeout_seconds }));
+    const sd = { raw_prompt: prompt, final_width, final_height, max_aspect_mismatch: 1.04, reference_images };
+    const codex = () => (deps.codex ?? generateWithCodex)(sd, out, { ...(config.codex ?? {}), timeout_seconds });
+    const sidecar = `${out}.generator.json`;
+    rmSync(sidecar, { force: true });
+    await runWithImageFallback({
+      generator: "codex",
+      fallback: undefined,
+      runPrimary: async () => {
+        if (!lastResort) {
+          await retryNoImage(codex);
+          return;
+        }
+        try {
+          await codex();
+        } catch (e) {
+          console.warn(`${(e as Error).message}; repetindo uma vez, em série, antes da API paga`);
+          await retryAlone(codex);
+        }
+      },
+      lastResort,
+      onLastResort: (causes) => console.warn(`${basename(out)}: último recurso, API paga do Google. ${causes.join(" | ")}`),
+      runLastResort: async () => {
+        const before = readPaidImageUsage(editionDir).length;
+        try {
+          await (deps.gemini ?? generateWithGemini)(
+            {
+              ...sd,
+              // O Gemini não tem a ferramenta do Codex nomeada no início do prompt.
+              raw_prompt: prompt.replace(/^Use the built-in image generation tool exactly once\. /, ""),
+              aspect_ratio: final_width > final_height ? "4:3" : "4:5",
+              image_size: "2K",
+            },
+            out,
+            { paidAuthorized: true, model: config.gemini?.model, usage: { ledger: paidImageLedgerPath(editionDir), use: `carrossel ${basename(dir)}` } },
+          );
+        } finally {
+          logPaidImageUsage(editionDir, before, { edition, stage: 4, agent: "carrossel-narrativo" });
+        }
+        writeFileSync(sidecar, JSON.stringify({ generator: LAST_RESORT_GENERATOR, generated_at: new Date().toISOString() }) + "\n");
+      },
+    });
     console.log(`${basename(out)}: ${Math.round((Date.now() - t0) / 1000)} s`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -411,7 +489,7 @@ async function main(): Promise<number> {
   if (step === "personagens") {
     if (!ref) throw new Error('a spec não tem "referencia"');
     if (existsSync(ref) && !redo) console.log("referencia já existe (use --refazer)");
-    else await codex(buildCastPrompt(spec), ref, [], [2160, 1600]);
+    else await generateCarouselImage(buildCastPrompt(spec), ref, [], [2160, 1600], dir);
     return 0;
   }
   if (ref && !existsSync(ref)) throw new Error(`referencia não encontrada: ${ref}`);
@@ -428,7 +506,7 @@ async function main(): Promise<number> {
     skipped(ready);
     return report(
       await runPool(scenes.filter((n) => !ready.includes(n)), limit, async (n) => {
-        await codex(prompt(n), at(`roteiro-${n}.jpg`), ref ? [ref] : []).finally(() => keepProductionAlive(dir));
+        await generateCarouselImage(prompt(n), at(`roteiro-${n}.jpg`), ref ? [ref] : [], STORY_SIZE, dir).finally(() => keepProductionAlive(dir));
         dropPaint(n);
         writeFileSync(hashFile(n), hash(n));
       }),
@@ -464,7 +542,7 @@ async function main(): Promise<number> {
       }
       todo.push(...ks.map((k) => ({ n, k })));
     }
-    const failures = await runPool(todo, limit, ({ n, k }) => codex(PAINT_PROMPT, paintFile(dir, n, k), [join(wip, `guia-${n}-${k}.jpg`)]).finally(() => keepProductionAlive(dir)));
+    const failures = await runPool(todo, limit, ({ n, k }) => generateCarouselImage(PAINT_PROMPT, paintFile(dir, n, k), [join(wip, `guia-${n}-${k}.jpg`)], STORY_SIZE, dir).finally(() => keepProductionAlive(dir)));
     return report([...badStoryboards, ...failures]);
   }
 

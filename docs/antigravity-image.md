@@ -5,26 +5,41 @@
 fallback (o fallback do fallback nunca roda; sem a chave, `codex`). Também pode
 ser escolhido em `codex.fallback`.
 
-## Nenhuma imagem por API paga (#16277)
+## API paga só como último recurso (#16277, #17649)
 
-Regra do editor (22/12/2026): toda imagem sai por assinatura, `agy` ou Codex
-(ou pelo ComfyUI local). `gemini`, `openai` e `cloudflare` são recusados como
-gerador ou fallback no schema, no resolvedor, no preflight e no invariante
-`image-generator-key-set`. Os scripts `gemini-image.js`, `openai-image.js` e
-`cloudflare-image.js` só rodam à mão, com `--allow-paid-api`. Texto (tradução,
-monitor GEO) segue pela API.
+Regra do editor: toda imagem sai por assinatura, `agy` ou Codex (ou pelo
+ComfyUI local). Desde 28/12/2026 a API do Google entra como último recurso, só
+depois da falha real de todos os geradores anteriores daquele uso
+(`"image_generator_last_resort": "gemini"`, a partir da edição
+`image_generator_last_resort_from`). `gemini` em qualquer outra chave,
+`openai` e `cloudflare` são recusados no schema, no resolvedor, no preflight e
+no invariante `image-generator-key-set`. À mão, os três scripts pagos só rodam
+com `--allow-paid-api`; a pipeline usa `--pipeline-last-resort`, aceito só
+pelo `gemini-image.js`. Texto (tradução, monitor GEO) segue pela API.
 
-| Uso | Gerador | Reserva |
-|---|---|---|
-| É IA? (`eia`) | `agy` | Codex |
-| Destaque 2:1 (`2x1`) | Codex | `agy` |
-| Card 4:5 (`4x5`) | Codex | nenhuma |
-| `1x1` e `master` (manuais) | Codex | `agy` |
+| Uso | 1º | 2º | Último |
+|---|---|---|---|
+| É IA? (`eia`) | `agy` | Codex | API do Google |
+| Destaque 2:1 (`2x1`) | Codex | `agy` | API do Google |
+| Card 4:5 (`4x5`) | Codex | nenhum | API do Google |
+| Carrossel e vídeo | Codex (repete 1 vez) | nenhum | API do Google |
+| `1x1` e `master` (manuais) | Codex | `agy` | API do Google |
+
+No `stage-3-run.ts`, o passe paralelo não usa a API (`--no-last-resort`): a
+falha pode ser só de concorrência, e a repetição em série é que pode pagar.
+
+Custo estimado por imagem (`gemini-nano-banana-2.1`,
+https://ai.google.dev/gemini-api/docs/pricing, 29/12/2026): US$ 0,0336 em 1K
+(É IA?, 2:1) e US$ 0,0504 em 2K (4:5, carrossel). Sem teto no código; o limite
+é o do projeto no AI Studio, compartilhado com os embeddings. Cada uso fica em
+`_internal/paid-image-usage.jsonl` da edição, no run-log, no sidecar da imagem
+e no aviso do gate da Etapa 4 e da prévia do `/diaria-carrossel`. Sem
+`GEMINI_API_KEY` a etapa para com erro, como antes.
 
 O Codex é o padrão do 2:1 porque entrega 1774x887 (reduz para 1600x800); o
 `agy` entrega 1344x756, que vira 1344x672 e é ampliado cerca de 1,19x. No 4:5 o
-`agy` fica abaixo de 1080x1350 e não entra de reserva: falhando o Codex, a etapa
-para com erro. Os tamanhos do Codex (1774x887 no 2:1, 1122x1402 no 4:5) foram
+`agy` fica abaixo de 1080x1350 e não entra de reserva: falhando o Codex, vai a
+API. Os tamanhos do Codex (1774x887 no 2:1, 1122x1402 no 4:5) foram
 medidos nos PNGs de `~/.codex/generated_images/` do 300 em 22/12/2026.
 
 ## Gerador por uso (#16125)
@@ -50,7 +65,7 @@ O preflight do Stage 0 roda `agy usage` (mesmo ambiente reduzido da geração) e
 `codex login status`, e só bloqueia um stage quando algum uso dele fica sem
 gerador. O backend que de fato gerou fica no sidecar do hero
 (`04-d{N}-generator.json`) e, no É IA?, em `ai_backend` do `01-eia-meta.json`.
-Falha do gerador e da reserva é erro.
+Falha de toda a cadeia é erro, com a causa de cada gerador.
 
 Contrato: `node scripts/antigravity-image.js <promptJson> <outJpg> [prefix] [--ref IMG ...]`.
 O prefixo é aceito por compatibilidade. Cada execução cria um diretório

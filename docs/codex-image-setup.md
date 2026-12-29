@@ -20,7 +20,7 @@ A edição diária hoje é rodada à mão (timer agendado do `300` cancelado em 
 - **Sem pay-per-token.** `OPENAI_API_KEY`/`CODEX_API_KEY`/`OPENAI_BASE_URL` são removidas do ambiente do subprocesso (mesma lógica do #5608 pro Claude). O `.env` pode ter a key sem contaminar o Codex.
 - **Login ChatGPT forçado:** `-c forced_login_method="chatgpt"` faz o CLI recusar uma API key guardada em `~/.codex/auth.json`.
 - **Lento:** ~2 min por imagem (timeout `codex.timeout_seconds`, default 300).
-- **Falha barulhenta:** sem arquivo de saída, timeout ou proporção incompatível → exit ≠ 0. Nunca sucesso sem imagem. Com `codex.fallback` (`antigravity`), o 2:1 cai no `agy` e o log traz `image-generate: codex falhou — fallback configurado`; o 4:5 não tem reserva e a etapa para (#16277).
+- **Falha barulhenta:** sem arquivo de saída, timeout ou proporção incompatível → exit ≠ 0. Nunca sucesso sem imagem. Com `codex.fallback` (`antigravity`), o 2:1 cai no `agy` e o log traz `image-generate: codex falhou — fallback configurado`; o 4:5 não tem reserva por assinatura (#16277). Depois de todos falharem vem a API do Google, último recurso (#17649, ver `docs/antigravity-image.md`).
 
 ## Crédito da imagem
 
