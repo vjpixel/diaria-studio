@@ -12,6 +12,9 @@
  *    recusada;
  *  - `.env` desses checkouts: invisível (`existsSync` falso, leitura ENOENT)
  *    e escrita recusada (#16618);
+ *  - credencial OAuth: diretório de segredos e cache de token apontam para
+ *    pastas vazias temporárias, e a cópia antiga em `data/` fica invisível como
+ *    o `.env` (#17646);
  *  - filho criado com `env` próprio herda a marca e este preload.
  *
  * É `.mjs` sem dependência: roda antes do loader do `tsx`.
@@ -23,9 +26,10 @@
  */
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const TEST_SUITE_ENV = "DIARIA_TEST_SUITE";
@@ -34,6 +38,8 @@ export const TEST_SUITE_FILE_ENV = "DIARIA_TEST_SUITE_FILE";
 export const TEST_SUITE_LOG_ENV = "DIARIA_TEST_SUITE_LOG";
 /** URL do preload de quem abriu a suíte; os descendentes herdam. */
 export const TEST_SUITE_PRELOAD_ENV = "DIARIA_TEST_SUITE_PRELOAD";
+/** Raiz temporária das pastas vazias de segredo e cache; os descendentes herdam (#17646). */
+export const TEST_SUITE_EMPTY_DIR_ENV = "DIARIA_TEST_SUITE_EMPTY_DIR";
 
 const SELF = pathToFileURL(fileURLToPath(import.meta.url)).href;
 // A raiz protegida é a do checkout que abriu a suíte. Uma cópia deste módulo
@@ -48,10 +54,48 @@ const ROOT = resolve(dirname(HERE), "..", "..");
 export const PRELOAD_IMPORT_FLAG = `--import=${ORIGINAL}`;
 export const EMPTY_DOTENV_PATH = join(dirname(HERE), "test-suite.empty");
 
+let ownEmptyDir;
+
+/** Uma raiz por árvore de processos, criada por quem abre a suíte e apagada na saída dele. */
+function emptyDir(env) {
+  const inherited = [env, process.env].find((e) => e[TEST_SUITE_ENV] === "1" && e[TEST_SUITE_EMPTY_DIR_ENV]);
+  if (inherited) return inherited[TEST_SUITE_EMPTY_DIR_ENV];
+  if (!ownEmptyDir) {
+    const dir = fs.mkdtempSync(join(os.tmpdir(), "diaria-suite-sem-credencial-"));
+    for (const sub of ["config", "cache"]) fs.mkdirSync(join(dir, sub));
+    process.once("exit", () => {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } catch (e) {
+        process.stderr.write(`[suíte] sobrou ${dir}: ${e.code}\n`); // não muda o código de saída
+      }
+    });
+    ownEmptyDir = dir;
+  }
+  return ownEmptyDir;
+}
+
 /**
- * Ambiente com a barreira: marca, `dotenv` apontado para arquivo vazio e o
- * preload somado ao `NODE_OPTIONS` existente. Não remove credencial (isso é do
- * `run-tests.ts`: um teste pode passar credencial fictícia ao próprio filho).
+ * `DIARIA_SECRETS_DIR` (credenciais OAuth, `secret-files.ts`) e `XDG_CACHE_HOME`
+ * (cache do access token, `google-auth.ts`) vazios por padrão (#17646). Valor
+ * do shell de quem abre a suíte é descartado; o que um teste passa de dentro
+ * dela é respeitado.
+ */
+function emptySecretsEnv(env) {
+  const insideSuite = env[TEST_SUITE_ENV] === "1" || process.env[TEST_SUITE_ENV] === "1";
+  const root = emptyDir(env);
+  return {
+    [TEST_SUITE_EMPTY_DIR_ENV]: root,
+    DIARIA_SECRETS_DIR: (insideSuite && env.DIARIA_SECRETS_DIR) || join(root, "config"),
+    XDG_CACHE_HOME: (insideSuite && env.XDG_CACHE_HOME) || join(root, "cache"),
+  };
+}
+
+/**
+ * Ambiente com a barreira: marca, `dotenv` apontado para arquivo vazio, pastas
+ * vazias de segredo e cache, e o preload somado ao `NODE_OPTIONS` existente.
+ * Não remove credencial (isso é do `run-tests.ts`: um teste pode passar
+ * credencial fictícia ao próprio filho).
  */
 export function withTestSuiteBarrier(env) {
   const current = env.NODE_OPTIONS ?? "";
@@ -59,6 +103,7 @@ export function withTestSuiteBarrier(env) {
   const flag = `--import=${preload}`;
   return {
     ...env,
+    ...emptySecretsEnv(env),
     [TEST_SUITE_ENV]: "1",
     [TEST_SUITE_PRELOAD_ENV]: preload,
     DOTENV_CONFIG_PATH: env.DOTENV_CONFIG_PATH ?? EMPTY_DOTENV_PATH,
@@ -134,6 +179,14 @@ function install() {
   const roots = checkoutRoots();
   const dataDirs = realDataDirs(roots);
   const envFiles = new Set(roots.map((r) => fold(join(r, ".env"))));
+
+  // Caminho antigo das credenciais (`secret-files.ts`), que o redirecionamento
+  // por ambiente não cobre.
+  const isLegacySecret = (p) => {
+    const abs = asPath(p);
+    return isUnder(abs, dataDirs) && /^\.(fb-)?credentials\./.test(basename(abs));
+  };
+  const isHidden = (p) => isEnvFile(p) || isLegacySecret(p);
 
   const argvTest = /\.test\.[cm]?[jt]s$/.test(process.argv[1] ?? "") ? process.argv[1] : null;
   if (argvTest) process.env[TEST_SUITE_FILE_ENV] = argvTest;
@@ -227,8 +280,10 @@ function install() {
   const linkSource = (name, [from, to]) =>
     name === "symlink" && typeof from === "string" && typeof to === "string" ? resolve(dirname(to), from) : from;
   const blocked = (name, args) => {
-    if ((name === "link" || name === "symlink") && isEnvFile(linkSource(name, args))) {
-      return refuse(`${name} do .env real (${String(args[0])})`);
+    if (name === "link" || name === "symlink") {
+      const source = linkSource(name, args);
+      const what = isEnvFile(source) ? ".env real" : isLegacySecret(source) ? "credencial real" : null;
+      if (what) return refuse(`${name} do ${what} (${String(args[0])})`);
     }
     const [targets, harmless] = WRITE_OPS[name];
     const hit = targets.find((i) => protectedLabel(args[i]));
@@ -285,11 +340,11 @@ function install() {
     return Object.setPrototypeOf(WriteStream, Original);
   });
 
-  // ── `.env` invisível ────────────────────────────────────────────────────
+  // ── `.env` e credencial antiga invisíveis ────────────────────────────────────────────────────
   // Leitura e consulta são desviadas para um caminho que não existe: cada API
   // dá o próprio ENOENT (callback, `throwIfNoEntry`, evento do stream).
   // Ficam de fora: a listagem do diretório e `node --env-file` (lido antes do preload).
-  const hidden = (p) => (isEnvFile(p) ? `${asPath(p)}.oculto-na-suite-16506` : p);
+  const hidden = (p) => (isHidden(p) ? `${asPath(p)}.oculto-na-suite-16506` : p);
   const hideFirstArg = (holder, key) =>
     wrap(holder, key, (original) => (...args) => {
       const opensToWrite = /^open/.test(key) && typeof args[1] !== "function" && writesWithFlags(args[1]);
