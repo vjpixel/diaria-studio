@@ -52,6 +52,13 @@ export function resolveMainCheckoutRoot(
 ): string {
   const common = gitCommonDir(cwd);
   if (common && basename(common) === ".git") return dirname(resolve(common));
+  if (common === null) {
+    // #17878: de dentro de um worktree, o cwd aponta para o `data/` errado.
+    process.stderr.write(
+      `main-checkout-root: ATENÇÃO — git rev-parse falhou em "${resolve(cwd)}"; usando o próprio diretório ` +
+        "como raiz do checkout principal.\n",
+    );
+  }
   return resolve(cwd);
 }
 

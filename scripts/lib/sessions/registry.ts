@@ -1047,6 +1047,21 @@ export function sessionsRegistryUnverifiableReason(
   );
 }
 
+/** stderr, nunca stdout: há chamador que faz parse do stdout. */
+function warnSkippedSessionFile(path: string): void {
+  process.stderr.write(
+    `session-registry: ATENÇÃO — sessão pulada, "${path}" está ilegível ou sem sessionId+kind e sem cópia legível (#17878). ` +
+      "Ela pode estar viva.\n",
+  );
+}
+
+/** #17878 — arquivos que a leitura pula: quem vai apagar algo trata como "não sei". */
+export function listSkippedSessionFiles(repoRoot: string): string[] {
+  const skipped: string[] = [];
+  readMergedSessionGroups(repoRoot, Date.now(), (path) => skipped.push(path));
+  return skipped;
+}
+
 /**
  * Agrupa os arquivos de `data/sessions/` por identidade de sessão (stem do
  * arquivo REAL, sem sufixo `-safeBackup-`) e retorna 1 `SessionRecord`
@@ -1082,7 +1097,11 @@ export function sessionsRegistryUnverifiableReason(
  * um GC que preserva o grupo por considerá-lo vivo e um read-path que o
  * descarta por considerá-lo morto era o bug, não uma escolha.
  */
-export function readMergedSessionGroups(repoRoot: string, now: number = Date.now()): SessionRecord[] {
+export function readMergedSessionGroups(
+  repoRoot: string,
+  now: number = Date.now(),
+  onSkipped: (file: string) => void = warnSkippedSessionFile,
+): SessionRecord[] {
   const names = listSessionJsonFiles(repoRoot);
   const realNames = names.filter((n) => !isSyncConflictCopyName(n));
   const backupNames = names.filter((n) => isSyncConflictCopyName(n));
@@ -1115,7 +1134,12 @@ export function readMergedSessionGroups(repoRoot: string, now: number = Date.now
     const backupRecords = backupNames
       .map((n) => readJsonSafe<SessionRecord>(join(dir, n)))
       .filter((r): r is SessionRecord => r !== null && !!r.sessionId && !!r.kind);
-    if (realRecord === null && backupRecords.length === 0) continue;
+    if (realRecord === null && backupRecords.length === 0) {
+      // #17878: arquivo que sumiu entre a listagem e a leitura é sessão encerrada, não ilegível.
+      const path = join(dir, realName);
+      if (existsSync(path)) onSkipped(path);
+      continue;
+    }
     // #13114/#16786: o que não nasceu depois do último `end` do grupo (carimbo
     // numa cópia ou evento de ciclo de vida) é ressurreição do sync.
     const all = realRecord ? [realRecord, ...backupRecords] : backupRecords;
