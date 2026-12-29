@@ -2,13 +2,15 @@
 //
 // Filho `detached` de `persistHookRunLog`: é quem toca `data/`. Disco travado
 // prende este processo, não o hook.
-// argv: raiz do repo e evento (JSON).
+// argv: raiz do repo, evento (JSON) e marcador de vaga (apagado ao sair).
 
+import { unlinkSync } from "node:fs";
 import { writeHookRunLogLine } from "./hook-run-log.mjs";
 
-const [, , repoRoot, event] = process.argv;
+const [, , repoRoot, event, marker] = process.argv;
 try {
   writeHookRunLogLine(repoRoot, JSON.parse(event));
 } catch {
   // ninguém lê a saída deste processo
 }
+try { if (marker) unlinkSync(marker); } catch { /* já recolhido */ }

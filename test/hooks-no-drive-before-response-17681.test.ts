@@ -12,14 +12,14 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   closeSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync,
-  readSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync,
+  readSync, realpathSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 // @ts-expect-error hook .mjs sem declaração de tipos
-import { acquireInflightSlot, buildBeaconRecord, MAX_BEACONS_IN_FLIGHT } from "../.claude/hooks/session-beacon.mjs";
+import { buildBeaconRecord } from "../.claude/hooks/session-beacon.mjs";
 
 const REPO = resolve(import.meta.dirname, "..");
 const roots: string[] = [];
@@ -81,9 +81,13 @@ function makeSandbox(): Sandbox {
   writeFileSync(join(root, "preload.mjs"), PRELOAD);
   const violations = join(root, "violations.txt");
   // Sem as marcas da suíte: é o caminho de produção que se quer exercitar.
-  const { NODE_TEST_CONTEXT: _a, NODE_TEST_WORKER_ID: _b, DIARIA_TEST_SUITE: _c, NODE_OPTIONS: _d, ...rest } = process.env;
+  // `DIARIA_TEST_SUITE` vai VAZIA, não ausente: a barreira da suíte (#16506)
+  // repõe a marca num filho sem a variável, e o hook gravaria no próprio
+  // processo. Vazio é a saída explícita dela; aqui `data/` é a do sandbox.
+  const { NODE_TEST_CONTEXT: _a, NODE_TEST_WORKER_ID: _b, NODE_OPTIONS: _d, ...rest } = process.env;
   const env = {
     ...rest,
+    DIARIA_TEST_SUITE: "",
     TMPDIR: tmp,
     TMP: tmp,
     TEMP: tmp,
@@ -236,22 +240,6 @@ describe("#17681: data/ que nunca responde não segura o hook", { skip: process.
       }
       return inflight(box).length === 0;
     }, "filho destravado");
-  });
-});
-
-describe("#17681: teto de gravações em voo", () => {
-  it("recusa vaga no teto e ignora marcador velho", () => {
-    const dir = mkdtempSync(join(tmpdir(), "inflight-17681-"));
-    roots.push(dir);
-    const now = Date.now();
-    for (let i = 0; i < MAX_BEACONS_IN_FLIGHT; i++) writeFileSync(join(dir, `m${i}`), "");
-    assert.equal(acquireInflightSlot(dir, now), null);
-    const old = new Date(now - 2 * 60 * 60 * 1000);
-    utimesSync(join(dir, "m0"), old, old);
-    const slot = acquireInflightSlot(dir, now);
-    assert.equal(typeof slot, "string");
-    assert.ok(slot && existsSync(slot));
-    assert.equal(existsSync(join(dir, "m0")), false);
   });
 });
 

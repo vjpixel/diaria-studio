@@ -2,7 +2,7 @@
 
 `data/` é link para o Google Drive. No Zen, a abertura de um arquivo ali já não voltou (pilha de kernel em #17142), e um hook síncrono preso nisso trava a sessão. A regra para hook novo ou alterado: **gravação que não decide nada vai para um filho destacado** (`persistHookRunLog`/`spawnDetachedNode`, `.claude/hooks/lib/hook-run-log.mjs`).
 
-Sob o test runner (`NODE_TEST_CONTEXT`, `DIARIA_TEST_SUITE=1`) a gravação fica no próprio processo. `test/hooks-no-drive-before-response-17681.test.ts` remove essas marcas e reprova o hook convertido que abrir `data/`.
+Sob o test runner (`NODE_TEST_CONTEXT`, `DIARIA_TEST_SUITE=1`) a gravação fica no próprio processo. `test/hooks-no-drive-before-response-17681.test.ts` tira essas marcas do hook e reprova o convertido que abrir `data/`. A marca da suíte vai vazia, não ausente: a barreira (#16506) a repõe em filho sem a variável.
 
 ## O que já não abre `data/` antes de responder
 
@@ -19,7 +19,17 @@ Sob o test runner (`NODE_TEST_CONTEXT`, `DIARIA_TEST_SUITE=1`) a gravação fica
 
 Custo do beacon (#14599): o filho só é lançado quando há o que gravar. Sem caminho nem verbo, com a mesma branch e a menos de `MIN_WRITE_INTERVAL_MS` do último lançamento (carimbo por sessão em `os.tmpdir()/diaria-beacon-stamp`), a chamada não cria processo. Chamada com arquivo ou com `git`/`gh` que muda estado sempre lança.
 
-O beacon tem teto de 16 gravações em voo por máquina (marcadores em `os.tmpdir()/diaria-beacon-inflight`): com o Drive travado, os filhos presos não se acumulam sem limite. Acima do teto o heartbeat é pulado.
+## Teto, confirmação e estado local
+
+Tudo em `os.tmpdir()`:
+
+- **Teto.** Até 16 filhos em voo por máquina para o beacon (`diaria-beacon-inflight`) e outros 16 para o run-log (`diaria-runlog-inflight`). O marcador guarda o pid do filho e só é recolhido com o filho morto (a idade, 7 dias, é reserva contra reuso de pid). Filho do beacon e do run-log grava direto, sem lançar outro processo. Spawn só conta quando devolve pid.
+- **Confirmação.** O filho do beacon grava o instante do lançamento que escreveu (`diaria-beacon-confirm/<sessão>`). O hook guarda em `diaria-beacon-stamp/<sessão>` os caminhos ainda não confirmados e os manda junto no lançamento seguinte; o anterior a um `git commit` vai só como tocado, nunca de volta a `dirty_paths`. Lançamento sem confirmação há mais de 10 min vira `systemMessage`, repetido no máximo a cada 10 min. É também o que denuncia um Windows que mate o filho junto com o hook.
+- **Limpeza.** O filho apaga estado de sessão com mais de 7 dias, no máximo uma vez por dia.
+- **`cwd` dentro de `data/`.** O beacon reconhece por texto (o link e o alvo dele) e não sobe a árvore a partir dali.
+- **Relógio.** `lastHeartbeat` mais de 60 s à frente de quem grava não segura o freio nem o relógio.
+
+**Consequência para os guards.** Uma coordenadora viva cujo heartbeat fica parado por 90 min (`SOFT_STALE_MS`), por exemplo com o Drive travado, deixa de contar como ativa em `block-gh-pr-merge-subagent` e `block-branch-checkout-main`. O aviso de falta de confirmação aparece bem antes.
 
 ## O que ainda abre `data/` antes de responder
 
@@ -56,3 +66,13 @@ Espelho local mantido por um processo à parte:
 4. para claims e concessões, o D1 (`.claude/hooks/lib/d1-locks.mjs`) já guarda locks e concessões e tem prazo de rede, ao contrário da abertura de arquivo.
 
 O ponto a resolver antes é o item 2: qual idade de espelho cada guard aceita.
+
+## Limites conhecidos
+
+- Filho que trava já com o `.lock` do registro (`writeJsonAtomicWithCas`) o segura enquanto existir: dono vivo no mesmo host não é quebrado por idade (`isLockOrphan`). A sessão segue, mas `claim-issue`, `grant-merge` e `heartbeat` no mesmo registro esgotam a espera.
+- `Edit a.ts` seguido de `git commit`: se o filho do Edit grava por último, `a.ts` volta a `dirty_paths` até o próximo commit; um commit atrasado também não limpa os caminhos anteriores a ele. Efeito: falso conflito.
+- `Write foo` seguido logo de `rm foo` ou `git checkout -- foo`: `block-unsafe-shared-checkout-ops` pode ler o registro antes de o filho gravar e tratar `foo` como alheio. Bloqueio indevido e intermitente, para o lado restritivo.
+- A checagem do teto (listar, contar, gravar) não é atômica: hooks simultâneos podem passar um pouco de 16, e uma rajada legítima acima disso perde heartbeat com a mensagem de gravações presas em `data/` (ou a linha de run-log, sem mensagem).
+- O evento vai por argv ao filho e fica visível no `ps` a outro usuário local por instantes; `logSuppressedReviewInstruction` inclui até 500 caracteres do comando.
+- Hooks paralelos da mesma sessão disputam o arquivo de estado: um caminho pendente pode perder o reenvio (o job dele já saiu).
+- O alvo do link `data/` é lido um nível só; um `cwd` que chegue a `data/` por outro link não é reconhecido.
