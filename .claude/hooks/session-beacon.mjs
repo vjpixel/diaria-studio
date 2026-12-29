@@ -471,7 +471,13 @@ export function buildBeaconRecord(previous, event) {
 
   const branchChanged = Boolean(branch) && previous?.branch !== branch;
   const verbChanged = Boolean(verb) && previous?.last_action?.verb !== verb;
-  const nothingNew = added.length === 0 && !branchChanged && !verbChanged && !event.commitAt;
+  // Editar de novo um arquivo já commitado é novidade; diretório colapsado cobre os filhos.
+  const redirtied = newPaths.map(normalizePath).some((p) => !prevDirty.some((d) => p === d || p.startsWith(`${d}/`)));
+  // #17719: `commitAt` é o instante de um commit cujo lançamento não subiu. À
+  // frente de quem montou ou de quem grava, o relógio recuou e ele não vale.
+  const commitMs = Date.parse(event.commitAt ?? "");
+  const hasCommit = commitMs <= nowMs && commitMs <= wallMs;
+  const nothingNew = added.length === 0 && !redirtied && !branchChanged && !verbChanged && !hasCommit;
 
   if (previous && nothingNew && plausible && nowMs - prevMs < MIN_WRITE_INTERVAL_MS) {
     return null; // throttle: nada novo e o último write foi agora há pouco
@@ -482,9 +488,8 @@ export function buildBeaconRecord(previous, event) {
   // sobrepõe branch nem última ação.
   const outOfOrder = plausible && prevMs > nowMs;
 
-  // #17719: `commitAt` é o instante de um commit cujo lançamento não subiu. Limpa
-  // o não-commitado só se ninguém gravou depois dele: o que entrou depois fica.
-  const lateCommit = Boolean(event.commitAt) && !(prevMs > Date.parse(event.commitAt));
+  // O commit pendente limpa o não-commitado só se ninguém gravou depois dele.
+  const lateCommit = hasCommit && !(prevMs > commitMs);
 
   const record = {
     ...(previous ?? {}),
@@ -1086,7 +1091,9 @@ export function dispatchBeacon(
     .filter((e) => e.ms === null || e.ms > confirmed);
   // Commit cujo lançamento não subiu; sai quando confirmado um que o levou.
   let commit = state.commit ?? null;
-  if (commit && (future(commit.ms) || future(commit.at))) commit = { ms: null, at: nowMs };
+  // Sem tolerância: com o relógio recuado, o que entrou depois do commit teria
+  // carimbo menor que o dele. Sem a marca, o arquivo segue como não commitado.
+  if (commit && (commit.at > nowMs || commit.ms > nowMs)) commit = null;
   if (commit && commit.ms !== null && commit.ms <= confirmed) commit = null;
   const messages = [];
 
@@ -1153,7 +1160,8 @@ export function dispatchBeacon(
       );
     }
   }
-  if (!recent || warnedAt !== state.warnedAt) {
+  // Marca descartada é gravada já: senão voltaria quando o relógio a alcançasse.
+  if (!recent || warnedAt !== state.warnedAt || (state.commit && !commit)) {
     try {
       writeJsonAtomic(stateFile, next);
     } catch {

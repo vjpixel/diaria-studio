@@ -247,7 +247,7 @@ describe("#17719: commit cujo lançamento não subiu", () => {
       const dir = join(root, "data", "sessions");
       return JSON.parse(readFileSync(join(dir, readdirSync(dir).find((n) => n.endsWith(".json"))!), "utf8"));
     };
-    const at = (s: number) => new Date(Date.UTC(2026, 11, 29, 10, 0, s)).toISOString();
+    const at = (s: number) => new Date(Date.UTC(2026, 0, 5, 10, 0, s)).toISOString();
     writeBeacon(job({ newPaths: ["a.ts"], nowIso: at(0) }));
     writeBeacon(job({ commitAt: at(1), committedPaths: ["a.ts"], nowIso: at(2) }));
     assert.deepEqual(record().dirty_paths, []);
@@ -255,6 +255,55 @@ describe("#17719: commit cujo lançamento não subiu", () => {
     writeBeacon(job({ commitAt: at(1), newPaths: ["b.ts"], nowIso: at(3) }));
     writeBeacon(job({ commitAt: at(1), newPaths: ["c.ts"], nowIso: at(4) }));
     assert.deepEqual(record().dirty_paths, ["b.ts", "c.ts"]);
+  });
+});
+
+describe("#17719: relógio que recua e arquivo re-editado", () => {
+  const T = Date.UTC(2026, 0, 5, 10);
+  const iso = (s: number) => new Date(T + s * 1000).toISOString();
+  const base = { kind: "interactive", machineTag: "m", sessionId: "s", branch: "b", pid: 1, verb: null };
+
+  it("recuo curto descarta o commit pendente, que não volta quando o relógio o alcança", () => {
+    const d = fakeDispatch();
+    let record: ReturnType<typeof buildBeaconRecord> = null;
+    const hook = (s: number, over: Record<string, unknown> = {}) => d.call(T + s * 1000, { nowIso: iso(s), ...over });
+    const land = (s: number) => {
+      const job = d.sent.at(-1)!;
+      record = buildBeaconRecord(record, { ...base, ...job, wallMs: T + s * 1000 }) ?? record;
+      confirmBeacon("s1", undefined, job.dispatchMs, d.tmpRoot);
+    };
+    hook(0, { newPaths: ["a.ts"] });
+    land(0);
+    d.setPid(null);
+    hook(35, { verb: "commit" });
+    d.setPid(process.pid);
+    hook(35.01); // sobe com o commit e o filho se perde
+    hook(16, { newPaths: ["d.ts"] });
+    land(16);
+    hook(18, { newPaths: ["c.ts"] });
+    land(18);
+    hook(40, { newPaths: ["e.ts"] });
+    assert.equal(d.sent.at(-1)!.commitAt, undefined);
+    assert.ok(record!.dirty_paths.includes("d.ts") && record!.dirty_paths.includes("c.ts"));
+  });
+
+  it("filho lento com commitAt à frente de quem grava não limpa o não-commitado", () => {
+    const previous = buildBeaconRecord(null, { ...base, newPaths: ["d.ts"], nowIso: iso(-70) });
+    const late = buildBeaconRecord(previous, {
+      ...base, newPaths: [], commitAt: iso(35), nowIso: iso(35.01), wallMs: T - 60_000,
+    });
+    assert.deepEqual((late ?? previous)!.dirty_paths, ["d.ts"]);
+  });
+
+  it("editar de novo um arquivo commitado há menos de 5 s volta a sujá-lo", () => {
+    const edit = (previous: unknown, s: number, over: Record<string, unknown> = {}) =>
+      buildBeaconRecord(previous, { ...base, newPaths: ["b.ts"], nowIso: iso(s), ...over });
+    const first = edit(null, 0);
+    const committed = edit(first, 1, { newPaths: [], verb: "commit" });
+    assert.deepEqual(edit(committed, 2)?.dirty_paths, ["b.ts"]);
+    // Já sujo, ou coberto por um diretório colapsado: o freio segue valendo.
+    assert.equal(edit(first, 1), null);
+    assert.equal(edit({ ...first, touched_paths: ["s/x.ts"], dirty_paths: ["s"] }, 1, { newPaths: ["s/x.ts"] }), null);
   });
 });
 
