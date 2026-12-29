@@ -27,7 +27,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { acquireLock, releaseLock } from "../file-lock.ts";
@@ -68,7 +68,7 @@ export const YT_COMMENT_DEFAULT_JOBS_ROOT = join(homedir(), ".local", "state", "
 const PUBLISH_LOCK_FOREIGN_STALE_MS = 10 * 60_000;
 
 /**
- * O que já se sabe do envio deste texto neste vídeo. `sending` sem desfecho =
+ * O que já se sabe do envio deste texto (ou, sem desfecho, de qualquer texto) neste vídeo. `sending` sem desfecho =
  * pode ter saído: nunca reenviar (a listagem do YouTube demora a mostrar).
  */
 export type SentCommentMarker = { state: "sending" } | { state: "sent"; commentId: string };
@@ -93,23 +93,31 @@ export function youtubeCommentPublishLock(dir: string = YT_COMMENT_DEFAULT_JOBS_
     const path = join(dir, `.publish-${videoId}.lock`);
     acquireLock(path, timeoutMs, { foreignHostStaleMs: PUBLISH_LOCK_FOREIGN_STALE_MS });
     const markerPath = (text: string) => join(dir, `.sent-${videoId}-${createHash("sha256").update(text.replace(/\r\n/g, "\n").trim()).digest("hex").slice(0, 16)}.json`);
+    const readMarker = (file: string): SentCommentMarker | null => {
+      let raw: string;
+      try {
+        raw = readFileSync(file, "utf8");
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw e;
+      }
+      try {
+        const m = JSON.parse(raw) as { state?: unknown; commentId?: unknown };
+        if (m.state === "sent" && typeof m.commentId === "string") return { state: "sent", commentId: m.commentId };
+      } catch {
+        // ilegível conta como `sending`: pode ter saído
+      }
+      return { state: "sending" };
+    };
     return {
-      read: (text) => {
-        let raw: string;
-        try {
-          raw = readFileSync(markerPath(text), "utf8");
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-          throw e;
-        }
-        try {
-          const m = JSON.parse(raw) as { state?: unknown; commentId?: unknown };
-          if (m.state === "sent" && typeof m.commentId === "string") return { state: "sent", commentId: m.commentId };
-        } catch {
-          // ilegível conta como `sending`: pode ter saído
-        }
-        return { state: "sending" };
-      },
+      // Sem marcador deste texto, um envio sem desfecho de OUTRO texto no vídeo também trava o insert.
+      read: (text) =>
+        readMarker(markerPath(text)) ??
+        (readdirSync(dir)
+          .filter((n) => n.startsWith(`.sent-${videoId}-`) && n.endsWith(".json"))
+          .some((n) => readMarker(join(dir, n))?.state === "sending")
+          ? { state: "sending" }
+          : null),
       write: (text, marker) => writeFileAtomic(markerPath(text), JSON.stringify(marker) + "\n"),
       clear: (text) => rmSync(markerPath(text), { force: true }),
       release: () => releaseLock(path),

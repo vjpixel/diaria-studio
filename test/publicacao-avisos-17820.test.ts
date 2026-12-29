@@ -14,6 +14,7 @@ import { SHORTS_PUBLISHED_FILE } from "../scripts/lib/diaria/short-video.ts";
 import { persistShortEntry, readShortsRegistry, unconfirmedShortDestinations } from "../scripts/lib/diaria/shorts-published-store.ts";
 import { CORTE_SPEC_FILE } from "../scripts/lib/diaria/short-corte.ts";
 import { runMark } from "../scripts/publish-shorts/mark.ts";
+import { planCorteLifecycle } from "../scripts/lib/diaria/short-corte-lifecycle.ts";
 
 const ED = "261229";
 const entry = (destination: string, status: "published" | "send_unknown", extra: object = {}) => ({ destination, status, id: `${destination}-1`, scheduled_at: null, at: "2026-12-29T12:00:00Z", ...extra });
@@ -133,6 +134,70 @@ describe("#17820 send_unknown dos cortes e --mark do Facebook", () => {
       assert.deepEqual((JSON.parse(out) as { send_unknown: string[] }).send_unknown, ["aula facebook:diaria", `extra-${ED} facebook:diaria`]);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("corte.json inválido da edição vira problema no join", async () => {
+    const root = mkdtempSync(join(tmpdir(), "diaria-join-ilegivel-"));
+    try {
+      put(join(root, "cortes", "quebrado"), CORTE_SPEC_FILE, JSON.stringify({ slug: "quebrado", date: ED }));
+      put(join(root, "cortes", "velho"), CORTE_SPEC_FILE, JSON.stringify({ slug: "velho", date: "261201" }));
+      mkdirSync(join(root, "ed"));
+      let out = "";
+      const deps: PhaseCliDeps = {
+        log: (l) => void (out += l),
+        err: () => {},
+        now: () => new Date("2026-12-29T14:00:00Z"),
+        env: {},
+        host: "h",
+        pid: 1,
+        isPidAlive: () => false,
+        runLog: () => {},
+        videoGate: () => ({ status: "link-ready" }) as never,
+        spawnCommand: async () => ({ code: 0, signal: null }),
+        cortesDir: join(root, "cortes"),
+      };
+      assert.equal(await phaseMain(["join", ED, "--edition-dir", join(root, "ed")], deps), 1);
+      const problems = (JSON.parse(out) as { problems: string[] }).problems;
+      assert.ok(problems.some((p) => /corte quebrado: envio não verificável/.test(p)), problems.join("\n"));
+      assert.ok(!problems.some((p) => /corte velho/.test(p)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("--mark de Reel com horário futuro fica `scheduled`, com o video_id, e o --cancel o alcança", () => {
+    const dir = mkdtempSync(join(tmpdir(), "diaria-mark-fb-futuro-"));
+    try {
+      const at = new Date(Date.now() + 86_400_000).toISOString();
+      put(dir, SHORTS_PUBLISHED_FILE, JSON.stringify({ aammdd: ED, entries: [entry("facebook:diaria", "send_unknown", { id: "999", scheduled_at: at })] }));
+      const { log, error } = console;
+      console.log = console.error = () => {};
+      try {
+        const code = runMark({
+          dir,
+          aammdd: ED,
+          markArg: "facebook:diaria=https://www.facebook.com/reel/999",
+          values: {},
+          corte: null,
+          linkedinTimer: false,
+          instagramTimer: false,
+          threadsTimer: false,
+          published: readShortsRegistry(dir, ED),
+          persist: (e) => persistShortEntry(dir, ED, "main", e),
+          cleanup: () => {},
+        });
+        assert.equal(code, 0);
+      } finally {
+        console.log = log;
+        console.error = error;
+      }
+      const entries = readShortsRegistry(dir, ED).entries;
+      assert.deepEqual([entries[0].status, entries[0].id, entries[0].scheduled_at], ["scheduled", "999", at]);
+      const plan = planCorteLifecycle({ op: { kind: "cancel" }, spec: spec("aula", "991231"), entries, openMarks: [], now: new Date() });
+      assert.deepEqual(plan.items.find((i) => i.destination === "facebook:diaria"), { destination: "facebook:diaria", action: "facebook", slug: "diaria", videoId: "999", currentAt: at });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

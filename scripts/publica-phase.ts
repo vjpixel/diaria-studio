@@ -459,16 +459,20 @@ function unconfirmedCorteSends(cortesDir: string | undefined, aammdd: string): {
     const specPath = join(dir, CORTE_SPEC_FILE);
     if (!existsSync(specPath)) continue;
     const extra = slug.endsWith(`-${aammdd}`);
+    let ofEdition = extra;
     try {
-      const spec = parseCorteSpec(readFileSync(specPath, "utf8"), specPath);
+      const raw = readFileSync(specPath, "utf8");
+      // Lido do texto cru: o corte.json inválido da edição ainda precisa aparecer.
+      ofEdition ||= new RegExp(`"date"\\s*:\\s*"${aammdd}"`).test(raw);
+      const spec = parseCorteSpec(raw, specPath);
       if (spec.date !== aammdd && !extra) continue;
       for (const d of unconfirmedShortDestinations(readShortsRegistry(dir, spec.date))) {
         out.sendUnknown.push(`${slug} ${d}`);
         out.problems.push(`corte ${slug} ${d}: envio sem confirmação (send_unknown) — conferir na rede; se saiu, publish-shorts --corte ${slug} --mark ${d}=URL; NÃO reenviar`);
       }
     } catch (e) {
-      // corte.json ilegível sem a edição no nome não dá para atribuir; o timer dos cortes alarma.
-      if (extra) out.problems.push(`corte ${slug}: envio não verificável: ${(e as Error).message}`);
+      // Sem a edição no nome nem em `date` não dá para atribuir; o timer dos cortes alarma.
+      if (ofEdition) out.problems.push(`corte ${slug}: envio não verificável: ${(e as Error).message}`);
     }
   }
   return out;

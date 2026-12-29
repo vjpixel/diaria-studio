@@ -196,6 +196,17 @@ describe("#17825 marcador de envio (listagem atrasada)", () => {
       }
     }));
 
+  it("texto trocado depois de insert sem desfecho: não insere o novo", () =>
+    withDir(async (dir) => {
+      const first = lagging(dir, () => json({ error: "x" }, 503));
+      await attemptYouTubeComment(first.deps, CREDS, job);
+      const next = lagging(dir);
+      const r = await attemptYouTubeComment(next.deps, CREDS, { ...job, text: "outro texto" });
+      assert.ok(r.kind === "wait" && r.unknown, JSON.stringify(r));
+      assert.equal(next.state.inserts, 0);
+      assert.equal(next.state.lists, 1);
+    }));
+
   it("marca `sending` de execução morta: não publica", () =>
     withDir(async (dir) => {
       const guard = youtubeCommentPublishLock(dir)(VIDEO);
