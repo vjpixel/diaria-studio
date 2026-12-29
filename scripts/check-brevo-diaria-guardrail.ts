@@ -77,6 +77,12 @@
  * derruba os outros alarmes deste script.
  * Ver `scripts/check-kit-worker-custom-fields.ts`.
  *
+ * ## Compras sem o e-mail de boas-vindas (vjpixel/fluxo-criativo#67)
+ *
+ * Logo depois do guard do Kit, e pelo mesmo motivo antes dos `exit(2)`, roda
+ * `avisarBoasVindasPendentes`: cada compra sem boas-vindas vira issue e e-mail.
+ * Requer `HOTMART_VENDAS_TOKEN`. Nunca lança.
+ *
  * ## Latch — não despausa sozinho
  *
  * Uma vez pausado, o estado permanece pausado até `--unpause` explícito
@@ -109,6 +115,7 @@ import { brevoGet } from "./lib/brevo-client.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import { EDITOR_SEED_EMAILS } from "./lib/editor-copy.ts";
 import { runKitWorkerFieldsGuard } from "./lib/kit-worker-custom-fields-guard.ts"; // #9663
+import { avisarBoasVindasPendentes } from "./lib/boas-vindas-pendentes.ts";
 import { kitWorkerFieldsGuardProdDeps } from "./check-kit-worker-custom-fields.ts"; // #9663
 import {
   evaluateBrevoDiariaRolloutGuardrail,
@@ -396,6 +403,18 @@ async function main(): Promise<void> {
   // desarmado (#9665/#9670); falha transitória (rede/5xx/429) vira AVISO; em
   // todos os casos o resto segue.
   await runKitWorkerFieldsGuard(kitWorkerFieldsGuardProdDeps(isDryRun, log));
+
+  await avisarBoasVindasPendentes({
+    token: process.env.HOTMART_VENDAS_TOKEN,
+    baseUrl: process.env.HOTMART_VENDAS_BASE_URL,
+    notify: async (achado) => {
+      const r = await notifyEditor(achado, { cwd: ROOT });
+      if (r.issue?.action === "failed") throw new Error(`ensureAlarmIssue falhou: ${r.issue.error}`);
+      if (r.emailError) throw new Error(`e-mail falhou: ${r.emailError}`);
+    },
+    isDryRun,
+    log,
+  });
 
   let platformConfig: PlatformConfig;
   try {
