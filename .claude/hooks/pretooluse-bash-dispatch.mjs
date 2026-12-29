@@ -124,6 +124,8 @@ export const GUARDS = Object.freeze([
   { file: "block-pr-create-preflight.mjs", mode: "spawn-if-applies", timeoutMs: 90_000, onFilterError: "run", onTimeout: "deny" },
   // #16803: rembg/birefnet fora do run-heavy.
   { file: "block-heavy-model-outside-run-heavy.mjs", mode: "worker", timeoutMs: 10_000 },
+  // #17805: `tsx --test` direto deixa pastas no temporário.
+  { file: "block-tsx-test-direct.mjs", mode: "worker", timeoutMs: 10_000 },
 ]);
 
 /** Folga sobre o maior teto: partida do node, das Workers e dos processos. */

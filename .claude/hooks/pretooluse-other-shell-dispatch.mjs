@@ -1,10 +1,10 @@
 // PreToolUse hook (matcher `PowerShell|Monitor|mcp__terminal__run_in_terminal`)
-// — os guards de merge (#5716), PII (#6753) e review cru (#11300) para as
-// ferramentas de shell além do Bash (#17052).
+// — os guards de merge (#5716), PII (#6753), review cru (#11300) e `tsx --test`
+// (#17805) para as ferramentas de shell além do Bash (#17052).
 //
 // Os guards não mudam: este arquivo só traduz a chamada para o payload de Bash
 // equivalente (sintaxe PowerShell normalizada) e entrega ao despachante de Bash
-// (`pretooluse-bash-dispatch.mjs`) com a lista reduzida aos três. O caminho do
+// (`pretooluse-bash-dispatch.mjs`) com a lista `OTHER_SHELL_GUARD_FILES`. O caminho do
 // Bash não passa por aqui, e os guards só sabem negar.
 //
 // `payload.cwd` segue intacto: o guard de merge usa esse campo para reconhecer
@@ -38,6 +38,7 @@ export const OTHER_SHELL_GUARD_FILES = Object.freeze([
   "block-gh-pr-merge-subagent.mjs",
   "block-pr-create-pii-runtime-artifacts.mjs",
   "block-raw-pr-review-comment.mjs",
+  "block-tsx-test-direct.mjs",
 ]);
 
 // here-string, comentário de bloco, comentário de linha e as duas aspas, numa
