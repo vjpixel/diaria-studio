@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { runWithTreeKill } from "../scripts/lib/tree-kill.js";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +19,13 @@ function fakeRoot(): string {
   writeFileSync(join(root, "data/.env"), "ISCA");
   return root;
 }
+test("acento partido entre dois pedaços da saída chega inteiro", async () => {
+  const code = "const b=Buffer.from('ção');process.stdout.write(b.subarray(0,1));setTimeout(()=>process.stdout.write(b.subarray(1)),200)";
+  const r = await runWithTreeKill(process.execPath, ["-e", code], { timeoutMs: 20_000 });
+  assert.equal(r.stdout, "ção");
+});
+
+// Evento `result` do stream-json: https://antigravity.google/docs/cli/headless (conferido no agy 1.6.4, 12/2026).
 const ok = (files: { path: string; content: string }[]) => ({
   status: 0, stderr: "", stdout: JSON.stringify({ event: "result", result: { status: "SUCCESS", structured_output: { files, reply: "feito" }, usage: { total_tokens: 7 } } }) + "\n",
 });

@@ -21,7 +21,7 @@ projeto é o guard, então confira com `/hooks` que `diaria-guard` está ativo.
 ## Guard
 
 O filtro de segredo olha o texto do comando: `printenv` ou `grep -r` amplo passam.
-A lista `permissions.ask` do `.claude/settings.json` não é traduzida.
+De `permissions.ask` do `.claude/settings.json`, só as entradas de `Bash` viram confirmação.
 
 Traduz cada chamada para o formato do Claude Code e roda os hooks `PreToolUse`
 de `.claude/settings.json`. Hook que quebra no `agy` libera a ação, por isso o

@@ -4,8 +4,9 @@
  * ferramentas nunca divergirem. Também aplica o bloqueio de segredos, que no
  * Claude Code mora em `permissions.deny` e o `agy` não lê.
  *
- * No `agy`, hook que quebra LIBERA a ação. Por isso todo caminho de erro aqui
- * imprime `deny` e sai com 0.
+ * No `agy`, hook que quebra LIBERA a ação. Por isso todo erro do próprio guard
+ * imprime `deny` e sai com 0. Hook do projeto que sai com outro código (nem 0
+ * nem 2) só é registrado no stderr, como no Claude Code.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -18,7 +19,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BUDGET_MS = 140_000;
 
 // Fronteira é "não é letra": `@.env`, `{.env,a}` e `.env*` contam; `process.env` não.
-const SECRET = /(?<![\w-])(\.env(?!\.example(?![\w.-]))(?![\w-])|\.(fb-)?credentials|\.(e|en)[*?[{])|(?<![\w-])[\w-]*oauth[\w-]*token|\.config[/\\]+diaria\b/i;
+const SECRET = /(?<![\w-])(\.env(?!\.example(?![\w.-]))(?![\w-])|\.(fb-)?credentials|\.(e|en)[*?[{])|(?<![\w-])[\w-]*credentials\.json|\[\.\]env\b|(?<![\w-])[\w-]*oauth[\w-]*token|\.config[/\\]+diaria\b/i;
 const DESTRUCTIVE = /\brm\b(?=[^;&|\n]*\s(-\w*r|--recursive\b))(?=[^;&|\n]*\s(-\w*f|--force\b))|\bRemove-Item\b(?=.*-Recurse)(?=.*-Force)/i;
 
 /** Campos de texto livre: citar o nome de um arquivo num texto não é abri-lo. */
@@ -48,6 +49,18 @@ export function toClaude(tool, args) {
     case "call_mcp_tool": return { name: `mcp__${args.ServerName}__${args.ToolName}`, input: args.Arguments ?? {} };
     default: return undefined;
   }
+}
+
+/** `permissions.ask` do Claude Code (só as entradas de Bash): o `agy` não lê essa lista. */
+export function askedByList(settings, command) {
+  const parts = [command, ...command.split(/&&|\|\||[;|\n]/)].map((c) => c.trim());
+  for (const entry of settings.permissions?.ask ?? []) {
+    const glob = /^Bash\((.*)\)$/.exec(entry)?.[1]?.replace(/:\*$/, "*");
+    if (!glob) continue;
+    const re = new RegExp(`^${glob.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s");
+    if (parts.some((c) => re.test(c))) return `comando na lista de confirmação do projeto: ${entry}`;
+  }
+  return undefined;
 }
 
 export function hooksFor(settings, claudeTool) {
@@ -118,7 +131,7 @@ export function decide(event, { settings, run = runHook, now = Date.now, bash = 
     session_id: event.rootConversationId || event.conversationId, transcript_path: event.transcriptPath,
     cwd: args.Cwd || event.cwd || ROOT,
   };
-  let ask;
+  let ask = claude.name === "Bash" ? askedByList(settings, args.CommandLine) : undefined;
   let command;
   for (const hook of hooksFor(settings, claude.name)) {
     const left = deadline - now();

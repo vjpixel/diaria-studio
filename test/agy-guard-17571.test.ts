@@ -4,7 +4,16 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 // @ts-expect-error módulo .mjs sem tipos
-import { decide, findGitBash, hooksFor, readClaudeHook, secretReason, wrapForGitBash } from "../.agents/hooks/guard.mjs";
+import { askedByList, decide, findGitBash, hooksFor, readClaudeHook, secretReason, wrapForGitBash } from "../.agents/hooks/guard.mjs";
+
+test("permissions.ask do Claude Code pede confirmação, também em comando encadeado", async () => {
+  const real = JSON.parse((await import("node:fs")).readFileSync(resolve(import.meta.dirname, "..", ".claude/settings.json"), "utf8"));
+  for (const c of ["git push --force", "cd x && git push origin master", "git push origin x --no-verify"]) assert.ok(askedByList(real, c), c);
+  assert.equal(askedByList(real, "git status"), undefined);
+  for (const c of ["cat data/google-credentials.json", "cat [.]env"]) assert.ok(secretReason("run_command", { CommandLine: c }), c);
+});
+
+// Formato do evento abaixo: https://antigravity.google/docs/hooks (conferido no agy 1.6.4, 12/2026).
 
 const ROOT = resolve(import.meta.dirname, "..");
 const settings = { hooks: { PreToolUse: [{ matcher: "Bash|Write", hooks: [{ command: "node", args: ["x"] }] }] } };
