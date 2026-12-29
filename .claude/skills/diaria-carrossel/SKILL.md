@@ -50,4 +50,4 @@ Pedido de mudança numa cena: editar `cena`/`elenco` na spec, `carrossel-narrati
 npx tsx scripts/carrossel-rodizio.ts medir
 ```
 
-O `iniciar` de cada edição já mede sozinho; aqui é para ver o placar. Mede os posts com 7 dias ou mais (`data/metrics/carrossel-rodizio.jsonl`) e compara interações por conta alcançada. Repetir a `Conclusão` como veio: com poucos posts ela diz que é cedo, e "sem diferença clara" não vira preferência por um formato. Exit 1 = algum post não medido, aviso apenas. Encerrar o teste é decisão do editor: `publishing.social.instagram.rodizio_carrossel.enabled: false`.
+O `iniciar` de cada edição já mede sozinho; aqui é para ver o placar. Mede os posts com 7 dias ou mais (`data/metrics/carrossel-rodizio.jsonl`) e compara interações por conta alcançada (no Threads, que não dá alcance, por visualização). Repetir a `Conclusão` como veio: com poucos posts ela diz que é cedo, e "sem diferença clara" não vira preferência por um formato. Exit 1 = algum post não medido, aviso apenas. Encerrar o teste é decisão do editor: `publishing.social.instagram.rodizio_carrossel.enabled: false`.

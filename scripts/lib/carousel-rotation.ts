@@ -80,12 +80,12 @@ export function buildPlan(edicao: string, urls: readonly string[], formats: read
 
 export interface RotationMeasurement {
   /** #16582: ausente = Instagram. Cada rede é comparada só com ela mesma. */
-  rede?: "facebook";
+  rede?: "facebook" | "threads";
   edicao: string;
   destaque: string;
   /**
    * Formato que de fato saiu. Fora da comparação: `animado_parado` (os vídeos falharam e saíram os
-   * slides parados), `video_parado` (idem, no Facebook) e `atual_reserva` (era a vez de outro formato, que não ficou pronto ou não foi aprovado).
+   * slides parados), `video_parado` (idem, no Facebook e no Threads) e `atual_reserva` (era a vez de outro formato, que não ficou pronto ou não foi aprovado).
    */
   formato: CarouselFormat | "animado_parado" | "atual_reserva" | "video_parado";
   media_id: string;
@@ -113,7 +113,15 @@ export interface FormatSummary {
   faixa: { piso: number; teto: number } | null;
 }
 
+/** Como a rede chama o denominador da taxa; o Threads só tem visualizações (#16273). */
+export interface RotationUnit {
+  alcance: string;
+  por: string;
+}
+const REACH_UNIT: RotationUnit = { alcance: "alcance médio", por: "por conta alcançada" };
+
 export interface RotationReport {
+  unidade: RotationUnit;
   resumo: FormatSummary[];
   edicoes: number;
   /** Posts fora da comparação (`animado_parado`, `video_parado` e `atual_reserva`). */
@@ -137,7 +145,7 @@ function rateInterval(rs: readonly RotationMeasurement[], reach: number, interac
 }
 
 /** Compara os formatos. Só há vencedor quando a faixa dele não encosta em nenhuma outra. */
-export function summarizeRotation(rows: readonly RotationMeasurement[]): RotationReport {
+export function summarizeRotation(rows: readonly RotationMeasurement[], unidade: RotationUnit = REACH_UNIT): RotationReport {
   const sum = (rs: readonly RotationMeasurement[], k: "reach" | "total_interactions") => rs.reduce((a, r) => a + r[k], 0);
   const retired = RETIRED_FORMATS.filter((f) => rows.some((r) => r.formato === f));
   const resumo = [...ROTATION_FORMATS, ...retired].map((formato): FormatSummary => {
@@ -164,9 +172,9 @@ export function summarizeRotation(rows: readonly RotationMeasurement[]): Rotatio
   const short = active.filter((r) => r.posts < MIN_POSTS_PER_FORMAT);
   if (edicoes < FULL_ROTATION_EDITIONS) conclusao = `cedo para concluir: ${edicoes} de ${FULL_ROTATION_EDITIONS} edições medidas`;
   else if (short.length) conclusao = `cedo para concluir: faltam posts de ${short.map((r) => `${r.formato} (${r.posts} de ${MIN_POSTS_PER_FORMAT})`).join(" e ")}`;
-  else if (clear) conclusao = `${best.formato} tem mais interações por conta alcançada, fora da margem de erro`;
+  else if (clear) conclusao = `${best.formato} tem mais interações ${unidade.por}, fora da margem de erro`;
   else conclusao = "sem diferença clara: as faixas se encostam, a amostra não separa os formatos";
-  return { resumo, edicoes, excluidos: rows.filter((r) => !resumo.some((s) => s.formato === r.formato)).length, conclusao };
+  return { unidade, resumo, edicoes, excluidos: rows.filter((r) => !resumo.some((s) => s.formato === r.formato)).length, conclusao };
 }
 
 const pct = (n: number) => `${(n * 100).toFixed(1).replace(".", ",")}%`;
@@ -175,8 +183,8 @@ export function formatRotationReport(rep: RotationReport): string {
   return [
     ...rep.resumo.map((r) =>
       r.posts
-        ? `${r.formato}${RETIRED_FORMATS.includes(r.formato) ? " (fora do rodízio)" : ""}: ${r.posts} posts, alcance médio ${r.reachPorPost.toFixed(0)}, ${r.interacoes} interações` +
-          (r.taxa !== null && r.faixa ? `, ${pct(r.taxa)} por conta alcançada (faixa ${pct(r.faixa.piso)} a ${pct(r.faixa.teto)})` : "")
+        ? `${r.formato}${RETIRED_FORMATS.includes(r.formato) ? " (fora do rodízio)" : ""}: ${r.posts} posts, ${rep.unidade.alcance} ${r.reachPorPost.toFixed(0)}, ${r.interacoes} interações` +
+          (r.taxa !== null && r.faixa ? `, ${pct(r.taxa)} ${rep.unidade.por} (faixa ${pct(r.faixa.piso)} a ${pct(r.faixa.teto)})` : "")
         : `${r.formato}: nenhum post medido`,
     ),
     ...(rep.excluidos ? [`Fora da conta: ${rep.excluidos} posts em que não saiu o formato da vez`] : []),

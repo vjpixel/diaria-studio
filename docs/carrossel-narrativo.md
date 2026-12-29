@@ -37,7 +37,9 @@ Nas redes que recebem o carrossel ilustrado, o último slide é o CTA do carross
 
 **Vídeo no Facebook:** `POST /{page-id}/videos` com o `file_url` do R2, agendado; o registro leva `media_format: "video"` e o id do vídeo. Se a Meta recusar (envio ou processamento), saem as pinturas paradas (`video_parado`); envio sem resposta vira `send_unknown`, sem repetir. O `--reschedule` muda o horário do próprio vídeo, sem repostar.
 
-Aprovar depois da Etapa 5 não muda o que já foi agendado em nenhuma rede. O `medir` cobre o Instagram e a página diar.ia.br do Facebook, cada um comparado só consigo (no Facebook, alcance = `post_total_media_view_unique` e interações = reações + comentários + compartilhamentos).
+Aprovar depois da Etapa 5 não muda o que já foi agendado em nenhuma rede. O `medir` cobre o Instagram, a página diar.ia.br do Facebook e o Threads, cada um comparado só consigo (no Facebook, alcance = `post_total_media_view_unique` e interações = reações + comentários + compartilhamentos).
+
+**Medição no Threads:** a [API de insights](https://developers.facebook.com/docs/threads/insights) não dá alcance (contas únicas) nem salvamentos por post, só `views`, `likes`, `replies`, `reposts`, `quotes` e `shares` (`views` e `shares` ainda marcadas como em desenvolvimento). Por isso a comparação do Threads é interações **por visualização**, e não se compara com a taxa das outras redes. O id do post vem do registro (`platform_post_id` ou `threads_media_id`) ou do registro do envio no Worker (30 dias); o token é o `THREADS_ACCESS_TOKEN`, com o escopo `threads_manage_insights`. Post sem `carousel_format` fica de fora. X e TikTok não são medidos.
 
 ## Produção à mão
 
