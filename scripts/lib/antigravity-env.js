@@ -40,6 +40,8 @@ export const DENY_RULES = ['read_file(*)', 'command(*)', 'read_url(*)', 'execute
 export const AGY_CREDENTIAL_FILES = [
   '.gemini/antigravity-cli/antigravity-oauth-token',
   '.gemini/antigravity-cli/antigravity-oauth-token-unified',
+  // Sem este, o token unificado não basta: "authentication timed out" (Linux, agy 1.6.4).
+  '.gemini/antigravity-cli/antigravity-oauth-token-unified-session',
   '.gemini/jetski-standalone-oauth-token',
 ];
 
