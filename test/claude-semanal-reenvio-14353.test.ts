@@ -354,6 +354,38 @@ describe("B — tentativa interrompida e --mark-sent", () => {
     assert.deepEqual(skipped, [`${WEEK} (pending)`]);
   });
 
+  // #17592 — `status` é opcional e sem enum na doc do Kit
+  // (https://developers.kit.com/api-reference/broadcasts/get-a-broadcast): quem decide é `send_at` + filtro.
+  const reread17592 = { subscriber_filter: buildTagFilter(42), send_at: "2026-11-29T11:00:00Z", public: false };
+
+  for (const [nome, extra] of [
+    ["status ausente", {}],
+    ["status desconhecido", { status: "queued" }],
+  ] as const) {
+    it(`#17592: ${nome} não cancela`, async () => {
+      const p = setup();
+      const calls: Calls = { created: [], deleted: [], gets: [] };
+      await run({ kind: "send", force: false }, deps(calls, { ...reread17592, ...extra }));
+      assert.equal(calls.deleted.length, 0);
+      assert.equal(JSON.parse(readFileSync(p.publishedPath, "utf8")).status, "sent");
+      assert.ok(logs.some((l) => /AVISO: status .* não é conhecido/.test(l)), logs.join("\n"));
+    });
+  }
+
+  for (const [nome, extra] of [
+    ["status draft", { status: "draft" }],
+    ["send_at nulo", { send_at: null }],
+    ["send_at divergente", { send_at: "2026-12-06T11:00:00Z" }],
+    ["filtro divergente sem status", { subscriber_filter: [] }],
+  ] as const) {
+    it(`#17592: ${nome} cancela`, async () => {
+      setup();
+      const calls: Calls = { created: [], deleted: [], gets: [] };
+      await assert.rejects(run({ kind: "send", force: false }, deps(calls, { ...reread17592, ...extra })), ClaudeSemanalIncidentError);
+      assert.deepEqual(calls.deleted, [9001]);
+    });
+  }
+
   it("o cancel-failed também leva os items", async () => {
     const p = setup();
     const calls: Calls = { created: [], deleted: [], gets: [] };

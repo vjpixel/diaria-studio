@@ -423,6 +423,8 @@ describe("#17315 — envio", () => {
       resolveKitConfig: () => ({ ok: true, config: { apiKey: "teste" } }) as never,
       listBroadcasts: async () => ({ broadcasts: [], truncated: false }),
       createBroadcast: async (input) => (created.push(input as unknown as Record<string, unknown>), { id: 99 }),
+      // Forma: https://developers.kit.com/api-reference/broadcasts/get-a-broadcast
+      // (`send_at`, `public`, `subscriber_filter` obrigatórios; `status` opcional, sem enum — #17592).
       getBroadcast: async () => ({
         subscriber_filter: created[0]?.subscriber_filter,
         status: "scheduled",
@@ -475,6 +477,51 @@ describe("#17315 — envio", () => {
     assert.equal(gone, true);
     assert.equal(existsSync(record()), false);
   });
+
+  // #17592 — releitura sem `status` (opcional na doc do Kit) não apaga o agendado.
+  const reread = (created: Record<string, unknown>[], extra: Record<string, unknown>) => ({
+    subscriber_filter: created[0]?.subscriber_filter,
+    send_at: "2027-01-02T11:00:00Z",
+    public: false,
+    ...extra,
+  });
+
+  for (const [nome, extra] of [
+    ["status ausente", {}],
+    ["status desconhecido", { status: "queued" }],
+  ] as const) {
+    it(`#17592: ${nome} mantém o broadcast e grava sent`, async () => {
+      let deleted = 0;
+      const env: ReturnType<typeof setup> = setup(ON, APOIAM, {
+        getBroadcast: async () => reread(env.created, extra),
+        deleteBroadcast: async () => void deleted++,
+      });
+      assert.equal((await env.run(true)).kind, "agendado");
+      assert.equal(deleted, 0);
+      assert.equal(existsSync(env.record()), true);
+    });
+  }
+
+  for (const [nome, extra, motivo] of [
+    ["status draft", { status: "draft" }, /não ficou agendado/],
+    ["send_at nulo", { send_at: null }, /não ficou agendado/],
+    ["send_at divergente", { send_at: "2027-01-03T11:00:00Z" }, /send_at divergente/],
+    ["filtro divergente sem status", { subscriber_filter: [] }, /audiência não confirmada/],
+  ] as const) {
+    it(`#17592: ${nome} cancela o broadcast`, async () => {
+      let gone = false;
+      const env: ReturnType<typeof setup> = setup(ON, APOIAM, {
+        getBroadcast: async () => {
+          if (gone) throw new KitApiError("não existe", 404, "");
+          return reread(env.created, extra);
+        },
+        deleteBroadcast: async () => void (gone = true),
+      });
+      await assert.rejects(() => env.run(true), motivo);
+      assert.equal(gone, true);
+      assert.equal(existsSync(env.record()), false);
+    });
+  }
 
   it("sync com falha ou abortado: nada é criado", async () => {
     for (const erro of [new Error("uma pessoa falhou"), new KitApiError("rate limit", 429, "")]) {

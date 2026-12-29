@@ -43,8 +43,8 @@
  *   mesmo broadcast em vez de criar outro;
  * - relê e confere o filtro (exatamente a tag `frio`); divergente ⇒ APAGA e
  *   sai 1. Se o DELETE falhar, abre issue de alarme e sai 1;
- * - só então agenda (`send_at` do principal), relê (status `scheduled`,
- *   `send_at` e filtro) e grava `scheduled`;
+ * - só então agenda (`send_at` do principal), relê (`send_at` e filtro;
+ *   `status` pelas regras de `checkKitScheduled`, #17592) e grava `scheduled`;
  * - vigia pausada (`data/kit-frio/semanal-pause.json`) ⇒ não cria.
  *
  * ## Acompanha o principal depois de agendada (#11294 item 2)
@@ -82,6 +82,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { getBroadcast, type KitBroadcastDetail } from "./lib/kit-client.ts";
+import { checkKitScheduled } from "./lib/kit-scheduled-reread.ts";
 import {
   buildTagFilter,
   KitCorruptedTextError,
@@ -436,7 +437,7 @@ async function publishOrFollow(
   if (!verdict.ok) return deleteOrAlarm(deps, editionDir, broadcastId, `filtro relido não confere (${verdict.reason})`, stateBase(broadcastId));
 
   // Agenda e confere de novo (status, send_at e filtro).
-  if (!(reread.status === "scheduled" && sameInstant(reread.send_at, main.scheduled_at))) {
+  if (!checkKitScheduled(reread, main.scheduled_at).ok) {
     await deps.scheduleBroadcast(broadcastId, main.scheduled_at);
   }
   const after = await deps.getBroadcast(broadcastId);
@@ -444,14 +445,16 @@ async function publishOrFollow(
   if (!verdictAfter.ok) {
     return deleteOrAlarm(deps, editionDir, broadcastId, `filtro relido após o agendamento não confere (${verdictAfter.reason})`, stateBase(broadcastId));
   }
-  if (after.status !== "scheduled" || !sameInstant(after.send_at, main.scheduled_at)) {
+  const schedule = checkKitScheduled(after, main.scheduled_at);
+  if (!schedule.ok) {
     return {
       code: 1,
       status: "failed",
       broadcastId,
-      reason: `agendamento não confirmado na releitura (status=${after.status}, send_at=${after.send_at}); o broadcast ${broadcastId} fica created_unverified e a próxima rodada retoma.`,
+      reason: `agendamento não confirmado na releitura: ${schedule.reason}; o broadcast ${broadcastId} fica created_unverified e a próxima rodada retoma.`,
     };
   }
+  if (schedule.warning) log(`aviso: semanal de frio ${broadcastId}: ${schedule.warning}`);
   deps.writeOwnState(editionDir, { ...stateBase(broadcastId), status: "scheduled" });
   log(`semanal de frio ${broadcastId} agendada pra ${main.scheduled_at} (filtro tag ${KIT_FRIO_TAG_NAME} confirmado).`);
   return { code: 0, status: "scheduled", broadcastId };
@@ -546,7 +549,9 @@ async function followMainSchedule(
     // reagendado no MESMO horário daria `already_done` e a semanal ficaria
     // rascunho em silêncio. Divergência ⇒ cai no reagendamento abaixo
     // (re-PATCH relido pro horário do principal).
-    if (current && current.status === "scheduled" && sameInstant(current.send_at, main.scheduled_at!)) {
+    const currentSchedule = current ? checkKitScheduled(current, main.scheduled_at!) : null;
+    if (currentSchedule?.ok) {
+      if (currentSchedule.warning) log(`aviso: semanal de frio ${broadcastId}: ${currentSchedule.warning}`);
       return contentSynced ? { code: 0, status: "content_synced", broadcastId } : { code: 0, status: "already_done", broadcastId };
     }
     log(
@@ -607,14 +612,16 @@ async function followMainSchedule(
   if (!verdict.ok) {
     return deleteOrAlarm(deps, editionDir, broadcastId, `filtro relido após o reagendamento não confere (${verdict.reason})`, own);
   }
-  if (after.status !== "scheduled" || !sameInstant(after.send_at, target)) {
+  const schedule = checkKitScheduled(after, target);
+  if (!schedule.ok) {
     return {
       code: 1,
       status: "failed",
       broadcastId,
-      reason: `reagendamento da semanal ${broadcastId} pra ${target} não confirmado na releitura (status=${after.status}, send_at=${after.send_at}).`,
+      reason: `reagendamento da semanal ${broadcastId} pra ${target} não confirmado na releitura: ${schedule.reason}.`,
     };
   }
+  if (schedule.warning) log(`aviso: semanal de frio ${broadcastId}: ${schedule.warning}`);
   deps.writeOwnState(editionDir, { ...own, scheduled_at: target });
   log(`semanal de frio ${broadcastId} reagendada de ${own.scheduled_at} pra ${target}, junto com o principal.`);
   return { code: 0, status: "rescheduled", broadcastId };

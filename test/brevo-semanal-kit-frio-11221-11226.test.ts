@@ -1052,6 +1052,56 @@ describe("publishKitSemanalFrio (#11221)", () => {
     assert.deepEqual(d.deleted, [11]);
     assert.deepEqual(d.scheduled, []);
   });
+  // #17592 — releitura pós-agendamento com `status` opcional e sem enum
+  // (https://developers.kit.com/api-reference/broadcasts/get-a-broadcast).
+  const AT_MAIN = "2026-11-02T09:00:00.000Z";
+  const rereadAfterSchedule = (extra: Record<string, unknown>) => {
+    let scheduled = false;
+    return semanalDeps({
+      scheduleBroadcast: async () => void (scheduled = true),
+      getBroadcast: async (id) =>
+        ({
+          id,
+          subject: "S",
+          content: "<p>edição</p>",
+          subscriber_filter: buildTagFilter(900),
+          status: scheduled ? undefined : "draft",
+          send_at: scheduled ? AT_MAIN : null,
+          ...(scheduled ? extra : {}),
+        }) as never,
+    });
+  };
+  for (const [nome, extra] of [
+    ["status ausente", {}],
+    ["status desconhecido", { status: "queued" }],
+  ] as const) {
+    it(`#17592: ${nome} grava scheduled`, async () => {
+      const d = rereadAfterSchedule(extra);
+      const r = await publishKitSemanalFrio("/x/2611/261102", cfgFrioOn, { push: true }, d);
+      assert.equal(r.status, "scheduled");
+      assert.equal(d.written.at(-1)!.status, "scheduled");
+      assert.deepEqual(d.deleted, []);
+    });
+  }
+  for (const [nome, extra] of [
+    ["status aborted", { status: "aborted" }],
+    ["send_at nulo", { send_at: null }],
+    ["send_at divergente", { send_at: "2026-11-03T09:00:00Z" }],
+  ] as const) {
+    it(`#17592: ${nome} não grava scheduled`, async () => {
+      const d = rereadAfterSchedule(extra);
+      const r = await publishKitSemanalFrio("/x/2611/261102", cfgFrioOn, { push: true }, d);
+      assert.equal(r.status, "failed");
+      assert.deepEqual(d.written.map((w) => w.status), ["created_unverified"]);
+    });
+  }
+  it("#17592: filtro divergente só após o agendamento, sem status, apaga", async () => {
+    const d = rereadAfterSchedule({ subscriber_filter: [] });
+    const r = await publishKitSemanalFrio("/x/2611/261102", cfgFrioOn, { push: true }, d);
+    assert.equal(r.status, "failed");
+    assert.deepEqual(d.deleted, [11]);
+  });
+
   it("schedule-newsletter-kit: o desfecho vai no JSON (semanal_frio) sem lançar", async () => {
     const dir = mkdtempSync(join(tmpdir(), "semanal-frio-"));
     writeFileSync(join(dir, "platform.config.json"), JSON.stringify(cfgFrioOn));

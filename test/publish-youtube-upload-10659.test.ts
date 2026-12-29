@@ -347,6 +347,7 @@ describe("upload real — falhas", () => {
 });
 
 describe("releitura do estado (#573)", () => {
+  // Forma de `videos.list` (`status.publishAt`/`privacyStatus`): https://developers.google.com/youtube/v3/docs/videos
   it("pediu publishAt e a releitura veio private sem ele → 'draft' e [erro] (#15227)", async () => {
     const plan = buildPlan(dir);
     const { deps } = mockDeps(

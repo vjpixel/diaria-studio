@@ -285,6 +285,8 @@ function installRouter(opts: RouterOpts): void {
         return jsonRes(200, { plan: [{ type: "free", credits: 0, creditsType: "sendLimit" }] });
       }
     }
+    // Forma do DELETE do KV (`success`/`errors`/`messages`):
+    // https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/delete/
     if (url.hostname === "api.cloudflare.com" && method === "DELETE") {
       return jsonRes(kvDeleteFails ? 500 : 200, { success: !kvDeleteFails, errors: [], messages: [] });
     }
