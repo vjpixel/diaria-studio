@@ -8,7 +8,7 @@
  * header `Location`
  * (https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol).
  */
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +19,10 @@ import { destaqueShortIds } from "../scripts/lib/social-published-store.ts";
 import { planRetraction } from "../scripts/retract-social-destaque.ts";
 import { planDestaqueReschedule } from "../scripts/lib/edition-destaque-reschedule.ts";
 import type { PostEntry } from "../scripts/lib/social-published-store.ts";
+
+// A edição é a 261229: com o relógio real, o horário calculado vira "daqui a
+// pouco" depois que ele passa, e os testes caem a partir daquela manhã.
+mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-29T06:00:00-03:00") });
 
 function edition(t: { after: (fn: () => void) => void }, video = true) {
   const root = mkdtempSync(join(tmpdir(), "short-16582-"));
