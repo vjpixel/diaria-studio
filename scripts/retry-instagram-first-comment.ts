@@ -32,7 +32,7 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import { loadResolvedFacebookPages } from "./lib/facebook-pages.ts";
@@ -250,6 +250,7 @@ async function defaultDeps(): Promise<RetryFirstCommentDeps> {
 }
 
 export async function main(argv: string[] = process.argv.slice(2), depsIn?: RetryFirstCommentDeps): Promise<number> {
+  if (refuseDryRunValue(argv, "retry-instagram-first-comment")) return 2; // #17711
   const { values, flags, positional } = parseArgs(argv);
   const aammdd = positional[0];
   if (!aammdd || !/^\d{6}$/.test(aammdd)) {

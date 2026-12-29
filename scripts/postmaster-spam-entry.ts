@@ -52,7 +52,7 @@
 
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { DASHBOARD_KV_NAMESPACE_ID } from "./lib/dashboard-kv.ts";
 import type { PostmasterSpamEntry } from "./lib/dashboard-kv-types.ts";
 export type { PostmasterSpamEntry };
@@ -96,6 +96,7 @@ export function buildPostmasterSpamEntry(
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "postmaster-spam-entry")) { process.exitCode = 2; return; } // #17711
   const isDryRun = hasFlag(process.argv, "dry-run");
   const rateArg = getArg(process.argv, "rate");
   const dateArg = getArg(process.argv, "date");

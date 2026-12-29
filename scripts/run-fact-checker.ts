@@ -35,7 +35,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { sectionHeaderRegex, ALL_SECTION_NAMES_PATTERN } from "./lib/section-naming.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { fetchSourceText } from "./fetch-source-text.ts";
@@ -1380,6 +1380,7 @@ function extractEditionId(editionDir: string): string {
 }
 
 async function main(): Promise<number | void> {
+  if (refuseDryRunValue(process.argv.slice(2), "run-fact-checker")) return 2; // #17711
   const { values: args, flags } = parseArgs(process.argv.slice(2));
 
   // (#8996) Modo utilitário — formata a mensagem "indisponível" do gate de

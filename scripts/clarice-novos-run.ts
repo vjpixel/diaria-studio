@@ -90,7 +90,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { detectExecMode } from "./lib/exec-mode.ts";
 import { isClariceNovosEnabled } from "./lib/clarice-novos-enabled.ts";
 import {
@@ -444,6 +444,7 @@ function step<T = unknown>(
 // ---------------------------------------------------------------------------
 
 export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<NovosRunResult> {
+  if (refuseDryRunValue(argv, "clarice-novos-run")) return { code: 1, reportId: "", reportMarkdown: "" }; // #17711
   const opts = parseNovosRunArgs(argv);
   const now = deps.now();
   const aammdd = todayAammdd(now);

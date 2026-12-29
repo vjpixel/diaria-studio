@@ -34,7 +34,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
@@ -114,6 +114,7 @@ async function runJob(job: YouTubeCommentJob, jobDir: string | null): Promise<nu
 }
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  if (refuseDryRunValue(argv, "youtube-post-comment")) return 2; // #17711
   const { flags, values } = parseArgs(argv);
   if (flags.has("run")) {
     const jobDir = values["job"];

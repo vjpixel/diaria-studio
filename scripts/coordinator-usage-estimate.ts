@@ -80,7 +80,7 @@
 
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { logEvent, resolveRunLogPath } from "./lib/run-log.ts";
 import {
   claudeProjectsDir,
@@ -390,6 +390,7 @@ export function estimateCoordinatorUsage(opts: {
 // ---------------------------------------------------------------------------
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "coordinator-usage-estimate")) { process.exitCode = 2; return; } // #17711
   const { values, flags } = parseArgs(process.argv.slice(2));
   const agent = values.agent as CoordinatorKind;
   const resolved = resolveEmitterEdition(values);

@@ -76,7 +76,7 @@
 
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getIntArg, getStringArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { brtDayKey } from "./lib/shared/brt.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -129,6 +129,7 @@ export async function main(
   // acidente em vez de exercitar o caminho de falha — mesmo padrão do #8829/#8836).
   envLoader: (root: string) => void = loadProjectEnv,
 ): Promise<number> {
+  if (refuseDryRunValue(argv, "upload-google-ads-confirmations")) return 2; // #17711
   envLoader(ROOT);
 
   const send = hasFlag(argv, "send") && !hasFlag(argv, "dry-run");

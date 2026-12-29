@@ -37,7 +37,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { apoiaSeUrlForCampaign, APOIO_UTM_SURFACE_NEWSLETTER, type ApoioUtmSurface } from "./lib/canonical-urls.ts";
 import { replaceScheduledPins, type DatedPin } from "./lib/box-scheduled-pins-write.ts";
 import { parseManualDeBolsoAamm } from "./lib/shared/manual-de-bolso.ts";
@@ -455,6 +455,7 @@ function parseDestino(flag: string, raw: string | undefined): Destino {
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "update-recompensa-box")) { process.exitCode = 2; return; } // #17711
   const { values, flags } = parseArgs(process.argv.slice(2));
   const aamm = values["aamm"] ?? "";
   const snippetsDir = resolve(ROOT, values["snippets-dir"] ?? "data/snippets");

@@ -26,7 +26,7 @@
  */
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasFlag, getIntArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getIntArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
 import { classifyExecTrack } from "./lib/issue-exec-track.ts";
 import { AUTHOR_ACCEPTED_LABEL, isTrustedCliAuthor } from "./lib/trusted-item-author.ts";
@@ -243,6 +243,7 @@ function printReport(findings: readonly ReconcileFinding[], applied: Map<number,
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "backlog-reconcile")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const dryRun = hasFlag(argv, "dry-run");
   const limit = getIntArg(argv, "limit", { min: 1 }) ?? DEFAULT_LIMIT;

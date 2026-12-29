@@ -27,7 +27,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findUnknownFlags, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { findUnknownFlags, isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import {
   THIRD_PARTY_RETENTION_DAYS,
@@ -186,6 +186,7 @@ export function dataDirFromEditionDir(editionDir: string): string | null {
 }
 
 async function main(): Promise<number> {
+  if (refuseDryRunValue(process.argv.slice(2), "expire-youtube-third-party-data")) return 2; // #17711
   const argv = process.argv.slice(2);
   const usage = "uso: expire-youtube-third-party-data.ts [--data-dir DIR] [--dry-run] [--now ISO]";
   const unknown = findUnknownFlags(argv, KNOWN_FLAGS);

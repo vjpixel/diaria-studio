@@ -29,7 +29,7 @@
 
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getIntArg, getStringArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { brtDayKey } from "./lib/shared/brt.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { loadKitConfig } from "./lib/kit-config.ts";
@@ -70,6 +70,7 @@ export async function main(
   // caminho de falha).
   envLoader: (root: string) => void = loadProjectEnv,
 ): Promise<number> {
+  if (refuseDryRunValue(argv, "meta-capi-confirmations-send")) return 2; // #17711
   envLoader(ROOT);
   const dryRun = !(hasFlag(argv, "send") && !hasFlag(argv, "dry-run"));
   const lookbackDays = getIntArg(argv, "lookback-days", { min: 1 }) ?? DEFAULT_LOOKBACK_DAYS;

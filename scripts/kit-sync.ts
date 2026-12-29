@@ -80,7 +80,7 @@ import {
   getBroadcastStats,
   type KitBroadcastSummary,
 } from "./lib/kit-client.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CACHE_DIR = resolve(ROOT, "data/kit-cache");
@@ -344,6 +344,7 @@ export async function syncKit(opts: KitSyncOpts): Promise<KitSyncResult> {
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "kit-sync")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const opts: KitSyncOpts = {
     full: argv.includes("--full"),

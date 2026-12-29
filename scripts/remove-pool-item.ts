@@ -38,7 +38,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expandFileArgs, parseArgsWithTrueDefault, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgsWithTrueDefault, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { writeFilesVerified } from "./lib/write-files-verified.ts";
 import type { SectionBucket } from "./lib/section-naming.ts";
 import { normalizeUseMelhorUrl, readUseMelhorPostState } from "./lib/use-melhor-post.ts";
@@ -129,6 +129,7 @@ export function removePoolItem(
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "remove-pool-item")) { process.exitCode = 2; return; } // #17711
   const args = parseArgsWithTrueDefault(expandFileArgs(process.argv.slice(2), ["url"]));
   const editionDir = args["edition-dir"];
   const url = args.url;

@@ -36,7 +36,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runMain } from "./lib/exit-handler.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import { recentEditionDirs, deriveCurrentEdition } from "./lib/past-editions-extract.ts";
 import { canonicalize } from "./lib/url-utils.ts";
@@ -173,6 +173,7 @@ export function markPoolArticles(categorized: Rec, demotedUrls: Map<string, unkn
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "demote-same-fact-highlights")) { process.exitCode = 2; return; } // #17711
   const rawArgv = process.argv.slice(2);
   const dryRun = rawArgv.includes("--dry-run");
   const args = parseCliArgs(rawArgv.filter((a) => a !== "--dry-run")).values;

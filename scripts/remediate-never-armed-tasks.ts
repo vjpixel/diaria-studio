@@ -71,7 +71,7 @@
 import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   getScheduledTaskByName,
   listDisabledScheduledTaskNames,
@@ -180,6 +180,7 @@ export function remediate(opts: RemediateOptions): RemediateOutcome {
 }
 
 export function main(argv: string[], repoRootAbs: string, exec: typeof execFileSync = execFileSync): number {
+  if (refuseDryRunValue(argv, "remediate-never-armed-tasks")) return 2; // #17711
   const isDryRun = hasFlag(argv, "dry-run");
   // `--units-dir`/`--target-dir` existem só pra teste/dry-run manual (mesmo
   // contrato de `arm-systemd-timers.ts`) — nunca usar valor diferente do

@@ -50,7 +50,7 @@ import { loadBeehiivConfig, type BeehiivConfig, beehiivApiBase } from "./lib/bee
 import { MIN_AGE_DAYS_FOR_CLICKS } from "./lib/shared/ctr-config.ts";
 import { isClickCacheComplete, type ClickCacheRow } from "./lib/shared/click-cache-completeness.ts";
 import { resolveEnrichmentState, type EnrichmentState } from "./lib/shared/enrichment-state.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -517,6 +517,7 @@ export async function syncBeehiiv(opts: SyncOpts): Promise<SyncResult> {
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "beehiiv-sync")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const opts: SyncOpts = {
     full: argv.includes("--full"),
