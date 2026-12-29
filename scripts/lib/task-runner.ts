@@ -30,7 +30,7 @@
  *      junction* pro Google Drive, sujeito a lock intermitente), com retry
  *      curto (3×, backoff 300ms×tentativa). **Herdado do comportamento do
  *      cliente Windows — ainda NÃO medido se o mesmo lock transitório se
- *      aplica ao cliente Linux/rclone/onedriver do `data/` (ver
+ *      aplica ao cliente Linux/rclone do `data/` (ver
  *      CLAUDE.md #2b); o mecanismo é mantido por precaução até essa
  *      medição acontecer, não porque o Linux tenha o mesmo bug confirmado.**
  *
