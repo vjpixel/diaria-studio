@@ -604,9 +604,10 @@ export const EDITION_VIDEO_UTM_SOURCES = ["instagram", "threads"] as const;
  * os cadastros do chatbot dos do resto do Instagram na medição de CAC até
  * 30/12/2026. Dois links, duas `campaign`: o de cadastro que a DM entrega
  * (`NEXTAGS_CAPTACAO_UTM`) e o `/edicao` que a mensagem pronta "edição" entrega
- * (`NEXTAGS_EDICAO_UTM`, `scripts/lib/shared/latest-edition-redirect.ts`).
- * Os links moram no painel da NexTags, não num arquivo do repo: o editor cola o
- * que `nextagsCaptureLink`/`nextagsEditionLink` imprimem.
+ * (`NEXTAGS_EDICAO_UTM`; a rota mora em
+ * `scripts/lib/shared/latest-edition-redirect.ts`).
+ * Os links foram colados no painel da NexTags, cancelada em 28/12/2026
+ * (#17594); o registro fica por causa das mensagens já enviadas (#17785).
  */
 export const NEXTAGS_CAPTACAO_UTM = {
   source: "instagram",
@@ -1288,9 +1289,9 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     source: NEXTAGS_CAPTACAO_UTM.source,
     medium: NEXTAGS_CAPTACAO_UTM.medium,
     campaignPattern: NEXTAGS_CAPTACAO_UTM.campaign,
-    originFile: "scripts/lib/shared/latest-edition-redirect.ts",
+    originFile: "scripts/lib/shared/utm-registry.ts",
     description:
-      "Link de cadastro que a automação de comentário da NexTags AI manda por DM (#14918): o lead toca o link e se cadastra no formulário de sempre. O link mora no painel da NexTags; `nextagsCaptureLink` monta a URL. " +
+      "Link de cadastro que a automação de comentário da NexTags AI mandava por DM (#14918): o lead toca o link e se cadastra no formulário de sempre. NexTags cancelada em 28/12/2026 (#17594); DMs já enviadas seguem com o link. " +
       NEXTAGS_ORIGEM_MISTA_NOTA,
     status: "ativo" as const,
   },
