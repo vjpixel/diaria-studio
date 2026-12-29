@@ -36,6 +36,7 @@ import {
 } from "../lib/diaria/short-video.ts";
 import { alarmYouTubeAudioDegraded, notifyYouTubeAudioDegraded, type YouTubeAudioAlarmFn } from "../lib/diaria/youtube-audio-check.ts";
 import {
+  unconfirmedShortDestinations,
   instagramTimerScopeError,
   linkedinTimerScopeError,
   threadsTimerScopeError,
@@ -847,7 +848,10 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     skipped: plan.items.filter((i) => i.action.startsWith("skip_") && i.action !== "skip_done").length,
     guided: plan.items.filter((i) => i.action === "guided").length,
   };
-  console.log(JSON.stringify({ dry_run: false, ...plan, results, summary, ...revokedOut(), ...corteVideosOut }, null, 2));
+  // #17820: inclui os ambíguos de rodadas anteriores, que no plano viram `skip_done`.
+  const sendUnknown = unconfirmedShortDestinations(published);
+  for (const d of sendUnknown) console.error(`[alarme] ${d}: send_unknown no registro — pode ter saído ou não; conferir na rede e dizer ao editor; NÃO reenviar`);
+  console.log(JSON.stringify({ dry_run: false, ...plan, results, summary, ...revokedOut(), send_unknown: sendUnknown, ...corteVideosOut }, null, 2));
   // #11240: pulo por credencial é terminal pra limpeza (decisão do editor). Só a
   // rodada principal grava; as dos timers do 300 só planejam o próprio destino.
   if (writer === "main") {
