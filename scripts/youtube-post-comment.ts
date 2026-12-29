@@ -28,7 +28,9 @@
  *   npx tsx scripts/youtube-post-comment.ts --cancel --job DIR
  *     Desarma e apaga o job. Recusa se o comentário está em execução.
  *   npx tsx scripts/youtube-post-comment.ts --video ID --text-file ARQ --run-now
- *     Comenta agora (mesma conferência e o mesmo aviso), sem timer.
+ *     Comenta agora (mesma conferência e o mesmo aviso), sem timer. Envio já
+ *     confirmado há mais de 30 min é conferido na listagem (#17832): sumido do
+ *     vídeo = alarme `urgente`, sem reenvio.
  *
  * Credenciais (as do `publish-youtube.ts`): GOOGLE_CLIENT_ID,
  * GOOGLE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN (com youtube.force-ssl) e
