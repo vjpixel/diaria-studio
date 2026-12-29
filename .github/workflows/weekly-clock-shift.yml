@@ -5,8 +5,9 @@ name: Suite com relogio adiantado
 # espelha o job `test-shard` de ci.yml (comentários e motivos lá). Só o passo do
 # `npm test` anda adiantado: checkout, apt e npm ci usam o relógio real.
 #
-# Falha de teste vira issue (scripts/clock-shift-suite-alarm.ts). Falha de
-# runner/npm deixa a run vermelha sem abrir issue.
+# Falha de teste vira issue (scripts/clock-shift-suite-alarm.ts). Suíte que não
+# terminou (runner, npm, travamento, teste cancelado) vira outra issue, própria.
+# `offset_days` inválido reprova no 1º job, sem issue.
 
 on:
   schedule:
@@ -29,7 +30,21 @@ permissions:
   contents: read
 
 jobs:
+  validar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Conferir offset_days
+        env:
+          OFFSET_DAYS: ${{ github.event_name == 'schedule' && '30' || inputs.offset_days }}
+        run: |
+          if ! [[ "$OFFSET_DAYS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::offset_days deve ser um inteiro a partir de 1 (recebido '$OFFSET_DAYS')"
+            exit 1
+          fi
+
   test-shard:
+    needs: validar
     name: relogio adiantado (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     strategy:
@@ -87,8 +102,10 @@ jobs:
       - run: npm ci
       - name: npm test com relógio adiantado
         id: tests
+        # menor que o do job: travamento ainda deixa tempo de guardar o log
+        timeout-minutes: 50
         env:
-          OFFSET_DAYS: ${{ inputs.offset_days || '30' }}
+          OFFSET_DAYS: ${{ github.event_name == 'schedule' && '30' || inputs.offset_days }}
           PLANT: ${{ inputs.plant_failure }}
         run: |
           set -o pipefail
@@ -105,8 +122,9 @@ jobs:
           retention-days: 14
 
   alarme:
-    needs: test-shard
-    if: always() && needs.test-shard.result == 'failure'
+    needs: [validar, test-shard]
+    # `!cancelled()`: estouro de tempo de um shard conta; cancelamento da run não.
+    if: ${{ !cancelled() && needs.validar.result == 'success' && needs.test-shard.result != 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -128,6 +146,6 @@ jobs:
       - name: Abrir ou atualizar a issue
         env:
           GH_TOKEN: ${{ github.token }}
-          OFFSET_DAYS: ${{ inputs.offset_days || '30' }}
+          OFFSET_DAYS: ${{ github.event_name == 'schedule' && '30' || inputs.offset_days }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: npx tsx scripts/clock-shift-suite-alarm.ts --logs "$RUNNER_TEMP/logs" --offset "$OFFSET_DAYS" --run-url "$RUN_URL"
+        run: npx tsx scripts/clock-shift-suite-alarm.ts --logs "$RUNNER_TEMP/logs" --shards 4 --offset "$OFFSET_DAYS" --run-url "$RUN_URL"

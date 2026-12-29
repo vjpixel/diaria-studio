@@ -3,11 +3,11 @@
  *
  * Lê os logs do `npm test` rodado com o relógio adiantado
  * (`.github/workflows/weekly-clock-shift.yml`) e abre/atualiza UMA issue com os
- * testes que falharam. Só conta falha que o `node:test` mediu (`fail N` do
- * RESUMO AGREGADO): shard sem resumo é problema de runner, npm ou travamento,
- * deixa o workflow vermelho e não vira issue de teste vencido.
+ * testes que falharam. Só vira "teste vencido" a falha que o `node:test` mediu
+ * (`fail N` do RESUMO AGREGADO). Shard sem log ou sem resumo, teste cancelado e
+ * batch morto abrem OUTRA issue, "a suíte não terminou": pode ser runner ou npm.
  *
- * Uso: npx tsx scripts/clock-shift-suite-alarm.ts --logs DIR --offset 30 --run-url URL [--dry-run]
+ * Uso: npx tsx scripts/clock-shift-suite-alarm.ts --logs DIR --shards 4 --offset 30 --run-url URL [--dry-run]
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,6 +28,8 @@ const MAX_LISTED = 60;
 export interface ShardResult {
   /** `null`: o log não tem o RESUMO AGREGADO. */
   fail: number | null;
+  /** Por que o shard não terminou; ausente = terminou. */
+  incomplete?: string;
   /** `arquivo: nome do teste`. */
   tests: string[];
 }
@@ -37,9 +39,46 @@ export function parseShardLog(log: string): ShardResult {
   const summaries = [...text.matchAll(/^run-tests: RESUMO AGREGADO .*— pass \d+, fail (\d+)/gm)];
   const tests = [...text.matchAll(/^test at (.+?):\d+:\d+\r?\n✖ (.+?)(?: \([\d.]+ms\))?\r?$/gm)].map(
     ([, file, name]) => `${file.replace(/^.*?(?=test\/)/, "")}: ${name}`,
-  );
+  ).filter((t) => t.startsWith("test/")); // fora disso é fixture temporária de teste do run-tests
+  // Só o ÚLTIMO resumo e o que vem depois: teste do run-tests imprime resumos próprios.
   const last = summaries.at(-1);
-  return { fail: last ? Number(last[1]) : null, tests: [...new Set(tests)] };
+  const fail = last ? Number(last[1]) : null;
+  const cancelled = [...text.matchAll(/^(?:ℹ|#) cancelled (\d+)/gm)].reduce((sum, m) => sum + Number(m[1]), 0);
+  const tail = last ? text.slice(last.index) : "";
+  const incomplete = !last
+    ? "log sem o RESUMO AGREGADO"
+    : cancelled > 0
+      ? `${cancelled} teste(s) cancelado(s)`
+      : /^run-tests: cobertura incompleta/m.test(tail) || (fail === 0 && /^.*batch\(es\) FALHARAM/.test(tail))
+        ? "batch falhou sem falha de teste medida"
+        : undefined;
+  return { fail, tests: [...new Set(tests)], ...(incomplete ? { incomplete } : {}) };
+}
+
+/** Uma issue própria para "não terminou"; `null` quando os `shards` terminaram. */
+export function buildIncompleteFinding(
+  results: ShardResult[],
+  shards: number,
+  runUrl: string,
+): AlarmFinding | null {
+  const reasons = results.flatMap((r) => (r.incomplete ? [r.incomplete] : []));
+  if (results.length < shards) reasons.push(`${shards - results.length} shard(s) sem log (parou antes ou durante o npm test)`);
+  if (reasons.length === 0) return null;
+  return {
+    check: CHECK,
+    fingerprint: `${CHECK}:incompleta`,
+    title: "Suíte com relógio adiantado não terminou",
+    body: [
+      "A suíte não terminou, então esta semana não foi conferida por inteiro. Pode ser o runner, o npm ou um teste travado: ver o log antes de concluir.",
+      "",
+      ...reasons.map((r) => `- ${r}`),
+      "",
+      `Run: ${runUrl} (#17822).`,
+    ].join("\n"),
+    family: "estado",
+    labels: ["bug", ALARM_ACTION_LABEL],
+    priority: "P2",
+  };
 }
 
 /** `null` = nenhuma falha de teste medida. */
@@ -102,7 +141,8 @@ export function raiseAlarm(finding: AlarmFinding, cwd: string, run: GhRunFn = de
 const CLI_SPEC: CliSpec = {
   script: "scripts/clock-shift-suite-alarm.ts",
   booleans: ["dry-run"],
-  values: ["logs", "offset", "run-url"],
+  values: ["logs", "offset", "run-url", "shards"],
+  numeric: ["shards"],
 };
 
 function main(): number {
@@ -110,18 +150,18 @@ function main(): number {
   const cliExit = applyCliAction(argv, CLI_SPEC);
   if (cliExit !== null) return cliExit;
   const results = readShardLogs(getArg(argv, "logs") || "logs");
-  const unmeasured = results.filter((r) => r.fail === null).length;
-  console.log(`[clock-shift] ${results.length} log(s), ${unmeasured} sem resumo da suíte`);
-  const finding = buildFinding(results, getArg(argv, "offset") || "30", getArg(argv, "run-url") || "(run local)");
-  if (!finding) {
-    console.log("[clock-shift] nenhuma falha de teste medida; sem issue (vermelho sem resumo é infraestrutura)");
-    return 0;
-  }
+  const runUrl = getArg(argv, "run-url") || "(run local)";
+  const findings = [
+    buildFinding(results, getArg(argv, "offset") || "30", runUrl),
+    buildIncompleteFinding(results, Number(getArg(argv, "shards") || "4"), runUrl),
+  ].filter((f) => f !== null);
+  console.log(`[clock-shift] ${results.length} log(s), ${findings.length} achado(s)`);
   if (hasFlag(argv, "dry-run")) {
-    console.log(`${finding.title}\n\n${finding.body}`);
+    for (const f of findings) console.log(`${f.title}\n\n${f.body}`);
     return 0;
   }
-  return raiseAlarm(finding, process.cwd());
+  // As duas issues são tentadas mesmo se a primeira falhar.
+  return findings.map((f) => raiseAlarm(f, process.cwd())).some((code) => code !== 0) ? 1 : 0;
 }
 
 if (isMainModule(import.meta.url)) process.exitCode = main();

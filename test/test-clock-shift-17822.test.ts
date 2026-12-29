@@ -33,6 +33,9 @@ const PROBE = `
   const age = Date.now() - statSync(file).mtimeMs;
   const asyncAge = Date.now() - (await promises.stat(file)).mtime.getTime();
   const bigAge = Date.now() - Number(statSync(file, { bigint: true }).mtimeMs);
+  const handle = await promises.open(file);
+  const handleAge = Date.now() - (await handle.stat()).mtimeMs;
+  await handle.close();
   const set = new Date("2020-05-05T00:00:00Z");
   utimesSync(file, set, set);
   const fixed = statSync(file).mtime.toISOString();
@@ -42,7 +45,7 @@ const PROBE = `
   console.log(JSON.stringify({
     now: Date.now(), ctor: new Date().getTime(), text: Date(), explicit: new Date(0).getTime(),
     isDate: statSync(file).mtime instanceof Date, roundTrip: fixed, threeHours: Date.now() - statSync(file).mtimeMs,
-    age, asyncAge, bigAge, child: Number(child),
+    age, asyncAge, bigAge, handleAge, child: Number(child),
   }));
 `;
 
@@ -63,7 +66,7 @@ describe("#17822 relógio adiantado", () => {
       assert.equal(out.isDate, true);
       assert.equal(out.roundTrip, "2020-05-05T00:00:00.000Z");
       assert.ok(Math.abs(out.threeHours - 3 * 3_600_000) < 60_000, `threeHours=${out.threeHours}`);
-      for (const key of ["age", "asyncAge", "bigAge"]) assert.ok(Math.abs(out[key]) < 60_000, `${key}=${out[key]}`);
+      for (const key of ["age", "asyncAge", "bigAge", "handleAge"]) assert.ok(Math.abs(out[key]) < 60_000, `${key}=${out[key]}`);
     } finally {
       delete process.env.PROBE_FILE;
       rmSync(dir, { recursive: true, force: true });

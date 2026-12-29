@@ -17,9 +17,6 @@
  *    o `.env` (#17646);
  *  - filho criado com `env` próprio herda a marca e este preload.
  *
- * Com `DIARIA_TEST_CLOCK_OFFSET_DAYS`, o relógio anda adiantado (#17822,
- * `test-clock-shift.mjs`).
- *
  * Com `DIARIA_TEST_CLOCK_OFFSET_DAYS`, o relógio anda adiantado (#17822).
  *
  * É `.mjs` sem dependência: roda antes do loader do `tsx`.
@@ -472,6 +469,13 @@ function shiftFileTimes(offset, realNow) {
     });
     wrap(fs.promises, name, (original) => async (...args) => shiftStats(await original(...args)));
   }
+  // `FileHandle` não é exportado: o `stat` é trocado em cada handle aberto.
+  wrap(fs.promises, "open", (original) => async (...args) => {
+    const handle = await original(...args);
+    const stat = handle.stat.bind(handle);
+    handle.stat = async (...options) => shiftStats(await stat(...options));
+    return handle;
+  });
   syncBuiltinESMExports();
 }
 

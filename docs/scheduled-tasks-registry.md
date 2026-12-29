@@ -30,8 +30,8 @@ cada parágrafo.
 shards com o relógio 30 dias à frente (`DIARIA_TEST_CLOCK_OFFSET_DAYS`, lido por
 `scripts/lib/test-suite-preload.mjs`) e, havendo teste falho, abre ou comenta uma
 issue `alarm` + `alarm-acao` P2 (`scripts/clock-shift-suite-alarm.ts`). Não é
-task do `300`: fica fora dele pela memória. Vermelho sem resumo da suíte (runner,
-npm, travamento) não abre issue. Ensaio do alarme: `gh workflow run
+task do `300`: fica fora dele pela memória. Suíte que não terminou (runner, npm,
+travamento, teste cancelado) abre outra issue, nunca a de teste vencido. Ensaio do alarme: `gh workflow run
 weekly-clock-shift.yml -f plant_failure=true`.
 
 ---

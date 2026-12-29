@@ -10,6 +10,7 @@ import { parse } from "yaml";
 import { spawnSync } from "node:child_process";
 import {
   buildFinding,
+  buildIncompleteFinding,
   parseShardLog,
   PLANTED_FILE,
   raiseAlarm,
@@ -60,11 +61,43 @@ describe("#17822 alarme do relógio adiantado", () => {
     assert.match(finding!.body, /test\/a\.test\.ts: x/);
   });
 
-  it("infraestrutura (sem resumo) e suíte verde não abrem issue", () => {
+  it("infraestrutura (sem resumo) e suíte verde não viram teste vencido", () => {
     const infra = parseShardLog("npm error code ECONNRESET\ntest at test/a.test.ts:1:1\n✖ x (1ms)\n");
     assert.equal(infra.fail, null);
     assert.equal(buildFinding([infra, parseShardLog(summary(0))], "30", "u"), null);
     assert.equal(buildFinding([], "30", "u"), null);
+  });
+
+  it("suíte que não terminou abre issue própria", () => {
+    const green = parseShardLog(`ℹ cancelled 0\n${summary(0)}`);
+    assert.equal(buildIncompleteFinding([green, green, green, green], 4, "u"), null);
+    const cancelled = parseShardLog(`ℹ cancelled 1\n${summary(0)}`);
+    const killed = parseShardLog(
+      formatAggregateSummary({ totalPass: 1, totalFail: 0, failedBatches: ["batch 2/3"] }, 3),
+    );
+    const noSummary = parseShardLog("npm error\n");
+    for (const bad of [cancelled, killed, noSummary]) {
+      assert.equal(buildFinding([bad], "30", "u"), null);
+      const finding = buildIncompleteFinding([green, green, green, bad], 4, "http://run");
+      assert.match(finding!.fingerprint, /:incompleta$/);
+      assert.match(finding!.body, /não terminou[\s\S]*http:\/\/run/);
+    }
+    assert.match(buildIncompleteFinding([green], 4, "u")!.body, /3 shard\(s\) sem log/);
+    // falha de teste medida e nada cancelado: só "teste vencido"
+    const red = parseShardLog(formatAggregateSummary({ totalPass: 1, totalFail: 1, failedBatches: ["batch 1/1"] }, 1));
+    assert.equal(buildIncompleteFinding([red], 1, "u"), null);
+  });
+
+  it("offset_days inválido reprova no job `validar`, antes dos shards e sem alarme", { skip: process.platform === "win32" }, () => {
+    const wf = parse(readFileSync(resolve(ROOT, ".github/workflows/weekly-clock-shift.yml"), "utf8"));
+    const script = wf.jobs.validar.steps[0].run as string;
+    const exit = (value: string) =>
+      spawnSync("bash", ["-e", "-c", script], { encoding: "utf8", env: { PATH: process.env.PATH, OFFSET_DAYS: value } }).status;
+    for (const ok of ["1", "30", "400"]) assert.equal(exit(ok), 0, ok);
+    for (const bad of ["", "0", "-5", "1.5", "trinta", "30 "]) assert.equal(exit(bad), 1, JSON.stringify(bad));
+    assert.equal(wf.jobs["test-shard"].needs, "validar");
+    assert.match(wf.jobs.alarme.if, /needs\.validar\.result == 'success'/);
+    assert.doesNotMatch(wf.jobs.validar.steps[0].env.OFFSET_DAYS, /inputs\.offset_days \|\| '30'/);
   });
 
   it("falha ao registrar a issue sai 1", () => {
