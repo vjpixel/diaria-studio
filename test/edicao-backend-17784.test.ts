@@ -102,6 +102,16 @@ describe("edição agendada e o seletor de backend (#17784)", () => {
   });
 });
 
+describe("config ilegível na agendada (#17784)", () => {
+  it("não pede agy: avisa e segue no claude", () => {
+    withRoot({ "platform.config.json": "{" }, (root) => {
+      const w = world();
+      assert.equal(scheduled(root, w), 0);
+      assert.match(scheduleLog(root), /WARN\s+edition=261231 reason=backend-invalido/);
+    });
+  });
+});
+
 describe(".env na entrada de CLI do runner (#17784)", () => {
   const deps = (root: string, w: ReturnType<typeof world>): Partial<MainDeps> => ({
     execFn: w.exec,

@@ -604,7 +604,8 @@ export const EDITION_VIDEO_UTM_SOURCES = ["instagram", "threads"] as const;
  * os cadastros do chatbot dos do resto do Instagram na medição de CAC até
  * 30/12/2026. Dois links, duas `campaign`: o de cadastro que a DM entrega
  * (`NEXTAGS_CAPTACAO_UTM`) e o `/edicao` que a mensagem pronta "edição" entrega
- * (`NEXTAGS_EDICAO_UTM`, `scripts/lib/shared/latest-edition-redirect.ts`).
+ * (`NEXTAGS_EDICAO_UTM`; a rota mora em
+ * `scripts/lib/shared/latest-edition-redirect.ts`).
  * Os links foram colados no painel da NexTags, cancelada em 28/12/2026
  * (#17594); o registro fica por causa das mensagens já enviadas (#17785).
  */
