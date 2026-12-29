@@ -21,6 +21,7 @@ import Papa from 'papaparse';
 // Lançamento/Radar/Use Melhor/Vídeo), distinta de `category` (por domínio/conteúdo).
 import { categorize, resolveNewsletterSection } from './lib/link-ctr-categorize.ts';
 import { baseUrl } from './lib/link-ctr-base-url.ts';
+import { ehNossoVideo, idsDosNossosVideos } from './lib/link-ctr-nosso-video.ts'; // #17496
 import { isMainModule } from "./lib/cli-args.ts";
 import { DIARIA_FACEBOOK_PAGE_SLUG, DIARIA_LINKEDIN_PAGE_SLUG, DIARIA_INSTAGRAM_SLUG } from './lib/canonical-urls.ts'; // #2695/#2790 fonte única
 import { MIN_AGE_DAYS_FOR_CLICKS } from './lib/shared/ctr-config.ts'; // #3146: fonte única do cutoff de estabilização (era duplicado local aqui)
@@ -789,7 +790,12 @@ function main() {
   if (newRows.length > 0) {
     const byCategory: Record<string, { count: number; clicks: number; opens: number }> = {};
     let neverEnrichedSkipped = 0;
+    // #17496: ids da tabela INTEIRA — a linha nova pode não trazer a campanha.
+    const nossosVideos = idsDosNossosVideos(
+      Papa.parse<Record<string, string>>(allLines.join('\n'), { header: true, skipEmptyLines: true }).data,
+    );
     for (const r of newRows) {
+      if (ehNossoVideo(r.base_url, nossosVideos)) continue;
       // #4836 item 3: link de post `never_enriched` não entra na média de CTR
       // por categoria — o numerador é dado AUSENTE, não zero medido. Incluí-lo
       // como zero é exatamente o bug que este campo existe pra evitar (um post

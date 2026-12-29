@@ -92,3 +92,40 @@ describe("build-link-ctr grava o resultado da segunda tentativa (#17496)", () =>
     }
   });
 });
+
+describe("resumo do console sem o nosso vídeo (#17496)", () => {
+  it("conta só o terceiro por categoria, inclusive quando a campanha está numa linha antiga do CSV", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ctr-17496-"));
+    try {
+      const posts = path.join(dir, "data", "beehiiv-cache", "posts");
+      fs.mkdirSync(posts, { recursive: true });
+      const nosso = "https://youtu.be/AAAAAAAAAAA";
+      const terceiro = "https://youtu.be/BBBBBBBBBBB";
+      const post = (id: string, dia: string, hrefs: string[]) =>
+        fs.writeFileSync(
+          path.join(posts, `${id}.json`),
+          JSON.stringify({
+            id,
+            title: id,
+            status: "confirmed",
+            publish_date: Math.floor(Date.parse(`${dia}T09:00:00Z`) / 1000),
+            content: { free: { email: hrefs.map((h) => `<a href="${h}">video</a>`).join("") } },
+            stats: { email: { unique_opens: 100 }, clicks: [clique(terceiro, 2)] },
+          }),
+        );
+      const script = path.resolve(import.meta.dirname, "..", "scripts", "build-link-ctr.ts");
+      const links = () => {
+        const r = spawnNpx(["tsx", script], { cwd: dir, encoding: "utf8" });
+        assert.equal(r.status, 0, String(r.stderr));
+        const resumo = String(r.stdout).split("Novas links por categoria:")[1] ?? "";
+        return [...resumo.matchAll(/(\d+) links/g)].reduce((s, m) => s + Number(m[1]), 0);
+      };
+      post("a", "2026-03-02", [`${nosso}?utm_medium=email&amp;utm_campaign=video-d1-260302`, terceiro]);
+      assert.equal(links(), 1);
+      post("b", "2026-03-03", [nosso, terceiro]); // incremental: nosso vídeo sem campanha
+      assert.equal(links(), 1);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
