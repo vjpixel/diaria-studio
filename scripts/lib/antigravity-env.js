@@ -150,6 +150,7 @@ export function trackTempDir(dir, { rm, retryMs = 2000 } = {}) {
 }
 
 const HOME_PREFIX = 'agy-home-';
+export const AGY_FAKE_SSH_CONNECTION = '127.0.0.1 1 127.0.0.1 22';
 /** HOME isolado e pastas de trabalho das chamadas do `agy` (imagem, tópicos, agente, pergunta avulsa). */
 const SWEPT_PREFIXES = [HOME_PREFIX, 'antigravity-img-', 'agy-topic-', 'agy-agent-', 'agy-ask-'];
 /** Idade pelo mtime da raiz, que só muda quando algo é criado ou apagado direto nela; o maior timeout do `agy` é de minutos. */
@@ -178,7 +179,7 @@ export function sweepStaleHomes({ tmpDir = os.tmpdir(), now = Date.now() } = {})
  * permissão de criar link (Windows), cópia 600 que nunca é escrita de volta.
  * `cleanup` (de `trackTempDir`) apaga o diretório: o link, nunca o alvo.
  */
-export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs, tmpDir } = {}) {
+export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs, tmpDir, platform = process.platform } = {}) {
   const realHome = env.HOME || env.USERPROFILE || os.homedir();
   // A suíte não apaga nada da pasta temporária real; o teste passa a sua.
   if (tmpDir || !(process.env.NODE_TEST_CONTEXT || process.env.DIARIA_TEST_SUITE)) {
@@ -188,10 +189,12 @@ export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs,
   }
   const home = fs.mkdtempSync(path.join(tmpDir ?? os.tmpdir(), HOME_PREFIX));
   const cleanup = trackTempDir(home, { rm, retryMs });
+  let tokenFile = false;
   try {
     for (const rel of AGY_CREDENTIAL_FILES) {
       const source = path.join(realHome, rel);
       if (!fs.existsSync(source)) continue;
+      tokenFile = true;
       const target = path.join(home, rel);
       fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
       try {
@@ -223,6 +226,9 @@ export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs,
     // cwd no Windows (EPERM). Não documentada; medida no agy 1.6.4.
     AGY_CLI_DISABLE_AUTO_UPDATE: '1',
   });
+  // #17753: no Linux, timer e systemd não têm SSH_CONNECTION, e sem ela o `agy` ignora o token em arquivo.
+  // Só a presença conta; o valor é local e não aponta para conexão nenhuma (medido no `300`, agy 1.6.5).
+  if (platform === 'linux' && tokenFile && !isolated.SSH_CONNECTION) isolated.SSH_CONNECTION = AGY_FAKE_SSH_CONNECTION;
   return { home, env: isolated, cleanup };
 }
 
