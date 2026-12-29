@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error módulo .mjs sem tipos
-import { askedByList, commandParts, decide, matchBashRule, secretReason } from "../.agents/hooks/guard.mjs";
+import { askedByList, commandParts, decide, maskQuoted, matchBashRule, secretReason } from "../.agents/hooks/guard.mjs";
 
 const reason = (CommandLine: string) => secretReason("run_command", { CommandLine });
 
@@ -109,4 +109,79 @@ test("a recusa da etapa sem supervisão orienta a passar texto por arquivo", () 
   const r = decide(call, { settings: {}, env: { DIARIA_AGY_DENY: JSON.stringify(RULES) }, bash: null, platform: "linux" });
   assert.equal(r.decision, "deny");
   assert.match(r.reason, /texto por arquivo/);
+});
+
+test("conteúdo citado que é comando se lê com os separadores dele", () => {
+  for (const c of [
+    "bash -c 'rm -f /tmp/a; grep -rn foo src'",
+    'bash -lc "set -e; rm -f a.txt; cp -r b c"',
+    `node -e "x('rm'); y('a -r'); z('b -f')"`,
+    `gh pr create --body "$(cat <<'EOF'\n- remove o rm antigo\n- flag -r nova\n- flag -f nova\nEOF\n)"`,
+    "sh -c \"bash -c 'rm -f a; ls -r'\"",
+  ]) assert.equal(reason(c), undefined, c);
+  for (const c of [
+    'rm "a;b" -rf',
+    "bash -c 'rm \"a;b\" -rf'",
+    'bash -c "rm \\"a;b\\" -rf"',
+    "sh -c \"bash -c 'rm \\\"a;b\\\" -rf'\"",
+    '/bin/rm "a|b" -r -f',
+    '"rm" "a\nb" -rf',
+    "echo it's; rm \"a;b\" -rf; echo it's",
+  ]) assert.ok(reason(c), c);
+});
+
+test("secretReason com 120 KB termina em tempo linear (hook que estoura o prazo libera a ação)", () => {
+  const fill = (unit: string) => unit.repeat(Math.ceil(120_000 / unit.length));
+  for (const c of [
+    `cat '${fill("linha rm x -r;\n")}'`,
+    `echo '${fill("rm;")}'`,
+    fill("rm "),
+    fill("rm -r "),
+    `echo ${fill('"\\')}`,
+    `echo ${fill("'")}`,
+    `echo ${fill('\\"')}`,
+    fill("Remove-Item "),
+    fill("oauth"),
+  ]) {
+    const started = Date.now();
+    reason(c);
+    assert.ok(Date.now() - started < 2000, `${c.slice(0, 30)}: ${Date.now() - started} ms`);
+  }
+});
+
+test("a checagem linear nega o mesmo que o regex que ela substituiu", () => {
+  const old = /\brm\b(?=[^;&|\n]*\s(-\w*r|--recursive\b))(?=[^;&|\n]*\s(-\w*f|--force\b))|\bRemove-Item\b(?=.*-Recurse)(?=.*-Force)/i;
+  const tokens = ["rm", "RM", " ", " ", "-", "--", "r", "f", "x", "recursive", "force", ";", "&", "|", "\n", "\r", "\u2028", "Remove-Item", "-Recurse", "-Force", "_"];
+  let seed = 17652;
+  const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let i = 0; i < 20_000; i++) {
+    const c = Array.from({ length: 1 + next(14) }, () => tokens[next(tokens.length)]).join("");
+    if (old.test(c)) assert.ok(reason(c), JSON.stringify(c));
+  }
+});
+
+test("o prazo do guard conta também a leitura do comando", () => {
+  const times = [0, 200_000];
+  const call = { toolCall: { id: "1", name: "run_command", args: { CommandLine: "ls" } } };
+  const r = decide(call, { settings: { hooks: { PreToolUse: [{ hooks: [{ command: "x", args: [] }] }] } }, env: {}, bash: null, platform: "linux", now: () => times.shift()!, run: () => ({ status: 0 }) });
+  assert.match(r.reason, /estouraram o prazo/);
+});
+
+test("máscara de aspas: igual ao regex que substituiu, e linear", () => {
+  const old = /"(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\$\([^()]*\)/g;
+  const tokens = ['"', '"', "'", "`", "\\", "\\", "$", "(", ")", ";", "|", "&", "\n", "\r", "\u2028", "x", " "];
+  let seed = 8412;
+  const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let i = 0; i < 50_000; i++) {
+    const c = Array.from({ length: 1 + next(16) }, () => tokens[next(tokens.length)]).join("");
+    assert.equal(maskQuoted(c), c.replace(old, (q) => q.replace(/[;|&\n]/g, "_")), JSON.stringify(c));
+  }
+  const started = Date.now();
+  matchBashRule(RULES, `echo ${'\\"'.repeat(60_000)}`);
+  assert.ok(Date.now() - started < 2000);
+});
+
+test("oauth…token segue negado", () => {
+  for (const c of ["cat google-oauth-token.json", "cat oauthx_oauth_token", "cat OAUTH_TOKEN"]) assert.ok(reason(c), c);
+  assert.equal(reason("cat oauth notas token"), undefined);
 });

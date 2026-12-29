@@ -1,11 +1,11 @@
 // #17652: sobras do despacho pelo `agy`. O `agy` nunca é chamado: só stubs.
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { AGY_STAGE_MODEL, execWithTreeKill, toClaudeEnvelope } from "../scripts/lib/agy-stage-exec.ts";
+import { AGY_STAGE_MODEL, createAgyStageExec, execWithTreeKill, toClaudeEnvelope } from "../scripts/lib/agy-stage-exec.ts";
 import { askProjectAgent } from "../scripts/lib/claude-agent-call.ts";
 import { parseCliJsonUsage } from "../scripts/lib/cli-usage-json.ts";
 import { main } from "../scripts/run-edition-stages.ts";
@@ -28,7 +28,7 @@ test("prazo encerra também o neto aberto pelo comando", { skip: process.platfor
 require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setTimeout(() => {}, 60000);`;
   assert.throws(
     () => execWithTreeKill()(process.execPath, ["-e", script], { timeout: 8000, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }),
-    /saiu 124: ETIMEDOUT/,
+    (e: unknown) => (e as { code?: string }).code === "ETIMEDOUT" && /saiu 124: prazo esgotado/.test((e as Error).message),
   );
   const pid = Number(readFileSync(pidFile, "utf8"));
   for (let i = 0; i < 50 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100));
@@ -43,10 +43,101 @@ test("supervisor repassa stdin, stdout e código de saída; comando ausente é E
     const err = e as { status: number; stdout: string };
     return err.status === 3 && err.stdout === "parcial";
   });
-  assert.throws(() => run("comando-que-nao-existe-17652", []), /ENOENT/);
+  assert.throws(() => run("comando-que-nao-existe-17652", []), (e: unknown) => (e as { code?: string }).code === "ENOENT");
+});
+
+const OPTS = { timeout: 30_000, encoding: "utf8" as const, stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"] };
+const failure = (fn: () => unknown) => {
+  try { fn(); } catch (e) { return e as { code?: string; message: string }; }
+  return assert.fail("devia falhar");
+};
+
+test("mensagem: 124/127 do próprio comando, morte por sinal, erro com code e timeout ausente", () => {
+  const exec = execWithTreeKill();
+  for (const status of [124, 127]) {
+    const e = failure(() => exec(process.execPath, ["-e", `process.stderr.write("meu erro"); process.exit(${status})`], OPTS));
+    assert.equal(e.code, undefined);
+    assert.match(e.message, new RegExp(`saiu ${status}: meu erro$`));
+  }
+  if (process.platform !== "win32") {
+    assert.match(failure(() => exec(process.execPath, ["-e", "process.kill(process.pid, 'SIGKILL')"], OPTS)).message, /encerrado por SIGKILL/);
+  }
+  const big = failure(() => exec(process.execPath, ["-e", "process.stdout.write('x'.repeat(5000))"], { ...OPTS, maxBuffer: 100 } as never));
+  assert.equal(big.code, "ENOBUFS");
+  assert.doesNotMatch(big.message, / saiu /);
+  assert.throws(() => exec(process.execPath, ["-e", "0"], { encoding: "utf8" }), /exige timeout positivo/);
+  const raw = failure(() => execFileSync(process.execPath, [join(ROOT, "scripts/lib/tree-kill-exec.mjs"), "undefined", "x"], OPTS));
+  assert.match(String((raw as { stderr?: string }).stderr), /inválido/);
+});
+
+const waitFor = async (ok: () => boolean, ms = 15_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; ) {
+    if (ok()) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return ok();
+};
+
+/** Comando que abre um neto, anota o PID dele e fica vivo. */
+const spawner = (pidFile: string, onTerm = "") => `${onTerm}
+const c = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setTimeout(() => {}, 60000);`;
+const tmp = () => mkdtempSync(join(tmpdir(), "agy-sig-"));
+const pidIn = (file: string) => Number(existsSync(file) ? readFileSync(file, "utf8") : 0);
+
+test("SIGTERM no supervisor chega ao comando antes do SIGKILL e leva o neto", { skip: process.platform !== "linux" }, async () => {
+  const dir = tmp(), pidFile = join(dir, "pid"), closed = join(dir, "closed");
+  const script = spawner(pidFile, `process.on("SIGTERM", () => { require("node:fs").writeFileSync(${JSON.stringify(closed)}, "1"); process.exit(0); });`);
+  const supervisor = spawn(process.execPath, [join(ROOT, "scripts/lib/tree-kill-exec.mjs"), "60000", process.execPath, "-e", script], { stdio: ["ignore", "ignore", "ignore"] });
+  assert.ok(await waitFor(() => pidIn(pidFile) > 0));
+  supervisor.kill("SIGTERM");
+  assert.ok(await waitFor(() => supervisor.exitCode !== null));
+  assert.ok(existsSync(closed), "o comando não recebeu SIGTERM");
+  assert.ok(await waitFor(() => !alive(pidIn(pidFile))));
+});
+
+test("runForwardingSignals: quem é encerrado leva junto o grupo que abriu", { skip: process.platform !== "linux" }, async () => {
+  const pidFile = join(tmp(), "pid");
+  const caller = `import { runForwardingSignals } from ${JSON.stringify(join(ROOT, "scripts/lib/tree-kill-signals.ts"))};
+await runForwardingSignals(process.execPath, ["-e", ${JSON.stringify(spawner(pidFile))}], { timeoutMs: 60000, env: process.env });`;
+  const file = join(tmp(), "caller.mts");
+  writeFileSync(file, caller);
+  const child = spawn(process.execPath, ["--import", "tsx", file], { cwd: ROOT, stdio: "ignore" });
+  assert.ok(await waitFor(() => pidIn(pidFile) > 0));
+  child.kill("SIGTERM");
+  assert.ok(await waitFor(() => child.exitCode !== null || child.signalCode !== null));
+  assert.ok(await waitFor(() => !alive(pidIn(pidFile))));
+});
+
+test("pipe preso por descendente fora do grupo não segura o supervisor", { skip: process.platform !== "linux" }, () => {
+  const pidFile = join(tmp(), "pid");
+  const script = `const c = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { detached: true, stdio: "inherit" });
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setTimeout(() => {}, 30000);`;
+  const started = Date.now();
+  try {
+    assert.equal(failure(() => execWithTreeKill()(process.execPath, ["-e", script], { ...OPTS, timeout: 5000 })).code, "ETIMEDOUT");
+    assert.ok(Date.now() - started < 20_000);
+  } finally {
+    // Processo aberto por este teste, encerrado por PID.
+    if (pidIn(pidFile)) process.kill(pidIn(pidFile), "SIGKILL");
+  }
+});
+
+test("createAgyStageExec sem `run` passa pelo supervisor", { skip: process.platform !== "linux" }, () => {
+  // PATH só com a pasta do stub: o `agy` de verdade não pode ser encontrado.
+  const bin = tmp();
+  // Envelope de stream (`event: "result"`) não conferido em resposta gravada do `agy` (#17652).
+  const line = JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "stub" } });
+  writeFileSync(join(bin, "agy"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(bin, "ppid"))}, require("node:fs").readFileSync("/proc/" + process.ppid + "/cmdline", "utf8"));\nprocess.stdout.write(${JSON.stringify(line)});\n`);
+  chmodSync(join(bin, "agy"), 0o755);
+  const out = createAgyStageExec(undefined, () => true)("claude", ["--", "/diaria-1-pesquisa 261231"], { env: { PATH: bin }, encoding: "utf8" });
+  assert.equal(JSON.parse(String(out)).result, "stub");
+  assert.match(readFileSync(join(bin, "ppid"), "utf8"), /tree-kill-exec\.mjs/);
 });
 
 test("envelope leva o modelo pedido e o uso, só quando o agy informa uso", () => {
+  // Envelope de stream (`event: "result"`) não conferido em resposta gravada do `agy` (#17652);
+  // os nomes de `usage` são os da saída real de `--output-format json` (ver agy-stage-exec-17572).
   const stream = (result: object) => JSON.stringify({ event: "result", result });
   const with_ = parseCliJsonUsage(toClaudeEnvelope(stream({ status: "SUCCESS", usage: { input_tokens: 10, cache_read_tokens: 4, output_tokens: 2 } })).envelope)!;
   assert.deepEqual(with_.models, [AGY_STAGE_MODEL]);
@@ -95,6 +186,7 @@ test("main com backend agy: preflight bloqueia ou avisa, e o progresso diz agy -
     });
     return { code, calls, log: log.join("\n") };
   };
+  // Forma de `agy usage --json` registrada em agy-stage-exec-17572 (agy 1.6.4, 29/12/2026).
   const quota = (fraction: number) => () =>
     JSON.stringify({ status: "SUCCESS", command: { data: { groups: [{ buckets: [{ id: "gemini-5h", remaining_fraction: fraction }] }] } } });
 

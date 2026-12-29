@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findAgyResult, type AgyUsage } from "./agy-agent-call.ts";
+import { NOT_FOUND, TIMED_OUT } from "./tree-kill-exec.mjs";
 
 /** Coordena a etapa. Gemini: a cota do Claude no `agy` só cobre os destaques (#17570). */
 export const AGY_STAGE_MODEL = "gemini-4-neon-medium";
@@ -144,18 +145,27 @@ export function agyPreflight(execFn: Exec, env: NodeJS.ProcessEnv): { error: str
 const TREE_KILL_EXEC = fileURLToPath(new URL("./tree-kill-exec.mjs", import.meta.url));
 
 /**
- * `execFileSync` cujo `timeout` encerra a árvore inteira que o comando abriu.
- * O prazo de fora fica 1 min além, só para o caso de o supervisor travar.
+ * `execFileSync` cujo `timeout` encerra o grupo de processos que o comando abriu
+ * (ver `tree-kill-exec.mjs` para o que escapa). O prazo de fora fica 1 min além,
+ * só para o caso de o supervisor travar.
  */
 export function execWithTreeKill(run: Exec = execFileSync): Exec {
-  const exec = (command: string, args: readonly string[], opts: Record<string, unknown> & { timeout: number }) => {
+  const exec = (command: string, args: readonly string[], opts: Record<string, unknown> & { timeout?: number }) => {
+    const { timeout } = opts;
+    if (!(typeof timeout === "number" && timeout > 0)) throw new Error(`execWithTreeKill exige timeout positivo (veio ${timeout})`);
     try {
-      return run(process.execPath, [TREE_KILL_EXEC, String(opts.timeout), command, ...args], { ...opts, timeout: opts.timeout + 60_000 });
+      return run(process.execPath, [TREE_KILL_EXEC, String(timeout), command, ...args], { ...opts, timeout: timeout + 60_000 });
     } catch (e) {
+      const err = e as { status?: number | null; code?: string; stderr?: unknown; message: string };
+      // Com `code` (ENOBUFS, prazo de fora) a falha é do próprio `execFileSync`.
+      if (err.code || typeof err.status !== "number") throw err;
+      const stderr = String(err.stderr ?? "").trim();
+      const [code, why] = stderr.endsWith(TIMED_OUT) ? ["ETIMEDOUT", "prazo esgotado, grupo de processos encerrado"]
+        : stderr.endsWith(NOT_FOUND) ? ["ENOENT", "comando não encontrado"]
+        : [undefined, stderr.slice(-600)];
       // A mensagem original é a linha de comando inteira do supervisor: esconderia a causa.
-      const err = e as { status?: number | null; stderr?: unknown; message: string };
-      const why = err.status === 124 ? "ETIMEDOUT, árvore de processos encerrada" : err.status === 127 ? "ENOENT" : String(err.stderr ?? "").trim().slice(-600);
-      if (typeof err.status === "number") err.message = `${command} saiu ${err.status}: ${why}`;
+      err.message = `${command} saiu ${err.status}: ${why}`;
+      if (code) err.code = code;
       throw err;
     }
   };
