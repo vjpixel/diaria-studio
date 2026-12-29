@@ -423,6 +423,14 @@ describe("adaptador publish-retrospectiva-social", () => {
     assert.doesNotMatch(x.reason, /--force/);
   });
 
+  it("#17796: X entregue ao editor manda perguntar, sem list_posts", async () => {
+    liveStore("d1", "twitter", { status: "send_unknown", manual: true });
+    const r = await runRetrospectivaSocialDispatch(opts().o);
+    const x = r.results.find((y) => y.key === "x:d1");
+    assert.ok(x?.action === "skipped");
+    assert.match(x.reason, /perguntar se postou ou agendou \(sem list_posts/);
+  });
+
   it("15 posts: 12 despachados em ordem cronológica (história 1 → 3), 3 payloads do X, state por post, store por história", async () => {
     const { o, calls } = opts();
     const r = await runRetrospectivaSocialDispatch(o);

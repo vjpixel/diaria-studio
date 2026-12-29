@@ -14,8 +14,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { main, type OneShotCliDeps } from "../scripts/one-shot-timer.ts";
-import { parseOneShotCommand, hasIncompleteSend, ONE_SHOT_CLAIM_FILE, type ChildResult } from "../scripts/lib/diaria/one-shot-timer.ts";
+import { main, runChild, type OneShotCliDeps } from "../scripts/one-shot-timer.ts";
+import { parseOneShotCommand, hasIncompleteSend, claimOwnerAlive, ONE_SHOT_CHILD_TIMEOUT_MS, ONE_SHOT_WINDOW_MS, ONE_SHOT_CLAIM_FILE, type ChildResult } from "../scripts/lib/diaria/one-shot-timer.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const NOW = Date.parse("2030-10-15T12:00:00Z");
@@ -54,6 +54,9 @@ async function withHarness(fn: (h: Harness) => Promise<void>, over: { results?: 
       return { ok: true };
     },
     lingerEnabled: () => true,
+    pid: 100,
+    bootId: () => "boot-a",
+    pidAlive: () => false,
     run: (command) => {
       h.ran.push(command);
       return results.shift() ?? { started: true, code: 0 };
@@ -158,7 +161,7 @@ describe("#17717: rodar", () => {
       async (h) => {
         await arm(h);
         h.clock.now = AT_MS;
-        assert.equal(await run(h), 1);
+        assert.equal(await run(h), 0);
         assert.equal(await run(h), 0);
         assert.equal(h.ran.length, 1);
         assert.deepEqual(h.alarms.map((a) => a.fingerprint), [`${UNIT}:falhou`]);
@@ -171,15 +174,16 @@ describe("#17717: rodar", () => {
   });
 
   it("exit 0 sem tudo ter saído alarma e não dá o envio por feito", async () => {
-    for (const k of ["unknown", "skipped", "pending", "buffer"]) {
+    for (const k of ["unknown", "skipped", "pending", "buffer", "guided", "failed", "chave_nova"]) {
       assert.equal(hasIncompleteSend(JSON.stringify({ summary: { published: 1, [k]: 1 } }, null, 2)), true, k);
     }
-    assert.equal(hasIncompleteSend(JSON.stringify({ summary: { published: 1, unknown: 0, skipped: 0 } }, null, 2)), false);
+    assert.equal(hasIncompleteSend(JSON.stringify({ summary: { published: 1, scheduled: 2, unknown: 0, skipped: 0, guided: 0 } }, null, 2)), false);
+    assert.equal(hasIncompleteSend("saída sem summary"), false);
     await withHarness(
       async (h) => {
         await arm(h);
         h.clock.now = AT_MS;
-        assert.equal(await run(h), 1);
+        assert.equal(await run(h), 0);
         assert.deepEqual(h.alarms.map((a) => a.fingerprint), [`${UNIT}:envio-incompleto`]);
       },
       { results: [{ started: true, code: 0, unconfirmed: true }] },
@@ -204,7 +208,7 @@ describe("#17717: rodar", () => {
       async (h) => {
         await arm(h);
         h.clock.now = AT_MS;
-        assert.equal(await run(h), 1);
+        assert.equal(await run(h), 0);
         assert.deepEqual(h.alarms.map((a) => a.fingerprint), [`${UNIT}:nao-iniciou`]);
         assert.ok(h.clock.now <= AT_MS + 3_600_000);
       },
@@ -218,7 +222,7 @@ describe("#17717: rodar", () => {
       mkdirSync(h.jobDir, { recursive: true });
       writeFileSync(join(h.jobDir, ONE_SHOT_CLAIM_FILE), "x");
       h.clock.now = AT_MS + 120_000;
-      assert.equal(await run(h), 1);
+      assert.equal(await run(h), 0);
       assert.equal(h.ran.length, 0);
       assert.deepEqual(h.alarms.map((a) => a.fingerprint), [`${UNIT}:desfecho-desconhecido`]);
     });
@@ -228,25 +232,106 @@ describe("#17717: rodar", () => {
     await withHarness(async (h) => {
       await arm(h);
       h.clock.now = AT_MS + 2 * 3_600_000;
-      assert.equal(await run(h), 1);
+      assert.equal(await run(h), 0);
       assert.equal(h.ran.length, 0);
       assert.match(h.alarms[0].body, /npx tsx scripts\/publish-shorts\.ts 301015/);
     });
   });
 
-  it("alarme não entregue: as unidades ficam para avisar no próximo boot, sem re-executar", async () => {
+  it("alarme não entregue: repete poucas vezes, sai 1 e mantém as unidades, sem re-executar", async () => {
     await withHarness(
       async (h) => {
         await arm(h);
         h.clock.now = AT_MS;
-        await run(h);
+        assert.equal(await run(h), 1);
+        assert.equal(h.alarms.length, 3);
+        assert.equal(h.clock.now, AT_MS + 2 * 300_000);
         assert.equal(units(h).length, 2);
-        await run(h);
+        assert.equal(await run(h), 1);
         assert.equal(h.ran.length, 1);
-        assert.equal(h.alarms.length, 2);
       },
       { results: [{ started: true, code: 1 }], delivered: false },
     );
+  });
+
+  it("alarme que entra na 2ª tentativa fecha o job", async () => {
+    await withHarness(
+      async (h) => {
+        await arm(h);
+        h.clock.now = AT_MS;
+        let calls = 0;
+        h.deps.alarm = async () => ++calls > 1;
+        assert.equal(await run(h), 0);
+        assert.deepEqual([calls, units(h)], [2, []]);
+      },
+      { results: [{ started: true, code: 1 }] },
+    );
+  });
+
+  it("filho morto pelo teto de tempo: alarma desfecho desconhecido, sem repetir", async () => {
+    await withHarness(
+      async (h) => {
+        await arm(h);
+        assert.match(readFileSync(join(h.deps.unitsDir, `${UNIT}.service`), "utf8"), /^TimeoutStartSec=4h\nKillMode=control-group$/m);
+        h.clock.now = AT_MS;
+        assert.equal(await run(h), 0);
+        assert.equal(h.ran.length, 1);
+        assert.deepEqual(h.alarms.map((a) => a.fingerprint), [`${UNIT}:tempo-esgotado`]);
+        assert.match(h.alarms[0].body, /não se sabe o que saiu/);
+      },
+      { results: [{ started: true, code: null, timedOut: true }] },
+    );
+  });
+
+  it("runChild passa o teto ao spawn e reconhece o ETIMEDOUT", () => {
+    let options: { timeout?: number; killSignal?: string } = {};
+    const fake = ((_cmd: string, _args: string[], o: typeof options) => {
+      options = o;
+      return { pid: 7, status: null, stdout: "", error: Object.assign(new Error("spawnSync ETIMEDOUT"), { code: "ETIMEDOUT" }) };
+    }) as unknown as Parameters<typeof runChild>[2];
+    const r = runChild(ROOT, ["scripts/publish-shorts.ts"], fake);
+    assert.deepEqual([r.started, r.timedOut], [true, true]);
+    assert.deepEqual([options.timeout, options.killSignal], [ONE_SHOT_CHILD_TIMEOUT_MS, "SIGKILL"]);
+    assert.ok(ONE_SHOT_CHILD_TIMEOUT_MS > ONE_SHOT_WINDOW_MS);
+  });
+
+  it("flag desconhecida não arma nem roda (#16789)", async () => {
+    await withHarness(async (h) => {
+      assert.equal(await main(["--name", "x", "--att", AT, "--", ...CMD], h.deps), 2);
+      assert.equal(existsSync(h.deps.unitsDir) ? units(h).length : 0, 0);
+      assert.equal(h.ran.length, 0);
+    });
+  });
+
+  it("2º --run com o dono vivo não alarma nem desarma", async () => {
+    await withHarness(async (h) => {
+      await arm(h);
+      writeFileSync(join(h.jobDir, ONE_SHOT_CLAIM_FILE), JSON.stringify({ pid: 42, boot: "boot-a" }));
+      h.deps.pidAlive = (pid) => pid === 42;
+      h.clock.now = AT_MS;
+      assert.equal(await run(h), 0);
+      assert.deepEqual([h.ran.length, h.alarms.length, units(h).length], [0, 0, 2]);
+      // mesmo PID vivo, outro boot: é reaproveitamento de PID, não o dono
+      h.deps.bootId = () => "boot-b";
+      assert.equal(claimOwnerAlive(h.jobDir, h.deps), false);
+      assert.equal(await run(h), 0);
+      assert.deepEqual(h.alarms.map((a) => a.fingerprint), [`${UNIT}:desfecho-desconhecido`]);
+    });
+  });
+
+  it("--cancel recusa com o comando em execução e avisa se ele foi interrompido", async () => {
+    await withHarness(async (h) => {
+      await arm(h);
+      writeFileSync(join(h.jobDir, ONE_SHOT_CLAIM_FILE), JSON.stringify({ pid: 42, boot: "boot-a" }));
+      h.deps.pidAlive = () => true;
+      assert.equal(await main(["--cancel", "--job", h.jobDir], h.deps), 1);
+      assert.match(h.logs.join("\n"), /nada foi cancelado/);
+      assert.deepEqual([units(h).length, existsSync(h.jobDir)], [2, true]);
+      h.deps.pidAlive = () => false;
+      assert.equal(await main(["--cancel", "--job", h.jobDir], h.deps), 0);
+      assert.match(h.logs.join("\n"), /confira o que saiu/);
+      assert.equal(existsSync(h.jobDir), false);
+    });
   });
 
   it("job.json adulterado não executa nada", async () => {
@@ -255,7 +340,7 @@ describe("#17717: rodar", () => {
       const path = join(h.jobDir, "job.json");
       writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), command: ["-e", "1"] }));
       h.clock.now = AT_MS;
-      assert.equal(await run(h), 1);
+      assert.equal(await run(h), 0);
       assert.equal(h.ran.length, 0);
       assert.equal(h.alarms.length, 1);
     });

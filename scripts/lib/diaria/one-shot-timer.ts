@@ -14,6 +14,8 @@
  * - Comando que PODE ter rodado nunca é repetido: publicação que falha depois de
  *   postar não dá para distinguir da que falhou antes. Só há retry quando o
  *   processo nem chegou a nascer.
+ * - O filho tem teto de tempo. Netos sobrevivem a ele até o wrapper sair, quando
+ *   o `KillMode=control-group` do serviço os mata (num `--run` à mão, não).
  */
 
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -24,6 +26,9 @@ import { YT_COMMENT_RETRY_INTERVAL_MS, YT_COMMENT_WINDOW_MS, scheduledAtError, s
 export const ONE_SHOT_RETRY_INTERVAL_MS = YT_COMMENT_RETRY_INTERVAL_MS;
 /** Atraso máximo tolerado (reboot): depois disso o comando não roda mais. */
 export const ONE_SHOT_WINDOW_MS = YT_COMMENT_WINDOW_MS;
+/** Teto do filho: folgado para um upload, maior que a janela. */
+export const ONE_SHOT_CHILD_TIMEOUT_MS = 2 * ONE_SHOT_WINDOW_MS;
+export const ONE_SHOT_ALARM_ATTEMPTS = 3;
 export const ONE_SHOT_PREFIX = "diaria-oneshot-";
 export const ONE_SHOT_JOB_FILE = "job.json";
 /** Criado antes da execução: se existe, o comando pode ter rodado. */
@@ -122,6 +127,9 @@ export function buildOneShotUnits(input: { job: OneShotJob; jobDir: string; root
       "",
       "[Service]",
       "Type=oneshot",
+      // Rede atrás do teto do filho: `oneshot` não tem timeout por padrão.
+      "TimeoutStartSec=4h",
+      "KillMode=control-group",
       `WorkingDirectory=${input.root.replaceAll("%", "%%")}`,
       // O gerenciador `--user` sobe com PATH mínimo e o alarme chama o `gh` (#15246).
       ...(path ? [`Environment=${unitQuote(`PATH=${path}`, false)}`] : []),
@@ -207,14 +215,42 @@ export interface ChildResult {
   error?: string;
   /** Exit 0 sem tudo ter saído (`hasIncompleteSend`). */
   unconfirmed?: boolean;
+  /** Morto pelo teto de tempo: iniciou e o desfecho é desconhecido. */
+  timedOut?: boolean;
 }
 
+/** Contadores do `summary` que significam "saiu". Qualquer outro acima de zero alarma. */
+const SENT_SUMMARY_KEYS = new Set(["published", "scheduled"]);
+
 /**
- * `publish-shorts.ts` sai 0 com `send_unknown`, destino pulado ou pendente e
- * post só entregue à Buffer; o único sinal é o `summary` no stdout.
+ * `publish-shorts.ts` sai 0 com `send_unknown`, destino pulado, pendente, guiado
+ * ou só entregue à Buffer; o único sinal é o `summary` (plano) no stdout.
  */
 export function hasIncompleteSend(stdout: string): boolean {
-  return /"summary":\s*\{[^{}]*"(unknown|skipped|pending|buffer)":\s*[1-9]/.test(stdout);
+  const last = [...stdout.matchAll(/"summary":\s*(\{[^{}]*\})/g)].pop();
+  if (!last) return false;
+  try {
+    const summary = JSON.parse(last[1]) as Record<string, unknown>;
+    return Object.entries(summary).some(([k, v]) => !SENT_SUMMARY_KEYS.has(k) && typeof v === "number" && v > 0);
+  } catch {
+    return true;
+  }
+}
+
+/** Conteúdo do `claimed`: distingue execução em andamento de interrompida. */
+export interface OneShotClaim {
+  pid: number;
+  boot: string;
+}
+
+export function claimOwnerAlive(jobDir: string, deps: Pick<RunOneShotDeps, "bootId" | "pidAlive">): boolean {
+  try {
+    const c = JSON.parse(readFileSync(join(jobDir, ONE_SHOT_CLAIM_FILE), "utf8")) as Partial<OneShotClaim>;
+    // O boot entra porque o PID se repete depois de um reboot.
+    return typeof c.pid === "number" && c.boot === deps.bootId() && deps.pidAlive(c.pid);
+  } catch {
+    return false;
+  }
 }
 
 export interface RunOneShotDeps extends OneShotUnitDeps {
@@ -224,19 +260,28 @@ export interface RunOneShotDeps extends OneShotUnitDeps {
   run: (command: string[]) => ChildResult;
   /** Entrega o alarme ao editor; `false` = não chegou por canal nenhum. */
   alarm: (a: { fingerprint: string; subject: string; body: string }) => Promise<boolean>;
+  pid: number;
+  bootId: () => string;
+  pidAlive: (pid: number) => boolean;
 }
 
 export function displayCommand(command: readonly string[]): string {
   return ["npx", "tsx", ...command].map((a) => (/^[A-Za-z0-9_./:=,+-]+$/.test(a) ? a : `'${a.replaceAll("'", `'\\''`)}'`)).join(" ");
 }
 
+/** Exit 0 com o alarme entregue: a unidade `failed` abriria uma 2ª issue pelo sweep de units. */
 async function fail(jobDir: string, job: Pick<OneShotJob, "unit">, motivo: string, detail: string, deps: RunOneShotDeps): Promise<number> {
-  const delivered = await deps.alarm({
+  deps.log(`[erro] ${detail}`);
+  const alarm = {
     fingerprint: `${job.unit}:${motivo}`,
     subject: `Timer one-shot precisa de você: ${job.unit}`,
     body: `${detail}\n\nUnidade: ${job.unit}. Log: journalctl --user -u ${job.unit}.service`,
-  });
-  deps.log(`[erro] ${detail}`);
+  };
+  let delivered = false;
+  for (let attempt = 1; !delivered && attempt <= ONE_SHOT_ALARM_ATTEMPTS; attempt++) {
+    if (attempt > 1) await deps.sleep(ONE_SHOT_RETRY_INTERVAL_MS);
+    delivered = await deps.alarm(alarm);
+  }
   // Sem entrega, as unidades ficam: o próximo boot tenta avisar de novo (sem re-executar).
   if (!delivered) {
     deps.log("[erro] o alarme não chegou ao editor por canal nenhum");
@@ -244,7 +289,7 @@ async function fail(jobDir: string, job: Pick<OneShotJob, "unit">, motivo: strin
   }
   writeFileSync(join(jobDir, ONE_SHOT_CLOSED_FILE), `${motivo}\n`);
   disarmOneShot(job.unit, deps);
-  return 1;
+  return 0;
 }
 
 /** O que o timer roda. Devolve o exit code do serviço. */
@@ -273,22 +318,31 @@ export async function runOneShotJob(jobDir: string, deps: RunOneShotDeps): Promi
   }
   const cmd = displayCommand(job.command);
   if (deps.now().getTime() < Date.parse(job.at)) return 0;
-  const unknown = () =>
-    fail(jobDir, job, "desfecho-desconhecido", `Uma execução anterior deste comando começou e não registrou sucesso (reboot ou queda no meio). NÃO foi repetido: confira o que saiu antes de rodar de novo.\n\nComando: ${cmd}`, deps);
-  if (existsSync(join(jobDir, ONE_SHOT_CLAIM_FILE))) return unknown();
+  const claimed = async (): Promise<number> => {
+    // Dono vivo: sem alarme e sem desarmar, quem decide é a execução em andamento.
+    if (claimOwnerAlive(jobDir, deps)) {
+      deps.log(`[aviso] ${unit} já está em execução; nada a fazer`);
+      return 0;
+    }
+    return fail(jobDir, job, "desfecho-desconhecido", `Uma execução anterior deste comando começou e não registrou sucesso (reboot ou queda no meio). NÃO foi repetido: confira o que saiu antes de rodar de novo.\n\nComando: ${cmd}`, deps);
+  };
+  if (existsSync(join(jobDir, ONE_SHOT_CLAIM_FILE))) return claimed();
   if (deps.now().getTime() > Date.parse(job.deadline)) {
     return fail(jobDir, job, "horario-perdido", `O horário ${job.at} passou há mais de ${ONE_SHOT_WINDOW_MS / 60_000} min (máquina desligada?); o comando NÃO foi executado. Se ainda fizer sentido, rode à mão.\n\nComando: ${cmd}`, deps);
   }
   try {
-    writeFileSync(join(jobDir, ONE_SHOT_CLAIM_FILE), deps.now().toISOString(), { flag: "wx" });
+    writeFileSync(join(jobDir, ONE_SHOT_CLAIM_FILE), JSON.stringify({ pid: deps.pid, boot: deps.bootId() } satisfies OneShotClaim), { flag: "wx" });
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return unknown();
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return claimed();
     return fail(jobDir, job, "nao-iniciou", `Não gravei a marca de execução (${(e as Error).message}); o comando NÃO foi executado.\n\nComando: ${cmd}`, deps);
   }
   for (;;) {
     const r = deps.run(job.command);
+    if (r.started && r.timedOut) {
+      return fail(jobDir, job, "tempo-esgotado", `O comando iniciou, passou de ${ONE_SHOT_CHILD_TIMEOUT_MS / 3_600_000} h e foi encerrado: não se sabe o que saiu. NÃO foi repetido. Subprocessos dele morrem quando o serviço termina (num --run à mão, podem seguir rodando).\n\nComando: ${cmd}`, deps);
+    }
     if (r.started && r.code === 0 && r.unconfirmed) {
-      return fail(jobDir, job, "envio-incompleto", `O comando terminou sem tudo ter saído (envio sem confirmação, destino pulado ou pendente, ou post só entregue à Buffer): veja o summary no log e confira a conta antes de qualquer novo envio.\n\nComando: ${cmd}`, deps);
+      return fail(jobDir, job, "envio-incompleto", `O comando terminou sem tudo ter saído (envio sem confirmação, destino pulado, pendente ou guiado, ou post só entregue à Buffer): veja o summary no log e confira a conta antes de qualquer novo envio.\n\nComando: ${cmd}`, deps);
     }
     if (r.started && r.code === 0) {
       writeFileSync(join(jobDir, ONE_SHOT_CLOSED_FILE), "ok\n");

@@ -108,7 +108,7 @@ import { loadDivulgacaoGrid, planDivulgacao } from "./divulgacao-slot-planner.ts
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { appendSocialPosts, readSocialPublished, RESUME_SKIP_STATUSES, type PostEntry, type SocialPublished } from "./lib/social-published-store.ts";
+import { appendSocialPosts, readSocialPublished, isHandedToEditor, RESUME_SKIP_STATUSES, type PostEntry, type SocialPublished } from "./lib/social-published-store.ts";
 import {
   deleteFromWorkerQueue,
   resolveSocialWorkerToken,
@@ -715,7 +715,9 @@ export async function runRetrospectivaSocialDispatch(o: RunRetrospectivaSocialOp
           ...base,
           action: "skipped",
           reason:
-            channel === "x" && live.status === "send_unknown"
+            channel === "x" && live.status === "send_unknown" && isHandedToEditor(live)
+              ? `send_unknown no store ${retrospectivaSocialPublishedPath(o.cycleDir, historia)}: post entregue ao editor, perguntar se postou ou agendou (sem list_posts, docs/x-send-unknown.md).`
+              : channel === "x" && live.status === "send_unknown"
               ? // #16735: envio ambíguo no X não se refaz com --force; confere-se na Buffer.
                 `send_unknown no store ${retrospectivaSocialPublishedPath(o.cycleDir, historia)}: conferir com list_posts da Buffer ` +
                 `(canal ${o.xChannelId}, dueAt ${live.scheduled_at ?? "?"}) conforme docs/x-send-unknown.md e regravar scheduled ou failed.`
