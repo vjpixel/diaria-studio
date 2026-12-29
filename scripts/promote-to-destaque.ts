@@ -63,7 +63,7 @@ import {
   type VerifiedWrite,
 } from "./lib/write-files-verified.ts"; // #9188, #9320
 import { resolve } from "node:path";
-import { expandFileArgs, parseArgsWithTrueDefault, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgsWithTrueDefault, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   renameDestaqueImages,
   renameDestaquePrompts,
@@ -590,6 +590,7 @@ export function promoteToDestaque(
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "promote-to-destaque")) process.exit(2); // #17698
   const args = parseArgsWithTrueDefault(expandFileArgs(process.argv.slice(2), ["url"]));
   const editionDir = args["edition-dir"];
   const url = args.url;

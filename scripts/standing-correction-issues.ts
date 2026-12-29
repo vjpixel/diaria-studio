@@ -27,6 +27,7 @@ import {
   type EditionManualEdits,
   type GateName,
 } from "./edition-manual-edits.ts";
+import { withChangeReasons } from "./destaque-change-reason.ts";
 import { defaultAlarmGhRun, maskingGhRun, type GhRunFn } from "./lib/alarm-issues.ts";
 import { isTrustedCliAuthor } from "./lib/trusted-item-author.ts";
 import { applyCliAction, isMainModule, parseArgs, type CliSpec } from "./lib/cli-args.ts";
@@ -281,7 +282,7 @@ export function loadSeries(editionDir: string, edition: string): EditionManualEd
   return [...all.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .slice(-WINDOW)
-    .map(([e, dir]) => computeEditionManualEdits(dir, e));
+    .map(([e, dir]) => withChangeReasons(computeEditionManualEdits(dir, e), dir));
 }
 
 const USAGE = "Uso: standing-correction-issues.ts --edition-dir DIR [--dry-run] [--repo owner/name]";
