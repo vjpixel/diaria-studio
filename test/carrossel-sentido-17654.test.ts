@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { slideInputsHash, slideRecordPath } from "../scripts/carrossel-narrativo.ts";
 import { preview, printStatus, saveStory, writeSpec } from "../scripts/carrossel-rodizio.ts";
-import { ROTATION_PLAN } from "../scripts/lib/carousel-rotation-edition.ts";
+import { loadItemState, ROTATION_PLAN } from "../scripts/lib/carousel-rotation-edition.ts";
 import { MEANING_FILE, meaningWarnings, type MeaningRecord } from "../scripts/lib/carrossel-sentido.ts";
 import { AgentCallError } from "../scripts/lib/claude-agent-call.ts";
 import { parseNarrativeSpec, type NarrativeSpec } from "../scripts/lib/narrative-carousel.ts";
@@ -76,6 +76,41 @@ describe("#17654 writeSpec", () => {
     });
     await writeSpec(temp(), item, FATOS, "Capa", sempreOutra.ask);
     assert.equal(sempreOutra.agents().filter((a) => a === "roteirista").length, 4);
+  });
+
+  it("#17725: o estado é renovado a cada tentativa e o processo vivo não é dado como morto", async (t) => {
+    t.mock.method(console, "log", () => {});
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-29T00:00:00Z") });
+    const dir = temp();
+    const seen: Array<{ etapa?: string; detalhe?: string }> = [];
+    const f = fakeAsk([ERRADO]);
+    // Cada chamada leva 50 min: três tentativas passam de 2 h no total.
+    const ask = ((agent: string, input: string) => {
+      t.mock.timers.tick(50 * 60_000);
+      const s = loadItemState(dir);
+      seen.push({ etapa: s?.etapa, detalhe: s?.detalhe });
+      return (f.ask as (a: string, i: string) => unknown)(agent, input);
+    }) as never;
+    await writeSpec(dir, item, FATOS, "Capa", ask);
+    assert.deepEqual(seen.map((s) => s.etapa), Array(6).fill("produzindo"));
+    assert.equal(seen.at(-1)!.detalhe, "escrevendo a história, tentativa 3");
+  });
+
+  it("#17725: JSON inválido no meio não tira o motivo da reprovação do pedido seguinte, e o teto não muda", async (t) => {
+    t.mock.method(console, "log", () => {});
+    const inputs: string[] = [];
+    const ask = ((agent: string, input: string) => {
+      if (agent === "carrossel-conferente") return judge(input);
+      inputs.push(input);
+      if (inputs.length === 2) throw new SyntaxError("Unexpected token no JSON");
+      return specWith(ERRADO);
+    }) as never;
+    const { sentido } = await writeSpec(temp(), item, FATOS, "Capa", ask);
+    assert.equal(inputs.length, 3);
+    assert.match(inputs[2], /Unexpected token no JSON/);
+    assert.match(inputs[2], /cena 4: mudou o sentido dos FATOS: sumiu o 'criadas'/);
+    assert.ok(inputs[2].includes(ERRADO), "a versão anterior vai junto");
+    assert.equal(sentido.divergencias.length, 1);
   });
 
   it("reescrita sem conferência não apaga a divergência conhecida", async (t) => {

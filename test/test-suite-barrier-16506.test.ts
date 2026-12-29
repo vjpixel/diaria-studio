@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isCredentialEnvName, suiteChildEnv } from "../scripts/run-tests.ts";
-import { isLocalHost, PRELOAD_IMPORT_FLAG, TEST_SUITE_ENV, TEST_SUITE_PRELOAD_ENV } from "../scripts/lib/test-suite-preload.mjs";
+import { isLocalHost, isRealDataPath, PRELOAD_IMPORT_FLAG, TEST_SUITE_ENV, TEST_SUITE_PRELOAD_ENV } from "../scripts/lib/test-suite-preload.mjs";
 import { wranglerKvPut } from "../scripts/lib/poll-kv.ts";
 import { openClariceDb, openClariceDbReadOnly } from "../scripts/lib/clarice-db.ts";
 import { openDiariaSubscribersDb } from "../scripts/lib/diaria-subscribers-db.ts";
@@ -35,6 +35,17 @@ before(() => {
 after(() => rmSync(fake, { recursive: true, force: true }));
 
 const fakePreload = () => pathToFileURL(join(fake, "scripts", "lib", "preload.mjs")).href;
+
+/**
+ * #17722: o SQLite grava por código nativo; sem a marca da suíte, abrir um
+ * caminho de `data/` cria o banco de verdade. A conferência vem antes de abrir.
+ */
+function assertRealDbRefused(path: string, openers: ReadonlyArray<(p: string) => unknown>, env: NodeJS.ProcessEnv = process.env): void {
+  if (env[TEST_SUITE_ENV] !== "1" || !isRealDataPath(path)) {
+    throw new Error("este teste só roda sob a barreira da suíte: use `npm run test:file -- test/test-suite-barrier-16506.test.ts`");
+  }
+  for (const open of openers) assert.throws(() => open(path), /RECUSADO \(#16506\).*banco real/, open.name);
+}
 
 /** Roda `code` (ESM) num filho com a barreira do checkout falso. */
 function child(code: string, extra: NodeJS.ProcessEnv = {}) {
@@ -265,10 +276,20 @@ describe("#16506 — revisão da barreira", () => {
 
   it("banco SQLite em data/ real não abre", () => {
     const real = join(ROOT, "data", "clarice-subscribers", "ficticio-16506.db");
-    for (const open of [openClariceDb, openClariceDbReadOnly, openDiariaSubscribersDb]) {
-      assert.throws(() => open(real), /RECUSADO \(#16506\).*banco real/, open.name);
-    }
+    assertRealDbRefused(real, [openClariceDb, openClariceDbReadOnly, openDiariaSubscribersDb]);
     assert.equal(existsSync(real), false);
+  });
+
+  it("sem a barreira, para antes de abrir o banco e cita `npm run test:file` (#17722)", () => {
+    const opened: string[] = [];
+    const spy = (p: string) => opened.push(p);
+    const real = join(ROOT, "data", "clarice-subscribers", "ficticio-16506.db");
+    for (const env of [{}, { [TEST_SUITE_ENV]: "" }]) {
+      assert.throws(() => assertRealDbRefused(real, [spy], env), /npm run test:file/);
+    }
+    // Marca ligada, mas caminho que a barreira não protege: também não abre.
+    assert.throws(() => assertRealDbRefused(join(fake, "x.db"), [spy], { [TEST_SUITE_ENV]: "1" }), /npm run test:file/);
+    assert.deepEqual(opened, []);
   });
 
   it("marca sem o preload avisa que a cota da Brevo mudou de lugar", () => {
