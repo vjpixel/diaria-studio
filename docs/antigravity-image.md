@@ -226,7 +226,11 @@ leitura de arquivos (ver Permissões).
 `--ref` e `reference_images` funcionam (#17645, testado no Zen em 29/12/2026 com o
 carrossel da 261229). O script copia cada referência para a pasta da execução e
 manda o `agy` passá-la no `ImagePaths` do gerador; arquivo ausente ou que não é
-imagem falha antes da chamada. O `agy` não faz 4:5: entrega 3:4 (864x1152), e o
+imagem falha antes da chamada. Se o registro da execução mostrar uma chamada de
+`generate_image` sem alguma das referências pedidas no `ImagePaths`, a imagem é
+recusada (`ANTIGRAVITY_MISSING_REFERENCE`, #17741) e o fallback assume; chamada
+que refina imagem do próprio `brain/` não conta. Registro ausente ou ilegível só
+avisa (ver Limites). O `agy` não faz 4:5: entrega 3:4 (864x1152), e o
 carrossel ilustrado corta só embaixo, porque o texto vai no topo. No vídeo único
 o corte desalinha a folha de quadros, então ele fica no Codex: com
 `"video": "antigravity"`, toda folha é recusada e gasta cota à toa.
