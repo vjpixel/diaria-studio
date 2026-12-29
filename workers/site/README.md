@@ -21,8 +21,10 @@ O Worker não é mais só de static assets: desde o #6429 tem `main =
 asset ganharia a request antes do script). O script resolve, antes do
 `env.ASSETS.fetch`:
 
-- `POST /webhooks/hotmart`, `GET /hotmart/abandonos` e `GET /hotmart/vendas`
-  — webhook e leitura de abandonos/vendas da Hotmart (#10082, #10734);
+- `POST /webhooks/hotmart`, `GET /hotmart/abandonos`, `GET /hotmart/vendas`
+  e `GET /hotmart/boas-vindas-pendentes` — webhook e leitura de
+  abandonos/vendas da Hotmart (#10082, #10734) e das compras sem o e-mail de
+  boas-vindas (vjpixel/fluxo-criativo#67, `docs/boas-vindas-reenvio.md`);
 - `/img/{key}` — capas da edição lidas do KV `POLL` (com fallback no R2
   `MEDIA`), mesma origem do documento (#7657, #11412);
 - `/confirmada` (página do double opt-in, #7737/#8554) e `/confirmado`

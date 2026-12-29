@@ -216,6 +216,7 @@
       "scripts/home-meta-check.ts",
       "scripts/hub-drift-check.ts",
       "scripts/lib/ai-crawler-access-check.ts",
+      "scripts/lib/boas-vindas-pendentes.ts",
       "scripts/lib/doh-fetch.ts",
       "scripts/lib/shared/carousel-pdf.ts",
       "scripts/lib/worker-reachability.ts",
