@@ -9,7 +9,7 @@ de o coordenador reproduzir o texto das regras a cada dispatch (#3453 Rec 4 /
 
 **Divisão subagente × coordenador (#14043).** Critérios e passos que só o
 coordenador executa vivem em `context/overnight-coordinator-rules.md`, com a
-MESMA numeração: os itens 15, 16, 17, 18, 21, 22, 24, 25, 26, 28 e 38 inteiros, o
+MESMA numeração: os itens 15, 16, 17, 18, 21, 22, 24, 25, 26, 28, 38 e 44 inteiros, o
 procedimento do item 33 e a parte do coordenador dos itens 9, 11, 32, 35, 36, 39 e 41.
 O coordenador lê os dois arquivos; o subagente, só este. Uma citação "item N de
 `context/overnight-dispatch-rules.md`" com um desses números vale para o
@@ -1063,8 +1063,8 @@ máximo), **rodar em segundo plano** (`run_in_background`). O pico impresso é o
 `memory.peak` do scope e inclui page cache. A transcrição
 (`scripts/video/transcribe_words.py`) ainda não passa pelo run-heavy.
 Comando Node que use mais de ~2 GB sob o teto precisa de
-`NODE_OPTIONS=--max-old-space-size=4608` no ambiente, senão aborta com 134
-(#16805). O `tsc` não: desde o TypeScript 7 é nativo e ignora a flag (#17545).
+`NODE_OPTIONS="$NODE_OPTIONS --max-old-space-size=4608"` no ambiente (somar, nunca
+substituir, #17776), senão aborta com 134 (#16805). O `tsc` não: desde o TypeScript 7 é nativo e ignora a flag (#17545).
 
 `scripts/setup-rembg.py --input` já se reexecuta pelo run-heavy no Linux. O
 guard `.claude/hooks/block-heavy-model-outside-run-heavy.mjs` nega, no Linux, o

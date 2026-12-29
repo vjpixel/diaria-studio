@@ -61,6 +61,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { hookBlockLogDisabled, logHookBlock } from "./lib/hook-block-log.mjs";
+import { hookFailureReason } from "./lib/hook-failure-warning.mjs";
 
 const HOOK_DIR = dirname(fileURLToPath(import.meta.url));
 const WORKER_SCRIPT = join(HOOK_DIR, "pretooluse-bash-dispatch-worker.mjs");
@@ -123,6 +124,8 @@ export const GUARDS = Object.freeze([
   { file: "block-pr-create-preflight.mjs", mode: "spawn-if-applies", timeoutMs: 90_000, onFilterError: "run", onTimeout: "deny" },
   // #16803: rembg/birefnet fora do run-heavy.
   { file: "block-heavy-model-outside-run-heavy.mjs", mode: "worker", timeoutMs: 10_000 },
+  // #17805: `tsx --test` direto deixa pastas no temporário.
+  { file: "block-tsx-test-direct.mjs", mode: "worker", timeoutMs: 10_000 },
 ]);
 
 /** Folga sobre o maior teto: partida do node, das Workers e dos processos. */
@@ -635,7 +638,7 @@ export function runGuards(
       filters?.stop();
       for (const [i, r] of runs.entries()) if (!settled[i]) r.stop();
       const notices = noticesByGuard.filter(Boolean);
-      if (payloadError !== null) notices.unshift(notice("stdin", `não é JSON (${payloadError.message})`));
+      if (payloadError !== null) notices.unshift(notice("stdin", `não é JSON (${hookFailureReason(payloadError)})`));
       const contextNotices = noticesByGuard.filter((n, i) => n && guards[i].failureAsContext === true);
       resolve({ outputs: [...outputs], notices, contextNotices, early });
     };

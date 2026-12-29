@@ -36,7 +36,9 @@ describe("parseTopicGroups", () => {
     assert.throws(() => parseTopicGroups(reply('{"groups":[[0,1,2,3,4]]}'), texts(10)), /removeria 4 de 10/);
     assert.throws(() => parseTopicGroups(reply('{"groups":[[0,1,2,3]]}'), texts(4)), /removeria 3 de 4/);
     assert.equal(parseTopicGroups(reply('{"groups":[[0,1,2]]}'), texts(3)).length, 1);
-    assert.throws(() => parseTopicGroups(reply('{"groups":[[0,1,2,3,4,5,6,7,8]]}'), texts(300)), /grupo do agy com 9/);
+    const group = (n: number) => reply(JSON.stringify({ groups: [Array.from({ length: n }, (_, i) => i)] }));
+    assert.equal(parseTopicGroups(group(9), texts(300)).length, 1, "#17676: fato com 9 links é grupo real");
+    assert.throws(() => parseTopicGroups(group(17), texts(300)), /grupo do agy com 17/);
     assert.equal(parseTopicGroups(reply('{"groups":[[0,1,2,3]]}'), texts(10)).length, 1);
   });
 });

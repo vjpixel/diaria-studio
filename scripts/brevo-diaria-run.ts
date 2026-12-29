@@ -130,7 +130,7 @@
 import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { MV_COST_GUARD_THRESHOLD } from "./verify-pending-emails-mv.ts"; // #8192
 import { PARTIAL_FAILURE_EXIT_CODE } from "./evaluate-brevo-diaria.ts"; // #8686
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -650,6 +650,7 @@ export function runBrevoDiaria(argv: string[], deps: BrevoDiariaRunDeps): BrevoD
 // CLI
 // ---------------------------------------------------------------------------
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "brevo-diaria-run.ts", ["apply", "push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   const deps = productionDeps(ROOT);
   const result = runBrevoDiaria(process.argv.slice(2), deps);

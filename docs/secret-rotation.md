@@ -14,7 +14,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 |---|---|---|---|
 | `CLARICE_API_KEY` | env var (`.env` + shell + `claude_desktop_config.json`) | Sem expiração nativa | `mcp__clarice__correct_text` retorna 401/403 |
 | `GEMINI_API_KEY` | env var (`.env`) | Sem expiração nativa | `scripts/gemini-image.js` (só manual) retorna 401/`PERMISSION_DENIED`, tradução do É IA? falha |
-| Login Codex (ChatGPT) | `~/.codex/auth.json` por máquina | Sessão pode expirar | preflight do Stage 0 (`codex login status`, #9093) marca `expired`; o `agy` segue gerando, sem reserva (#17651) |
+| Login Codex (ChatGPT) | `~/.codex/auth.json` por máquina | Sessão pode expirar | preflight do Stage 0 (`codex login status`, #9093) marca `expired`; o `agy` segue gerando, sem a reserva por assinatura (#17651); o vídeo único do Instagram para, porque só usa o Codex (#17645) |
 | Google OAuth (`refresh_token`) | `~/.config/diaria/.credentials.json` | Raramente expira (revogação manual ou 6 meses sem uso) | `google-auth.ts` retorna `invalid_grant` |
 | Facebook Page token | `~/.config/diaria/.fb-credentials.json` (`page_access_token`) | 60 dias se short-lived; nunca se long-lived com renew | `publish-facebook.ts` retorna 190 (`OAuthException`) |
 | `INSTAGRAM_ACCESS_TOKEN` | Doppler + `.env` (Neo e 300) + secret do Worker `diaria-linkedin-cron` | Sem expiração (token de usuário do sistema) | Itens `channel="instagram"` vão pra DLQ no Worker; `publish-instagram.ts` retorna 190 (`OAuthException`) |
@@ -23,7 +23,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 | `CLOUDFLARE_WORKERS_TOKEN` (dois tokens com o mesmo nome, ver a seção) | Doppler + `.env` (máquinas); **secret do GitHub** (só do CI) | Sem expiração nativa (até revogação) | `wrangler deploy` no CI falha com `Authentication error [code: 10000]` |
 | `BOT_APP_PRIVATE_KEY` (App `diaria-ci-pr`, #16376) | **secret do environment `bot-pr`** do GitHub | Sem expiração nativa (até revogação) | passo "Token do App" falha em `regen-home.yml`/`weekly-bug-heatmap.yml`; chave nova: Settings do App, depois `gh secret set BOT_APP_PRIVATE_KEY --env bot-pr` |
 | Beehiiv MCP OAuth | `claude.ai/settings/connectors` | Desconhecido (gerenciado pela claude.ai) | Subagentes que usam Beehiiv MCP retornam erro de auth |
-| Gmail MCP OAuth | `claude.ai/settings/connectors` | Desconhecido (gerenciado pela claude.ai) | `review-test-email` (Etapas 5/6) falha com erro de auth do Gmail MCP |
+| Gmail MCP OAuth | `claude.ai/settings/connectors` | Desconhecido (gerenciado pela claude.ai) | A busca reserva do e-mail de teste (Etapas 5/6) falha com erro de auth do Gmail MCP |
 
 ---
 
@@ -72,7 +72,7 @@ rede transitório: ler a saída, não só o código).
 
 ### `GEMINI_API_KEY`
 
-- **Para que serve:** texto apenas (tradução do É IA? e monitor GEO). Nenhuma imagem sai por ela na pipeline (#16277); `gemini-image.js` só roda à mão, com `--allow-paid-api`.
+- **Para que serve:** texto apenas (tradução do É IA? e monitor GEO). Imagem só como último recurso, depois de todos os geradores por assinatura falharem (#17649); à mão, `gemini-image.js --allow-paid-api`.
 - **Onde gerar:** [Google AI Studio → Get API key](https://aistudio.google.com/app/apikey).
 - **Onde atualizar:** `.env` local.
 - **Como testar:**
@@ -96,15 +96,37 @@ rede transitório: ler a saída, não só o código).
      ```
      Abre browser → consent screen → grava `~/.config/diaria/.credentials.json` (0600) com `access_token` + `refresh_token`.
 - **Onde atualizar:** o arquivo `~/.config/diaria/.credentials.json` desta máquina (#16377: um token por máquina, fora de `data/`; rodar o setup em cada uma). `data/.credentials.json` só é lido enquanto o novo não existir; depois da cópia, editar ou apagar o de `data/` não tem efeito.
-- **Cópia fora das máquinas: Worker `infra-watchdog` (#16491).** O vigia externo do 300 manda os e-mails "[infra] 300 sem heartbeat", "sem acesso a {host}" e "voltou" com os secrets `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` (escopo `gmail.send`) e `EDITOR_EMAIL`, gravados no próprio Worker. Ele não lê arquivo nem `.env`: **revogado o token antigo, o aviso de queda do 300 deixa de sair, e isso só aparece no log do Worker.** É o único consumidor do token fora das máquinas (nenhum outro Worker nem secret do GitHub Actions o usa). Depois de reemitir o token, na máquina onde o `oauth-setup.ts` rodou (sem o arquivo ou sem o campo, o comando para antes de gravar; o `wrangler` aceitaria um valor vazio):
+- **Trocar o login (revogar e refazer)**, fora do horário da edição: entre o passo 1 e o 2 nada que usa o Google funciona.
+  1. **Revogar os tokens antigos, em todas as máquinas, antes de refazer o login em qualquer uma** (depois do setup o arquivo já guarda o token novo, e uma revogação tardia pode derrubar o acesso recém-emitido). O token vai pelo stdin, sem aparecer na tela nem na linha de comando; esperado: `200` (`400` se o acesso já tinha sido revogado por outra máquina).
+     ```bash
+     T=$(node -p 'JSON.parse(require("fs").readFileSync(require("os").homedir()+"/.config/diaria/.credentials.json","utf8")).refresh_token || process.exit(1)') \
+       && [ -n "$T" ] && printf 'token=%s' "$T" | curl -s -o /dev/null -w '%{http_code}\n' --data @- https://oauth2.googleapis.com/revoke; unset T
+     ```
+     **Não revogue pela lista de apps da Conta Google, procurando pelo nome:** ali `diar.ia.br` é o app do Google Ads, de outro projeto (removê-lo derruba o relatório de anúncios), e `rclone` é o do rclone. Não toque em nenhum dos dois.
+  2. **Refazer o login** com `npx tsx scripts/oauth-setup.ts`, em cada máquina. No `300`, sem navegador local, abra antes o túnel na máquina onde está o navegador, rode o setup dentro dessa sessão e abra ali a URL que ele imprimir:
+     ```bash
+     ssh -L 8765:localhost:8765 <usuario>@<endereco-do-300>
+     # já dentro da sessão no 300:
+     cd ~/diaria-studio && npx tsx scripts/oauth-setup.ts
+     ```
+     Se o consentimento terminar em `ERR_CONNECTION_REFUSED`, o túnel faltou: com o setup ainda esperando, abra o túnel em outro terminal e recarregue a página.
+  3. **Regravar o secret do Worker** (abaixo).
+  4. **Conferir o resto:** `npx tsx scripts/check-google-token.ts` em cada máquina e o token do YouTube (abaixo).
+- **Cópia fora das máquinas: Worker `infra-watchdog` (#16491).** O vigia externo do 300 manda os e-mails "[infra] 300 sem heartbeat", "sem acesso a {host}" e "voltou" com os secrets `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` (escopo `gmail.send`) e `EDITOR_EMAIL`, gravados no próprio Worker. Ele não lê arquivo nem `.env`: **revogado o token antigo, o aviso de queda do 300 deixa de sair, e isso só aparece no log do Worker.** É o único consumidor do token fora das máquinas (nenhum outro Worker nem secret do GitHub Actions o usa). Depois de reemitir o token, na máquina onde o `oauth-setup.ts` rodou (sem o arquivo ou sem o campo, o comando para antes de gravar; o `wrangler` aceitaria um valor vazio). O `wrangler` pede `CLOUDFLARE_API_TOKEN`, que o terminal não tem: o comando o monta a partir do `CLOUDFLARE_WORKERS_TOKEN` do Doppler, num subshell que descarta tudo ao terminar.
   ```bash
-  cd workers/infra-watchdog
-  T=$(node -p 'JSON.parse(require("fs").readFileSync(require("os").homedir()+"/.config/diaria/.credentials.json","utf8")).refresh_token || process.exit(1)') \
-    && [ -n "$T" ] && printf %s "$T" | npx wrangler secret put GOOGLE_REFRESH_TOKEN; unset T
+  cd workers/infra-watchdog   # a partir da raiz do repo
+  (
+    CLOUDFLARE_API_TOKEN=$(doppler secrets get CLOUDFLARE_WORKERS_TOKEN --plain --project diaria-studio --config dev) \
+      && CLOUDFLARE_ACCOUNT_ID=$(doppler secrets get CLOUDFLARE_ACCOUNT_ID --plain --project diaria-studio --config dev) \
+      && T=$(node -p 'JSON.parse(require("fs").readFileSync(require("os").homedir()+"/.config/diaria/.credentials.json","utf8")).refresh_token || process.exit(1)') \
+      && [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] && [ -n "$T" ] \
+      && export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID \
+      && printf %s "$T" | npx wrangler secret put GOOGLE_REFRESH_TOKEN
+  )
   ```
   Se o client OAuth também mudou, regravar `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` do mesmo jeito (`wrangler secret put`, valor pelo stdin ou pelo prompt).
 - **Como testar o envio do vigia:** o Worker não tem rota para disparar e-mail; o teste é o ensaio de `docs/infra-300-watchdog.md` (passo 6): no 300, `systemctl --user stop diaria-infra-300-heartbeat.timer` por mais de 20 min, conferir a chegada do "[infra] 300 sem heartbeat", religar com `systemctl --user start diaria-infra-300-heartbeat.timer` e conferir o "[infra] 300 voltou". Parar só o timer, nunca o 300.
-- **Mesmo client, outro token:** o `YOUTUBE_REFRESH_TOKEN` usa o mesmo client OAuth. Se a revogação for do acesso do app inteiro na Conta Google, conferir o YouTube também e reemitir com `scripts/youtube-oauth-setup.ts` se falhar.
+- **Mesmo client, outro token:** o `YOUTUBE_REFRESH_TOKEN` usa o mesmo client OAuth. Na troca de 29/12/2026 a revogação pelo endpoint não derrubou o token do YouTube; ainda assim, conferir depois de revogar e reemitir com `scripts/youtube-oauth-setup.ts` se falhar.
 - **Access token fica fora do arquivo (#16190).** O arquivo guarda client e refresh token; o access token (1h) vive num cache local por máquina em `~/.cache/diaria/google-access-token.json` (0600; `XDG_CACHE_HOME` respeitado), ignorado se for de outro refresh token/client e apagado pelo `oauth-setup.ts`. Renovar o token não regrava mais o arquivo. O `oauth-setup.ts` segue gravando `access_token`/`expiry_ms` no arquivo de propósito (código antigo em outra máquina ainda lê esses campos).
 - **Como testar:**
   ```bash
@@ -216,11 +238,11 @@ rede transitório: ler a saída, não só o código).
 
 ### Gmail MCP OAuth
 
-- **Para que serve:** leitura do e-mail de teste da newsletter pelo agent `review-test-email` (loop verify→fix das Etapas 5/6). **Não** é usado pelo drain do inbox editorial — `scripts/inbox-drain.ts` (e `/diaria-inbox`) falam com a Gmail REST API via Google OAuth (`data/.credentials.json`, seção acima), nunca MCP (#10026).
+- **Para que serve:** reserva da leitura do e-mail de teste nas Etapas 5/6: o caminho normal é `scripts/fetch-test-email.ts` (Google OAuth) e o top-level só usa o conector quando ele falha; o agent `review-test-email` só lê o arquivo (#17795). **Não** é usado pelo drain do inbox editorial — `scripts/inbox-drain.ts` (e `/diaria-inbox`) falam com a Gmail REST API via Google OAuth (`data/.credentials.json`, seção acima), nunca MCP (#10026).
 - **Onde gerar / re-conectar:** [claude.ai → Settings → Connectors](https://claude.ai/settings/connectors) → "Gmail" → reauthorize.
 - **Onde atualizar:** dentro da claude.ai.
 - **Como testar:** dentro do Claude Code, `/mcp` deve listar `claude.ai Gmail` como conectado.
-- **Sinais de expiração:** `review-test-email` retorna erro de auth nas chamadas `mcp__claude_ai_Gmail__*`.
+- **Sinais de expiração:** o top-level recebe erro de auth nas chamadas `mcp__claude_ai_Gmail__*` ao buscar o e-mail de teste.
 - **Downtime esperado:** 2-3 minutos.
 
 ---
@@ -244,7 +266,7 @@ Tabela de mapeamento erro → credencial:
 | `invalid_grant` | Google OAuth refresh_token | Re-rodar `oauth-setup.ts` e regravar o secret do Worker `infra-watchdog` (seção Google OAuth) |
 | `Gmail API error (401)` ou `reason: "auth_expired"` no inbox drain | Google OAuth refresh_token | `npx tsx scripts/check-google-token.ts`; re-rodar `oauth-setup.ts` |
 | `reason: "local_error"` (legado `gmail_mcp_error`) no inbox drain | Nenhuma — falha local (config, gravação de `data/inbox.md`/cursor) | Ler o campo `error` e corrigir a causa local |
-| Erro de auth em `mcp__claude_ai_Gmail__*` (`review-test-email`) | Gmail MCP | Re-conectar em claude.ai |
+| Erro de auth em `mcp__claude_ai_Gmail__*` (busca do e-mail de teste) | Gmail MCP | Re-conectar em claude.ai |
 | `codex-image.js` ou `antigravity-image.js` falha no Stage 3 | Login do Codex ou do `agy` | `codex login`, ou refazer o login do `agy` (`docs/codex-image-setup.md`, `docs/antigravity-image.md`) |
 | `Authentication error` em Cloudflare, em script local | `CLOUDFLARE_WORKERS_TOKEN` do `.env` (scripts da pipeline) ou `CLOUDFLARE_API_TOKEN` (`redate-edition.ts`, `d1-locks-setup.ts`, `cloudflare-image.js`) | Rotação da seção de cada um |
 | `Authentication error` em Cloudflare, no CI (`wrangler deploy`) | `CLOUDFLARE_WORKERS_TOKEN` (secret do GitHub) | Rotação seção `CLOUDFLARE_WORKERS_TOKEN` |
@@ -258,13 +280,13 @@ Tabela de mapeamento erro → credencial:
 |---|---|---|
 | Facebook Page token | Posts FB não saem da janela ideal de horário | Editor publica manual via Meta Business Suite (texto + imagem `04-d{N}.jpg`) |
 | Google OAuth | Drive sync para; revisão pelo celular não funciona; inbox editorial não drena (`auth_expired`) | Continuar a edição sem sync; revisar no terminal |
-| Login Codex expirado | As imagens ficam sem reserva: se o `agy` falhar ou esgotar a cota, o Stage 3 para com erro | `codex login` na máquina e re-rodar o Stage 3 |
+| Login Codex expirado | As imagens ficam sem a reserva por assinatura: se o `agy` falhar ou esgotar a cota, vão para a API paga (#17649) | `codex login` na máquina e re-rodar o Stage 3 |
 | Login do `agy` expirado | Todas as imagens caem no Codex (`antigravity.fallback`) e gastam a cota dele; a legenda reflete o gerador efetivo (#9095) | Refazer o login do `agy` (`docs/antigravity-image.md`) |
-| Gemini API key | Tradução do É IA? e monitor GEO falham; nenhuma imagem depende dela | Rotacionar |
+| Gemini API key | Tradução do É IA? e monitor GEO falham; imagem perde o último recurso (#17649) | Rotacionar |
 | Cloudflare API token | Scripts manuais (`redate-edition.ts`, `d1-locks-setup.ts`) falham; nenhuma imagem depende dele | Rotacionar |
 | Clarice | Stage 2 trava no diff | Pular revisão Clarice e seguir com texto bruto do writer |
 | Beehiiv MCP | Dedup base não atualiza | Aceitar risco de repetir 1-2 links da última edição (ou aguardar) |
-| Gmail MCP | `review-test-email` não lê o e-mail de teste | Editor confere o e-mail de teste à mão na parada de agendamento (Etapa 6) |
+| Gmail MCP | Sem busca reserva do e-mail de teste se a Gmail REST também falhar | Editor confere o e-mail de teste à mão na parada de agendamento (Etapa 6) |
 
 ### 3. Aplique fallback OU rotacione a credencial
 

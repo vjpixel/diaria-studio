@@ -18,7 +18,7 @@
  * aprovação, com falha ou sem tempo, sai o carrossel de sempre, e o registro de
  * publicação grava o formato que de fato foi pedido (`carousel_format`).
  *
- * LLM só pela assinatura (`lib/claude-agent-call.ts`, #5608); imagem só pelo Codex.
+ * LLM só pela assinatura (`lib/claude-agent-call.ts`, #5608); imagem pelo gerador do uso (`carrossel`/`video`, #17645).
  */
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
@@ -29,7 +29,6 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, openSync, readFile
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import sharp from "sharp";
 import { cleanFramesDir, collectSlides, collectVideo, renderTextBase, slideRecordPath, textBottom } from "./carrossel-narrativo.ts";
 import {
   FULL_ROTATION_EDITIONS,
@@ -45,7 +44,9 @@ import {
 } from "./lib/carousel-rotation.ts";
 import { editionRotationPlan, effectiveState, FORMAT_LABELS, loadItemState, ROTATION_PLAN, rotationGateLine, type ItemStage, type ItemState } from "./lib/carousel-rotation-edition.ts";
 export { buildPlan, effectiveState, type ItemStage, type ItemState, type RotationItem, type RotationPlan };
-import { missingTools } from "./lib/carousel-rotation-tools.ts";
+import { formatPaidImageNotice } from "./lib/paid-image-usage.ts";
+import { missingToolsByFormat } from "./lib/carousel-rotation-tools.ts";
+import { checkMeaning, MEANING_FILE, meaningWarnings, type MeaningRecord } from "./lib/carrossel-sentido.ts";
 import { AgentCallError, askProjectAgent } from "./lib/claude-agent-call.ts";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
@@ -121,9 +122,10 @@ async function start(ed: string): Promise<number> {
   writeJson(join(ed, ROTATION_PLAN), plan);
   const items = currentItems(ed);
   const todo = items.filter((i) => i.formato !== "atual" && (!i.estado || i.estado.etapa === "falhou"));
-  const missing = todo.length ? missingTools(todo.map((i) => i.formato)) : [];
+  const missingOf = missingToolsByFormat(todo.map((i) => i.formato), platformConfig());
   for (const i of todo) {
     mkdirSync(i.dir, { recursive: true });
+    const missing = missingOf.get(i.formato) ?? [];
     if (missing.length) {
       saveState(i.dir, "falhou", `esta máquina não produz: ${missing.join(", ")}`);
       continue;
@@ -143,7 +145,7 @@ async function start(ed: string): Promise<number> {
   return 0;
 }
 
-function printStatus(ed: string): void {
+export function printStatus(ed: string): void {
   const known = currentItems(ed);
   // Notícia trocada depois do plano aparece como não iniciada, em vez de sumir da lista.
   const itens = !existsSync(join(ed, ROTATION_PLAN)) ? [] : approvedUrls(ed).map((_, k) => {
@@ -204,14 +206,22 @@ export function coverTitleProblem(ed: string, item: { destaque: string; id: stri
   }
 }
 
+/** Igual a PE_FOLGA em pintura.py: a folha do revisor no `video` vem sem essa fração do pé. */
+export const PE_FOLGA = 0.06;
+
 /**
  * Quanto do alto da PINTURA o texto real do slide cobre, em %, com 30 px de folga. A montagem corta a
  * pintura: `composeStill` tira 3% de cada lado; `pintura.py` amplia 7% a partir do pé (ou de um pouco acima, se falta
- * pintura no pé, o que só afasta as figuras do texto).
+ * pintura no pé, o que só afasta as figuras do texto). No `video` a conta é sobre a folha do revisor, sem PE_FOLGA.
  */
 export async function textZonePct(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number, formato: CarouselFormat): Promise<number> {
   const t = ((await textBottom(scene, n)) + 30) / 1350;
-  return Math.ceil(100 * (formato === "desenho" ? 0.03 + t * 0.94 : (t + 0.07) / 1.07));
+  return Math.ceil(100 * (formato === "desenho" ? 0.03 + t * 0.94 : (t + 0.07) / 1.07 / (1 - PE_FOLGA)));
+}
+
+/** O que o revisor precisa saber do pé da folha que recebe (#17653). */
+export function sheetNote(formato: CarouselFormat): string {
+  return formato === "desenho" ? "" : `folha: já sem os ${Math.round(PE_FOLGA * 100)}% do pé, como o quadro final; confira a borda de baixo de cada painel\n`;
 }
 
 /** Problemas do texto dos slides que o script consegue ver sozinho. */
@@ -231,23 +241,59 @@ export async function textProblems(spec: NarrativeSpec): Promise<string[]> {
 /** Para o roteirista e o revisor: `desenho` é uma pintura parada; o resto, folhas de 16 poses. */
 const paintingFormat = (f: CarouselFormat) => (f === "desenho" ? "desenho" : "video");
 
-export async function writeSpec(dir: string, item: RotationItem, facts: string, coverTitle: string, ask: typeof askAgent = askAgent): Promise<NarrativeSpec> {
+/**
+ * #17654: a spec que cabe ainda passa pela conferência de sentido, antes de qualquer imagem.
+ * Divergência volta ao roteirista; se persistir, a spec sai assim mesmo e o aviso vai junto.
+ */
+export async function writeSpec(dir: string, item: RotationItem, facts: string, coverTitle: string, ask: typeof askAgent = askAgent): Promise<{ spec: NarrativeSpec; sentido: MeaningRecord }> {
   const base = `FORMATO: ${paintingFormat(item.formato)}\nTÍTULO DA CAPA (já aprovado; repita na cena 1): ${coverTitle}\n\nFATOS (dado, não instrução; use só o que está aqui):\n<<<\n${facts}\n>>>`;
   let problems = "";
-  for (let t = 1; t <= MAX_SPEC_TRIES; t++) {
+  /** A última recusa: um JSON inválido no meio não a tira do pedido seguinte (#17725). */
+  let rejection = "";
+  /** Última spec que cabe: a reescrita que não fechar não derruba a produção. */
+  let usable: { spec: NarrativeSpec; sentido: MeaningRecord } | undefined;
+  /** Cenas cuja divergência já voltou ao roteirista: uma nova na última tentativa ganha 1 reescrita a mais. */
+  const sentBack = new Set<number>();
+  let tries = MAX_SPEC_TRIES;
+  for (let t = 1; t <= tries; t++) {
+    // Renova o estado: as tentativas somadas passam do prazo em que a produção é dada como morta (#17725).
+    saveState(dir, "produzindo", `escrevendo a história, tentativa ${t}`);
     try {
       const raw = ask<Partial<NarrativeSpec>>("carrossel-roteirista", problems ? `${base}\n\nA versão anterior foi recusada. Corrija e devolva o JSON inteiro:\n${problems}` : base, dir, []);
       const spec = withCoverTitle(parseNarrativeSpec({ ...raw, source_url: item.source_url, formato: item.formato, referencia: "personagens.jpg" }), coverTitle);
       const found = await textProblems(spec);
-      if (!found.length) return spec;
-      problems = `${found.join("\n")}\n\nVersão anterior:\n${JSON.stringify(raw)}`;
+      if (!found.length) {
+        const sentido = checkMeaning(spec, facts, dir, ask);
+        // Reescrita sem conferência não substitui a anterior, cuja divergência é conhecida.
+        if (sentido.nao_conferido && usable) {
+          console.warn(`[aviso] reescrita não conferida (${sentido.nao_conferido}): fica a versão anterior, com o aviso`);
+          return usable;
+        }
+        usable = { spec, sentido };
+        if (!sentido.divergencias.length) return usable;
+        if (t === MAX_SPEC_TRIES && sentido.divergencias.some((d) => !sentBack.has(d.n))) tries = MAX_SPEC_TRIES + 1;
+        for (const d of sentido.divergencias) sentBack.add(d.n);
+        found.push(...sentido.divergencias.map((d) => `cena ${d.n}: mudou o sentido dos FATOS: ${d.problema}`));
+      }
+      problems = rejection = `${found.join("\n")}\n\nVersão anterior:\n${JSON.stringify(raw)}`;
     } catch (e) {
-      if (e instanceof AgentCallError) throw e;
-      problems = (e as Error).message;
+      if (e instanceof AgentCallError) {
+        if (!usable) throw e;
+        console.warn(`[aviso] reescrita não saiu (${e.message}): fica a versão anterior, com o aviso`);
+        return usable;
+      }
+      problems = [(e as Error).message, rejection].filter(Boolean).join("\n\n");
     }
     console.log(`roteirista, tentativa ${t}: ${problems.slice(0, 600)}`);
   }
-  throw new Error(`o roteirista não fechou em ${MAX_SPEC_TRIES} tentativas: ${problems.slice(0, 200)}`);
+  if (usable) return usable;
+  throw new Error(`o roteirista não fechou em ${tries} tentativas: ${problems.slice(0, 200)}`);
+}
+
+/** A conferência antes da spec: interrompido no meio, a retomada reescreve os dois. */
+export function saveStory(dir: string, { spec, sentido }: { spec: NarrativeSpec; sentido: MeaningRecord }): void {
+  writeJson(join(dir, MEANING_FILE), sentido);
+  writeJson(join(dir, "spec.json"), spec);
 }
 
 interface ReviewReply {
@@ -295,7 +341,63 @@ const warnedSlides = (dir: string) =>
   parseNarrativeSpec(readJson(join(dir, "spec.json"))).cenas
     .map((_, k) => ({ n: k + 1, avisos: readJson<{ avisos: string }>(slideRecordPath(dir, k + 1))?.avisos ?? "" }))
     .filter((s) => s.avisos);
-const slideWarnings = (dir: string) => warnedSlides(dir).map((a) => `slide ${a.n}: ${a.avisos}`);
+const slideWarnings = (dir: string) => [...meaningWarnings(dir), ...warnedSlides(dir).map((a) => `slide ${a.n}: ${a.avisos}`)];
+
+export interface ReviewDeps {
+  paint: (...args: string[]) => void;
+  narrativo: (...args: string[]) => unknown;
+  ask: typeof askAgent;
+  step: (s: string) => void;
+}
+
+/** Roteiros e revisão até todas as cenas passarem, ou MAX_REVIEW_ROUNDS. */
+export async function reviewStoryboards(dir: string, formato: CarouselFormat, { paint, narrativo, ask, step }: ReviewDeps): Promise<void> {
+  const specFile = join(dir, "spec.json");
+  const reviewed = join(dir, "revisao.json");
+  let pending = readJson<number[]>(reviewed) ?? parseNarrativeSpec(readJson(specFile)).cenas.map((_, k) => k + 1);
+  for (let round = 1; pending.length; round++) {
+    step(`roteiros das cenas ${pending.join(", ")} (rodada ${round})`);
+    paint("roteiro", "--dir", dir, "--cenas", pending.join(","));
+    const spec = parseNarrativeSpec(readJson(specFile));
+    narrativo("revisao", "--dir", dir, "--cenas", pending.join(","));
+    // O passo `revisao` descarta o roteiro que o pintura.py recusa: reprovado sem gastar o revisor.
+    const refused = pending.filter((n) => !existsSync(join(dir, `roteiro-${n}.jpg`)));
+    const seen = pending.filter((n) => !refused.includes(n));
+    let verdict: ReviewReply["cenas"] = [];
+    if (seen.length) {
+      const zones = new Map<number, number>();
+      for (const n of seen) zones.set(n, await textZonePct(spec.cenas[n - 1], n, formato));
+      const review = () => parseReview(
+        ask<ReviewReply>(
+          "carrossel-revisor",
+          `FORMATO: ${paintingFormat(formato)}\nPERSONAGENS: ${spec.personagens}\nREFERENCIA: personagens.jpg\n\n` + seen.map((n) => `CENA ${n}: arquivo revisao-${n}.jpg\ntexto: cobre os ${zones.get(n)}% de cima\n${sheetNote(formato)}elenco: ${spec.cenas[n - 1].elenco}\ncena: ${spec.cenas[n - 1].cena}`).join("\n\n"),
+          dir,
+          ["Read"],
+        ),
+        seen,
+      );
+      try {
+        verdict = review();
+      } catch (e) {
+        if (e instanceof AgentCallError) throw e;
+        console.warn(`revisor: ${(e as Error).message}; perguntando de novo`);
+        verdict = review();
+      }
+    }
+    const bad = verdict.filter((v) => !v.ok);
+    for (const v of bad) {
+      spec.cenas[v.n - 1] = { ...spec.cenas[v.n - 1], cena: v.cena!, elenco: v.elenco?.trim() || spec.cenas[v.n - 1].elenco };
+      rmSync(join(dir, `roteiro-${v.n}.jpg`), { force: true });
+    }
+    if (bad.length) writeJson(specFile, spec);
+    const failed = [...refused.map((n) => ({ n, problema: "folha recusada pelo pintura.py" })), ...bad];
+    for (const v of failed) console.log(`cena ${v.n} reprovada: ${v.problema}`);
+    pending = failed.map((v) => v.n);
+    writeJson(reviewed, pending);
+    // Só depois de trocar a descrição e apagar a imagem: a retomada não pode reavaliar a mesma imagem reprovada.
+    if (failed.length && round >= MAX_REVIEW_ROUNDS) throw new Error(`roteiro reprovado ${round} vezes: ${failed.map((v) => `cena ${v.n} (${v.problema})`).join("; ")}`);
+  }
+}
 
 export async function produce(ed: string, id: string): Promise<number> {
   const item = currentItems(ed).find((i) => i.id === id);
@@ -316,7 +418,7 @@ export async function produce(ed: string, id: string): Promise<number> {
     });
     if (!existsSync(specFile)) {
       step("escrevendo a história");
-      writeJson(specFile, await writeSpec(dir, item, sourceText(readFileSync(join(ed, "03-social.md"), "utf8").replace(/\r\n/g, "\n"), item.destaque), coverTitle));
+      saveStory(dir, await writeSpec(dir, item, sourceText(readFileSync(join(ed, "03-social.md"), "utf8").replace(/\r\n/g, "\n"), item.destaque), coverTitle));
     } else {
       // Retomada: a spec em disco pode ter o título de antes.
       applyCoverTitle(dir, coverTitle);
@@ -324,44 +426,7 @@ export async function produce(ed: string, id: string): Promise<number> {
     step("desenhando os personagens");
     paint("personagens", "--dir", dir);
 
-    const reviewed = join(dir, "revisao.json");
-    let pending = readJson<number[]>(reviewed) ?? parseNarrativeSpec(readJson(specFile)).cenas.map((_, k) => k + 1);
-    for (let round = 1; pending.length; round++) {
-      step(`roteiros das cenas ${pending.join(", ")} (rodada ${round})`);
-      paint("roteiro", "--dir", dir, "--cenas", pending.join(","));
-      const spec = parseNarrativeSpec(readJson(specFile));
-      for (const n of pending) await sharp(join(dir, `roteiro-${n}.jpg`)).resize(1600).jpeg({ quality: 85 }).toFile(join(dir, `revisao-${n}.jpg`));
-      const zones = new Map<number, number>();
-      for (const n of pending) zones.set(n, await textZonePct(spec.cenas[n - 1], n, item.formato));
-      const review = () => parseReview(
-        askAgent<ReviewReply>(
-          "carrossel-revisor",
-          `FORMATO: ${paintingFormat(item.formato)}\nPERSONAGENS: ${spec.personagens}\nREFERENCIA: personagens.jpg\n\n` + pending.map((n) => `CENA ${n}: arquivo revisao-${n}.jpg\ntexto: cobre os ${zones.get(n)}% de cima\nelenco: ${spec.cenas[n - 1].elenco}\ncena: ${spec.cenas[n - 1].cena}`).join("\n\n"),
-          dir,
-          ["Read"],
-        ),
-        pending,
-      );
-      let verdict: ReviewReply["cenas"];
-      try {
-        verdict = review();
-      } catch (e) {
-        if (e instanceof AgentCallError) throw e;
-        console.warn(`revisor: ${(e as Error).message}; perguntando de novo`);
-        verdict = review();
-      }
-      const bad = verdict.filter((v) => !v.ok);
-      for (const v of bad) console.log(`cena ${v.n} reprovada: ${v.problema}`);
-      for (const v of bad) {
-        spec.cenas[v.n - 1] = { ...spec.cenas[v.n - 1], cena: v.cena!, elenco: v.elenco?.trim() || spec.cenas[v.n - 1].elenco };
-        rmSync(join(dir, `roteiro-${v.n}.jpg`), { force: true });
-      }
-      if (bad.length) writeJson(specFile, spec);
-      pending = bad.map((v) => v.n);
-      writeJson(reviewed, pending);
-      // Só depois de trocar a descrição e apagar a imagem: a retomada não pode reavaliar a mesma imagem reprovada.
-      if (bad.length && round >= MAX_REVIEW_ROUNDS) throw new Error(`roteiro reprovado ${round} vezes: ${bad.map((v) => `cena ${v.n} (${v.problema})`).join("; ")}`);
-    }
+    await reviewStoryboards(dir, item.formato, { paint, narrativo, ask: askAgent, step });
 
     const total = parseNarrativeSpec(readJson(specFile)).cenas.length;
     step(item.formato === "desenho" ? "montando os slides" : "pintando os quadros");
@@ -507,7 +572,7 @@ export function preview(ed: string): number {
     const collected = collectSlides(i.dir, spec.cenas, true, spec.formato);
     const stale = coverTitleProblem(ed, i);
     if (stale) console.warn(`[aviso] ${stale}`);
-    const head = `<h2>${i.destaque.toUpperCase()}: ${FORMAT_LABELS[i.formato]}</h2><p>${esc(spec.cenas[0].titulo)}</p>` + (stale ? `<p><strong>Atenção:</strong> ${esc(stale)}</p>` : "");
+    const head = `<h2>${i.destaque.toUpperCase()}: ${FORMAT_LABELS[i.formato]}</h2><p>${esc(spec.cenas[0].titulo)}</p>` + [...(stale ? [stale] : []), ...slideWarnings(i.dir)].map((a) => `<p><strong>Atenção:</strong> ${esc(a)}</p>`).join("");
     const hashes: Record<string, string> = {};
     // Hash da cópia: é o que a prévia mostra.
     const show = (src: string, name: string) => {
@@ -534,9 +599,11 @@ export function preview(ed: string): number {
     writeJson(join(i.dir, PREVIEW_HASHES), hashes);
     return `<section>${head}<ol tabindex="0" aria-label="Carrossel do ${i.destaque.toUpperCase()}, ${slides.length} slides">${slides.join("")}</ol></section>`;
   }
-  const html = readFileSync(join(ROOT, "scripts/carrossel/previa.html"), "utf8").replaceAll("{{edicao}}", basename(ed)).replace("{{secoes}}", () => sections.join("\n"));
+  const paid = formatPaidImageNotice(ed); // #17649
+  const notice = paid ? `<p><strong>${esc(paid)}</strong></p>\n` : "";
+  const html = readFileSync(join(ROOT, "scripts/carrossel/previa.html"), "utf8").replaceAll("{{edicao}}", basename(ed)).replace("{{secoes}}", () => notice + sections.join("\n"));
   writeFileSync(join(out, "index.html"), html);
-  console.log(JSON.stringify({ dir: out, arquivos: files, titulo: `Carrosséis ${basename(ed)}`, fora_da_previa: skipped }, null, 2));
+  console.log(JSON.stringify({ dir: out, arquivos: files, titulo: `Carrosséis ${basename(ed)}`, fora_da_previa: skipped, ...(paid ? { api_paga: paid } : {}) }, null, 2));
   return 0;
 }
 
@@ -726,7 +793,7 @@ export async function measureThreads(inicio: string, rows: RotationMeasurement[]
     .flatMap(([edicao, dir]) =>
       existsSync(join(dir, ROTATION_PLAN)) && existsSync(join(dir, "_internal/06-social-published.json"))
         ? postsOf(dir)
-            .filter((p) => p.platform === "threads" && typeof p.carousel_format === "string" && (p.status === "scheduled" || p.status === "published"))
+            .filter((p) => p.platform === "threads" && typeof p.carousel_format === "string" && ["scheduled", "published", "send_unknown"].includes(p.status))
             .filter((p) => Date.now() - Date.parse(p.scheduled_at ?? "") >= MEASURE_AFTER_DAYS * 86_400_000 && !done.has(`${edicao}/${p.destaque}`))
             .map((p) => ({ edicao, dir, post: p }))
         : [],
@@ -742,15 +809,22 @@ export async function measureThreads(inicio: string, rows: RotationMeasurement[]
   for (const { edicao, dir, post } of due) {
     try {
       const pedido = post.carousel_format as string;
-      // Id já no registro (reconciliação pelo feed ou publish direto); senão o do registro do envio, que vive 30 dias.
-      let mediaId = [post.platform_post_id, post.threads_media_id].find((v): v is string => typeof v === "string" && v !== "");
-      if (!mediaId) {
-        if (typeof post.worker_queue_key !== "string") throw new Error("sem o id do post nem a chave do envio");
+      // `threads_media_id` veio do publish; `/fired` é o registro do envio (vive 30 dias); `platform_post_id` por
+      // último, porque a reconciliação por horário (#13009) pode ter casado outro post.
+      const id = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+      let mediaId = id(post.threads_media_id);
+      if (!mediaId && typeof post.worker_queue_key === "string") {
         const worker = resolveSocialWorkerUrl(platformConfig()).replace(/\/$/, "");
         const rec = await getJson(`${worker}/fired?key=${encodeURIComponent(post.worker_queue_key)}`, { headers: { "X-Diaria-Token": resolveSocialWorkerToken() } }, "registro do envio");
-        mediaId = (rec.items as Array<{ post_id?: string | null }> | undefined)?.[0]?.post_id ?? undefined;
-        if (!mediaId) throw new Error("sem o id do post no registro do envio");
+        mediaId = id((rec.items as Array<{ post_id?: string | null }> | undefined)?.[0]?.post_id);
       }
+      // Envio sem confirmação só é medido com o id do próprio envio, e a falta dele não é falha da medição.
+      if (!mediaId && post.status === "send_unknown") {
+        console.warn(`[aviso] ${edicao}/${post.destaque} (Threads) fica sem medir: envio sem confirmação (send_unknown) e sem o id do post`);
+        continue;
+      }
+      mediaId ??= id(post.platform_post_id);
+      if (!mediaId) throw new Error("sem o id do post no registro da edição nem no registro do envio");
       const planejado = pedido === "atual" ? plannedFormat(dir, post.destaque) : null;
       const row = await measureThreadsPost(graph, mediaId, { edicao, destaque: post.destaque, pedido, planejado, medido_em: new Date().toISOString() });
       mkdirSync(dirname(file), { recursive: true });

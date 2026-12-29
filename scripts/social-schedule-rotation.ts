@@ -60,7 +60,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import {
   type CivilDate,
   type RotationPlanRow,
@@ -251,6 +251,7 @@ function main(): void {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "social-schedule-rotation.ts", ["record"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   try {
     main();

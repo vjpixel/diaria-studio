@@ -42,6 +42,8 @@ interface PersistedEvent extends RunLogEvent {
 
 /**
  * Resolve o path do run-log:
+ * 0. env `DIARIA_RUN_LOG_PATH` (#17783): só para teste que roda script de
+ *    `ROOT` fixo, que ignoraria um `rootDir` injetado e gravaria no `data/` real
  * 1. `platform.config.json` > `logging.path` (relativo a `rootDir`)
  * 2. fallback `data/run-log.jsonl`
  *
@@ -49,6 +51,7 @@ interface PersistedEvent extends RunLogEvent {
  * o log de produção.
  */
 export function resolveRunLogPath(rootDir: string = process.cwd()): string {
+  if (process.env.DIARIA_RUN_LOG_PATH) return resolve(process.env.DIARIA_RUN_LOG_PATH);
   const cfgPath = resolve(rootDir, "platform.config.json");
   if (!existsSync(cfgPath)) return resolve(rootDir, "data/run-log.jsonl");
   try {

@@ -32,7 +32,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync } from "no
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import { appendEditorRequest, type EditorRequestEntry, type RequestType, type RequestTarget, type Resolution, type RequestSource } from "./log-editor-request.ts";
 import {
@@ -2319,6 +2319,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "derive-editor-requests.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

@@ -1,7 +1,7 @@
 {
   "_formato": "orchestrator-prompt-snapshot/v2 (#9709): uma entrada por playbook, separadas por linha em branco para PRs em playbooks diferentes não conflitarem",
 
-  "orchestrator.md": { "hash": "9274d3d160d6b2e2", "lines": 166 },
+  "orchestrator.md": { "hash": "1b6615ad02a22789", "lines": 166 },
 
   "orchestrator-stage-0-preflight.md": { "hash": "efdc1d07cb4e4ec2", "lines": 240 },
 
@@ -17,17 +17,17 @@
 
   "orchestrator-stage-2-fallback.md": { "hash": "fefe45c639aef340", "lines": 508 },
 
-  "orchestrator-stage-3.md": { "hash": "5a7b38cd2dc3f691", "lines": 148 },
+  "orchestrator-stage-3.md": { "hash": "646a3c90a6eb806e", "lines": 148 },
 
   "orchestrator-stage-4.md": { "hash": "e848670e99204c89", "lines": 339 },
 
-  "orchestrator-stage-4-gate.md": { "hash": "b416b48b230f4149", "lines": 407 },
+  "orchestrator-stage-4-gate.md": { "hash": "e4e00a5b7f9e5874", "lines": 408 },
 
-  "orchestrator-stage-4-fallback.md": { "hash": "9412e9b5a9e29dfa", "lines": 590 },
+  "orchestrator-stage-4-fallback.md": { "hash": "1da5e2f8cc2179e6", "lines": 590 },
 
-  "orchestrator-stage-5.md": { "hash": "2959c3fc1f7b8a26", "lines": 565 },
+  "orchestrator-stage-5.md": { "hash": "cb38962f5a7cd449", "lines": 550 },
 
-  "orchestrator-stage-6.md": { "hash": "483bf94ac8a6cf0e", "lines": 598 },
+  "orchestrator-stage-6.md": { "hash": "be3dd986734cf18c", "lines": 598 },
 
   "_regenerar": "npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts"
 }

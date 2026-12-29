@@ -57,7 +57,7 @@ import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import {
@@ -110,6 +110,7 @@ export function saveState(state: PluginReviewDriftState, statePath: string = STA
 // ─── main ───────────────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "plugin-review-drift-check")) { process.exitCode = 2; return; } // #17711
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const isDryRun = hasFlag(argv, "dry-run");

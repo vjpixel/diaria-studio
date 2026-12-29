@@ -4002,10 +4002,6 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       requiredFile: "editions",
       abortMessage: "data/editions ausente (junction data/ nao montada?) -- resumo semanal nao enviado.",
     },
-    // Desligada ate o editor aprovar os textos e ligar
-    // `apoio_preferencias.semanal.enabled` (sem este campo o
-    // Diaria-Remediate-Never-Armed-Tasks armaria sozinho).
-    enabled: false,
     issue: "#17315",
   },
 ];

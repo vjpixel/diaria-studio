@@ -66,6 +66,7 @@ const ORIGINAL_16 = [
 const ADDED_AFTER_14045 = [
   "block-pr-create-preflight.mjs", // #14216
   "block-heavy-model-outside-run-heavy.mjs", // #16803
+  "block-tsx-test-direct.mjs", // #17805
 ];
 const CURRENT_GUARDS = [...ORIGINAL_16, ...ADDED_AFTER_14045];
 
@@ -636,7 +637,8 @@ describe("despachante (#14045): equivalência com os 16 scripts rodados um a um"
   it("JSON inválido no stdin: sem decisão, exit 0, com aviso visível (P2 do review)", () => {
     const root = makeRoot(false);
     const out = JSON.parse(runScript(DISPATCHER, root, "não é json"));
-    assert.equal(out.hookSpecificOutput, undefined);
+    // #17625: o `additionalContext` avisa que o `--session-id` não foi injetado.
+    assert.equal(out.hookSpecificOutput?.permissionDecision, undefined);
     assert.match(out.systemMessage, /stdin não é JSON/);
   });
 });
@@ -672,6 +674,7 @@ describe("despachante (#14045): re-review da PR #14107", () => {
       "block-handwritten-pr-checks-loop.mjs",
       "block-raw-pr-review-comment.mjs",
       "block-heavy-model-outside-run-heavy.mjs",
+      "block-tsx-test-direct.mjs",
     ]);
     for (const f of workers) {
       const src = readFileSync(join(HOOKS, f), "utf8");

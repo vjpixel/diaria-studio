@@ -1,10 +1,10 @@
 // PreToolUse hook (matcher `PowerShell|Monitor|mcp__terminal__run_in_terminal`)
-// — os guards de merge (#5716), PII (#6753) e review cru (#11300) para as
-// ferramentas de shell além do Bash (#17052).
+// — os guards de merge (#5716), PII (#6753), review cru (#11300) e `tsx --test`
+// (#17805) para as ferramentas de shell além do Bash (#17052).
 //
 // Os guards não mudam: este arquivo só traduz a chamada para o payload de Bash
 // equivalente (sintaxe PowerShell normalizada) e entrega ao despachante de Bash
-// (`pretooluse-bash-dispatch.mjs`) com a lista reduzida aos três. O caminho do
+// (`pretooluse-bash-dispatch.mjs`) com a lista `OTHER_SHELL_GUARD_FILES`. O caminho do
 // Bash não passa por aqui, e os guards só sabem negar.
 //
 // `payload.cwd` segue intacto: o guard de merge usa esse campo para reconhecer
@@ -32,11 +32,13 @@ import { resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import { OTHER_SHELL_TOOLS, fromPowerShell } from "./block-gh-comment-secrets.mjs";
 import { GUARDS, dispatch } from "./pretooluse-bash-dispatch.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 export const OTHER_SHELL_GUARD_FILES = Object.freeze([
   "block-gh-pr-merge-subagent.mjs",
   "block-pr-create-pii-runtime-artifacts.mjs",
   "block-raw-pr-review-comment.mjs",
+  "block-tsx-test-direct.mjs",
 ]);
 
 // here-string, comentário de bloco, comentário de linha e as duas aspas, numa
@@ -112,8 +114,8 @@ export function toBashPayload(payload, { platform = process.platform } = {}) {
   if (!OTHER_SHELL_TOOLS.includes(tool)) return null;
   const raw = payload.tool_input?.command;
   if (typeof raw !== "string") return null; // `Monitor` de WebSocket não tem comando
-  // os três guards só decidem sobre `gh`; aspas e escapes saem antes de procurar
-  if (!/gh/i.test(raw.replace(/[\\'"`]/g, ""))) return null;
+  // os guards só decidem sobre `gh` e `tsx`; aspas e escapes saem antes de procurar
+  if (!/gh|tsx/i.test(raw.replace(/[\\'"`]/g, ""))) return null;
   const powershell = tool === "PowerShell" || (tool === "mcp__terminal__run_in_terminal" && platform === "win32");
   let command = powershell ? powershellToBash(raw) : raw;
   const dir = payload.tool_input?.cwd;
@@ -132,11 +134,12 @@ export async function runHook(raw, { platform, dispatchFn = dispatch } = {}) {
     const guards = GUARDS.filter((g) => OTHER_SHELL_GUARD_FILES.includes(g.file));
     return await dispatchFn(JSON.stringify(bash), { guards });
   } catch (err) {
-    const message =
-      `pretooluse-other-shell-dispatch (#17052): falhou (${err?.message ?? err}); ` +
-      "guards de merge, PII e review sem decisão nesta chamada.";
-    process.stderr.write(`${message}\n`);
-    return JSON.stringify({ systemMessage: message });
+    let out = "";
+    warnHookFailure("pretooluse-other-shell-dispatch", err, {
+      write: (text) => (out = text),
+      effect: "os guards de merge, PII, review e teste avulso ficaram sem decisão",
+    });
+    return out;
   }
 }
 

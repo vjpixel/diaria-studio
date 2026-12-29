@@ -66,7 +66,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 import { energyEnvelope, parseWavPcm16 } from "./lib/diaria/video-cut-refine.ts";
 import { parseLoudnormJson, sequenceKey, type SequencePlan, type Word } from "./lib/diaria/video-montage.ts";
@@ -803,6 +803,7 @@ async function finish(opts: { openIssues: boolean; dryRun: boolean; register: bo
 }
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
+  if (refuseDryRunValue(argv, "video-xml-vs-final")) return 2; // #17711
   const { values, flags, positional } = parseArgs(argv);
   const [cmd, arg] = positional;
   const usage = "uso: npx tsx scripts/video-xml-vs-final.ts <compare AAMMDD|run|backfill|aggregate> [--final PATH] [--seq KEY] [--today AAMMDD] [--days N] [--from AAMMDD] [--to AAMMDD] [--open-issues] [--dry-run] [--no-register] [--fetch-bruto]";

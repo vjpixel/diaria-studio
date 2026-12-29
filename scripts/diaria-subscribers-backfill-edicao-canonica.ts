@@ -51,7 +51,8 @@
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { dbConflictAbortMessage } from "./lib/single-writer-guard.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { DEFAULT_DB_PATH, openDiariaSubscribersDb } from "./lib/diaria-subscribers-db.ts";
 import { backfillCanonicalEdicaoColumn } from "./lib/diaria-subscribers-edicao-canonica.ts";
 import { backupStoreFile } from "./lib/diaria-subscribers-identity-resolve.ts";
@@ -153,6 +154,13 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     return;
   }
 
+  const dbConflict = dbConflictAbortMessage(dbPath); // #17767: escritor único
+  if (dbConflict) {
+    console.error(dbConflict);
+    process.exitCode = 1;
+    return;
+  }
+
   // --apply: conta antes, backup, roda de verdade, conta depois, guard de
   // conservação — mesma ordem de diaria-subscribers-resolve-identity.ts.
   const readDb = openDiariaSubscribersDb(dbPath);
@@ -201,6 +209,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   );
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "diaria-subscribers-backfill-edicao-canonica.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

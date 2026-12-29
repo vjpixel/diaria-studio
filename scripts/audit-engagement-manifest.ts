@@ -63,7 +63,7 @@
 import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { countExistingLines } from "./apply-mcp-subscriber-engagement.ts";
 import {
@@ -210,6 +210,7 @@ export function auditVerdict(skipRecipients: boolean, unavailableCount: number):
 }
 
 async function main(): Promise<number | void> {
+  if (refuseDryRunValue(process.argv.slice(2), "audit-engagement-manifest")) return 2; // #17711
   const argv = process.argv.slice(2);
   const outDirIdx = argv.indexOf("--out-dir");
   const outDir = outDirIdx !== -1 ? resolve(argv[outDirIdx + 1]) : DEFAULT_OUT_DIR;

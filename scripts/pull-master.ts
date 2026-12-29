@@ -33,7 +33,7 @@
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { createRealTrainRunner, syncLocalCheckoutAfterMerge, type TrainRunner } from "./lib/merge-train-live.ts";
 
 export interface PullMasterResult {
@@ -49,7 +49,8 @@ export function pullMaster(runner: TrainRunner): PullMasterResult {
   return { ok: true, message: `ok (HEAD ${head.ok ? head.stdout.trim() : "ilegível"})` };
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "pull-master.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const root = resolve(getStringArg(process.argv.slice(2), "root") ?? resolve(dirname(fileURLToPath(import.meta.url)), ".."));
   const result = pullMaster(createRealTrainRunner(root));
   if (result.ok) {

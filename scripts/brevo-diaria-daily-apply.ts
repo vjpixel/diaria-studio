@@ -60,7 +60,7 @@
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { brtDayKey } from "./lib/shared/brt.ts";
 import { resolveApoioPreferenciasConfig } from "./lib/shared/apoio-preferencias.ts";
 import { isValidStage5TargetTotal } from "./lib/brevo-diaria-max-add.ts";
@@ -233,7 +233,8 @@ export function runDailyApply(deps: DailyApplyDeps): DailyApplyResult {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "brevo-diaria-daily-apply.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const result = runDailyApply({
     exec: realExec(ROOT),
     now: () => new Date(),

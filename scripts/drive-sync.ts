@@ -35,7 +35,7 @@
 
 import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync } from "node:fs";
 import { resolve, extname, basename as pathBasename } from "node:path";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts"; // #535
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts"; // #535
 import { DRIVE_API, DRIVE_ROOT_FOLDER_NAME } from "./lib/drive-constants.ts"; // #1308 item 1, #3573
 import {
   gFetchRetry,
@@ -803,7 +803,8 @@ function logSyncWarnings(result: SyncResult, rootDir: string = ROOT): void {
   }, rootDir);
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "drive-sync.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().catch((err) => {
     console.error("drive-sync fatal:", err.message);
     process.exit(1);

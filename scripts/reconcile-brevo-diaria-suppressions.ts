@@ -66,7 +66,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { loadBeehiivConfig } from "./lib/beehiiv-config.ts";
-import { hasFlag, getIntArg, getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getIntArg, getStringArg, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { fetchBeehiivSubscriptionStatus } from "./evaluate-brevo-diaria.ts";
 import {
   readStore,
@@ -247,6 +247,7 @@ async function main(): Promise<void> {
   if (result.failed > 0) process.exitCode = 1;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "reconcile-brevo-diaria-suppressions.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     process.stderr.write(`[reconcile-brevo-diaria-suppressions] erro fatal: ${(e as Error).message}\n`);

@@ -70,7 +70,7 @@ export function runWithTreeKill(cmd, args, { cwd, input, timeoutMs, env, shell =
     });
     child.stderr?.on('data', (d) => { stderr += d; });
     child.on('error', (error) => finish({ status: null, error }));
-    child.on('close', (status) => finish({ status, error: undefined }));
+    child.on('close', (status, signal) => finish({ status, signal, error: undefined }));
     child.stdin?.on('error', () => { /* EPIPE se o filho morrer antes de ler */ });
     child.stdin?.end(input ?? '');
   });

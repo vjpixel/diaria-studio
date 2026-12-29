@@ -105,6 +105,7 @@
 // nunca é sobrescrito.
 
 import { pathToFileURL } from "node:url";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 // #7836 P0 (revertido em produção no mesmo dia, achado ao vivo) — a 1ª
 // versão deste fix importava `scripts/lib/session-id-required-subcommands.ts`
@@ -855,8 +856,14 @@ export function runHook(data, write = (s) => process.stdout.write(s)) {
         );
       }
       // Sem injeção: não emitir nada — comando roda como veio.
-    } catch {
+    } catch (err) {
       // Fail-open, sempre: uma falha aqui nunca pode bloquear/alterar o Bash
-      // que o coordenador estava tentando rodar.
+      // que o coordenador estava tentando rodar. Avisa também o modelo
+      // (#17625): sem isso ele lê o `--session-id ausente` como outra coisa.
+      warnHookFailure("inject-session-id", err, {
+        write,
+        effect: "o comando seguiu sem --session-id injetado",
+        contextEvent: "PreToolUse",
+      });
     }
 }

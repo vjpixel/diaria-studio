@@ -40,7 +40,7 @@
  * @see context/overnight-coordinator-rules.md item 24 (onde o coordenador roda isto)
  */
 
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import { fetchOpenIssuesForTriage, type TriageIssue } from "./lib/issue-triage-fetch.ts";
 import { DEFAULT_ISSUE_REPO, isDefaultIssueRepo, parseIssueRef } from "./lib/issue-repos.ts";
 import { resolveReposCliArg } from "./lib/open-issues-by-repo.ts";
@@ -260,6 +260,7 @@ export async function main(argv: string[], deps: ReconcileMainDeps = {}): Promis
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "reconcile-issue-dependencies.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main(process.argv.slice(2)).catch((e) => {
     console.error(`[reconcile-issue-dependencies] erro inesperado: ${(e as Error).message}`);

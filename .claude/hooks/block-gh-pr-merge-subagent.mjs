@@ -154,6 +154,7 @@ import {
   mergeGrantConsumedD1Name,
   mergeLockD1Name,
 } from "./lib/d1-locks.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 // Mesmo valor usado em `session-registry.ts`/`pr-create-review.mjs`/
 // `block-askuserquestion-overnight-autonomous.mjs` — uma rodada
@@ -2518,8 +2519,9 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
       // Sem bloqueio: não emitir decisão — cai no fluxo normal de permissão.
       // Só o aviso do D1, quando houver (`systemMessage` não decide nada).
       else if (d1Notices.length > 0) write(JSON.stringify(d1SystemMessage));
-    } catch {
+    } catch (err) {
       // Fail-open, sempre: um hook quebrado não pode travar `gh pr merge`
-      // legítimo de uma sessão coordenadora ou interativa comum.
+      // legítimo de uma sessão coordenadora ou interativa comum. Avisa (#17625).
+      warnHookFailure("block-gh-pr-merge-subagent", err, { write });
     }
 }

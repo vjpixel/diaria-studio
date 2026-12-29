@@ -55,7 +55,7 @@ import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor, type NotifyEditorFinding, type NotifyEditorResult } from "./lib/editor-notify.ts";
@@ -123,6 +123,7 @@ const defaultCheckRemote = (maxAgeDays: number) =>
   checkRemoteOffsiteBackup({ fetch: (u, i) => fetch(u, i), now: () => new Date() }, process.env, maxAgeDays);
 
 export async function main(argv: string[] = process.argv.slice(2), deps: AlarmMainDeps = {}): Promise<void> {
+  if (refuseDryRunValue(argv, "beehiiv-backup-staleness-alarm")) { process.exitCode = 2; return; } // #17711
   if (!deps.skipEnvLoad) loadProjectEnv();
   const notifyFn = deps.notify ?? ((f, o) => notifyEditor(f, o));
   const notifyFailures: string[] = [];

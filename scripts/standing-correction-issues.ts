@@ -27,6 +27,7 @@ import {
   type EditionManualEdits,
   type GateName,
 } from "./edition-manual-edits.ts";
+import { withChangeReasons } from "./destaque-change-reason.ts";
 import { defaultAlarmGhRun, maskingGhRun, type GhRunFn } from "./lib/alarm-issues.ts";
 import { isTrustedCliAuthor } from "./lib/trusted-item-author.ts";
 import { applyCliAction, isMainModule, parseArgs, type CliSpec } from "./lib/cli-args.ts";
@@ -79,10 +80,10 @@ export function groupChanges(e: EditionManualEdits, group: Group): string[] | nu
         .filter((i) => !i.section.startsWith("DESTAQUE"))
         .map((i) => `Incluído em ${i.section}: ${i.title} (${i.url})`),
       ...stage1.changes.filter((c) => c.kind === "bucket-move").map((c) => c.detail),
-      // A amostra vem cortada da métrica: um e-mail pela metade escaparia da máscara.
+      // Linha INTEIRA, não a amostra do `detail`: e-mail cortado pela metade escaparia da máscara.
       ...newsletter.changes
         .filter((c) => /^(RADAR|USE MELHOR|LANÇAMENTOS?|VÍDEOS?):/.test(c.detail))
-        .map((c) => c.detail.replace(/ \(ex\.: .*$/s, "")),
+        .map((c) => c.detail.replace(/ \(ex\.: .*$/s, "") + (c.line ? ` (ex.: "${c.line}")` : "")),
     ];
   }
   if (!e.kept_destaques) return null;
@@ -92,8 +93,6 @@ export function groupChanges(e: EditionManualEdits, group: Group): string[] | nu
     .map((c) => c.detail)
     .filter((d) => {
       const section = d.split(":")[0].split("/")[1] ?? "";
-      // `um` segue o item do USE MELHOR, e a métrica ainda não separa a cascata (#17639).
-      if (section === "um") return false;
       const cards = /^d(\d+)-cards$/.exec(section)?.[1];
       return cards === undefined || same.has(cards);
     });
@@ -283,7 +282,7 @@ export function loadSeries(editionDir: string, edition: string): EditionManualEd
   return [...all.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .slice(-WINDOW)
-    .map(([e, dir]) => computeEditionManualEdits(dir, e));
+    .map(([e, dir]) => withChangeReasons(computeEditionManualEdits(dir, e), dir));
 }
 
 const USAGE = "Uso: standing-correction-issues.ts --edition-dir DIR [--dry-run] [--repo owner/name]";

@@ -7,12 +7,13 @@
  * e perderíamos modelo e effort por agente. Embutir também garante a leitura do
  * contexto obrigatório, que no Claude Code depende de um hook.
  */
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, readdirSync } from "node:fs";
+import { redactDenialSecrets } from "./redact-secrets.ts";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./antigravity-env.js";
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
-import { runWithTreeKill } from "./tree-kill.js";
+import { runForwardingSignals } from "./tree-kill-signals.ts";
 import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
 
 /** Repo próprio, clonado no perfil (docs/setup.md), fora deste checkout. */
@@ -46,20 +47,87 @@ const EFFORTS = ["low", "medium", "high"];
 /** Modelos em ordem de tentativa; o seguinte só entra se a cota do anterior acabar. */
 export function agyModelsFor(agent: string, effort?: string): string[] {
   const e = effort === undefined ? "medium" : EFFORTS.includes(effort) ? effort : "high";
+  // #17577: no Gemini o fact-checker listou 21 afirmações contra 31 no Claude Code.
+  if (agent === "fact-checker") return [`${GEMINI}-high`];
   return CLAUDE_AGENTS.has(agent) ? [`${CLAUDE}-${e}`, `${GEMINI}-${e}`] : [`${GEMINI}-${e}`];
 }
 
+/**
+ * Agentes que só servem para colher links. A busca do `agy` é a do Google, e os
+ * termos do "Grounding with Google Search" proíbem colher links por meio
+ * automatizado (https://aistudio.google.com/docs/terms, lido em 29/12/2026).
+ * Não está claro se valem no `agy`; na dúvida, não usamos (#17573).
+ */
+const LINK_COLLECTORS = new Set(["source-researcher", "discovery-searcher"]);
+
 const BLOCKED_NAME = /(^|[\\/])(\.env[^\\/]*|\.?[^\\/]*credentials[^\\/]*|\.git|[^\\/]*oauth[^\\/]*token[^\\/]*)([\\/]|$)/i;
 const READABLE = ["context/", "seed/", "data/", "docs/", ".claude/agents/", ".claude/skills/"];
+
+/** Caminho de `target` relativo a `base`, só se estiver dentro dela. */
+function inside(base: string, target: string): string | undefined {
+  const rel = relative(base, target).replaceAll("\\", "/");
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : undefined;
+}
+
+/**
+ * `--out` só grava dentro de `data/`, nunca em arquivo de segredo, inclusive por
+ * link: o caminho sai de um playbook que leu texto de terceiros. Devolve o
+ * caminho absoluto a gravar; o arquivo pode ainda não existir.
+ */
+export function resolveWritable(root: string, p: string): string {
+  const refused = () => new Error(`arquivo de saída recusado: ${p} (só arquivo dentro de data/, nunca de credencial)`);
+  const abs = isAbsolute(p) ? resolve(p) : resolve(root, p);
+  const present = (path: string) => {
+    try { lstatSync(path); return true; } catch { return false; }
+  };
+  let base = abs;
+  while (!present(base) && dirname(base) !== base) base = dirname(base);
+  // Link pendurado passa no `lstat` e não resolve: recusa em vez de gravar através dele.
+  let real: string;
+  try { real = resolve(realpathSync(base), relative(base, abs)); } catch { throw refused(); }
+  const dataRoot = join(root, "data");
+  const realData = existsSync(dataRoot) ? realpathSync(dataRoot) : join(realpathSync(root), "data");
+  const rel = inside(realData, real);
+  if (rel === undefined || BLOCKED_NAME.test(rel) || (existsSync(abs) && statSync(abs).isDirectory())) throw refused();
+  return abs;
+}
+
+/**
+ * Grava o conjunto inteiro ou nada: primeiro todos os temporários, depois os
+ * renames, desfeitos se um falhar. Processo morto no meio ainda deixa parcial.
+ */
+function writeOutputs(outputs: readonly { abs: string; content: string }[]): void {
+  const staged: { abs: string; tmp: string; previous?: Buffer }[] = [];
+  let renamed = 0;
+  try {
+    for (const { abs, content } of outputs) {
+      mkdirSync(dirname(abs), { recursive: true });
+      // O índice separa dois `--out` que apontam para o mesmo arquivo.
+      const tmp = `${abs}.agy-${process.pid}-${staged.length}.tmp`;
+      staged.push({ abs, tmp, previous: existsSync(abs) && statSync(abs).isFile() ? readFileSync(abs) : undefined });
+      writeFileSync(tmp, content);
+    }
+    for (const s of staged) {
+      renameSync(s.tmp, s.abs);
+      renamed++;
+    }
+  } catch (e) {
+    const left: string[] = [];
+    staged.forEach((s, n) => {
+      const path = n < renamed ? s.abs : s.tmp;
+      try {
+        if (n < renamed && s.previous) writeFileSync(path, s.previous);
+        else rmSync(path, { force: true });
+      } catch { left.push(path); }
+    });
+    throw new AgyAgentError(`falha ao gravar a saída: ${(e as Error).message}${left.length ? ` (não desfeito: ${left.join(", ")})` : ""}`);
+  }
+}
 
 /** O prompt pode levar texto de terceiros: só entra arquivo do projeto, nunca segredo, inclusive por link. */
 export function resolveReadable(root: string, p: string): string {
   const abs = isAbsolute(p) ? resolve(p) : resolve(root, p);
   if (!existsSync(abs) || !statSync(abs).isFile()) throw new Error(`arquivo de entrada não existe: ${p}`);
-  const inside = (base: string, target: string) => {
-    const rel = relative(base, target).replaceAll("\\", "/");
-    return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : undefined;
-  };
   const real = realpathSync(abs);
   const dataRoot = join(root, "data");
   const underData = existsSync(dataRoot) ? inside(realpathSync(dataRoot), real) : undefined;
@@ -87,13 +155,15 @@ export interface AgyAgentCall {
 }
 
 export interface AgyUsage { input_tokens?: number; output_tokens?: number; thinking_tokens?: number; cache_read_tokens?: number; total_tokens?: number }
-export interface AgyAgentResult { reply: string; model: string; fellBack: boolean; written: string[]; usage: AgyUsage; seconds: number }
+export interface AgyAgentResult { reply: string; model: string; fellBack: boolean; written: string[]; usage: AgyUsage; seconds: number; warnings: string[] }
 export type AgyRun = { status: number | null; stdout: string; stderr: string; error?: Error & { code?: string } };
 export type AgyExec = (args: string[], input: string, opts: { timeoutMs: number; images: readonly string[] }) => Promise<AgyRun>;
 
 export class AgyAgentError extends Error {
   readonly quota: boolean;
-  constructor(message: string, quota = false) { super(message); this.quota = quota; }
+  /** Falhou antes de o agente rodar: o conserto é no comando ou na máquina, não no agente. */
+  readonly prep: boolean;
+  constructor(message: string, quota = false, prep = false) { super(message); this.quota = quota; this.prep = prep; }
 }
 
 const OUTPUT_SCHEMA = {
@@ -170,12 +240,26 @@ export function findAgyResult(stdout: string): RawResult | undefined {
   return found;
 }
 
+/** Ferramentas que falharam ou foram negadas: a chamada sai com SUCCESS e stderr vazio, o rastro é o passo com `ERROR` (#17652). */
+export function failedTools(stdout: string): { tool_name: string; reason: string }[] {
+  const found: { tool_name: string; reason: string }[] = [];
+  for (const line of stdout.split("\n")) {
+    if (!line.includes('"ERROR"')) continue;
+    try {
+      const s = (JSON.parse(line) as { step_update?: { state?: string; step_type?: string; tool_name?: string; tool_info?: { error?: { message?: string } } } })?.step_update;
+      if (s?.state === "ERROR" && s.step_type === "tool") found.push({ tool_name: s.tool_name ?? "ferramenta", reason: (s.tool_info?.error?.message ?? "sem causa").replace(/\s+/g, " ") });
+    } catch { /* linha parcial */ }
+  }
+  return found;
+}
+
 const QUOTA = /quota|rate.?limit|resource.?exhausted|\b429\b|usage limit|limit reached/i;
 
 export function parseAgentRun(r: AgyRun): { files: { path: string; content: string }[]; reply: string; usage: AgyUsage; seconds: number } {
+  if (r.error?.code === "ENOENT") throw new AgyAgentError(`agy não encontrado no PATH: ${r.error.message}`, false, true);
   const res = findAgyResult(r.stdout);
   if (r.error || r.status !== 0 || res?.status !== "SUCCESS") {
-    const why = [r.error?.message, res?.status, res?.error && (typeof res.error === "string" ? res.error : JSON.stringify(res.error)), r.stderr.trim()].filter(Boolean).join(" | ").slice(0, 600);
+    const why = redactDenialSecrets([r.error?.message, res?.status, res?.error && (typeof res.error === "string" ? res.error : JSON.stringify(res.error)), r.stderr.trim()].filter(Boolean).join(" | ")).slice(0, 600);
     // Só o erro do próprio agy classifica; timeout e login nunca são cota.
     const cause = res?.error ? JSON.stringify(res.error) : r.stderr;
     const quota = !r.error && !/authentication|log ?in/i.test(cause) && QUOTA.test(cause);
@@ -215,7 +299,7 @@ export function matchOutputs(files: { path: string; content: string }[], outs: r
 async function realExec(args: string[], input: string, opts: { timeoutMs: number; images: readonly string[] }): Promise<AgyRun> {
   if (isTestSuite()) throw new Error(testSuiteRefusalMessage("agy (agente)"));
   const hasImages = opts.images.length > 0;
-  if (hasImages && process.platform !== "linux") throw new AgyAgentError("agente com imagem no agy só roda no Linux: a restrição de leitura não foi medida aqui");
+  if (hasImages && process.platform !== "linux") throw new AgyAgentError("agente com imagem no agy só roda no Linux: a restrição de leitura não foi medida aqui", false, true);
   // /dev/shm: poucos irmãos em cada nível, e a lista de `denyAllBut` cabe num argumento.
   const cwd = mkdtempSync(join(hasImages ? "/dev/shm" : tmpdir(), "agy-agent-"));
   const cleanupCwd = trackTempDir(cwd);
@@ -223,7 +307,7 @@ async function realExec(args: string[], input: string, opts: { timeoutMs: number
   try {
     opts.images.forEach((p, n) => copyFileSync(p, join(cwd, imageName(p, n))));
     isolated = createIsolatedHome(sanitizedEnv(process.env));
-    return await runWithTreeKill("agy", hasImages ? restrictReadTo(args, cwd) : args, {
+    return await runForwardingSignals("agy", hasImages ? restrictReadTo(args, cwd) : args, {
       cwd, input, timeoutMs: opts.timeoutMs + 10_000, env: isolated.env,
       isDone: (out: string) => findAgyResult(out) !== undefined,
     });
@@ -233,16 +317,22 @@ async function realExec(args: string[], input: string, opts: { timeoutMs: number
   }
 }
 
-export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): Promise<AgyAgentResult> {
+/** Tudo o que acontece antes de chamar o `agy`; falha aqui não gasta cota. */
+function prepareCall(c: AgyAgentCall, warn: (m: string) => void) {
   if (!/^[a-z0-9-]+$/.test(c.agent)) throw new Error(`nome de agente inválido: ${c.agent}`);
+  if (LINK_COLLECTORS.has(c.agent)) throw new Error(`${c.agent} não roda no agy (termos do Google, #17573): a busca é a da Brave, em scripts/fetch-websearch-batch.ts. Na pesquisa principal (1f), pare e avise o editor; em busca avulsa, siga sem o resultado e avise`);
   const md = (c.agentMd ?? readFileSync(join(c.root, ".claude", "agents", `${c.agent}.md`), "utf8")).replace(/\r\n/g, "\n");
   const outs = c.outs ?? [];
+  const targets = new Map(outs.map((o) => [o, resolveWritable(c.root, o)]));
   const context = AGENT_CONTEXT[c.agent] ?? [];
   const files = context.flatMap((p) => {
     const abs = p.startsWith("~/") ? join(homedir(), p.slice(2)) : join(c.root, p);
     if (existsSync(abs)) return [{ path: p, content: readFileSync(abs, "utf8") }];
     // `data/` é gerado e pode faltar (o hook do Claude Code também ignora); regra do projeto, nunca.
-    if (p.startsWith("data/")) return [];
+    if (p.startsWith("data/")) {
+      warn(`${p} não existe: ${c.agent} rodou sem esse contexto`);
+      return [];
+    }
     throw new Error(`contexto obrigatório de ${c.agent} não existe: ${p}`);
   });
   for (const p of new Set(c.reads ?? [])) {
@@ -252,20 +342,31 @@ export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): P
   const prompt = buildAgentPrompt({ body: stripAgentFrontmatter(md), input: c.input, files, outs, images });
   const input = JSON.stringify({ event: "user", message: { role: "user", content: prompt } }) + "\n";
   const models = c.models ?? agyModelsFor(c.agent, parseAgentModelSpec(md).effort);
+  return { outs, targets, images, input, models };
+}
+
+const asPrep = (e: unknown) => (e instanceof AgyAgentError ? e : new AgyAgentError((e as Error).message, false, true));
+
+export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): Promise<AgyAgentResult> {
+  const warnings: string[] = [];
+  // Sai na hora, e não só no resultado: vale também quando a chamada falha depois.
+  const warn = (m: string) => { warnings.push(m); console.error(`[aviso] ${m}`); };
+  let call: ReturnType<typeof prepareCall>;
+  try { call = prepareCall(c, warn); } catch (e) { throw asPrep(e); }
+  const { outs, targets, images, input, models } = call;
   const timeoutMs = c.timeoutMs ?? 600_000;
   let last: unknown;
   for (const [i, model] of models.entries()) {
     try {
-      const r = parseAgentRun(await exec(buildAgyArgs(model, timeoutMs), input, { timeoutMs, images }));
+      const run = await exec(buildAgyArgs(model, timeoutMs), input, { timeoutMs, images }).catch((e) => { throw asPrep(e); });
+      // Antes do parse: a ferramenta negada pode ser a causa da resposta inválida.
+      const failed = failedTools(run.stdout).map((f) => `${f.tool_name}: ${f.reason}`);
+      if (failed.length) warn(`${failed.length} chamada(s) de ferramenta falharam no agy (${model}); o agente pode ter respondido sem elas: ${failed.join(" | ").slice(0, 600)}`);
+      const r = parseAgentRun(run);
+      if (run.stderr.trim()) warn(`stderr do agy (${model}) numa chamada com sucesso: ${run.stderr.trim().slice(0, 600)}`);
       const matched = matchOutputs(r.files, outs);
-      for (const [out, content] of matched) {
-        const abs = isAbsolute(out) ? out : join(c.root, out);
-        mkdirSync(dirname(abs), { recursive: true });
-        const tmp = `${abs}.agy-${process.pid}.tmp`;
-        writeFileSync(tmp, content);
-        renameSync(tmp, abs);
-      }
-      return { reply: r.reply, model, fellBack: i > 0, written: [...matched.keys()], usage: r.usage, seconds: r.seconds };
+      writeOutputs([...matched].map(([out, content]) => ({ abs: targets.get(out)!, content })));
+      return { reply: r.reply, model, fellBack: i > 0, written: [...matched.keys()], usage: r.usage, seconds: r.seconds, warnings };
     } catch (e) {
       last = e;
       // Só cota troca de modelo: erro de conteúdo ou de login não melhora na reserva.

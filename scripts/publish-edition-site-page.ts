@@ -61,135 +61,137 @@
  * Kit (#6126).
  *
  * ## #8636 (260921): o passo roda num worktree temporário, nunca no checkout compartilhado
-*
-* **O bug.** O guard do #7287 recusava o passo quando o checkout compartilhado
-* estava em branch de trabalho (`HEAD != origin/master`) — e o passo roda no
-* mesmo checkout onde outras sessões (overnight, develop, outro `continuo`)
-* trocam de branch o tempo todo. Resultado: code 3, a página ficava só em
-* disco, o gate mostrava um aviso, e o orchestrador tinha que rodar o passo
-* de novo depois de sincronizar. O guard está **certo** — o problema é que o
-* passo não deveria depender do estado do checkout compartilhado.
-*
-* **A correção.** `--worktree-dir <path>` (ou, por default, um temp em
-* `tmpdir()`) faz o script criar um `git worktree add --detach` a partir de
-* `origin/master` e rodar TODO o commit/push DENTRO do worktree (cwd =
-* `worktreeDir`). O worktree nasce em `origin/master`, então "nascer de um
-* master conhecido" é satisfeito por construção — o guard do #7287 é pulado
-* (não verificado), e não há `checkout` de volta porque o checkout
-* compartilhado nunca foi tocado. O worktree é removido no `finally`
-* (`git worktree remove --force`, fail-soft) e `main` tem fallback de
-* `rmSync` + `git worktree prune`.
-*
-* **O que muda e o que não muda.** `writePage` e `updateSitemapAndHome`
-* continuam escrevendo em `rootDir` (o checkout compartilhado) — mas o
-* worktree **não** enxerga esse conteúdo sozinho: o comando de worktree faz
-* um checkout físico a partir de um REF (reflete só o que já está COMMITADO
-* em `origin/master`), nunca arquivos untracked de outro working tree.
-* Página nova (slug nunca commitado) e sitemap/home atualizados (rastreados,
-* mas com conteúdo novo só em `rootDir`) ficam invisíveis pro worktree por
-* padrão — foi exatamente essa suposição errada que causou a regressão P0
-* do #8636 (reaberta 21/09/2026, reproduzida com git real). **Correção**:
-* logo após o checkout dedicado dentro do worktree, `commitAndPushSitePage`
-* copia (`cpSync`) de `rootDir` pro `worktreeDir` cada path que vai ser
-* staged (`relPageDir` sempre; `optionalPaths` só os que existirem) — só
-* então o add/status/commit do worktree enxergam o conteúdo certo. **Ressalva
-* para paths que são DIRETÓRIOS** (ex: o acervo de #8645/#8664, quando essa
-* branch mergear): `cpSync` recursivo é aditivo — não remove do worktree um
-* arquivo que foi PODADO em `rootDir` (o worktree herdou esse arquivo do
-* mesmo jeito de `origin/master`, então nunca é tocado). Pra esses paths, o
-* bloco de cópia limpa `dest` por completo (`rmSync` recursivo) antes do
-* `cpSync`, deixando `dest` byte-a-byte igual a `src` — nunca um merge
-* aditivo dos dois. O merge lock cross-sessão (#6626) continua valendo no
-* caminho do worktree também — ele serializa a abertura do PR, que é a única
-* parte mesmo assim compartilhada. O caminho legado (sem `--worktree-dir`) é
-* preservado byte a byte: os testes existentes de `commitAndPushSitePage`
-* não mudam.
-*
-* **#11673 (261108): a GERAÇÃO também saiu do checkout compartilhado.** A
-* cópia `rootDir` → worktree acima deixava `p/{slug}/`, `sitemap.xml` e
-* `index.html` sujos no checkout depois de toda publicação, e o `sync-code`
-* da edição seguinte os empurrava pro autostash sempre que não batiam com o
-* master (home regerada pelo cron das 06:00, sitemap podado só no worktree
-* pelo índice do acervo, #11126). Agora `productionDeps` cria o worktree
-* (`prepareSitePublishWorktree`) na 1ª escrita e `writePage`,
-* `updateSitemapAndHome`, o backfill e a limpeza do slug velho escrevem
-* DENTRO dele; `commitAndPushSitePage` recebe `worktreePrepared` e pula o
-* fetch, o `worktree add` e a cópia. O sitemap passa a nascer do
-* `origin/master` recém-buscado, não da cópia do checkout. O site em produção
-* continua saindo do merge do PR em master (`deploy-site.yml`); o checkout
-* compartilhado só recebe a página pelo `sync-code` depois desse merge.
-* A cópia de `rootDir` segue em `commitAndPushSitePage` para quem a chama
-* com conteúdo escrito ali (testes do #8636/#8665).
-*
-* **Quando usar.** Default do `main` (sem `--skip-publish` e sem
-* `--worktree-dir` explícito) é SEMPRE o worktree — o checkout compartilhado
-* nunca mais é o cwd do commit/push. `--skip-publish` (testes, ou rodada
-* só-escrita) pula o worktree: a página fica em `rootDir`, sem git. Testes
-* que precisam de um worktree já existente passam `--worktree-dir`.
-*
-* ## #8684 (260921): checkout desincronizado ainda podia acontecer via CÓDIGO
-* velho no disco, não só via `origin/master` velho
-*
-* **O bug.** Edição 260922, Stage 6: `publish-edition-site-page.ts` saiu com
-* `exit 3` — "checkout não está sincronizado com origin/master" (o guard
-* legado do #7287, ver `commitAndPushSitePage`). O worktree default do
-* #8636 já existia em `master` nesse momento, mas o checkout que rodou o
-* script ainda não tinha puxado esse commit: a sessão de Stage 5/6 (#6171,
-* sempre NOVA) nunca roda `sync-code.ts` (isso só acontece no Passo 0 de
-* `/diaria-edicao`), então o script que de fato executou era a versão SEM
-* worktree default — caiu no caminho legado (`!worktreeDir`) e bateu no
-* guard que o #8636 existe justamente para tornar irrelevante.
-*
-* **2 correções, em camadas diferentes (nenhuma sozinha bastava).** (1)
-* Sessão: `.claude/skills/diaria-5-publicacao/SKILL.md` ganhou um passo de
-* sync-code no início, espelhando o Passo 0 de `/diaria-edicao` — garante
-* que o CÓDIGO em disco (não só o conteúdo publicado) esteja atualizado
-* antes de qualquer script deste stage rodar; sem isso, uma correção futura
-* no PRÓPRIO `publish-edition-site-page.ts` teria o mesmo problema recursivo
-* que o #8636 teve aqui. (2) Script: `commitAndPushSitePage` agora tenta
-* `git fetch origin master` (best-effort, fail-soft) imediatamente antes do
-* `git worktree add --detach <tmp> origin/master` — o worktree nasce do ref
-* LOCAL de `origin/master`, que `git worktree add` sozinho nunca atualiza;
-* sem um fetch fresco nesta mesma chamada, o worktree podia nascer de um
-* `origin/master` desatualizado por horas (mesmo já rodando código pós-#8636
-* correto) sempre que a sessão ficar muito tempo entre o sync inicial (1) e
-* este passo — falha de fetch nunca lança, só avisa em stderr e segue com o
-* ref já cacheado (nunca pior que o comportamento pré-#8684).
-*
-* ## #8645 (260921): backfill de SEO + reindexação do acervo NO PRÓPRIO publish
-*
-* **Os 2 gaps.** (a) `buildEditionArchivePost` (`edition-site-page.ts`) nunca
-* seta `thumbnail_url` — sem ele, `buildArchivePageHtml` nunca preenche
-* `image` no JSON-LD `NewsArticle` (og:image/twitter:image também ficam
-* ausentes, mas nenhum teste de CI cobre isso hoje — só o `image` do
-* JSON-LD, `test/discover-news-requisitos-8390.test.ts`). (b)
-* `archive/{n}/index.html` (o índice paginado) só é regenerado por
-* `gen-archive-index.ts`, chamado hoje só pelo cron diário
-* `regen-home.yml` — sem isso, a edição nova nunca aparece linkada em
-* nenhuma página do índice (`test/site-archive-index-8353.test.ts`).
-*
-* **A correção.** `backfillAndReindexArchive` (`PublishPageDeps`) roda
-* DEPOIS de `updateSitemapAndHome` (precisa do `sitemap.xml` já com a
-* entrada desta edição) e ANTES do commit único: (1)
-* `runBackfill(..., { onlySlug: slug })` — o MESMO backfill que
-* `backfill-archive-page-links-seo.ts` já usava em lote (#8352/#8353/
-* #8359/#8390), agora restrito a 1 slug (ver docstring de `runBackfill`
-* pra por que — rodar as ~270 páginas do acervo a cada publicação diária
-* seria I/O desperdiçado); (2) `gen-archive-index.ts` `main()` importado e
-* chamado em processo (nunca subprocesso) contra o MESMO sitemap/pages-dir
-* já atualizados — regenera o índice inteiro (barato, ~9 páginas com
-* `ARCHIVE_INDEX_PAGE_SIZE=30`), incluindo a poda de páginas órfãs e a
-* limpeza do sitemap na MESMA execução (sem `--no-sitemap` — este publish
-* já É o commit que vai levar essa mudança, ao contrário do cron diário).
-* Ambos fail-soft: uma falha aqui vira aviso em stderr, nunca reverte a
-* publicação da página em si.
-*
-* **Worktree (#11126).** O backfill da página continua em `rootDir`.
-* A regeneração do índice paginado roda só no worktree, após copiar a página
-* e o sitemap atualizados e antes do staging. Assim a poda e a limpeza do
-* sitemap entram no PR sem modificar `archive/` no checkout compartilhado.
-*
-* ## Mecanismo de publicação: branch dedicada + PR, nunca push direto em `master` (#6598)
+ *
+ * **O bug.** O guard do #7287 recusava o passo quando o checkout compartilhado
+ * estava em branch de trabalho (`HEAD != origin/master`) — e o passo roda no
+ * mesmo checkout onde outras sessões (overnight, develop, outro `continuo`)
+ * trocam de branch o tempo todo. Resultado: code 3, a página ficava só em
+ * disco, o gate mostrava um aviso, e o orchestrador tinha que rodar o passo
+ * de novo depois de sincronizar. O guard está **certo** — o problema é que o
+ * passo não deveria depender do estado do checkout compartilhado.
+ *
+ * **A correção.** `--worktree-dir <path>` (ou, por default, um temp em
+ * `tmpdir()`) faz o script criar um `git worktree add --detach` a partir de
+ * `origin/master` e rodar TODO o commit/push DENTRO do worktree (cwd =
+ * `worktreeDir`). O worktree nasce em `origin/master`, então "nascer de um
+ * master conhecido" é satisfeito por construção — o guard do #7287 é pulado
+ * (não verificado), e não há `checkout` de volta porque o checkout
+ * compartilhado nunca foi tocado. O worktree é removido no `finally`
+ * (`git worktree remove --force`, fail-soft) e `main` tem fallback de
+ * `rmSync` + `git worktree prune`.
+ *
+ * **O que muda e o que não muda.** `writePage` e `updateSitemapAndHome`
+ * continuam escrevendo em `rootDir` (o checkout compartilhado) — mas o
+ * worktree **não** enxerga esse conteúdo sozinho: o comando de worktree faz
+ * um checkout físico a partir de um REF (reflete só o que já está COMMITADO
+ * em `origin/master`), nunca arquivos untracked de outro working tree.
+ * Página nova (slug nunca commitado) e sitemap/home atualizados (rastreados,
+ * mas com conteúdo novo só em `rootDir`) ficam invisíveis pro worktree por
+ * padrão — foi exatamente essa suposição errada que causou a regressão P0
+ * do #8636 (reaberta 21/09/2026, reproduzida com git real). **Correção**:
+ * logo após o checkout dedicado dentro do worktree, `commitAndPushSitePage`
+ * copia (`cpSync`) de `rootDir` pro `worktreeDir` cada path que vai ser
+ * staged (`relPageDir` sempre; `optionalPaths` só os que existirem) — só
+ * então o add/status/commit do worktree enxergam o conteúdo certo. **Ressalva
+ * para paths que são DIRETÓRIOS** (ex: o acervo de #8645/#8664, quando essa
+ * branch mergear): `cpSync` recursivo é aditivo — não remove do worktree um
+ * arquivo que foi PODADO em `rootDir` (o worktree herdou esse arquivo do
+ * mesmo jeito de `origin/master`, então nunca é tocado). Pra esses paths, o
+ * bloco de cópia limpa `dest` por completo (`rmSync` recursivo) antes do
+ * `cpSync`, deixando `dest` byte-a-byte igual a `src` — nunca um merge
+ * aditivo dos dois. O merge lock cross-sessão (#6626) continua valendo no
+ * caminho do worktree também — ele serializa a abertura do PR, que é a única
+ * parte mesmo assim compartilhada. O caminho legado (sem `--worktree-dir`) é
+ * preservado byte a byte: os testes existentes de `commitAndPushSitePage`
+ * não mudam.
+ *
+ * **#11673 (261108): a GERAÇÃO também saiu do checkout compartilhado.** A
+ * cópia `rootDir` → worktree acima deixava `p/{slug}/`, `sitemap.xml` e
+ * `index.html` sujos no checkout depois de toda publicação, e o `sync-code`
+ * da edição seguinte os empurrava pro autostash sempre que não batiam com o
+ * master (home regerada pelo cron das 06:00, sitemap podado só no worktree
+ * pelo índice do acervo, #11126). Agora `productionDeps` cria o worktree
+ * (`prepareSitePublishWorktree`) na 1ª escrita e `writePage`,
+ * `updateSitemapAndHome`, o backfill e a limpeza do slug velho escrevem
+ * DENTRO dele; `commitAndPushSitePage` recebe `worktreePrepared` e pula o
+ * fetch, o `worktree add` e a cópia. O sitemap passa a nascer do
+ * `origin/master` recém-buscado, não da cópia do checkout. O site em produção
+ * continua saindo do merge do PR em master (`deploy-site.yml`); o checkout
+ * compartilhado só recebe a página pelo `sync-code` depois desse merge.
+ * A cópia de `rootDir` segue em `commitAndPushSitePage` para quem a chama
+ * com conteúdo escrito ali (testes do #8636/#8665).
+ *
+ * **Quando usar.** Default do `main` (sem `--skip-publish` e sem
+ * `--worktree-dir` explícito) é SEMPRE o worktree — o checkout compartilhado
+ * nunca mais é o cwd do commit/push. `--skip-publish` (testes, ou rodada
+ * só-escrita) pula o worktree: a página fica em `rootDir`, sem git. Testes
+ * que precisam de um worktree já existente passam `--worktree-dir`.
+ *
+ * ## #8684 (260921): checkout desincronizado ainda podia acontecer via CÓDIGO
+ * velho no disco, não só via `origin/master` velho
+ *
+ * **O bug.** Edição 260922, Stage 6: `publish-edition-site-page.ts` saiu com
+ * `exit 3` — "checkout não está sincronizado com origin/master" (o guard
+ * legado do #7287, ver `commitAndPushSitePage`). O worktree default do
+ * #8636 já existia em `master` nesse momento, mas o checkout que rodou o
+ * script ainda não tinha puxado esse commit: a sessão de Stage 5/6 (#6171,
+ * sempre NOVA) nunca roda `sync-code.ts` (isso só acontece no Passo 0 de
+ * `/diaria-edicao`), então o script que de fato executou era a versão SEM
+ * worktree default — caiu no caminho legado (`!worktreeDir`) e bateu no
+ * guard que o #8636 existe justamente para tornar irrelevante.
+ *
+ * **2 correções, em camadas diferentes (nenhuma sozinha bastava).** (1)
+ * Sessão: `.claude/skills/diaria-5-publicacao/SKILL.md` ganhou um passo de
+ * sync-code no início, espelhando o Passo 0 de `/diaria-edicao` — garante
+ * que o CÓDIGO em disco (não só o conteúdo publicado) esteja atualizado
+ * antes de qualquer script deste stage rodar; sem isso, uma correção futura
+ * no PRÓPRIO `publish-edition-site-page.ts` teria o mesmo problema recursivo
+ * que o #8636 teve aqui. (2) Script: `commitAndPushSitePage` agora tenta
+ * `git fetch origin master` (best-effort, fail-soft) imediatamente antes do
+ * `git worktree add --detach <tmp> origin/master` — o worktree nasce do ref
+ * LOCAL de `origin/master`, que `git worktree add` sozinho nunca atualiza;
+ * sem um fetch fresco nesta mesma chamada, o worktree podia nascer de um
+ * `origin/master` desatualizado por horas (mesmo já rodando código pós-#8636
+ * correto) sempre que a sessão ficar muito tempo entre o sync inicial (1) e
+ * este passo — falha de fetch nunca lança, só avisa em stderr e segue com o
+ * ref já cacheado (nunca pior que o comportamento pré-#8684).
+ *
+ * ## #8645 (260921): backfill de SEO + reindexação do acervo NO PRÓPRIO publish
+ *
+ * **Os 2 gaps.** (a) `buildEditionArchivePost` (`edition-site-page.ts`) nunca
+ * seta `thumbnail_url` — sem ele, `buildArchivePageHtml` nunca preenche
+ * `image` no JSON-LD `NewsArticle` (og:image/twitter:image também ficam
+ * ausentes, mas nenhum teste de CI cobre isso hoje — só o `image` do
+ * JSON-LD, `test/discover-news-requisitos-8390.test.ts`). (b)
+ * `archive/{n}/index.html` (o índice paginado) só é regenerado por
+ * `gen-archive-index.ts`, chamado hoje só pelo cron diário
+ * `regen-home.yml` — sem isso, a edição nova nunca aparece linkada em
+ * nenhuma página do índice (`test/site-archive-index-8353.test.ts`).
+ *
+ * **A correção.** `backfillAndReindexArchive` (`PublishPageDeps`) roda
+ * DEPOIS de `updateSitemapAndHome` (precisa do `sitemap.xml` já com a
+ * entrada desta edição) e ANTES do commit único: (1)
+ * `runBackfill(..., { onlySlug: slug })` — o MESMO backfill que
+ * `backfill-archive-page-links-seo.ts` já usava em lote (#8352/#8353/
+ * #8359/#8390), agora restrito a 1 slug (ver docstring de `runBackfill`
+ * pra por que — rodar as ~270 páginas do acervo a cada publicação diária
+ * seria I/O desperdiçado; desde o #17756 ele também reescreve a nav das
+ * edições vizinhas, que entram no mesmo commit, sem apontar "Próxima" para
+ * edição com data futura: isso fica com o `regen-home.yml`); (2) `gen-archive-index.ts` `main()` importado e
+ * chamado em processo (nunca subprocesso) contra o MESMO sitemap/pages-dir
+ * já atualizados — regenera o índice inteiro (barato, ~9 páginas com
+ * `ARCHIVE_INDEX_PAGE_SIZE=30`), incluindo a poda de páginas órfãs e a
+ * limpeza do sitemap na MESMA execução (sem `--no-sitemap` — este publish
+ * já É o commit que vai levar essa mudança, ao contrário do cron diário).
+ * Ambos fail-soft: uma falha aqui vira aviso em stderr, nunca reverte a
+ * publicação da página em si.
+ *
+ * **Worktree (#11126).** O backfill da página continua em `rootDir`.
+ * A regeneração do índice paginado roda só no worktree, após copiar a página
+ * e o sitemap atualizados e antes do staging. Assim a poda e a limpeza do
+ * sitemap entram no PR sem modificar `archive/` no checkout compartilhado.
+ *
+ * ## Mecanismo de publicação: branch dedicada + PR, nunca push direto em `master` (#6598)
  *
  * **Histórico (#6202): este script fazia `git push` DIRETO em `master`.**
  * Em 260828 (#6598) uma regra de proteção de branch (`GH013`, ruleset
@@ -475,11 +477,24 @@ export interface PublishPageDeps {
   backfillAndReindexArchive?(
     slug: string,
     sitemapRelPath: string,
-  ): { seoImageAdded: boolean; archiveIndexRegenerated: boolean; archiveIndexDeferred?: boolean };
+  ): {
+    seoImageAdded: boolean;
+    archiveIndexRegenerated: boolean;
+    archiveIndexDeferred?: boolean;
+    /** #17756: páginas vizinhas com a nav reescrita; entram no mesmo commit. */
+    neighborPaths?: string[];
+  };
   /** Commit + push. Nunca é `wrangler deploy` — ver docstring do módulo.
    * `editionDir` (#9593) só serve pro waiter em background saber qual state
    * file atualizar quando o CI não fecha dentro da espera síncrona. */
-  publish(slug: string, sitemapRelPath?: string, editionDir?: string, removedPaths?: string[], redirect?: SlugRedirect): PublishResult;
+  publish(
+    slug: string,
+    sitemapRelPath?: string,
+    editionDir?: string,
+    removedPaths?: string[],
+    redirect?: SlugRedirect,
+    updatedPaths?: string[],
+  ): PublishResult;
   /**
    * #10194: a republicação mudou o slug da página desta edição (o título do D1
    * mudou no loop do Stage 5 depois do §5b-site). Fecha o PR antigo, sinaliza o
@@ -1336,10 +1351,13 @@ export function buildSitePagePrBody(slug: string): string {
     "",
     "**Auto-merge (#8158, revoga o #6598):** o próprio script espera o CI e mergeia " +
       "sozinho quando fica verde — o diff é sempre 100% artefato gerado por template " +
-      "(HTML + 1 linha de `sitemap.xml`), sem julgamento editorial, mesma categoria de " +
+      "(HTML, a nav das edições vizinhas e 1 linha de `sitemap.xml`), sem julgamento editorial, mesma categoria de " +
       "isenção de review do PR-trem/PR de resgate. Se o CI não convergir a tempo ou " +
       "vier vermelho, o PR fica aberto pra revisão manual — mesmo fallback que era o " +
       "comportamento único antes do #8158.",
+    "",
+    "**Nav das vizinhas (#17756):** a edição anterior só aponta para ela quando a data da edição já chegou; " +
+      "antes disso quem grava o link é o `regen-home.yml` das 06:00 BRT.",
     "",
     "Refs #6202, #6598, #8158",
     "",
@@ -2119,6 +2137,9 @@ export function commitAndPushSitePage(
   // conteúdo certo já está no worktree, e copiar do checkout compartilhado
   // sobrescreveria com o estado (defasado) de lá.
   worktreePrepared = false,
+  // #17756: diretórios de outras páginas reescritas nesta publicação (a nav
+  // das edições vizinhas), no MESMO commit.
+  updatedPaths: readonly string[] = [],
 ): { committed: boolean; pushed: boolean; prUrl?: string; prNumber?: number; prCreated: boolean; fetchStale: boolean; noChanges?: boolean } {
   // #8636: no caminho legado, salva o branch original pra voltar depois.
   let originalBranch = "";
@@ -2150,7 +2171,7 @@ export function commitAndPushSitePage(
   // é o formato em que `git status --porcelain`/`git diff --name-only`
   // devolvem paths (necessário pra comparação exata abaixo).
   const relPageDir = ["workers", "site", "public", "p", slug].join("/");
-  const pathsToStage = [relPageDir, SHARED_ASSETS_REL_DIR];
+  const pathsToStage = [relPageDir, SHARED_ASSETS_REL_DIR, ...updatedPaths];
   // #6454: sitemap.xml E index.html (a home regenerada a partir dele) são
   // escritos juntos por `updateSitemapAndHome` ANTES desta função rodar —
   // aqui só precisam entrar no mesmo commit/push da página. Rastreados à
@@ -2653,6 +2674,8 @@ export function productionDeps(
   // ainda pendente, delega na hora ao waiter em background — o dispatch da
   // Etapa 5 não fica 2min parado esperando um CI que leva ~12min.
   syncWaitMs: number = SITE_PAGE_CI_SYNC_WAIT_MS,
+  // #17756: "hoje" em BRT pro corte da nav, injetável pra teste.
+  todayBrt?: string,
 ): PublishPageDeps {
   // #11673: com `worktreeDir`, a página, o sitemap, a home, o backfill e a
   // limpeza do slug velho escrevem DENTRO do worktree de publicação, criado
@@ -2750,13 +2773,14 @@ export function productionDeps(
       const pagesDirAbs = resolve(base, "workers", "site", "public", "p");
 
       let seoImageAdded = false;
+      let neighborPaths: string[] = [];
       try {
         const sitemapXml = readFileSync(sitemapAbsPath, "utf8");
-        // `onlySlug` (#8645): restringe o backfill a ESTA página — rodar o
-        // lote inteiro (~270 páginas) a cada publicação seria I/O
-        // desperdiçado, ver docstring de `runBackfill`.
-        const result = runBackfill(pagesDirAbs, sitemapXml, { onlySlug: slug });
+        // `onlySlug` (#8645): restringe o backfill a ESTA página (e à nav das
+        // vizinhas, #17756), ver docstring de `runBackfill`.
+        const result = runBackfill(pagesDirAbs, sitemapXml, { onlySlug: slug, todayBrt });
         seoImageAdded = result.jsonLdImageChanged > 0;
+        neighborPaths = result.neighborsChanged.map((s) => ["workers", "site", "public", "p", s].join("/"));
       } catch (e) {
         process.stderr.write(
           `[site-page] aviso: backfill de SEO (#8645) falhou pra /p/${slug} (${(e as Error).message}) — ` +
@@ -2767,10 +2791,10 @@ export function productionDeps(
       // #11126: no modo isolado, o índice só é escrito após criar o worktree.
       const archiveIndexRegenerated = !worktreeDir && regenerateArchiveIndex(rootDir, sitemapRelPath);
 
-      return { seoImageAdded, archiveIndexRegenerated, archiveIndexDeferred: !!worktreeDir };
+      return { seoImageAdded, archiveIndexRegenerated, archiveIndexDeferred: !!worktreeDir, neighborPaths };
     },
     supersedePrevious: (args) => supersedePreviousSitePage(rootDir, gh, args, git, writeRoot(args.newSlug)),
-    publish: (slug, sitemapPath?: string, editionDir?: string, removedPaths?: string[], redirect?: { oldSlug: string; newSlug: string }) => {
+    publish: (slug, sitemapPath?: string, editionDir?: string, removedPaths?: string[], redirect?: SlugRedirect, updatedPaths?: string[]) => {
       // #11673: garante o worktree mesmo se nenhuma escrita o criou (deps de teste).
       writeRoot(slug);
       const committedResult = commitAndPushSitePage(
@@ -2786,6 +2810,7 @@ export function productionDeps(
         redirect,
         sitemapPath ? (dir) => { regenerateArchiveIndex(dir, sitemapPath); } : undefined,
         !!worktreeDir,
+        updatedPaths,
       );
       const { pushed, prUrl, prNumber, prCreated } = committedResult;
       const fetchStale = committedResult.fetchStale || preparedFetchStale;
@@ -2983,6 +3008,7 @@ export function publishEditionSitePage(
   // localmente (sitemap + home) é parte de "escrita", não de "publicar"
   // (commit/push), mesma distinção que `writePage` já faz acima.
   const sitemapRelPath = opts.sitemap;
+  let neighborPaths: string[] = []; // #17756
   if (sitemapRelPath && deps.updateSitemapAndHome) {
     try {
       const { sitemapChanged } = deps.updateSitemapAndHome(built.post, sitemapRelPath);
@@ -3008,10 +3034,9 @@ export function publishEditionSitePage(
     // publicação da página em si, que já aconteceu.
     if (deps.backfillAndReindexArchive) {
       try {
-        const { seoImageAdded, archiveIndexRegenerated, archiveIndexDeferred } = deps.backfillAndReindexArchive(
-          built.post.slug,
-          sitemapRelPath,
-        );
+        const backfill = deps.backfillAndReindexArchive(built.post.slug, sitemapRelPath);
+        const { seoImageAdded, archiveIndexRegenerated, archiveIndexDeferred } = backfill;
+        neighborPaths = backfill.neighborPaths ?? [];
         deps.log(
           `backfill/reindex do acervo (#8645): ${seoImageAdded ? "image adicionada ao JSON-LD" : "JSON-LD já tinha image (ou página sem hero)"}; ` +
             `${archiveIndexDeferred ? "índice paginado será regenerado no worktree antes do commit" : archiveIndexRegenerated ? "índice paginado regenerado" : "índice paginado NÃO regenerado (ver aviso acima)"}`,
@@ -3031,7 +3056,7 @@ export function publishEditionSitePage(
 
   let publishResult: PublishResult;
   try {
-    publishResult = deps.publish(built.post.slug, sitemapRelPath, editionDir, removedPaths, redirect);
+    publishResult = deps.publish(built.post.slug, sitemapRelPath, editionDir, removedPaths, redirect, neighborPaths);
   } catch (e) {
     if (e instanceof SitePrHeadMismatch) {
       // O push passou: falta só o GitHub refletir o head (ou alguém conferir a PR).

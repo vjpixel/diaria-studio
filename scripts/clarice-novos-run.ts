@@ -71,6 +71,9 @@
  *   npx tsx scripts/clarice-novos-run.ts [--since YYYY-MM-DD] [--dry-run] \
  *     [--force] [--subject "Assunto explícito"] [--confirm]
  *
+ * A key da campanha é resolvida (Passo 3a) antes de o Passo 3 gravar a seleção
+ * (#17687): sem key, o segmento só conta e nenhum contato fica preso.
+ *
  * `--dry-run` roda os Passos 0-3 (delta Stripe em modo preview, MV pulado —
  * custo real, nunca gasto sem intenção — e o grupo `novos` construído com
  * `--dry-run`) e PARA — não cria lista, não cria campanha, não envia nada.
@@ -90,7 +93,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { detectExecMode } from "./lib/exec-mode.ts";
 import { isClariceNovosEnabled } from "./lib/clarice-novos-enabled.ts";
 import {
@@ -116,6 +119,7 @@ import { registerReport } from "./lib/reports-registry.ts";
 import { readProdutoBoxLiveWarning, refreshStaleProdutoBox, refreshStaleSegundoBox, todayIsoBrt } from "./monthly-produto-box.ts"; // #14962
 import { relinkPreviewInUse } from "./monthly-relink-to-diaria.ts"; // #16289
 import type { InvocationSummary } from "./clarice-schedule-group.ts";
+import { CREATE_REFUSED_MARKER, noteSubprocessWarnings } from "./lib/report-warning-lines.ts";
 import { describeQueroOutcome } from "./lib/clarice-quero-phrase.ts"; // #10179
 import type { ResolveFolderResult } from "./clarice-resolve-folder.ts";
 
@@ -429,6 +433,7 @@ function step<T = unknown>(
   report.note(`▶ ${label}`);
   const result = deps.exec(scriptRelPath, args);
   if (result.stderr.trim()) console.error(result.stderr.trim());
+  noteSubprocessWarnings(report, result.stderr); // #17767
   if (!okCodes.includes(result.code)) {
     const detail = result.stderr.trim().split("\n").slice(-6).join(" | ") || "(sem stderr)";
     throw new NovosAbort(`❌ ${label} falhou (exit ${result.code}): ${detail}`, {
@@ -444,6 +449,7 @@ function step<T = unknown>(
 // ---------------------------------------------------------------------------
 
 export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<NovosRunResult> {
+  if (refuseDryRunValue(argv, "clarice-novos-run")) return { code: 1, reportId: "", reportMarkdown: "" }; // #17711
   const opts = parseNovosRunArgs(argv);
   const now = deps.now();
   const aammdd = todayAammdd(now);
@@ -557,6 +563,30 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
     // reserva do cohort jurídico (#4542) deixou de valer e os retidos voltam
     // às seleções. A infra genérica de `--hold` (scripts/lib/clarice-hold.ts)
     // continua disponível, só não é mais aplicada aqui.
+    // #17687: a key sai ANTES de a seleção ser gravada (abortar depois prende o
+    // lote). Sem key, o segmento só conta (--dry-run): havendo contato, exit 1
+    // sem ninguém preso; sem contato, a falha vira aviso.
+    let resolvedKey: string | undefined;
+    let keyFailure: NovosAbort | undefined;
+    if (!opts.dryRun) {
+      report.section("Passo 3a — Key da campanha");
+      try {
+        const keyStep = step<{ key: string }>(
+          deps,
+          report,
+          "clarice-novos-resolve-key",
+          "scripts/clarice-novos-resolve-key.ts",
+          ["--cycle", cicloEnvio, "--date", aammdd],
+        );
+        resolvedKey = keyStep.json?.key;
+        if (!resolvedKey) throw new NovosAbort("❌ clarice-novos-resolve-key não devolveu 'key' no resumo JSON.");
+        report.note(`key resolvida: ${resolvedKey}`);
+      } catch (e) {
+        if (!(e instanceof NovosAbort)) throw e;
+        keyFailure = e;
+      }
+    }
+
     report.section("Passo 3 — Grupo 'novos' (D13)");
     const segmentArgs = [
       "--group",
@@ -565,7 +595,7 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
       since,
       "--cycle",
       cicloEnvio,
-      ...(opts.dryRun ? ["--dry-run"] : []),
+      ...(opts.dryRun || keyFailure ? ["--dry-run"] : []),
       ...(opts.force ? ["--force"] : []),
     ];
     const segment = step<{ selected?: number; deferred_by_cap?: number }>(
@@ -577,6 +607,11 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
     );
     // #13098: exit 0 sem resumo legível pode ter gravado a seleção; tratar
     // como vazia esconderia contatos presos. Aborta como presos.
+    if (keyFailure) {
+      // Só `selected: 0` explícito prova que não há o que enviar.
+      if (segment.json?.selected !== 0) throw keyFailure;
+      report.note(`⚠️  sem contato novo, mas a próxima rodada com contato vai abortar: ${keyFailure.message}`);
+    }
     if (!opts.dryRun && typeof segment.json?.selected !== "number") {
       selectionPersisted = true;
       throw new NovosAbort(
@@ -615,18 +650,9 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
       return { code: 0, reportId, reportMarkdown: report.build() };
     }
 
-    // --- Passo 4: resolver a key + import Brevo ---
-    report.section("Passo 4 — Key da campanha + import Brevo");
-    const keyStep = step<{ key: string }>(
-      deps,
-      report,
-      "clarice-novos-resolve-key",
-      "scripts/clarice-novos-resolve-key.ts",
-      ["--cycle", cicloEnvio, "--date", aammdd],
-    );
-    const key = keyStep.json?.key;
-    if (!key) throw new NovosAbort("❌ clarice-novos-resolve-key não devolveu 'key' no resumo JSON.");
-    report.note(`key resolvida: ${key}`);
+    // --- Passo 4: import Brevo ---
+    report.section("Passo 4 — Import Brevo");
+    const key = resolvedKey!; // definida: sem key, a rodada saiu acima (abort ou vazia)
     strandedKey = key;
 
     const folderStep = step<ResolveFolderResult>(
@@ -759,6 +785,7 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
       "--send-now",
     ]);
     if (sendNow.stderr.trim()) console.error(sendNow.stderr.trim());
+    noteSubprocessWarnings(report, sendNow.stderr);
     const sendJson = parseStepJson<InvocationSummary>(sendNow.stdout);
     const reportIdSent = key; // key já inclui o prefixo "novos-" (resolveNovosKey)
 
@@ -863,7 +890,10 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
     report.note(abort.message);
     const code = resolveNovosAbortExitCode(abort, selectionPersisted);
     if (code === NOVOS_STRANDED_SELECTION_EXIT_CODE) {
-      const how = strandedKey
+      // #17767: na recusa do --create a campanha existe na cópia; disparar ou liberar agora erraria.
+      const how = abort.message.includes(CREATE_REFUSED_MARKER)
+        ? `Siga o "O que fazer" do aviso acima (key ${strandedKey}); não dispare nem libere a seleção antes disso.`
+        : strandedKey
         ? `Confira a campanha da key ${strandedKey} na Brevo e dispare com clarice-schedule-group.ts ` +
           `--group novos --key ${strandedKey} --send-now (o guard de envio recusa um 2º POST), ou libere a ` +
           `seleção com clarice-unblock-orphaned-selections.ts.`

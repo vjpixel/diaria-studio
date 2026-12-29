@@ -196,7 +196,7 @@ npx tsx scripts/upload-images-public.ts --edition-dir {EDITION_DIR}/ --mode soci
 3. Twitter/X via Buffer MCP — `prep-twitter-posts.ts` + `mcp__claude_ai_Buffer__create_post` por post, conduzido pelo orchestrator diretamente (fora do dispatch de scripts Bash — só alcançável via sessão de agente)
 4. TikTok via Buffer MCP (#14859) — `prep-tiktok-posts.ts` + `create_post` por carrossel + `append-tiktok-published.ts`, mesmo molde do X (§5c-3e)
 
-Após todos retornarem, **loop de review-test-email** roda em cima do draft da newsletter (Kit) — só via Gmail MCP, sem fallback via Chrome (#8205).
+Após todos retornarem, **loop de review-test-email** roda em cima do draft da newsletter (Kit) — o e-mail de teste é buscado e passa pelos lints antes do agente, que só lê arquivos (§5f, #17795); sem fallback via Chrome (#8205).
 
 **Stage 5 não tem gate próprio** — dispatch puro (#1326). A única parada de toda a skill é o gate único do Stage 6 (§6c) — revisão visual do e-mail de teste pelo editor + agendamento (#8205).
 

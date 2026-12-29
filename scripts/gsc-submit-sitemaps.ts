@@ -28,7 +28,7 @@
  * etc — a causa vai pro stderr, por sitemap).
  */
 
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { GSC_DEFAULT_SITE } from "./lib/gsc.ts";
 import { gFetch } from "./google-auth.ts";
 
@@ -129,7 +129,8 @@ async function main(): Promise<number> {
   return results.every((r) => r.ok) ? 0 : 1;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "gsc-submit-sitemaps.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().then((code) => {
     process.exitCode = code;
   });

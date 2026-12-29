@@ -56,6 +56,7 @@ import {
 } from "./block-pr-create-pii-runtime-artifacts.mjs";
 import { isForeignRepoGhCommand } from "./lib/gh-target-repo.mjs";
 import { isStudioCheckout } from "./lib/studio-checkout.mjs";
+import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 /**
  * Roda a checagem estática contra `{repoRoot}/test`. Devolve `null` quando
@@ -156,9 +157,10 @@ if (
         );
       }
       // sem violação: sem output, cai no fluxo normal de permissão.
-    } catch {
+    } catch (err) {
       // Fail-open, sempre: um hook quebrado não pode travar `gh pr create`
-      // legítimo.
+      // legítimo. Avisa (#17625).
+      warnHookFailure("block-pr-create-test-runner-import", err);
     }
   });
 }

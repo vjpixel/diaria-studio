@@ -129,7 +129,7 @@
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { detectExecMode } from "./lib/exec-mode.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { isClariceEnvioEnabled } from "./lib/clarice-envio-enabled.ts";
@@ -137,7 +137,7 @@ import { acquireEnvioLock, releaseEnvioLock, LockHeldError } from "./lib/clarice
 import { computeExpectedEnvioCycle } from "./lib/clarice-envio-cycle.ts";
 import { clariceSegmentsDir } from "./lib/clarice-paths.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { readGroupCampaignsTracked, writeGroupCampaignsMerged } from "./lib/clarice-group-campaigns-store.ts"; // #13135
+import { groupCampaignsConflictWarnings, readGroupCampaignsTracked, writeGroupCampaignsMerged } from "./lib/clarice-group-campaigns-store.ts"; // #13135, #17767
 import { setCampaignStatus } from "./clarice-reapply-scheduled-html.ts";
 import type { CampaignEntry } from "./clarice-schedule-group.ts";
 import { clearScheduleAcceptance } from "./lib/clarice-quero-phrase.ts"; // #10211
@@ -241,6 +241,8 @@ export class EnvioGuardAbort extends Error {
 
 class ReportBuilder {
   private lines: string[] = [];
+  /** #17767 — acrescentado ao título de qualquer desfecho registrado. */
+  titleSuffix = "";
   constructor(readonly title: string) {
     this.lines.push(`# ${title}`, "");
   }
@@ -262,7 +264,9 @@ function targetDateBrt(now: Date): string {
   return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
 }
 
-function writeAndRegisterReport(deps: EnvioGuardDeps, reportId: string, title: string, markdown: string): void {
+function writeAndRegisterReport(deps: EnvioGuardDeps, reportId: string, baseTitle: string, report: ReportBuilder): void {
+  const title = `${baseTitle}${report.titleSuffix}`;
+  const markdown = report.build();
   const dir = resolve(deps.rootDir, "data", "clarice-subscribers", "envio-reports");
   const relPath = `data/clarice-subscribers/envio-reports/${reportId}.md`;
   try {
@@ -309,6 +313,10 @@ export function findPendingWavesToday(
   return pending;
 }
 
+function campaignsPathFor(rootDir: string, cycle: string): string {
+  return resolve(clariceSegmentsDir(cycle, resolve(rootDir, "data", "clarice-subscribers")), "group-campaigns.json");
+}
+
 /**
  * `onInvalid` — achado HIGH do silent-failure-hunter no review da PR: um
  * `group-campaigns.json` corrompido (escrita interrompida, conflito de sync
@@ -320,7 +328,7 @@ export function findPendingWavesToday(
  * caso normal do 1º dia de um ciclo.
  */
 function readCampaignEntries(rootDir: string, cycle: string, onInvalid: (msg: string) => void): CampaignEntry[] {
-  const p = resolve(clariceSegmentsDir(cycle, resolve(rootDir, "data", "clarice-subscribers")), "group-campaigns.json");
+  const p = campaignsPathFor(rootDir, cycle);
   try {
     // #13135: leitura rastreada — guarda o retrato que a escrita mesclada usa.
     return readGroupCampaignsTracked<CampaignEntry>(p);
@@ -346,7 +354,7 @@ function writeCampaignEntries(
   entries: CampaignEntry[],
   logFn: (msg: string) => void,
 ): void {
-  const p = resolve(clariceSegmentsDir(cycle, resolve(rootDir, "data", "clarice-subscribers")), "group-campaigns.json");
+  const p = campaignsPathFor(rootDir, cycle);
   writeGroupCampaignsMerged(p, JSON.stringify(entries, null, 2), logFn);
 }
 
@@ -522,7 +530,7 @@ async function handlePrereqFailure(
   if (pending.length === 0) {
     report.note("nenhuma onda pendente encontrada no registro local (group-campaigns.json) pra hoje — nada pra suspender, mas os pré-requisitos falharam e isso merece atenção.");
     const reportId = `envio-${aammdd}-guard-prereq-falhou-sem-pendencia`;
-    writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — ⚠️ pré-requisito falhou, sem onda pendente localmente`, report.build());
+    writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — ⚠️ pré-requisito falhou, sem onda pendente localmente`, report);
     return { code: 1, reportId, reportMarkdown: report.build() };
   }
   report.note(`${pending.length} onda(s) pendente(s) pra hoje (via registro local): ${pending.map((p) => p.key).join(", ")}.`);
@@ -534,7 +542,7 @@ async function handlePrereqFailure(
       deps,
       reportId,
       `diar.ia.br Clarice envio guard ${aammdd} — ⚠️ pré-requisito falhou, onda seguiu por fallback (freio da noite era OK)`,
-      report.build(),
+      report,
     );
     return { code: 0, reportId, reportMarkdown: report.build() };
   }
@@ -563,7 +571,7 @@ async function handlePrereqFailure(
   if (lastBrake?.brake === "hold" && overrideState !== null && overrideState.brake === "hold" && new Date(overrideState.until).getTime() > now.getTime()) {
     report.note(`⚠️  freio da noite era HOLD e há OVERRIDE DO EDITOR vigente (até ${overrideState.until}, motivo: ${overrideState.reason}, #${overrideState.issueRef}) — NÃO cancelando por precaução; escalando.`);
     const reportId = `envio-${aammdd}-guard-prereq-fallback-override-vigente`;
-    writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — ⚠️ pré-requisito falhou, OVERRIDE vigente impede cancelamento — ESCALADO`, report.build());
+    writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — ⚠️ pré-requisito falhou, OVERRIDE vigente impede cancelamento — ESCALADO`, report);
     // #6221 — code 3, não 1: esta é ESCALADA DELIBERADA (guard fez o certo,
     // não cancelou por cima do override do editor), não erro duro. `1`
     // poria a unit systemd em `failed` e confundiria este caminho com uma
@@ -598,7 +606,7 @@ async function handlePrereqFailure(
   if (!allConfirmed) {
     report.note("⚠️  NEM TODA onda pendente foi confirmada suspensa no fallback — a campanha pode disparar às 06:00. Verificar o painel Brevo manualmente antes do disparo.");
   }
-  writeAndRegisterReport(deps, reportId, title, report.build());
+  writeAndRegisterReport(deps, reportId, title, report);
   return { code, reportId, reportMarkdown: report.build() };
 }
 
@@ -624,7 +632,7 @@ export async function runEnvioGuard(deps: EnvioGuardDeps): Promise<EnvioGuardRes
   if (!deps.isEnabled()) {
     report.note("⏸️  automação PAUSADA — nenhuma checagem/cancelamento feito (mesmo kill switch da rodada das 19:00).");
     const reportId = `envio-${aammdd}-guard-paused`;
-    writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — pausado`, report.build());
+    writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — pausado`, report);
     return { code: 0, reportId, reportMarkdown: report.build() };
   }
 
@@ -650,6 +658,11 @@ export async function runEnvioGuard(deps: EnvioGuardDeps): Promise<EnvioGuardRes
 
     const targetDate = targetDateBrt(now);
     report.note(`ciclo: ${cycle}. data alvo (hoje, 06:00 BRT): ${targetDate}.`);
+
+    // #17767: só aviso. Suspender ou liberar segue decidido sem a cópia.
+    const copyWarnings = groupCampaignsConflictWarnings(campaignsPathFor(deps.rootDir, cycle));
+    for (const w of copyWarnings) report.note(w);
+    if (copyWarnings.length > 0) report.titleSuffix = " — ⚠️ conferir group-campaigns.json";
 
     // #5220 — retry com backoff (orçamento MENOR que o par das 19:00, ver
     // `GUARD_TRANSIENT_RETRY_BUDGET`) em vez de abortar direto na 1ª falha
@@ -682,7 +695,7 @@ export async function runEnvioGuard(deps: EnvioGuardDeps): Promise<EnvioGuardRes
       if (pending.length === 0) {
         report.note("nenhuma onda pendente pra hoje (já enviada, cancelada antes, ou automação ainda não gerou uma) — nada a fazer.");
         const reportId = `envio-${aammdd}-guard-nada-a-fazer`;
-        writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — nada a fazer`, report.build());
+        writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — nada a fazer`, report);
         return { code: 0, reportId, reportMarkdown: report.build() };
       }
       report.note(`${pending.length} onda(s) pendente(s) pra hoje: ${pending.map((p) => p.key).join(", ")}.`);
@@ -736,7 +749,7 @@ export async function runEnvioGuard(deps: EnvioGuardDeps): Promise<EnvioGuardRes
     if (effectiveBrake.level !== "stop") {
       report.note("freio dentro do aceitável — onda(s) seguem pro disparo das 06:00 sem alteração.");
       const reportId = `envio-${aammdd}-guard-ok`;
-      writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — onda confirmada`, report.build());
+      writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — onda confirmada`, report);
       return { code: 0, reportId, reportMarkdown: report.build() };
     }
 
@@ -765,19 +778,19 @@ export async function runEnvioGuard(deps: EnvioGuardDeps): Promise<EnvioGuardRes
     if (!allConfirmed) {
       report.note("⚠️  NEM TODA onda pendente foi confirmada suspensa — a campanha pode disparar às 06:00 mesmo com o freio em STOP. Verificar o painel Brevo manualmente antes do disparo.");
     }
-    writeAndRegisterReport(deps, reportId, title, report.build());
+    writeAndRegisterReport(deps, reportId, title, report);
     return { code, reportId, reportMarkdown: report.build() };
   } catch (e) {
     if (e instanceof LockHeldError) {
       report.note(e.message);
       const reportId = `envio-${aammdd}-guard-lock-held`;
-      writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — rodada concorrente em curso`, report.build());
+      writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — rodada concorrente em curso`, report);
       return { code: 1, reportId, reportMarkdown: report.build() };
     }
     const abort = e instanceof EnvioGuardAbort ? e : new EnvioGuardAbort(`❌ erro inesperado: ${(e as Error).message}`);
     report.note(abort.message);
     const reportId = `envio-${aammdd}-guard-abort`;
-    writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — abortado`, report.build());
+    writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio guard ${aammdd} — abortado`, report);
     return { code: abort.code, reportId, reportMarkdown: report.build() };
   } finally {
     if (lockPath) releaseEnvioLock(lockPath);
@@ -788,7 +801,8 @@ export async function runEnvioGuard(deps: EnvioGuardDeps): Promise<EnvioGuardRes
 // CLI
 // ---------------------------------------------------------------------------
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-envio-guard.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const deps = productionGuardDeps(ROOT);
   runEnvioGuard(deps)
     .then((r) => {

@@ -40,6 +40,9 @@
  *      compartilhado com o runner Windows) e data/run-log.jsonl (via
  *      scripts/log-event.ts, agent="scheduled-edicao").
  *
+ * BACKEND (#17784): só Claude. `agy` pedido (`DIARIA_EDITION_BACKEND` ou
+ * `edition_backend`) é recusado com `FAIL` no schedule log até o piloto #17579.
+ *
  * GUARD DE PUBLICAÇÃO: este script prepara conteúdo (Stages 0-3) e
  * pré-renderiza o Stage 4, mas NÃO dispatcha nenhum canal — publicação
  * requer ação explícita do editor (/diaria-5-publicacao). Desde #5738 essa
@@ -50,14 +53,15 @@
  * @see docs/scheduled-edicao-setup.md
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "../lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "../lib/cli-args.ts";
 import { nextEditionDate } from "../lib/next-edition-date.ts";
 import { resolveClaudeBin } from "../lib/resolve-claude-bin.ts";
 import { assertSentinel } from "../lib/pipeline-state.ts";
 import { resolveEditionDir } from "../lib/find-current-edition.ts";
+import { BACKEND_ENV, resolveEditionBackend, type EditionBackend } from "../lib/agy-stage-exec.ts";
 import { STAGE_PLAN as STAGE_PLAN_IMPL, runEditionStages } from "../lib/edition-stage-runner.ts";
 import { runTsx } from "../lib/run-tsx.ts";
 import {
@@ -164,6 +168,9 @@ export const CLAUDE_CLI_STRIPPED_ENV_VARS = [
   "CLAUDE_CODE_CHILD_SESSION",
   "CLAUDECODE",
 ] as const;
+
+/** Exit da recusa do backend `agy` (#17784). */
+export const EXIT_BACKEND_NOT_SUPPORTED = 2;
 
 /** Cópia do ambiente sem as vars acima. Não muta o `process.env` do runner —
  * só o filho vê o ambiente filtrado (outros passos do mesmo processo, se
@@ -482,6 +489,38 @@ export function main(
   }
 
   // -------------------------------------------------------------------
+  // Backend (#17784): depois do sync, para ler a config atual. `agy` é
+  // recusado em vez de trocado por Claude em silêncio. Valor inválido ou
+  // config ilegível não pedem `agy`: avisam e a edição segue no Claude.
+  // -------------------------------------------------------------------
+  let backend: EditionBackend = "claude";
+  try {
+    backend = resolveEditionBackend(undefined, process.env, () =>
+      JSON.parse(readFileSync(join(repoRootAbs, "platform.config.json"), "utf8")),
+    );
+  } catch (e) {
+    const warning = `backend não resolvido, seguindo no claude: ${(e as Error).message}`;
+    console.warn(`[${nowIso()}] AVISO: ${warning}`);
+    log(repoRootAbs, dataDir, aammdd, `WARN  edition=${aammdd} reason=backend-invalido ${warning}`, "warn", `scheduled-edicao: ${warning}`, `{"edition":"${aammdd}"}`);
+  }
+  if (backend === "agy") {
+    const message =
+      `backend agy não é aceito na edição agendada até o piloto #17579: tire ${BACKEND_ENV}=agy do ambiente ou do .env ` +
+      `e "edition_backend" do platform.config.json. Nenhum stage disparado.`;
+    console.error(`[${nowIso()}] ERRO: ${message}`);
+    log(
+      repoRootAbs,
+      dataDir,
+      aammdd,
+      `FAIL  edition=${aammdd} reason=backend-agy exit=${EXIT_BACKEND_NOT_SUPPORTED} end=${nowIso()} detail=${message}`,
+      "error",
+      `scheduled-edicao: ${message}`,
+      `{"edition":"${aammdd}","exit_code":${EXIT_BACKEND_NOT_SUPPORTED},"reason":"backend-agy"}`,
+    );
+    return EXIT_BACKEND_NOT_SUPPORTED;
+  }
+
+  // -------------------------------------------------------------------
   // UM SPAWN POR STAGE — laço compartilhado em `lib/edition-stage-runner.ts`
   // (#5738 criou, #5744 extraiu para o caminho interativo reusar).
   // try/catch em volta (achado P3 do review da PR #5753): `assertNoPublishStage`
@@ -497,7 +536,8 @@ export function main(
       editionDir,
       repoRootAbs,
       resolveClaudeBin: resolveClaudeBinFn,
-      env: claudeCliEnv(process.env),
+      // #17784: etapas e scripts filhos leem o mesmo backend.
+      env: { ...claudeCliEnv(process.env), [BACKEND_ENV]: "claude" },
       plan: STAGE_PLAN_IMPL,
       execFn: effectiveExecFn,
       assertSentinelFn,
@@ -519,6 +559,10 @@ export function main(
       durationMs: 0,
       failureTail: (e as Error).message,
     });
+  }
+  // #17769: não muda o exit; sem a linha no schedule log o aviso some.
+  for (const warning of runResult.dotenvWarnings ?? []) {
+    writeScheduleLog(dataDir, `WARN  edition=${aammdd} reason=dotenv-nao-carregado ${warning}`);
   }
   const failedStage = runResult.failedStage;
   const tail = runResult.outcomes.find((o) => o.status === "failed")?.failureTail ?? "";
@@ -583,4 +627,5 @@ export function runCli(): never {
   process.exit(main(repoRootAbs));
 }
 
-if (isMainModule(import.meta.url)) runCli();
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "edicao-agendada/run-scheduled-edicao.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) runCli();

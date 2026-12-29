@@ -150,14 +150,3 @@ export function checkPrLimits(pr: CleanupPr): string[] {
   return out;
 }
 
-/**
- * A sessão de limpeza não usa credencial de ESP nem de rede social; a unit
- * carrega o `.env` inteiro, então tudo com cara de segredo sai. Fica o login
- * do próprio CLI e o do `gh`. Aplicar junto de `claudeCliEnv` (#5608).
- */
-export function stripSecretEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const keep = new Set(["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]);
-  return Object.fromEntries(
-    Object.entries(env).filter(([k]) => keep.has(k) || !/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|SERVICE_ACCOUNT|WEBHOOK/i.test(k)),
-  );
-}

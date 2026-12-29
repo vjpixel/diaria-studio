@@ -146,7 +146,7 @@
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
@@ -956,7 +956,8 @@ export async function main(
   return 0;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "google-ads-swap-asset-group-creatives.ts", ["send"])) process.exitCode = 2; // #17730 (sem process.exit: #9911)
+else if (isMainModule(import.meta.url)) {
   runCli(main, {
     onError: (e) => {
       console.error(`[google-ads-swap-asset-group-creatives] ✖ erro inesperado: ${e instanceof Error ? e.message : e}`);

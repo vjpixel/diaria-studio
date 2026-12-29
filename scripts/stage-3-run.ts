@@ -104,9 +104,9 @@
 import { spawn, spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveImageGeneratorsInUse, type ImageGeneratorConfig } from "./lib/image-backends.ts"; // #16125
+import { resolveImageGeneratorsInUse, resolveImageLastResort, type ImageGeneratorConfig } from "./lib/image-backends.ts"; // #16125
 import { existsSync, readFileSync } from "node:fs";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 
 // Mesma disciplina do #4983 — carregar .env ANTES de qualquer outro código.
@@ -322,17 +322,39 @@ export function realExecAsync(rootDir: string, opts: RealExecAsyncOptions = {}):
 export const CONCURRENCY_ERROR_RE =
   /\bHTTP(?:\/[\d.]+)?\s+429\b|\bstatus(?:[ _]?code)?\s*[:=]?\s*429\b|\btoo many (?:concurrent )?requests\b|\brate[ _-]?limit(?:ed\b|[ _-]exceeded\b|[ _-]reached\b)/i;
 
+/** #17670: cota esgotada com prazo de volta ("Your quota will reset after
+ * 2h54m0s", `agy`). Vem com HTTP 429, mas repetir agora não muda o resultado. */
+export const QUOTA_RESET_RE = /\bquota will reset after\s+((?:\d+(?:\.\d+)?(?:ms|[dhms]))+)/i;
+
+/** Prazo de volta da cota citado no stderr, se houver. @pure */
+export function quotaResetIn(stderr: string): string | undefined {
+  return QUOTA_RESET_RE.exec(stderr)?.[1];
+}
+
+/**
+ * Falha de cota esgotada que não vale repetir (#17670). Exceção: um job que
+ * passou mostra a mesma cota no stderr, ou seja, a reserva está entregando e a
+ * falha deste pode ter sido da concorrência dela. @pure
+ */
+export function quotaBlocksRetry(
+  failed: { stderr: string },
+  outcomes: Array<{ ok: boolean; stderr: string }>,
+): boolean {
+  return !!quotaResetIn(failed.stderr) && !outcomes.some((o) => o.ok && !!quotaResetIn(o.stderr));
+}
+
 /**
  * Decide se as falhas do passo paralelo merecem a repetição em série (#14036).
  * Pura. Repete se pelo menos um job passou (o backend funciona, a falha pode
  * ter sido da concorrência) ou se o stderr de alguma falha indica limite de
  * concorrência. Todos falharam sem esse sinal (login expirado, backend fora)
  * = abort direto, sem gastar outra rodada. Falha `retryable: false` (morte do
- * filho não confirmada) nunca conta como candidata.
+ * filho não confirmada) nunca conta como candidata, nem a de cota esgotada com
+ * prazo de volta (`quotaBlocksRetry`).
  */
 export function shouldRetrySerially(outcomes: Array<{ ok: boolean; stderr: string; retryable?: boolean }>): boolean {
   const failed = outcomes.filter((o) => !o.ok);
-  const candidates = failed.filter((o) => o.retryable !== false);
+  const candidates = failed.filter((o) => o.retryable !== false && !quotaBlocksRetry(o, outcomes));
   if (candidates.length === 0) return false;
   if (failed.length < outcomes.length) return true;
   return candidates.some((o) => CONCURRENCY_ERROR_RE.test(o.stderr));
@@ -705,10 +727,13 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
 
     // --- ComfyUI health check (só se configurado — mesmo gate do playbook) ---
     // #16125: ComfyUI em QUALQUER uso (global ou `image_generator_by_use`).
+    // #17649: API paga ligada muda o passe paralelo e a repetição abaixo.
+    let usesLastResort = false;
     let usesComfyUi = false;
     try {
       const cfg = JSON.parse(deps.readFile(resolve(deps.rootDir, "platform.config.json"))) as ImageGeneratorConfig;
       usesComfyUi = resolveImageGeneratorsInUse(cfg).includes("comfyui");
+      usesLastResort = resolveImageLastResort(cfg, opts.edition) !== undefined;
     } catch (e) {
       report.note(`⚠️  platform.config.json ilegível ou inválido (${(e as Error).message}) — assumindo image_generator=codex (default).`);
     }
@@ -780,7 +805,12 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
     const specs: ImageJobSpec[] = [];
     for (const d of readyForImages) {
       const promptRel = `${editionDir}/_internal/02-${d}-prompt.md`;
-      const genArgs = ["--editorial", promptRel, "--out-dir", `${editionDir}/`, "--destaque", d];
+      // #17649: falha em paralelo pode ser só limite de concorrência; a API paga
+      // fica para a repetição em série (ou para o `--serial`).
+      const genArgs = [
+        "--editorial", promptRel, "--out-dir", `${editionDir}/`, "--destaque", d,
+        ...(usesLastResort && opts.imageConcurrency > 1 ? ["--no-last-resort"] : []),
+      ];
       const wide2x1Regenerates = opts.force || !deps.existsSync(resolve(deps.rootDir, editionDir, `04-${d}-2x1.jpg`));
       specs.push({
         destaque: d,
@@ -847,11 +877,20 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
     if (nonRetryable.length > 0) {
       report.note(`⚠️  image-generate.ts: ${nonRetryable.join(", ")} sem morte confirmada do filho — falha não repetível.`);
     }
-    const failedIdx = runs.map((r, i) => (r && !r.outcome.ok && r.result.retryable !== false ? i : -1)).filter((i) => i >= 0);
+    const firstPass = runs.map((r) => ({ ok: !!r?.outcome.ok, stderr: r?.result.stderr ?? "", retryable: r?.result.retryable }));
+    // #17670: guardado antes da repetição, que substitui o stderr do job.
+    const quotaResets = firstPass.map((o) => (o.ok ? undefined : quotaResetIn(o.stderr)));
+    // #17649: com a API ligada a repetição em série sempre roda, inclusive na
+    // cota esgotada: é nela que o último recurso pode ser usado.
+    const failedIdx = runs
+      .map((r, i) =>
+        r && !r.outcome.ok && r.result.retryable !== false && (usesLastResort || !quotaBlocksRetry(firstPass[i], firstPass)) ? i : -1,
+      )
+      .filter((i) => i >= 0);
     if (
       failedIdx.length > 0 &&
       imageConcurrency > 1 &&
-      shouldRetrySerially(runs.map((r) => ({ ok: r!.outcome.ok, stderr: r!.result.stderr, retryable: r!.result.retryable })))
+      (usesLastResort || shouldRetrySerially(firstPass))
     ) {
       const labels = failedIdx.map((i) => `${specs[i].destaque}:${specs[i].ratio}`);
       report.note(`⚠️  image-generate.ts: ${labels.join(", ")} falhou(aram) em paralelo — repetindo em série, com --force.`);
@@ -859,10 +898,14 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
         details: { failed: failedIdx.map((i) => runs[i]!.outcome) },
       });
       for (const i of failedIdx) {
-        const retry = await runJob({ ...specs[i], args: retryArgs(specs[i].args) });
+        // #17783: `--serial-retry` manda o Codex rodar sozinho na máquina antes da API paga.
+        const args = [...retryArgs(specs[i].args).filter((a) => a !== "--no-last-resort"), "--serial-retry"];
+        const retry = await runJob({ ...specs[i], args });
         runs[i] = { result: retry.result, outcome: { ...retry.outcome, retriedSerially: true } };
       }
       imageJobsOut = collectOutcomes();
+    } else if (imageConcurrency > 1 && quotaResets.some(Boolean)) {
+      report.note("↷ cota de imagem esgotada — sem repetição em série.");
     } else if (failedIdx.length > 0 && imageConcurrency > 1) {
       report.note("↷ todas as imagens falharam sem sinal de limite de concorrência — sem repetição em série.");
     }
@@ -877,12 +920,17 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
       const r45 = runs.find((r) => r?.outcome.destaque === d && r.outcome.ratio === "4x5");
       if (!r2 && !r45) continue; // `--serial` abortou antes deste destaque
       const errs: string[] = [];
+      // #17670: o prazo sai do corte do `tailStderr`, então vai à parte.
+      const quotaNote = (r: JobRun): string => {
+        const reset = quotaResetIn(r.result.stderr) ?? quotaResets[runs.indexOf(r)];
+        return reset ? ` — cota esgotada, volta em ${reset}` : "";
+      };
       if (r2 && !r2.outcome.ok) {
-        errs.push(`❌ image-generate.ts ${d} (2x1) falhou (exit ${r2.outcome.exitCode}): ${tailStderr(r2.result.stderr)}`);
+        errs.push(`❌ image-generate.ts ${d} (2x1) falhou (exit ${r2.outcome.exitCode})${quotaNote(r2)}: ${tailStderr(r2.result.stderr)}`);
       }
       if (r45 && !r45.outcome.ok) {
         errs.push(
-          `❌ image-generate.ts ${d} (4x5 nativo) falhou (exit ${r45.outcome.exitCode}) — BLOQUEANTE (#4090): ${tailStderr(r45.result.stderr)}`,
+          `❌ image-generate.ts ${d} (4x5 nativo) falhou (exit ${r45.outcome.exitCode}) — BLOQUEANTE (#4090)${quotaNote(r45)}: ${tailStderr(r45.result.stderr)}`,
         );
       }
       destaques.push({
@@ -1086,7 +1134,8 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
 // CLI
 // ---------------------------------------------------------------------------
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "stage-3-run.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const deps = productionDeps(ROOT);
   runStage3(process.argv.slice(2), deps).then((r) => {
     console.log(JSON.stringify(r, null, 2));

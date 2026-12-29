@@ -370,13 +370,13 @@ describe("sonda do agy (#16294)", () => {
       runAgyUsageStatus(((_c: string, _a: string[], o: { env: NodeJS.ProcessEnv }) => {
         env = o.env;
         return { status: 0, stdout: "", stderr: "" };
-      }) as never);
+      }) as never, { platform: "win32" });
       assert.equal(env.KIT_API_KEY, undefined);
       // #16382: fora o HOME e afins (trocados por um diretório descartável), é o
-      // mesmo ambiente.
+      // mesmo ambiente, com a atualização automática desligada (#17689).
       const semPerfil = (e: Record<string, string | undefined>) =>
         Object.fromEntries(Object.entries(e).filter(([k]) => !/^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|XDG_(CONFIG|DATA|CACHE)_HOME)$/i.test(k)));
-      assert.deepEqual(semPerfil(env), semPerfil(sanitizedEnv(process.env)));
+      assert.deepEqual(semPerfil(env), { ...semPerfil(sanitizedEnv(process.env)), AGY_CLI_DISABLE_AUTO_UPDATE: "1" });
       assert.notEqual(env.HOME, process.env.HOME);
     } finally {
       if (orig !== undefined) process.env.KIT_API_KEY = orig; else delete process.env.KIT_API_KEY;

@@ -30,7 +30,7 @@
 import { statfsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsWithTrueDefault as parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   evaluateDiskSpace,
   resolveDiskGuardThresholds,
@@ -124,6 +124,7 @@ function measureReal(path: string): DiskUsage {
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRunValue(process.argv.slice(2), "check-disk-space-guard")) process.exit(1); // #17711: exit 1, porque 2 manda o coordenador seguir
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const args = parseArgs(process.argv.slice(2));
   const path = args.path ? resolve(String(args.path)) : ROOT;

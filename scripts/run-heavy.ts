@@ -6,8 +6,10 @@
  * Uso: npx tsx scripts/run-heavy.ts [--max 10G] -- <comando>
  *
  * Comando Node sob teto: o V8 corta o heap em ~2 GB (medido no `300`, Node 24,
- * igual com teto de 4G, 8G ou 10G) e aborta com 134. Passar
- * `NODE_OPTIONS=--max-old-space-size=4608` no ambiente de quem chama (#16805).
+ * igual com teto de 4G, 8G ou 10G) e aborta com 134. Somar ao que já houver,
+ * sem substituir (#16805): `NODE_OPTIONS="$NODE_OPTIONS --max-old-space-size=4608"`.
+ * Substituir tira em silêncio o preload do `.env` (`lib/stage-child-dotenv.mjs`).
+ * Este script não usa chave e o preload não as carrega nele (#17776).
  * O `tsc` não precisa: é nativo desde o TypeScript 7 (#17545).
  *
  * Pode esperar até 15 min pelo lock ou pela memória: numa sessão do Claude,

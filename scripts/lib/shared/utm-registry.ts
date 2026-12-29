@@ -604,9 +604,10 @@ export const EDITION_VIDEO_UTM_SOURCES = ["instagram", "threads"] as const;
  * os cadastros do chatbot dos do resto do Instagram na medição de CAC até
  * 30/12/2026. Dois links, duas `campaign`: o de cadastro que a DM entrega
  * (`NEXTAGS_CAPTACAO_UTM`) e o `/edicao` que a mensagem pronta "edição" entrega
- * (`NEXTAGS_EDICAO_UTM`, `scripts/lib/shared/latest-edition-redirect.ts`).
- * Os links moram no painel da NexTags, não num arquivo do repo: o editor cola o
- * que `nextagsCaptureLink`/`nextagsEditionLink` imprimem.
+ * (`NEXTAGS_EDICAO_UTM`; a rota mora em
+ * `scripts/lib/shared/latest-edition-redirect.ts`).
+ * Os links foram colados no painel da NexTags, cancelada em 28/12/2026
+ * (#17594); o registro fica por causa das mensagens já enviadas (#17785).
  */
 export const NEXTAGS_CAPTACAO_UTM = {
   source: "instagram",
@@ -881,6 +882,16 @@ export const YOUTUBE_DESTAQUE_SHORT_UTM = {
   source: "youtube",
   medium: "video",
   campaignPrefix: "destaque-",
+} as const;
+
+/**
+ * Post de imagens do @diariabr (#16839, teste de 10 edições), publicado à mão pelo Chrome.
+ * Campanha `post-{AAMMDD}-{peca}`, com `peca` = `d1`, `d2`, `d3` ou `um`.
+ */
+export const YOUTUBE_POST_UTM = {
+  source: "youtube",
+  medium: "post",
+  campaignPattern: "post-{AAMMDD}-{peca}",
 } as const;
 
 /**
@@ -1278,9 +1289,9 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     source: NEXTAGS_CAPTACAO_UTM.source,
     medium: NEXTAGS_CAPTACAO_UTM.medium,
     campaignPattern: NEXTAGS_CAPTACAO_UTM.campaign,
-    originFile: "scripts/lib/shared/latest-edition-redirect.ts",
+    originFile: "scripts/lib/shared/utm-registry.ts",
     description:
-      "Link de cadastro que a automação de comentário da NexTags AI manda por DM (#14918): o lead toca o link e se cadastra no formulário de sempre. O link mora no painel da NexTags; `nextagsCaptureLink` monta a URL. " +
+      "Link de cadastro que a automação de comentário da NexTags AI mandava por DM (#14918): o lead toca o link e se cadastra no formulário de sempre. NexTags cancelada em 28/12/2026 (#17594); DMs já enviadas seguem com o link. " +
       NEXTAGS_ORIGEM_MISTA_NOTA,
     status: "ativo" as const,
   },
@@ -1939,6 +1950,17 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     status: "ativo",
   },
   {
+    id: "youtube-post-imagens",
+    label: "Post de imagens do YouTube (@diariabr)",
+    source: YOUTUBE_POST_UTM.source,
+    medium: YOUTUBE_POST_UTM.medium,
+    campaignPattern: YOUTUBE_POST_UTM.campaignPattern,
+    originFile: "scripts/lib/shared/utm-registry.ts",
+    description:
+      "Link da edição na legenda do post de imagens do @diariabr (#16839), montado e publicado à mão pelo Chrome: utm_campaign=post-{AAMMDD}-{d1|d2|d3|um}.",
+    status: "ativo",
+  },
+  {
     id: "hub-contextual-newsletter",
     label: "Link contextual do hub temático (corpo do destaque)",
     source: HUB_CONTEXTUAL_UTM.source,
@@ -2265,7 +2287,8 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     // catalogo cobre source+medium, campaign dinâmico é esperado aqui, mesmo
     // padrão de qualquer UTM cujo campaign carregue um identificador
     // variável por natureza).
-    campaignPattern: "{slug-do-hub-em-rotacao}",
+    // Sem chaves de propósito: a campanha é o slug nu, e um curinga sozinho casaria TODA campanha.
+    campaignPattern: "(slug do hub em rotação)",
     originFile: "scripts/lib/shared/hub-divulgacao-box.ts",
     description:
       "Clique no box de divulgacao dos hubs tematicos (#5263) - aparece na newsletter " +
@@ -3419,7 +3442,7 @@ export function knownUtmSources(): string[] {
 
 /**
  * Converte o padrão de campanha num RegExp que casa os valores concretos —
- * cada `{placeholder}` vira `[a-z0-9_-]+`. Usado pra cruzar o inventário com
+ * cada `{placeholder}` (letras, qualquer caixa) vira `[a-z0-9_-]+`. Usado pra cruzar o inventário com
  * as campanhas que de fato chegaram do Beehiiv/Brevo.
  *
  * @pure
@@ -3427,6 +3450,6 @@ export function knownUtmSources(): string[] {
 export function campaignPatternToRegExp(pattern: string): RegExp {
   const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // `\{` / `\}` porque o escape acima já escapou as chaves do placeholder.
-  const body = escaped.replace(/\\\{[a-z]+\\\}/g, "[a-z0-9_-]+");
+  const body = escaped.replace(/\\\{[a-z]+\\\}/gi, "[a-z0-9_-]+");
   return new RegExp(`^${body}$`, "i");
 }

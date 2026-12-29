@@ -29,7 +29,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { getBroadcast, getBroadcastStats, listSubscribers } from "./lib/kit-client.ts";
@@ -231,6 +231,7 @@ async function main(): Promise<void> {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "email-avulso.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   void main();
 }

@@ -61,10 +61,17 @@ import { CONFIG } from "./lib/config.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { writeEiaAnswerSidecar, eiaAnswerSidecarPath } from "./lib/eia-answer.ts";
 import { runTsx } from "./lib/run-tsx.ts"; // #1811
-import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule } from "./lib/cli-args.ts";
+import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts"; // #4620
+import { knownAgyVersion } from "./lib/agy-version.ts";
 import { redactSecrets } from "./lib/redact-secrets.ts";
-import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, type ImageGeneratorName } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125
+import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, resolveImageLastResort, LAST_RESORT_SCRIPT, retryOnce, withoutLastResort, signalFromExit, type ImageFallback, type ImageLastResort, type ImageGeneratorName } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125, #17649
+import { CODEX_SHORT_SLOT_WAIT_S, CODEX_SOLO_WAIT_S, RETRY_SOLO_MAX_FAILURE_MS, codexLockArgs } from "./lib/codex-solo-lock.ts";
+// @ts-expect-error — módulo JS sem tipos
+import { EXIT_NO_LAST_RESORT } from "./lib/exit-code.js";
+import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
+// @ts-expect-error — módulo JS sem tipos
+import { PIPELINE_LAST_RESORT_FLAG } from "./lib/paid-image-flag.js";
 import { parsePlatformConfig } from "./lib/schemas/platform-config.ts"; // #4625 item 4
 
 // Geradores de `platform.config.json > image_generator` que este arquivo
@@ -1422,7 +1429,54 @@ export function stderrTail(stderr: string, max = 400): string {
   return redactSecrets(stderr).trim().slice(-max);
 }
 
-function runNode(cmd: string, args: string[]): void {
+// Stage 3 espera 10 min pelo É IA?: agy 240 s + Codex 300 s deixam 60 s de folga,
+// então o agy só é repetido quando falha rápido.
+export const EIA_RETRY_MAX_FAILURE_MS = 30_000;
+
+/**
+ * #17783: segundos de espera pela trava solo que ainda cabem nos 10 min do É IA?,
+ * descontados a vaga, a 1ª tentativa, a repetição e um pedido à API. `undefined`
+ * = não cabe repetir.
+ */
+export function eiaSoloWaitS(elapsedS: number, codexTimeoutS: number): number | undefined {
+  const free = Math.floor(600 - elapsedS - CODEX_SHORT_SLOT_WAIT_S - RETRY_SOLO_MAX_FAILURE_MS / 1000 - codexTimeoutS - 120);
+  return free < 0 ? undefined : Math.min(CODEX_SOLO_WAIT_S, free);
+}
+
+/** #17783: flags de trava do É IA? (vazio para os outros geradores). */
+export function eiaCodexLockArgs(script: string, lastResort: ImageLastResort | undefined, elapsedS: number, codexTimeoutS: number): string[] {
+  const wait = lastResort ? eiaSoloWaitS(elapsedS, codexTimeoutS) : undefined;
+  return wait === undefined
+    ? codexLockArgs(script, undefined, CODEX_SHORT_SLOT_WAIT_S)
+    : codexLockArgs(script, "retry-solo", wait);
+}
+
+/**
+ * Os dois degraus por assinatura do É IA?. #17649: com a API paga ligada o
+ * principal é repetido uma vez, e falha ao remontar o prompt da reserva é erro
+ * próprio, que não autoriza a API.
+ */
+export function eiaImageSteps(
+  lastResort: ImageLastResort | undefined,
+  primaryGenerator: ImageGeneratorName,
+  steps: { primary: () => void; preparePrompt: (fb: ImageFallback) => Promise<void>; fallback: (fb: ImageFallback) => void },
+  now: () => number = Date.now,
+): { runPrimary: () => void | Promise<void>; runFallback: (fb: ImageFallback) => Promise<void> } {
+  return {
+    // #17783: o Codex já repete no próprio CLI (`--retry-solo`); repetir aqui daria 4 chamadas.
+    runPrimary: lastResort && primaryGenerator !== "codex" ? () => retryOnce(steps.primary, { maxFailureMs: EIA_RETRY_MAX_FAILURE_MS, now }) : steps.primary,
+    runFallback: async (fb) => {
+      try {
+        await steps.preparePrompt(fb);
+      } catch (e) {
+        throw withoutLastResort(e);
+      }
+      steps.fallback(fb);
+    },
+  };
+}
+
+export function runNode(cmd: string, args: string[]): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   // windowsHide (#13559): roda como filho destacado do stage-1-run, sem console.
   // stderr capturado e repassado (#16125): a causa entra no erro e no run-log.
@@ -1442,9 +1496,9 @@ function runNode(cmd: string, args: string[]): void {
         " — possíveis causas: gerador de imagem sem login (Codex/agy) ou " +
         "arquivo de prompt sd não existe.";
     }
-    throw new Error(
+    throw Object.assign(new Error(
       `[runNode FATAL] ${cmd} exited ${status === null ? "abnormal" : `with code ${status}`}.${hint}`,
-    );
+    ), { signal: r.signal ?? signalFromExit(r.status), noLastResort: r.status === EXIT_NO_LAST_RESORT });
   }
 }
 
@@ -1680,40 +1734,64 @@ async function main(): Promise<number | void> {
   // login expirado, `agy` ausente, deslogado ou sem imagem válida). Falha dos
   // dois segue sendo erro, sem API paga (#16277). O backend que de fato
   // gerou vai para o 01-eia-meta.json (#16032).
+  const lastResort = resolveImageLastResort(platformCfg, edition); // #17649
+  // #17783: com a API paga à frente, a falha rápida do Codex é repetida sozinha.
+  const codexTimeoutS = (platformCfg as { codex?: { timeout_seconds?: number } }).codex?.timeout_seconds ?? 300;
+  const lockArgs = (script: string): string[] => eiaCodexLockArgs(script, lastResort, process.uptime(), codexTimeoutS);
   const outcome = await runWithImageFallback({
+    lastResort,
+    runLastResort: () => {
+      const before = readPaidImageUsage(outDir).length;
+      try {
+        runNode(`scripts/${LAST_RESORT_SCRIPT}`, [
+          sdPromptPath, iaPath, "diaria_eia_", PIPELINE_LAST_RESORT_FLAG,
+          "--usage-ledger", paidImageLedgerPath(outDir), "--usage-use", "eia",
+        ]);
+      } finally {
+        logPaidImageUsage(outDir, before, { edition, stage: 1, agent: "eia-compose" });
+      }
+      // #17649: o fallback pode ter reescrito o prompt; o arquivo em disco é o usado.
+      usedSdPromptPositive = (JSON.parse(readFileSync(sdPromptPath, "utf8")) as { positive: string }).positive;
+    },
+    onLastResort: (causes) => {
+      console.error(`eia-compose: todos os geradores por assinatura falharam — último recurso: API paga do Google. ${causes.join(" | ")}`);
+    },
     generator: effectiveImageBackend(imageGenerator),
     fallback: resolveImageFallbackForUse(platformCfg, "eia"),
-    runPrimary: () => runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_"]),
     onFallback: (fb, e) => {
-      console.error(`eia-compose: ${imageGenerator} falhou (${(e as Error).message}) — fallback: ${fb}`);
-      logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${imageGenerator} falhou, fallback para ${fb}`, details: { causa: (e as Error).message } });
+      const agyVersion = effectiveImageBackend(imageGenerator) === "antigravity" ? knownAgyVersion() : undefined; // #17705
+      const failed = `${imageGenerator}${agyVersion ? ` (agy ${agyVersion})` : ""} falhou`;
+      console.error(`eia-compose: ${failed} (${(e as Error).message}) — fallback: ${fb}`);
+      logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${failed}, fallback para ${fb}`, details: { causa: (e as Error).message } });
     },
-    runFallback: async (fb) => {
-      // #9110 item 5: mapa único compartilhado com image-generate.ts (era inline aqui).
-      const fbScript = `scripts/${IMAGE_FALLBACK_SCRIPTS[fb]}`;
+    ...eiaImageSteps(lastResort, effectiveImageBackend(imageGenerator), {
+      primary: () => runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_", ...lockArgs(imageScriptName)]),
       // #9110 item 5 / #4620: o prompt foi resolvido pro gerador primário (multilíngue, pode
       // estar em pt-BR). Fallback comfyui/cloudflare precisa de EN — re-resolve
       // a descrição pro backend do fallback antes de gerar.
-      const fbChoice = await resolveFallbackSdPromptChoice(
-        fb,
-        primaryChoice,
-        sdPromptLocale,
-        image,
-        imageDate,
-        edition,
-        sdPromptOverride,
-      );
-      if (fbChoice.reResolved) {
-        sdPromptSource = fbChoice.source;
-        process.stderr.write(`[eia-compose] info: prompt do fallback ${fb} — fonte do texto: ${fbChoice.source}\n`);
-        const fbPrompt = buildSdPrompt(fbChoice.text);
-        writeFileSync(sdPromptPath, JSON.stringify(fbPrompt, null, 2));
-        usedSdPromptPositive = fbPrompt.positive;
-      }
-      runNode(fbScript, [sdPromptPath, iaPath, "diaria_eia_"]);
-    },
+      preparePrompt: async (fb) => {
+        const fbChoice = await resolveFallbackSdPromptChoice(
+          fb,
+          primaryChoice,
+          sdPromptLocale,
+          image,
+          imageDate,
+          edition,
+          sdPromptOverride,
+        );
+        if (fbChoice.reResolved) {
+          sdPromptSource = fbChoice.source;
+          process.stderr.write(`[eia-compose] info: prompt do fallback ${fb} — fonte do texto: ${fbChoice.source}\n`);
+          const fbPrompt = buildSdPrompt(fbChoice.text);
+          writeFileSync(sdPromptPath, JSON.stringify(fbPrompt, null, 2));
+          usedSdPromptPositive = fbPrompt.positive;
+        }
+      },
+      // #9110 item 5: mapa único compartilhado com image-generate.ts.
+      fallback: (fb) => runNode(`scripts/${IMAGE_FALLBACK_SCRIPTS[fb]}`, [sdPromptPath, iaPath, "diaria_eia_", ...lockArgs(IMAGE_FALLBACK_SCRIPTS[fb])]),
+    }),
   }).catch((e: unknown) => {
-    console.error(`eia-compose: ${noPaidFallbackMessage(effectiveImageBackend(imageGenerator), resolveImageFallbackForUse(platformCfg, "eia"))}`);
+    console.error(`eia-compose: ${noPaidFallbackMessage(effectiveImageBackend(imageGenerator), resolveImageFallbackForUse(platformCfg, "eia"), lastResort)}`);
     throw e;
   });
   usedBackend = outcome.backend; // #16032: só depois do gerador (ou do fallback) ter gerado de fato
@@ -1896,7 +1974,8 @@ async function main(): Promise<number | void> {
   );
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "eia-compose.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   // #9911: main() devolve o código (1 uso, 0 skip, 2 estado parcial) e
   // runCli grava process.exitCode — process.exit() logo depois do fetch do
   // POTD/Wikipedia sai 127 no Windows. onError mantém o formato do runMain.

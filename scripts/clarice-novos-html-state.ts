@@ -33,7 +33,7 @@
  */
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { getArg, getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { brevoGetCampaign, brevoGet, BrevoRateLimitError } from "./lib/brevo-client.ts";
@@ -362,7 +362,8 @@ export async function runReconcile(argv: string[]): Promise<void> {
   if (result.action === "finalized") void reconcileSentCountAgainstBrevo(result.state.sentCount, { dataRoot: dataRootArg });
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-novos-html-state.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   loadProjectEnv();
   if (hasFlag(process.argv.slice(2), "reconcile")) {
     runReconcile(process.argv.slice(2)).catch((e) => {

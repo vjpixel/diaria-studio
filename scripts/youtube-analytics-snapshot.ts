@@ -53,7 +53,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, write
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as dotenvParse } from "dotenv";
-import { findUnknownFlags, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { findUnknownFlags, isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { readShortsRegistry } from "./lib/diaria/shorts-published-store.ts";
@@ -498,6 +498,7 @@ function readRepoEnvFile(): Record<string, string> {
 }
 
 async function main(): Promise<number> {
+  if (refuseDryRunValue(process.argv.slice(2), "youtube-analytics-snapshot")) return 2; // #17711
   const argv = process.argv.slice(2);
   const unknown = findUnknownFlags(argv, KNOWN_FLAGS);
   const args = parseArgs(argv);

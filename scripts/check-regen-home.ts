@@ -18,7 +18,7 @@ import { execFile } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import { logEvent } from "./lib/run-log.ts";
 import {
@@ -92,6 +92,7 @@ function buildAlarm(outcome: Extract<WatchdogOutcome, { status: "atrasada" }>): 
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "check-regen-home")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const dryRun = hasFlag(argv, "dry-run");
   const toOverride = getArg(argv, "to");

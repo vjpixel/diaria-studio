@@ -8,6 +8,7 @@ on:
     branches: [master]
     paths:
       - "scripts/carrossel/**"
+      - "scripts/carrossel-narrativo.ts"
       - "test/fixtures/pintura-*.py"
       - "test/fixtures/video-unico-*.py"
       - "test/narrative-carousel-16273.test.ts"
@@ -16,6 +17,7 @@ on:
   pull_request:
     paths:
       - "scripts/carrossel/**"
+      - "scripts/carrossel-narrativo.ts"
       - "test/fixtures/pintura-*.py"
       - "test/fixtures/video-unico-*.py"
       - "test/narrative-carousel-16273.test.ts"

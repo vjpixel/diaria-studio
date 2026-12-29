@@ -18,9 +18,11 @@
  *         clusters pra rastreabilidade.
  *
  * Ranking intra-cluster:
- *   1. Fonte cadastrada (discovered_source=false) antes de discovered.
- *   2. Score maior primeiro (se presente).
- *   3. Ordem original como desempate final.
+ *   1. Página paga por último, se há veículo confirmado como aberto.
+ *   2. Fonte cadastrada (discovered_source=false) antes de discovered.
+ *   3. Título real antes de placeholder (`(newsletter:X)`).
+ *   4. Score maior primeiro (se presente).
+ *   5. Ordem original como desempate final.
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -32,8 +34,14 @@ import { normalizeCategorizedBuckets } from "./lib/categorized-buckets.ts"; // #
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { isOfficialLancamentoUrl } from "./lib/launch-heuristics.ts"; // #8722
+import { toClusterSource, type ClusterArticle, type ClusterSource } from "./lib/cluster-sources.ts"; // #17676
+import { registrableDomain } from "./lib/registrable-domain.ts";
+import { unionNewsletterMentions } from "./lib/newsletter-mention-bonus.ts";
 import { groupTopicsWithAgy } from "./lib/topic-agy.ts"; // #16604
 import { isNonDescriptiveTitle } from "./lib/placeholder-title-guard.ts"; // #10440, #10929
+import { isGenericListingPage } from "./lib/index-page-dedup.ts"; // #17690
+import { splitByModelPage } from "./lib/model-page.ts"; // #17690
+import { isEditorPinned } from "./lib/pool-quality.ts"; // #17690
 
 export interface Article {
   url: string;
@@ -66,6 +74,8 @@ export interface ClusterOutput extends CategorizedInput {
   clusters: Cluster[];
   /** Método que de fato rodou; o gate 1 avisa o editor quando não é `agy` (#16604). */
   topic_method: TopicMethod;
+  /** Páginas de seção/tag tiradas do pool antes de agrupar (#17690). */
+  listing_pages_removed?: string[];
 }
 
 const STOPWORDS = new Set([
@@ -291,11 +301,16 @@ export function clusterArticles(
   return clusters.map((c) => ({ members: c.members, similarityMin: c.similarityMin, method: c.method }));
 }
 
+/** Hospedam código e modelo de qualquer um: não são veículo cobrindo o fato. */
+const NOT_OUTLETS = new Set(["github.com", "huggingface.co"]);
+
 /**
  * Dentro de cada cluster, rankeia por: submissão do editor (entre duas, a de
  * página acessível, #17580) > domínio oficial
- * (#8722) > fonte cadastrada > discovered, score maior > menor, ordem
- * original como desempate.
+ * (#8722) > página paga por último, só se há veículo confirmado como aberto
+ * (#17676: aí o gate 4 acusa erro no destaque pago; sem confirmação, o furo pago
+ * fica) > fonte cadastrada > discovered, título real > placeholder, score maior
+ * > menor, ordem original como desempate.
  *
  * #8722: o `top_url` é o único membro que segue pro scoring. Sem os dois
  * primeiros critérios, o link oficial (`anthropic.com/...`, inclusive
@@ -310,6 +325,9 @@ export function rankWithinCluster(members: Article[]): Article[] {
     if (isOfficialLancamentoUrl(a.url)) return 1;
     return 2;
   };
+  const hasOpenOutlet = members.some(
+    (a) => a.verify_verdict === "accessible" && !NOT_OUTLETS.has(registrableDomain(a.url) ?? ""),
+  );
   return [...members]
     .map((a, originalIndex) => ({ a, originalIndex, t: tier(a) }))
     .sort((x, y) => {
@@ -318,9 +336,14 @@ export function rankWithinCluster(members: Article[]): Article[] {
         const blocked = (a: Article): number => (a.verify_verdict === "accessible" ? 0 : 1);
         if (blocked(x.a) !== blocked(y.a)) return blocked(x.a) - blocked(y.a);
       }
+      const paid = (a: Article): number =>
+        hasOpenOutlet && (a.highlight_only === true || a.verify_verdict === "paywall") ? 1 : 0;
+      if (paid(x.a) !== paid(y.a)) return paid(x.a) - paid(y.a);
       const xDisc = x.a.discovered_source ? 1 : 0;
       const yDisc = y.a.discovered_source ? 1 : 0;
       if (xDisc !== yDisc) return xDisc - yDisc;
+      const untitled = (a: Article): number => (isPlaceholderTitle(a.title ?? "") ? 1 : 0);
+      if (untitled(x.a) !== untitled(y.a)) return untitled(x.a) - untitled(y.a);
       const xScore = typeof x.a.score === "number" ? x.a.score : -Infinity;
       const yScore = typeof y.a.score === "number" ? y.a.score : -Infinity;
       if (xScore !== yScore) return yScore - xScore;
@@ -342,6 +365,35 @@ function keepEditorAlternates(top: Article, losers: Article[]): Article {
 }
 
 /**
+ * #17676: os links dobrados viram `cluster_sources` do vencedor, que é o que o
+ * bônus de cobertura conta. Um por veículo: outra página do mesmo site não é
+ * mais uma fonte cobrindo o fato, e dela ficam só as menções em newsletter.
+ */
+function keepCoverage(top: Article, losers: Article[]): Article {
+  const sourcesOf = (a: Article): ClusterSource[] =>
+    Array.isArray(a.cluster_sources) ? (a.cluster_sources as ClusterSource[]) : [];
+  const own = sourcesOf(top);
+  const outlet = (url: string): string => registrableDomain(url) ?? url;
+  const seen = new Set([...NOT_OUTLETS, ...[top.url, ...own.map((s) => s.url)].map(outlet)]);
+  const added: ClusterSource[] = [];
+  let mentions = unionNewsletterMentions(top.newsletter_mentions);
+  for (const s of losers.flatMap((a) => [toClusterSource(a as ClusterArticle), ...sourcesOf(a)])) {
+    if (seen.has(outlet(s.url))) {
+      mentions = unionNewsletterMentions(mentions, s.newsletter_mentions);
+      continue;
+    }
+    seen.add(outlet(s.url));
+    const { title, ...untitled } = s;
+    added.push(title && isPlaceholderTitle(title) ? untitled : s);
+  }
+  return {
+    ...top,
+    ...(added.length > 0 ? { cluster_sources: [...own, ...added] } : {}),
+    ...(mentions.length > 0 ? { newsletter_mentions: mentions } : {}),
+  };
+}
+
+/**
  * Aplica cluster + ranking a um bucket, retornando só os "top" de cada
  * cluster + a metadata dos clusters (com runners-up pra rastreabilidade).
  */
@@ -352,9 +404,10 @@ export function clusterBucket(
 ): { kept: Article[]; clusters: Cluster[] } {
   const kept: Article[] = [];
   const clusterMeta: Cluster[] = [];
-  for (const c of agyGroups ? mergeWithJaccard(articles, agyGroups, threshold) : clusterArticles(articles, threshold)) {
+  const groups = agyGroups ? mergeWithJaccard(articles, agyGroups, threshold) : clusterArticles(articles, threshold);
+  for (const c of groups.flatMap((g) => splitByModelPage(g.members).map((members) => ({ ...g, members })))) {
     const ranked = rankWithinCluster(c.members);
-    kept.push(keepEditorAlternates(ranked[0], ranked.slice(1)));
+    kept.push(keepCoverage(keepEditorAlternates(ranked[0], ranked.slice(1)), ranked.slice(1)));
     if (ranked.length > 1) {
       const sim = Number(c.similarityMin.toFixed(3));
       clusterMeta.push({
@@ -375,6 +428,25 @@ type BucketName = "lancamento" | "radar" | "use_melhor" | "video";
 const BUCKETS: readonly BucketName[] = ["lancamento", "radar", "use_melhor", "video"];
 
 /**
+ * Buckets sem página de listagem (#17690): o resumo dela cita a notícia do
+ * topo, e ela se agrupava com a notícia e podia vencer. Link pinado pelo
+ * editor fica. Os índices do agy valem sobre ESTE resultado.
+ */
+function poolBuckets(input: CategorizedInput): { buckets: Record<BucketName, Article[]>; removed: string[] } {
+  const buckets = normalizeCategorizedBuckets<Article>(input as unknown as Record<string, unknown>);
+  const out = {} as Record<BucketName, Article[]>;
+  const removed: string[] = [];
+  for (const b of BUCKETS) {
+    out[b] = buckets[b].filter((a) => {
+      const listing = !isEditorPinned(a) && isGenericListingPage(a.url, a.title);
+      if (listing) removed.push(a.url);
+      return !listing;
+    });
+  }
+  return { buckets: out, removed };
+}
+
+/**
  * Grupos do agy para os 4 buckets, ou `null` se qualquer um falhar: metade agy
  * e metade Jaccard deixaria o aviso do gate (um método por edição) errado.
  */
@@ -382,7 +454,7 @@ export async function agyGroupsByBucket(
   input: CategorizedInput,
   group: (texts: string[]) => Promise<number[][]> = groupTopicsWithAgy,
 ): Promise<Record<BucketName, number[][]> | null> {
-  const buckets = normalizeCategorizedBuckets<Article>(input as unknown as Record<string, unknown>);
+  const { buckets } = poolBuckets(input);
   // allSettled: com `all`, a 1ª falha seguiria adiante com os outros agy ainda rodando.
   const settled = await Promise.allSettled(BUCKETS.map((b) => group(clusterTexts(buckets[b]))));
   const out = {} as Record<BucketName, number[][]>;
@@ -404,12 +476,10 @@ export function clusterCategorized(
 ): ClusterOutput {
   // #1629: cluster TODOS os 4 buckets. Antes só processava 3 e dropava
   // tutorial/video silenciosamente (#1628).
-  // #1671: normalizeCategorizedBuckets garante `[]` (sem crash em shape legacy
+  // #1671: normalizeCategorizedBuckets (em poolBuckets) garante `[]` (sem crash em shape legacy
   // sem os buckets novos) + remapeia pesquisa/noticias→radar, tutorial→use_melhor
   // (legacy categorized.json de resume pré-#1629 não some).
-  const buckets = normalizeCategorizedBuckets<Article>(
-    input as unknown as Record<string, unknown>,
-  );
+  const { buckets, removed } = poolBuckets(input);
   const l = clusterBucket(buckets.lancamento, threshold, agyGroups?.lancamento);
   const r = clusterBucket(buckets.radar, threshold, agyGroups?.radar);
   const u = clusterBucket(buckets.use_melhor, threshold, agyGroups?.use_melhor);
@@ -421,6 +491,7 @@ export function clusterCategorized(
     video: v.kept,
     clusters: [...l.clusters, ...r.clusters, ...u.clusters, ...v.clusters],
     topic_method: agyGroups ? "agy" : "jaccard",
+    ...(removed.length > 0 ? { listing_pages_removed: removed } : {}),
   };
 }
 
@@ -456,6 +527,7 @@ async function main(): Promise<number | void> {
   const inBuckets = normalizeCategorizedBuckets<Article>(input as unknown as Record<string, unknown>);
   const totalIn = inBuckets.lancamento.length + inBuckets.radar.length + inBuckets.use_melhor.length + inBuckets.video.length;
   const totalOut = result.lancamento.length + result.radar.length + result.use_melhor.length + result.video.length;
+  for (const url of result.listing_pages_removed ?? []) console.error(`topic-cluster: página de listagem fora do pool: ${url}`);
   console.error(
     `topic-cluster: ${totalIn} in → ${totalOut} kept, ${result.clusters.length} cluster(s) com runners-up (threshold=${threshold}, method=${result.topic_method})`,
   );

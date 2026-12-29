@@ -21,7 +21,7 @@
  * `pr` ilegível (as lidas são gravadas mesmo assim; falha de `gh` nunca vira
  * "PR sem merge").
  */
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import { extractTrainPr } from "./lib/overnight-report-reconcile.ts";
@@ -143,6 +143,7 @@ export function backfillPlanTimeline(params: { planPath: string; gh: GhJson; dry
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRunValue(process.argv.slice(2), "backfill-overnight-timeline")) process.exit(2); // #17711
   const { values, flags } = parseArgs(process.argv.slice(2));
   if (!values.plan) {
     console.error("uso: npx tsx scripts/backfill-overnight-timeline.ts --plan <plan.json> [--dry-run]");

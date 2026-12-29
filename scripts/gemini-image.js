@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Usage: node scripts/gemini-image.js <promptJson> <outJpg> [filenamePrefix] --allow-paid-api
-// API PAGA: fora da pipeline (#16277); só uso manual com a flag.
+//        [--usage-ledger PATH --usage-use USO]
+// API PAGA: à mão com a flag, ou pela pipeline como último recurso (#17649),
+// com `--pipeline-last-resort`.
 // Gera uma imagem via Gemini API e grava como JPEG.
 //
 // Variáveis de ambiente:
@@ -11,6 +13,10 @@
 //   negative    — termos a evitar (opcional; incorporado no prompt como instrução)
 //   model       — override do modelo (opcional; default: platform.config.json > gemini.model)
 //   final_width / final_height — redimensionar via sharp (opcional)
+//   reference_images — caminhos de imagens de referência (inline_data)
+//   raw_prompt  — prompt enviado como está (folhas do carrossel): sem instruções
+//                 extras nem trim; aceita aspect_ratio, image_size e
+//                 max_aspect_mismatch
 //
 // Nota: platform.config.json é lido com path relativo — executar a partir da raiz do projeto.
 //
@@ -22,7 +28,9 @@
 import 'dotenv/config';
 import fs from 'fs';
 import sharp from 'sharp';
-import { ALLOW_PAID_FLAG, requirePaidImageOptIn } from './lib/paid-image-flag.js';
+import path from 'node:path';
+import { PIPELINE_LAST_RESORT_FLAG, requirePaidImageOptIn } from './lib/paid-image-flag.js';
+import { appendPaidImageUsage } from './lib/paid-image-ledger.js';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -112,14 +120,26 @@ export function buildImageConfig(finalWidth, finalHeight) {
  * Corpo do POST `generateContent` (#15089). Puro, para o teste travar que o
  * `imageConfig` vai no pedido sem chamar a API.
  */
-export function buildRequestBody(prompt, finalWidth, finalHeight) {
+export function buildRequestBody(prompt, finalWidth, finalHeight, { references = [], imageConfig: override } = {}) {
   const generationConfig = { responseModalities: ['IMAGE'] };
-  const imageConfig = buildImageConfig(finalWidth, finalHeight);
+  const imageConfig = override ?? buildImageConfig(finalWidth, finalHeight);
   if (imageConfig) generationConfig.imageConfig = imageConfig;
   return {
-    contents: [{ parts: [{ text: prompt }] }],
+    contents: [{ parts: [{ text: prompt }, ...references.map((r) => ({ inline_data: r }))] }],
     generationConfig,
   };
+}
+
+const REFERENCE_MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
+
+/** Referências do prompt como `inline_data`; lança (antes de gastar) se faltar arquivo. */
+export function readReferences(files = []) {
+  return files.map((f) => {
+    const mime_type = REFERENCE_MIME[path.extname(f).toLowerCase()];
+    if (!mime_type) throw new Error(`REFERENCE_UNSUPPORTED: ${f} (use jpg, png ou webp)`);
+    if (!fs.existsSync(f)) throw new Error(`REFERENCE_NOT_FOUND: imagem de referência ${f} não existe`);
+    return { mime_type, data: fs.readFileSync(f).toString('base64') };
+  });
 }
 
 /**
@@ -135,12 +155,9 @@ export const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-2.1';
 // de comparar — mesma técnica de `isMainModule` em `scripts/lib/cli-args.ts`,
 // mas implementada inline em vez de importada: este arquivo é invocado via
 // `node` puro (não `tsx` — ver `execFileSync(process.execPath, ...)` em
-// `image-generate.ts`), e importar um `.ts` a partir de um `.js` rodado por
-// `node` puro quebraria em qualquer versão de Node abaixo da que suporta
-// type-stripping nativo sem flag (o floor declarado do repo, `engines.node
-// >=22.5.0`, é anterior a isso) — precedente documentado em
-// um backfill one-shot (removido na #16520) pro caso inverso (`.ts` importando `.ts`,
-// seguro só porque o runner ali é sempre `tsx`).
+// `image-generate.ts`). O piso do repo (`engines.node >=22.19.0`) já faz
+// type-stripping sem flag (`codex-image.js` importa `.ts` assim, #17783); a
+// cópia inline fica para não carregar o módulo só por esta comparação.
 // #15026: o Node resolve symlink/junction ao montar `import.meta.url`, mas
 // `process.argv[1]` guarda o caminho digitado; sem o fallback por realpath o
 // script rodado por um caminho com junction saía 0 sem fazer nada.
@@ -157,39 +174,35 @@ const isMainModule = Boolean(process.argv[1]) && (
 );
 
 if (isMainModule) {
-  main().catch(e => { console.error(e.stack || e.message); process.exit(1); });
+  main().catch(e => { console.error(e.message); process.exit(1); });
 }
 
-async function main() {
-  const argv = process.argv.slice(2);
-  const [promptPath, outPath] = argv.filter((a) => a !== ALLOW_PAID_FLAG);
+/**
+ * Gera uma imagem pela API e grava em `outPath`. Lança em qualquer falha.
+ * `paidAuthorized` é obrigatório: quem chama confirmou a falha dos geradores
+ * anteriores (ou é uso manual com flag). Pedido enviado = linha no `usage.ledger`,
+ * com ou sem imagem (falha pode ter sido cobrada).
+ */
+export async function generateWithGemini(sd, outPath, {
+  paidAuthorized, apiKey = process.env.GEMINI_API_KEY, model, fetchImpl = fetch,
+  usage, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+} = {}) {
+  if (paidAuthorized !== true) throw new Error('PAID_NOT_AUTHORIZED: API paga de imagem sem autorização (#16277, #17649)');
+  if (!apiKey) throw new Error('GEMINI_API_KEY not set. Export the env var before running (see .env.example).');
 
-  if (!promptPath || !outPath) {
-    console.error('Usage: node scripts/gemini-image.js <promptJson> <outJpg> [prefix]');
-    process.exit(2);
-  }
-  requirePaidImageOptIn(argv, 'gemini-image.js');
-
-  const cfg = JSON.parse(fs.readFileSync('platform.config.json', 'utf8'));
-  const sd  = JSON.parse(fs.readFileSync(promptPath, 'utf8'));
-
-  // API key comes ONLY from env var — never from platform.config.json (which is tracked
-  // in git; putting a key there leaks it in commit history).
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    console.error('GEMINI_API_KEY not set. Export the env var before running (see .env.example).');
-    process.exit(1);
-  }
-
-  const model   = sd.model || cfg.gemini?.model || DEFAULT_GEMINI_IMAGE_MODEL;
+  const useModel = sd.model || model || DEFAULT_GEMINI_IMAGE_MODEL;
   const resizeW = sd.final_width  ?? null;
   const resizeH = sd.final_height ?? null;
+  const raw = typeof sd.raw_prompt === 'string';
+  const override = sd.aspect_ratio || sd.image_size
+    ? { aspectRatio: sd.aspect_ratio ?? buildImageConfig(resizeW, resizeH)?.aspectRatio ?? '1:1', imageSize: sd.image_size ?? '1K' }
+    : undefined;
+  const references = readReferences(sd.reference_images);
 
-  const prompt = buildPrompt(sd);
   // #15089: imageConfig (aspectRatio + imageSize) pelas dimensões finais.
-  const body = buildRequestBody(prompt, resizeW, resizeH);
+  const body = buildRequestBody(raw ? sd.raw_prompt : buildPrompt(sd), resizeW, resizeH, { references, imageConfig: override });
 
-  const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${useModel}:generateContent`;
   const REQUEST_TIMEOUT_MS = 120_000; // generation can legitimately take 30-60s; 120s is the hard ceiling
   const MAX_RETRIES = 2;              // up to 3 total attempts on 429
 
@@ -199,7 +212,7 @@ async function main() {
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
     try {
-      const res = await fetch(API_URL, {
+      return await fetchImpl(API_URL, {
         method: 'POST',
         // Use header instead of query param to avoid key appearing in process lists / logs.
         headers: {
@@ -209,15 +222,23 @@ async function main() {
         body: JSON.stringify(body),
         signal: controller.signal
       });
-      return res;
     } finally {
       clearTimeout(timer);
     }
   }
 
+  const record = (ok) => {
+    if (usage?.ledger) {
+      appendPaidImageUsage(usage.ledger, {
+        use: usage.use, target: path.basename(outPath), model: useModel,
+        image_size: body.generationConfig.imageConfig?.imageSize ?? '1K', ok,
+      });
+    }
+  };
+
   const t0 = Date.now();
 
-  process.stderr.write(`submitting to ${model}...\n`);
+  process.stderr.write(`submitting to ${useModel}...\n`);
 
   // Retry up to MAX_RETRIES times on 429. Backoff respects Retry-After header;
   // falls back to exponential (35s, 70s, ...) if the header is absent.
@@ -227,10 +248,8 @@ async function main() {
     try {
       res = await callApi();
     } catch (err) {
-      if (err.name === 'AbortError') {
-        console.error(`API_TIMEOUT after ${REQUEST_TIMEOUT_MS / 1000}s`);
-        process.exit(1);
-      }
+      record(false);
+      if (err.name === 'AbortError') throw new Error(`API_TIMEOUT after ${REQUEST_TIMEOUT_MS / 1000}s`);
       throw err;
     }
 
@@ -242,69 +261,101 @@ async function main() {
     const retryNum = attempt + 1;
     attempt += 1;
     process.stderr.write(`rate limited (retry ${retryNum}/${MAX_RETRIES}) — retrying in ${waitMs / 1000}s...\n`);
-    await new Promise(r => setTimeout(r, waitMs));
+    await sleep(waitMs);
   }
 
-  if (!res.ok) {
-    const errText = await res.text();
-    console.error(`API_FAILED ${res.status}: ${errText}`);
-    process.exit(1);
+  // Erro HTTP não gera imagem nem cobrança: não vai para o ledger.
+  if (!res.ok) throw new Error(`API_FAILED ${res.status}: ${await res.text()}`);
+
+  let ok = false;
+  try {
+    const data = await res.json();
+
+    // Extract image part from response.
+    const parts = data?.candidates?.[0]?.content?.parts ?? [];
+    const imagePart = parts.find(p => p.inlineData?.mimeType?.startsWith('image/'));
+
+    if (!imagePart) {
+      const textPart = parts.find(p => p.text);
+      throw new Error(`NO_IMAGE_IN_RESPONSE: ${textPart ? `model said: ${textPart.text}` : JSON.stringify(data).slice(0, 500)}`);
+    }
+
+    process.stderr.write(`ready in ${((Date.now() - t0) / 1000).toFixed(1)}s (${imagePart.inlineData.mimeType})\n`);
+
+    const buf = Buffer.from(imagePart.inlineData.data, 'base64');
+
+    // #15089: dimensões cruas devolvidas pela API, para conferir no log que o
+    // imageConfig pedido (aspectRatio/imageSize) foi respeitado.
+    const rawMeta = await sharp(buf).metadata();
+    process.stderr.write(`raw ${rawMeta.width}x${rawMeta.height}${body.generationConfig.imageConfig ? ` (pedido ${body.generationConfig.imageConfig.aspectRatio} ${body.generationConfig.imageConfig.imageSize})` : ''}\n`);
+
+    let pipeline;
+    if (raw) {
+      // Folha do carrossel: a grade é cortada por posição depois, sem trim.
+      if (resizeW && resizeH) {
+        const off = (rawMeta.width / rawMeta.height) / (resizeW / resizeH);
+        if (sd.max_aspect_mismatch && Math.max(off, 1 / off) > sd.max_aspect_mismatch) {
+          throw new Error(`proporção errada: Gemini gerou ${rawMeta.width}x${rawMeta.height}, alvo ${resizeW}x${resizeH}`);
+        }
+        pipeline = sharp(buf).resize(resizeW, resizeH, buildResizeOptions());
+      } else {
+        pipeline = sharp(buf);
+      }
+    } else {
+      // Trim any uniform borders (black, white, grey) Gemini adds as letterbox/frame.
+      // threshold 80 covers black bars, light grey canvas edges, and gradient borders.
+      const trimmed = await sharp(buf).trim({ threshold: 80 }).toBuffer();
+
+      if (resizeW && resizeH) {
+        // #6459: fit:'cover' with 'centre' cropped the subject's head;
+        // buildResizeOptions() picks the window by saliency.
+        pipeline = sharp(trimmed).resize(resizeW, resizeH, buildResizeOptions());
+      } else {
+        // D2/D3: force square crop after trim to eliminate gradient borders.
+        // Gemini generates slightly non-square with "painting on canvas" effect.
+        const meta = await sharp(trimmed).metadata();
+        const side = Math.min(meta.width, meta.height);
+        pipeline = sharp(trimmed).resize(side, side, { fit: 'cover' });
+      }
+    }
+    // Grava ao lado e renomeia: processo morto no meio não deixa JPEG parcial
+    // que a retomada tomaria por pronto.
+    const partial = `${outPath}.parcial`;
+    fs.writeFileSync(partial, await pipeline.jpeg({ quality: 90 }).toBuffer());
+    fs.renameSync(partial, outPath);
+    ok = true;
+  } finally {
+    record(ok);
   }
+}
 
-  const data = await res.json();
+/** `--chave valor` fora dos posicionais. */
+function takeOption(argv, name) {
+  const i = argv.indexOf(name);
+  return i === -1 ? undefined : argv.splice(i, 2)[1];
+}
 
-  // Extract image part from response.
-  const parts = data?.candidates?.[0]?.content?.parts ?? [];
-  const imagePart = parts.find(p => p.inlineData?.mimeType?.startsWith('image/'));
+async function main() {
+  const argv = process.argv.slice(2);
+  const ledger = takeOption(argv, '--usage-ledger');
+  const use = takeOption(argv, '--usage-use');
+  const [promptPath, outPath] = argv.filter((a) => !a.startsWith('--'));
 
-  if (!imagePart) {
-    const textPart = parts.find(p => p.text);
-    console.error('NO_IMAGE_IN_RESPONSE');
-    if (textPart) console.error('model said:', textPart.text);
-    else console.error('raw response:', JSON.stringify(data).slice(0, 500));
-    process.exit(1);
+  if (!promptPath || !outPath) {
+    console.error('Usage: node scripts/gemini-image.js <promptJson> <outJpg> [prefix]');
+    process.exit(2);
   }
+  requirePaidImageOptIn(argv, 'gemini-image.js', process.exit, console.error, [PIPELINE_LAST_RESORT_FLAG]);
 
-  process.stderr.write(`ready in ${((Date.now() - t0) / 1000).toFixed(1)}s (${imagePart.inlineData.mimeType})\n`);
+  const cfg = JSON.parse(fs.readFileSync('platform.config.json', 'utf8'));
+  const sd  = JSON.parse(fs.readFileSync(promptPath, 'utf8'));
 
-  const buf = Buffer.from(imagePart.inlineData.data, 'base64');
-
-  // #15089: dimensões cruas devolvidas pela API, para conferir no log que o
-  // imageConfig pedido (aspectRatio/imageSize) foi respeitado.
-  const rawMeta = await sharp(buf).metadata();
-  process.stderr.write(`raw ${rawMeta.width}x${rawMeta.height}${body.generationConfig.imageConfig ? ` (pedido ${body.generationConfig.imageConfig.aspectRatio} ${body.generationConfig.imageConfig.imageSize})` : ''}\n`);
-
-  // Trim any uniform borders (black, white, grey) Gemini adds as letterbox/frame.
-  // threshold 80 covers black bars, light grey canvas edges, and gradient borders.
-  const trimmed = await sharp(buf).trim({ threshold: 80 }).toBuffer();
-
-  if (resizeW && resizeH) {
-    // #6459: EIA path (800x450) had the subject's head cropped off the top —
-    // fit:'cover' with the default 'centre' position crops evenly on all
-    // sides, which cuts the head when the generated composition sits close
-    // to the top of the frame (2 consecutive reproductions with the same
-    // prompt, edition 260828). buildResizeOptions() picks the crop window
-    // via saliency detection instead of a fixed anchor, so it follows
-    // wherever the actual subject is — a deterministic safety net
-    // independent of the prompt-side headroom instruction above (which only
-    // influences what Gemini generates, not how the crop is applied
-    // afterwards).
-    const resized = await sharp(trimmed)
-      .resize(resizeW, resizeH, buildResizeOptions())
-      .jpeg({ quality: 90 })
-      .toBuffer();
-    fs.writeFileSync(outPath, resized);
-  } else {
-    // D2/D3: force square crop after trim to eliminate gradient borders.
-    // Gemini generates slightly non-square with "painting on canvas" effect.
-    const meta = await sharp(trimmed).metadata();
-    const side = Math.min(meta.width, meta.height);
-    const jpg = await sharp(trimmed)
-      .resize(side, side, { fit: 'cover' })
-      .jpeg({ quality: 90 })
-      .toBuffer();
-    fs.writeFileSync(outPath, jpg);
-  }
-
+  // API key comes ONLY from env var — never from platform.config.json (which is tracked
+  // in git; putting a key there leaks it in commit history).
+  await generateWithGemini(sd, outPath, {
+    paidAuthorized: true,
+    model: cfg.gemini?.model,
+    ...(ledger ? { usage: { ledger, use } } : {}),
+  });
   console.log(outPath);
 }

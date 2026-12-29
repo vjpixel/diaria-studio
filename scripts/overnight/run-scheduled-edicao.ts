@@ -6,9 +6,10 @@
  * Re-exporta tudo e, rodado como script, executa o mesmo CLI. Código novo
  * importa e invoca o caminho novo. Trava: `test/edicao-agendada-shims-14121.test.ts`.
  */
-import { isMainModule } from "../lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "../lib/cli-args.ts";
 import { runCli } from "../edicao-agendada/run-scheduled-edicao.ts";
 
 export * from "../edicao-agendada/run-scheduled-edicao.ts";
 
-if (isMainModule(import.meta.url)) runCli();
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "overnight/run-scheduled-edicao.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) runCli();

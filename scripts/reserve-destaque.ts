@@ -34,7 +34,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import { editionsRoot } from "./lib/edition-paths.ts";
 import { parseDestaques } from "./extract-destaques.ts";
@@ -212,6 +212,7 @@ export function reserveDestaque(opts: ReserveOptions): ReserveResult {
 }
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "reserve-destaque")) process.exit(2); // #17698
   const { values, flags } = parseArgs(process.argv.slice(2));
   const dest = parseDestaqueSlot(values["dest"]);
   const position = parseDestaqueSlot(values["position"]);

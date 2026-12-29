@@ -607,7 +607,7 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 | Diaria-Retro-Semanal-Staleness-Alarm | weekly Saturday 07:00 | armada | `scripts/retro-semanal-staleness-alarm.ts` | `weekly/.retro-semanal-staleness-alarm.log` |  | G10 |
 | Diaria-Circle-Stack-Weekly-Preview | weekly Saturday 09:25 | armada | `scripts/publish-circle-stack.ts` | `weekly/.circle-stack-preview.log` | `editions` | G1, G10 |
 | Diaria-Circle-Stack-Weekly-Publish | weekly Monday 06:00 | armada | `scripts/publish-circle-stack-scheduled.ts` | `weekly/.circle-stack-publish.log` | `weekly` | G1, G10 |
-| Diaria-Apoio-Semanal | weekly Saturday 07:30 | desativada | `scripts/kit-sync.ts`, `scripts/publish-apoio-semanal-kit.ts` | `apoio-semanal/.publish.log` | `editions` | G1, G10 |
+| Diaria-Apoio-Semanal | weekly Saturday 07:30 | armada | `scripts/kit-sync.ts`, `scripts/publish-apoio-semanal-kit.ts` | `apoio-semanal/.publish.log` | `editions` | G1, G10 |
 | Diaria-Hub-Drift-Check | daily 10:00 | armada | `scripts/hub-drift-check.ts` | `hub-drift-check/.drift-check.log` |  | G10 |
 | Diaria-Acervo-Staleness | daily 11:05 | armada | `scripts/acervo-staleness-alarm.ts` | `acervo-staleness/.alarm.log` |  | G10 |
 | Diaria-Robots-Txt-Drift-Check | daily 10:15 | armada | `scripts/robots-txt-drift-check.ts` | `robots-txt-drift-check/.drift-check.log` |  | G10 |

@@ -19,7 +19,7 @@
  */
 
 import "dotenv/config"; // #1379 — carrega CLOUDFLARE_API_TOKEN do .env pra wrangler
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { isValidEditionDir } from "./lib/edition-utils.ts"; // #1811
 import { parseValidEditions, wranglerKvGet, wranglerKvPut } from "./lib/poll-kv.ts";
 
@@ -88,6 +88,7 @@ function main(): void {
   );
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "add-valid-edition.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main();
 }

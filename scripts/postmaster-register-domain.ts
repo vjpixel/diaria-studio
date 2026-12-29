@@ -57,7 +57,7 @@
  *   npx tsx scripts/postmaster-register-domain.ts --list
  */
 import { gFetch } from "./google-auth.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 
 /** Base v2 — a v1 (usada por `postmaster-spam-sync.ts`) é read-only. */
 export const POSTMASTER_V2_BASE = "https://gmailpostmastertools.googleapis.com/v2";
@@ -280,6 +280,7 @@ export const DKIM_SCOPE_NOTE =
   "a diária sai de diaria@mail.beehiiv.com (DKIM da Beehiiv) e NÃO entra (#4539).";
 
 export async function main(argv: string[]): Promise<void> {
+  if (refuseDryRunValue(argv, "postmaster-register-domain")) { process.exitCode = 2; return; } // #17711
   const domain = getStringArg(argv, "domain", { example: DEFAULT_DOMAIN }) ?? DEFAULT_DOMAIN;
   const dryRun = hasFlag(argv, "dry-run");
   const wantVerify = hasFlag(argv, "verify");

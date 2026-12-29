@@ -172,7 +172,7 @@ describe("continuo-pr-review.sh — PRs do vjpixel/diaria-design (#10900)", { sk
     assert.match(src, /for n in \$DESIGN_PR_NUMBERS; do PR_ITEMS="\$PR_ITEMS design:\$n"; done/);
     assert.match(src, /select_review_repo "\$\{PR_ITEM%%:\*\}"/);
     assert.match(src, /review_snapshot "\$REVIEW_CWD" "\$BASE_SHA" "\$REVIEW_WORK_TREE"/);
-    assert.match(src, /\(cd "\$REVIEW_WORK_TREE" && echo "\$PROMPT"/);
+    assert.match(src, /\(cd "\$REVIEW_WORK_TREE" && review_unset_secrets && echo "\$PROMPT"/);
     assert.match(src, /check-pr-review-authenticity\.ts --pr "\$PR" \$\{TARGET_REPO:\+--repo "\$TARGET_REPO"\}/);
   });
 });

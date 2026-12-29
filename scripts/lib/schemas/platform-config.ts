@@ -30,7 +30,14 @@ export const PlatformConfigSchema = z.object({
       ctx.addIssue({ code: "custom", message });
     }
   }),
-  // #16125: gerador por uso (eia | 2x1 | 4x5); uso ausente herda `image_generator`.
+  // #17649: API paga só como último recurso; `_from` = AAMMDD da 1ª edição.
+  image_generator_last_resort: z.string().optional().superRefine((val, ctx) => {
+    for (const message of imageGeneratorConfigErrors({ image_generator_last_resort: val })) ctx.addIssue({ code: "custom", message });
+  }),
+  image_generator_last_resort_from: z.string().optional().superRefine((val, ctx) => {
+    for (const message of imageGeneratorConfigErrors({ image_generator_last_resort_from: val })) ctx.addIssue({ code: "custom", message });
+  }),
+  // #16125: gerador por uso (eia | 2x1 | 4x5 | carrossel | video); uso ausente herda `image_generator`.
   // Validação pela mesma função do resolvedor, para as mensagens não divergirem.
   image_generator_by_use: z.record(z.string(), z.string()).optional().superRefine((val, ctx) => {
     if (!val) return;
@@ -54,8 +61,8 @@ export const PlatformConfigSchema = z.object({
       for (const message of imageGeneratorConfigErrors({ antigravity: { fallback: val } })) ctx.addIssue({ code: "custom", message });
     }),
   }).optional(),
-  // Gemini: só texto (tradução, monitor GEO) e uso manual pago da imagem
-  // (#16277). `model` e `translate_model`.
+  // Gemini: texto (tradução, monitor GEO) e imagem só como último recurso ou
+  // à mão (#16277, #17649). `model` e `translate_model`.
   gemini: z.object({
     model: z.string().optional(),
   }).passthrough().optional(),

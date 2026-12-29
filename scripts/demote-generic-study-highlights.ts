@@ -33,7 +33,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runMain } from "./lib/exit-handler.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
 import {
   demoteGenericStudyHighlights,
@@ -166,6 +166,7 @@ export function runGenericStudyPenalty(opts: {
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "demote-generic-study-highlights")) { process.exitCode = 2; return; } // #17711
   const rawArgv = process.argv.slice(2);
   const dryRun = rawArgv.includes("--dry-run");
   const args = parseCliArgs(rawArgv.filter((a) => a !== "--dry-run")).values;

@@ -87,6 +87,7 @@ import { SECRET_PATTERNS, findSecrets, redactSecrets } from "./lib/secret-patter
 import { loadEnvSecrets } from "./lib/env-secrets.mjs";
 import { normalizeMsysPath } from "./lib/msys-path.mjs";
 import { GH_PUBLISHING_SUBCOMMANDS } from "./lib/gh-publishing-subcommands.mjs";
+import { hookFailureReason, warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 export { SECRET_PATTERNS, findSecrets, redactSecrets };
 
@@ -1431,7 +1432,7 @@ export function runHook(raw, write = (s) => process.stdout.write(s), { envFiles,
             "do .env. Feche o programa que segura o arquivo (ou corrija a permissão) e rode de novo.";
         }
       } catch (err) {
-        process.stderr.write(`block-gh-comment-secrets (#8827): erro na checagem de segredos: ${err?.stack ?? err}\n`);
+        process.stderr.write(`block-gh-comment-secrets (#8827): erro na checagem de segredos: ${hookFailureReason(err)}\n`);
         // #16378: comando que publica e não pôde ser checado é negado.
         if (isGhPublishCommand(command)) {
           reason = "Bloqueado (#16378): a checagem de segredos falhou neste comando que publica no GitHub (ver stderr).";
@@ -1441,7 +1442,7 @@ export function runHook(raw, write = (s) => process.stdout.write(s), { envFiles,
       try {
         bodyFile = evaluateBodyFileName(command, cwd);
       } catch (err) {
-        process.stderr.write(`block-gh-comment-secrets (#12746): erro na checagem de --body-file: ${err?.stack ?? err}\n`);
+        process.stderr.write(`block-gh-comment-secrets (#12746): erro na checagem de --body-file: ${hookFailureReason(err)}\n`);
       }
       // #16378: "não li o arquivo" cede ao motivo do #12746 (nome genérico),
       // que é o conserto a fazer primeiro; segredo achado vem antes dos dois.
@@ -1470,7 +1471,7 @@ export function runHook(raw, write = (s) => process.stdout.write(s), { envFiles,
         );
       }
     } catch (err) {
-      // fail-open, com o erro no stderr
-      process.stderr.write(`block-gh-comment-secrets: erro, comando liberado: ${err?.stack ?? err}\n`);
+      // fail-open com aviso (#17625)
+      warnHookFailure("block-gh-comment-secrets", err, { write });
     }
 }

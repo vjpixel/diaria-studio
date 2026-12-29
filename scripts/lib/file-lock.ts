@@ -144,7 +144,10 @@ export function isLockOrphan(
   alive: (pid: number) => boolean = pidAlive,
   legacyStaleMs: number = LEGACY_STALE_MS,
   foreignHostStaleMs: number | null = null,
+  maxAgeMs: number | null = null,
 ): boolean {
+  // #17783 (opt-in): acima deste teto vale como órfão mesmo com PID "vivo" (reaproveitado após reboot).
+  if (maxAgeMs !== null && now - mtimeMs > maxAgeMs) return true;
   const owner = parseOwner(raw);
   if (owner) {
     if (owner.host === host) return !alive(owner.pid);
@@ -188,9 +191,10 @@ export function tryStealOrphan(
   legacyStaleMs: number = LEGACY_STALE_MS,
   now: number = Date.now(),
   foreignHostStaleMs: number | null = null,
+  maxAgeMs: number | null = null,
 ): boolean {
   const seen = readLockFile(lockPath);
-  if (!seen || !isLockOrphan(seen.raw, seen.mtimeMs, now, lockHostId(), pidAlive, legacyStaleMs, foreignHostStaleMs)) return false;
+  if (!seen || !isLockOrphan(seen.raw, seen.mtimeMs, now, lockHostId(), pidAlive, legacyStaleMs, foreignHostStaleMs, maxAgeMs)) return false;
 
   const stealPath = `${lockPath}.steal`;
   const token = acquireSteal(stealPath);
@@ -328,6 +332,8 @@ export function acquireLock(lockPath: string, timeoutMs = 10_000, opts: AcquireL
  */
 export interface AcquireLockOptions {
   foreignHostStaleMs?: number | null;
+  /** #17783: teto de idade para QUALQUER dono, maior que a seção crítica mais longa do caller. */
+  maxAgeMs?: number | null;
 }
 
 /**
@@ -410,7 +416,7 @@ export function acquireLockWithDeps(
       // #9185: dono morto → remove o órfão e tenta de novo sem esperar.
       // #14738: `foreignHostStaleMs` (opt-in) estende o roubo a dono de outro
       // host/namespace de PID acima do teto de idade.
-      if (tryStealOrphan(lockPath, LEGACY_STALE_MS, Date.now(), foreignHostStaleMs)) continue;
+      if (tryStealOrphan(lockPath, LEGACY_STALE_MS, Date.now(), foreignHostStaleMs, opts.maxAgeMs ?? null)) continue;
       if (Date.now() >= deadline) {
         throw new Error(`[file-lock] lock timeout after ${timeoutMs}ms: ${lockPath}`);
       }

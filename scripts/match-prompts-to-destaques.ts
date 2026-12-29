@@ -27,7 +27,7 @@
 import { readFileSync, existsSync, renameSync } from "node:fs";
 import { resolve } from "node:path";
 import { canonicalize, stripUrlTrailingPunct } from "./lib/url-utils.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 
 // ---------------------------------------------------------------------------
 // Pure helpers — exportados pra tests
@@ -241,6 +241,7 @@ export function computeSwaps(
 // ---------------------------------------------------------------------------
 
 function main(): void {
+  if (refuseDryRunValue(process.argv.slice(2), "match-prompts-to-destaques")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const args = parseCliArgs(argv);
   const editionDir = args.values["edition-dir"];

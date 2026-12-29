@@ -5,9 +5,10 @@
  * playbook original em vez de copiá-lo, então as duas não divergem.
  *
  * Uso: npx tsx scripts/generate-agy-skills.ts [--check]
- *   --check: não grava; exit 1 se algum arquivo estiver defasado (roda na CI por teste).
+ *   --check: não grava; exit 1 se algum arquivo estiver defasado ou se sobrar
+ *   skill gerada sem entrada em `agy-skills.json` (roda na CI por teste).
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyCliAction, isMainModule } from "./lib/cli-args.ts";
@@ -24,6 +25,8 @@ interface AgySkill { notes: string[]; source?: string; description?: string }
 const CONFIG = JSON.parse(readFileSync(join(ROOT, "scripts", "agy-skills.json"), "utf8")) as { sourceDir: string; skills: Record<string, AgySkill> };
 export const AGY_SKILLS = CONFIG.skills;
 
+const MARKER = "<!-- Gerado por scripts/generate-agy-skills.ts. Não editar à mão. -->";
+
 export function descriptionOf(skillMd: string): string {
   const m = skillMd.replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---/);
   const d = m?.[1].match(/^description:\s*(.+)$/m)?.[1].trim();
@@ -39,7 +42,7 @@ name: ${name}-agy
 description: ${JSON.stringify(description)}
 ---
 
-<!-- Gerado por scripts/generate-agy-skills.ts. Não editar à mão. -->
+${MARKER}
 
 # ${name}-agy
 
@@ -69,6 +72,16 @@ export function staleAgySkills(root: string): string[] {
     .map((f) => f.path);
 }
 
+/** Skills geradas que saíram do config. Sem o marcador (escrita à mão) não conta. */
+export function orphanAgySkills(root: string): string[] {
+  const dir = join(root, ".agents", "skills");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((n) => !(n.endsWith("-agy") && n.slice(0, -4) in AGY_SKILLS))
+    .map((n) => join(dir, n, "SKILL.md"))
+    .filter((p) => existsSync(p) && readFileSync(p, "utf8").includes(MARKER));
+}
+
 function main(): number {
   const cli = applyCliAction(process.argv.slice(2), { script: "scripts/generate-agy-skills.ts", booleans: ["check"] });
   if (cli !== null) return cli;
@@ -76,7 +89,9 @@ function main(): number {
     const stale = staleAgySkills(ROOT);
     for (const p of stale) console.error(`defasado: ${p}`);
     if (stale.length) console.error("Rode: npx tsx scripts/generate-agy-skills.ts");
-    return stale.length ? 1 : 0;
+    const orphans = orphanAgySkills(ROOT);
+    for (const p of orphans) console.error(`órfã (apague a pasta ou volte a entrada em scripts/agy-skills.json): ${p}`);
+    return stale.length || orphans.length ? 1 : 0;
   }
   for (const f of agySkillFiles(ROOT)) {
     mkdirSync(dirname(f.path), { recursive: true });

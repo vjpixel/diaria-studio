@@ -170,7 +170,7 @@ STREAM_FILE="$STATE_DIR/last-daily-review-output.jsonl"
 # #10749: rc capturado com `||` (não o abort cru do `set -e`), pra a falha
 # deixar uma linha `[daily-review] ERRO` nomeada no log em vez de silêncio.
 CLAUDE_RC=0
-(cd "$REVIEW_WORK_TREE" && echo "$PROMPT" | env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL \
+(cd "$REVIEW_WORK_TREE" && review_unset_secrets && echo "$PROMPT" | env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL \
   -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
   ENABLE_CLAUDEAI_MCP_SERVERS=false \
   timeout 5400 claude -p \

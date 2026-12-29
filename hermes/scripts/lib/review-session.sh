@@ -46,6 +46,26 @@ REVIEW_VERDICT_SCHEMA='{"type":"object","properties":{"verdict":{"type":"string"
 # shellcheck disable=SC2034
 REVIEW_FINDINGS_SCHEMA='{"type":"object","properties":{"findings":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string","minLength":1},"body":{"type":"string","minLength":1},"type":{"type":"string","enum":["bug","enhancement"]},"priority":{"type":"string","enum":["P0","P1","P2","P3"]},"commit":{"type":"string"}},"required":["title","body","type","priority","commit"],"additionalProperties":false}}},"required":["findings"],"additionalProperties":false}'
 
+# Tira do shell atual toda variável exportada com nome de credencial (#17776),
+# menos o login do CLI. Chamar DENTRO do subshell do `claude`: o `gh` do script
+# segue com as dele. Mesma regra de `scripts/lib/stage-child-env.ts` (paridade
+# travada em teste). Variável que o `unset` não tira (readonly) devolve 1: o
+# `claude` não abre. Limite: nome que não é identificador do bash (`a.b_TOKEN`)
+# não aparece no `compgen` e segue para o filho.
+review_unset_secrets() {
+  local name
+  for name in $(compgen -e); do
+    case "${name^^}" in CLAUDE_CODE_OAUTH_*|SSH_AUTH_SOCK) continue ;; esac
+    [[ "$name" =~ ^GIT_CONFIG_KEY_[0-9]+$ ]] && continue
+    if [[ "${name^^}" =~ (^|_)(KEY|KEYS|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PAT|CREDENTIAL|CREDENTIALS|WEBHOOK|AUTH|COOKIE|JSON)(_|$) ]]; then
+      if ! unset "$name" 2>/dev/null; then
+        echo "[review-session] ERRO: não foi possível tirar $name do ambiente (readonly?); o claude não foi aberto" >&2
+        return 1
+      fi
+    fi
+  done
+}
+
 # Envolve texto vindo de fora em delimitadores com um código sorteado na hora.
 # O texto não fecha o bloco porque não tem como conhecer o código; na hipótese
 # de já contê-lo, sorteia outro.

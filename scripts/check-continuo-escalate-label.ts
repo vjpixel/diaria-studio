@@ -49,7 +49,7 @@ import { TRUSTED_AUTHOR_JQ_SELECT } from "./lib/trusted-comment-author.ts";
 import { CONTINUO_ESCALATED_LABEL_SPEC, ensureContinuoLabel } from "./lib/continuo-labels.ts";
 import { addPrLabelsRest } from "./lib/gh-pr-safe-edit.ts";
 import { ISSUE_REPOS_CONFIG_ROOT, resolveRepoFlag } from "./lib/issue-repos.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 
 const SHA_RE = /^[0-9a-f]{7,40}$/;
 
@@ -188,4 +188,5 @@ function main(): void {
   console.log(JSON.stringify({ firstTime: !alreadyEscalated, labelApplied, source: "ok" }));
 }
 
-if (isMainModule(import.meta.url)) main();
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "check-continuo-escalate-label.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) main();

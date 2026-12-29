@@ -20,7 +20,7 @@ import { LEGACY_LINK_SIG_UNTIL, LINK_SIG_TTL_SEC } from "../scripts/lib/shared/l
 import cursosWorker, { type Env as CursosEnv } from "../workers/cursos/src/index.ts";
 import pollWorker, { LEADERBOARD_ID_COOKIE, type Env as PollEnv } from "../workers/poll/src/index.ts";
 import { subscriberKvKey } from "../scripts/lib/shared/subscriber-verify.ts";
-import { signSetName } from "../workers/poll/src/setname-sig.ts";
+import { SETNAME_LEGACY_SIG_UNTIL, signSetName } from "../workers/poll/src/setname-sig.ts";
 import retrospectivaWorker, { RETRO_ID_COOKIE } from "../workers/retrospectiva/src/index.ts";
 import { makeTrackedKv } from "./_helpers/make-tracked-kv.ts";
 
@@ -147,7 +147,9 @@ describe("#16371: leaderboard, 303 + cookie", () => {
   const env = () =>
     ({ POLL: makeTrackedKv(), POLL_SECRET: SECRET, ADMIN_SECRET: "a", ALLOWED_ORIGINS: "*" }) as unknown as PollEnv;
 
-  it("link já enviado (formato antigo) e o novo redirecionam sem e-mail na Location", async () => {
+  it("link já enviado (formato antigo) e o novo redirecionam sem e-mail na Location", async (t) => {
+    // O Worker não recebe `now`: sem fixar, o formato antigo vence no relógio real (#17780).
+    t.mock.method(Date, "now", () => SETNAME_LEGACY_SIG_UNTIL - 86_400_000);
     const e = env();
     await e.POLL.put(`score:${EMAIL}`, JSON.stringify({ total: 1, correct: 1 }));
     const legacy = createHmac("sha256", SECRET).update(`setname:${EMAIL}`).digest("hex");

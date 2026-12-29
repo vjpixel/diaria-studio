@@ -63,7 +63,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandFileArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts"; // #9911: fetch + process.exit sai 127 no Windows
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #3491: layout flat+nested
 import { hashHighlights } from "./lib/social-source-hash.ts";
@@ -298,6 +298,9 @@ export function parseSwapLinkArgs(argv: string[]): SwapLinkArgs {
   const args: Record<string, string> = {};
   let dryRun = false;
   let skipVerify = false;
+
+  // #17698: `--dry-run=1` não casa com o teste abaixo e o link seria gravado.
+  if (refuseDryRunValue(argv, "swap-destaque-link")) throw new CliExit(2);
 
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--dry-run") {

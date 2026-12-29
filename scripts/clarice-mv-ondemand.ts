@@ -86,7 +86,7 @@ import { planWave, parseDatesArg, parseTargetVolumeArg } from "./clarice-plan-wa
 import { clariceCycleDir, ensureDir, requireCycleArg } from "./lib/clarice-paths.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { DEFAULT_DASHBOARD_URL } from "./clarice-schedule-ramp.ts";
-import { getArg, getIntArg, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 
 loadProjectEnv();
@@ -270,6 +270,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 // #9911: runCli reconhece o CliExit que `verifyCohortList` lança — 130 no
 // Ctrl+C (fetches pagos abortados), 1 no erro fatal da API — e grava
 // process.exitCode, preservando os códigos de quando ela chamava process.exit.
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-mv-ondemand.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   runCli(() => main(), { onError: (err) => console.error(err instanceof Error ? err.message : err) });
 }

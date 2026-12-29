@@ -38,7 +38,7 @@ import "dotenv/config";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { parseEiaMeta } from "./lib/schemas/eia-meta.ts";
 import { dohFetch } from "./lib/doh-fetch.ts";
@@ -163,6 +163,7 @@ export async function pushEiaMetaForEdition(
 }
 
 async function main(): Promise<number | void> {
+  if (refuseDryRunValue(process.argv.slice(2), "backfill-eia-meta")) return 2; // #17711
   const args = process.argv.slice(2);
   const { values } = parseCliArgs(args);
 

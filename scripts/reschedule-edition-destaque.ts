@@ -18,7 +18,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 import { appendSocialPosts, readSocialPublished, type PostEntry } from "./lib/social-published-store.ts";
@@ -167,6 +167,7 @@ export function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
 }
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
+  if (refuseDryRunValue(argv, "reschedule-edition-destaque")) return 2; // #17711
   const { values, flags } = parseArgs(argv);
   const { reschedule: aammdd, destaque, at } = values;
   if (!aammdd || !destaque || !at || !/^d[1-3]$/.test(destaque)) {

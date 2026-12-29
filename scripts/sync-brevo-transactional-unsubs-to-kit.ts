@@ -10,7 +10,8 @@
 import { brevoGet } from "./lib/brevo-client.ts";
 import { kitFetch } from "./lib/kit-client.ts";
 import { getKitSubscriberByEmail, getSubscriberById, unsubscribeKitSubscriber } from "./lib/kit-subscribers.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, selectExits, onlyIdsMessage, retidosMessage, retencaoStore, type RetencaoStore, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts";
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, selectExits, onlyIdsMessage, retidosMessage, retencaoStore, ErroSemDadoPessoal, type RetencaoStore, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts";
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { registrarEAvisarAmbiguo } from "./lib/reinscricao-ambigua-alarm.ts"; // #16998
 import { fileURLToPath } from "node:url";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
@@ -98,11 +99,11 @@ export function transactionalUnsubDeps(brevoApiKey: string, kitApiKey: string): 
           method: "POST", body: opensFilter(blockedAt, cursor), config,
         });
         if (!Array.isArray(page?.subscribers) || typeof page.pagination?.has_next_page !== "boolean") {
-          throw new Error("filtro Kit inválido");
+          throw new ErroSemDadoPessoal("filtro Kit inválido");
         }
         return page;
       }, "leitores após descadastro Brevo");
-      if (result.descartadas) throw new Error("filtro Kit com identidades ausentes");
+      if (result.descartadas) throw new ErroSemDadoPessoal("filtro Kit com identidades ausentes");
       return new Set(result.emails.map(normalize));
     },
     unsubscribe: async (id) => { await pace(); await unsubscribeKitSubscriber(id, config); },
@@ -177,10 +178,16 @@ export async function syncTransactionalUnsubs(params: {
     }
     return cached;
   };
-  const warnFailure = () => {
-    // Não vazar identidade ou corpo da API nos logs da rodada.
+  const warnFailure = (e: unknown) => {
+    // Não vazar identidade ou corpo da API: a mensagem só passa quando é de
+    // falha nossa (#17767); das demais, só a classe e o código.
+    const { name, status, code } = (e ?? {}) as { name?: string; status?: unknown; code?: unknown };
+    const motivo =
+      e instanceof ErroSemDadoPessoal
+        ? maskForLog(e.message)
+        : [name ?? "erro", status, code].filter((v) => v !== undefined).join(" ");
     result.failed++;
-    log("warn: sincronização transacional Brevo→Kit falhou para um contato; tentar novamente na próxima rodada (#15789).");
+    log(`warn: sincronização transacional Brevo→Kit falhou para um contato (${motivo}); tentar novamente na próxima rodada (#15789).`);
   };
   const ambiguous = (id: number, motivo: AmbiguidadeMotivo) => {
     result.ambiguous++;
@@ -194,7 +201,7 @@ export async function syncTransactionalUnsubs(params: {
       if (!subscriber || subscriber.state !== "active") continue;
       if (undated.has(email)) { ambiguous(subscriber.id, "pedido_sem_data"); continue; }
       // Confirmou a inscrição depois do ÚLTIMO pedido: não é contra esta inscrição (#15827).
-      if (!Number.isFinite(Date.parse(subscriber.created_at))) throw new Error("cadastro Kit sem data");
+      if (!Number.isFinite(Date.parse(subscriber.created_at))) throw new ErroSemDadoPessoal("cadastro Kit sem data");
       const conferir = (saidaMs: number) => conferirInscricaoAposSaida(
         saidaMs,
         { ...subscriber, email_address: email },
@@ -224,8 +231,8 @@ export async function syncTransactionalUnsubs(params: {
       }
       result.eligible++;
       toCancel.push({ id: subscriber.id, email, brevoExit: spamStands ? "transactional_complaint" : "transactional_unsubscribe" });
-    } catch {
-      warnFailure();
+    } catch (e) {
+      warnFailure(e);
     }
   }
   const max = params.maxUnsubs ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
@@ -244,10 +251,10 @@ export async function syncTransactionalUnsubs(params: {
         // Releitura impede agir sobre quem deixou de estar ativo durante a consulta.
         if (await deps.getState(id) !== "active") continue;
         await deps.unsubscribe(id);
-        if (await deps.getState(id) !== "cancelled") throw new Error("cancelamento Kit não confirmado");
+        if (await deps.getState(id) !== "cancelled") throw new ErroSemDadoPessoal("cancelamento Kit não confirmado");
         result.cancelled++;
-      } catch {
-        warnFailure();
+      } catch (e) {
+        warnFailure(e);
         continue;
       }
       try {

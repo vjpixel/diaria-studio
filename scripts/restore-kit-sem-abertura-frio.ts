@@ -69,8 +69,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { conflictChainOriginalName } from "./lib/sync-conflict-copy.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { brevoPut } from "./lib/brevo-client.ts";
 import { findTagIdByName } from "./lib/kit-broadcasts.ts";
@@ -284,11 +285,11 @@ export async function runKitSemAberturaRestore(
   return { code: counts.falha > 0 ? 1 : 0, counts };
 }
 
-/** Lê todos os `kit-sem-abertura-log*.jsonl` (inclui os `-safeBackup-*` do OneDrive). */
+/** Lê todos os `kit-sem-abertura-log*.jsonl`, cópias de conflito inclusive (`-safeBackup-`, `.conflictN`). */
 export function readKitSemAberturaLogs(dir: string = dirname(DEFAULT_KIT_SEM_ABERTURA_LOG_PATH)): string[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
-    .filter((f) => /^kit-sem-abertura-log.*\.jsonl$/.test(f))
+    .filter((f) => /^kit-sem-abertura-log.*\.jsonl$/.test(conflictChainOriginalName(f) ?? f))
     .sort()
     .map((f) => readFileSync(resolve(dir, f), "utf8"));
 }
@@ -357,6 +358,7 @@ async function main(): Promise<void> {
   process.exitCode = result.code;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "restore-kit-sem-abertura-frio.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     process.stderr.write(`[restore-kit-sem-abertura-frio] erro fatal: ${(e as Error).message}\n`);

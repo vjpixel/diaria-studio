@@ -28,7 +28,7 @@ import { writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { parseArgs as parseArgsShared, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseArgsShared, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { GH_SPAWN_MAX_BUFFER } from "./lib/shared/gh-run.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -210,6 +210,7 @@ function parseArgs(argv: string[]): Record<string, string | boolean> {
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "regen-invariants")) { process.exitCode = 2; return; } // #17711
   const args = parseArgs(process.argv.slice(2));
   const label = (args.label as string) ?? DEFAULT_LABEL;
   const state = (args.state as string) ?? "closed";

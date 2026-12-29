@@ -21,7 +21,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 import {
   computeTouchByPhase,
   DEFAULT_STALL_MONTHS,
@@ -123,6 +123,7 @@ async function main(): Promise<void> {
   process.stdout.write(`${r.ok ? "registrado" : "falha ao registrar"}: ${rel}\n`);
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "calibration-touch-minutes-report.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(`[calibration-touch-minutes-report] erro: ${(e as Error).message}`);

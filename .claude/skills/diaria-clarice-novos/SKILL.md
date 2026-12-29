@@ -80,7 +80,7 @@ Passo 2 — `verify-emails-mv.ts --since {SINCE} --cycle {CICLO_ENVIO} [--confir
 
 Passo 3 — `clarice-build-segment.ts --group novos --since {SINCE} --cycle {CICLO_ENVIO} [--dry-run] [--force]`. Sem `--hold juridico` desde #10104 (decisão do editor, 13/10/2026): a reserva do cohort jurídico (#4542) deixou de ser aplicada e o orquestrador não confere mais `hold` no resumo. O antigo guard D4 não participa mais deste caminho (#5660).
 
-Passo 4 — `clarice-novos-resolve-key.ts --cycle {CICLO_ENVIO} --date {AAMMDD}` → `{KEY}` → `clarice-resolve-folder.ts --name "Clarice novos"` → `clarice-import-waves.ts --cycle {CICLO_ENVIO} --group novos --key {KEY} --label "Novos {DD/MM}" --folder-id {N} --execute` (a espera do processo assíncrono + reconciliação de contagem já é interna ao `--execute`, #4577 — o orquestrador não faz polling extra).
+Passo 4 (a `{KEY}` vem do Passo 3a, antes da seleção, #17687: `clarice-novos-resolve-key.ts --cycle {CICLO_ENVIO} --date {AAMMDD}`; fora de `--dry-run`) — `clarice-resolve-folder.ts --name "Clarice novos"` → `clarice-import-waves.ts --cycle {CICLO_ENVIO} --group novos --key {KEY} --label "Novos {DD/MM}" --folder-id {N} --execute` (a espera do processo assíncrono + reconciliação de contagem já é interna ao `--execute`, #4577 — o orquestrador não faz polling extra).
 
 Passo 5 — `clarice-novos-resolve-cycle.ts [--subject]` → `{CICLO_MENSAL}`/`{ASSUNTO}` → `clarice-schedule-group.ts --cycle {CICLO_ENVIO} [--content-cycle {CICLO_MENSAL}] --group novos --key {KEY} --subject '{ASSUNTO}' --create`. `--content-cycle` só quando os dois ciclos divergem.
 
@@ -94,5 +94,5 @@ Passo 7 — Relatório sempre gravado (`data/clarice-subscribers/novos-reports/{
 
 - **Cadência**: automática, 2x/dia, 09:00 + 18:00 BRT (`Diaria-Clarice-Novos`/`Diaria-Clarice-Novos-Tarde`, #5447 — antes 11:00+15:00 do #5140/#5185, antes 17:00 do #4941) — supera a antiga "~4×/semana manual" do #4347. Invocação manual continua disponível pra qualquer horário fora do padrão.
 - **1 máquina só armada** (decisão do editor, #4941 E4) — `data/` é link pro Google Drive; duas máquinas armadas na mesma janela de sync poderiam resolver a mesma `--key` e criar 2 campanhas. Sem lock novo pra isso — se for armar numa 2ª máquina, desarmar a 1ª antes.
-- **Idempotência de campanha**: `--key novos-{AAMMDD}` com sufixo `-2`/`-3`… se a rotina rodar mais de uma vez no mesmo dia (`clarice-novos-resolve-key.ts`). `--create` é idempotente por key (pula se já criada).
+- **Idempotência de campanha**: `--key novos-{AAMMDD}`, ou o maior sufixo do dia mais um se a rotina já rodou (`clarice-novos-resolve-key.ts`, que também conta as cópias de conflito de `group-campaigns.json`, #17687). A key sai antes de o Passo 3 gravar a seleção: arquivo ou cópia ilegível aborta (exit 1) sem prender contato; sem contato novo, só avisa. `--create` é idempotente por key (pula se já criada).
 - **Sync do Brevo é 1×/dia (08:30)** — quem fecha o furo de `sends_count` defasado é o guard queued/sent (`fetchSentCampaignListIds`), não a cadência. Nunca pular esse guard mesmo que pareça redundante numa rodada específica.

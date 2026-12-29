@@ -952,3 +952,66 @@ describe("runStage3 — imagens em paralelo (#14036)", () => {
     assert.deepEqual(result.destaques.map((d) => [d.destaque, d.lintOk]), [["d1", true], ["d2", false], ["d3", true]]);
   });
 });
+
+describe("runStage3 — API paga só na repetição em série (#17649)", () => {
+  const withLastResort = (p: string) =>
+    p.replace(/\\/g, "/").endsWith("platform.config.json")
+      ? JSON.stringify({ image_generator: "codex", image_generator_last_resort: "gemini" })
+      : JSON.stringify({ highlights: [1, 2, 3] });
+
+  it("passe paralelo leva --no-last-resort; a repetição não, mesmo sem sinal de limite de concorrência", async () => {
+    const gen = makeFakeImageGen((args) => (args.includes("--no-last-resort") ? fail(1, "login expirado") : ok("{}")));
+    const { exec } = makeFakeExec(happyHandlers());
+    const base = baseDeps({ exec, execAsync: gen.execAsync });
+    const deps = { ...base, readFile: (p: string) => (p.endsWith("platform.config.json") ? withLastResort(p) : base.readFile(p)) };
+    const result = await runStage3(["--edition", "260423"], deps);
+    assert.equal(result.code, 0);
+    assert.equal(gen.calls.length, 12);
+    assert.ok(gen.calls.slice(0, 6).every((a) => a.includes("--no-last-resort")));
+    assert.ok(gen.calls.slice(6).every((a) => !a.includes("--no-last-resort")));
+    // #17783: só a repetição em série pede o Codex sozinho.
+    assert.ok(gen.calls.slice(6).every((a) => a.includes("--serial-retry")));
+    assert.ok(gen.calls.slice(0, 6).every((a) => !a.includes("--serial-retry")));
+  });
+
+  it("--serial não tem passe paralelo: sem a flag", async () => {
+    const gen = makeFakeImageGen();
+    const { exec } = makeFakeExec(happyHandlers());
+    const base = baseDeps({ exec, execAsync: gen.execAsync });
+    const deps = { ...base, readFile: (p: string) => (p.endsWith("platform.config.json") ? withLastResort(p) : base.readFile(p)) };
+    await runStage3(["--edition", "260423", "--serial"], deps);
+    assert.ok(gen.calls.length > 0 && gen.calls.every((a) => !a.includes("--no-last-resort")));
+  });
+});
+
+describe("runStage3 — cota esgotada do agy (#17670)", () => {
+  // Mensagem real de 28/12/2026, seguida das linhas que a empurram para fora do tail.
+  const QUOTA = [
+    'RESOURCE_EXHAUSTED, HTTP 429: "You have exhausted your capacity on this model. Your quota will reset after 2h54m0s."',
+    ...Array.from({ length: 8 }, (_, i) => `codex: login expirado (${i})`),
+  ].join("\n");
+
+  it("429 com prazo de volta: sem repetição em série, e o erro cita quando a cota volta", async () => {
+    const gen = makeFakeImageGen(() => fail(1, QUOTA));
+    const { exec, calls } = makeFakeExec(happyHandlers());
+    const result = await runStage3(["--edition", "260423"], baseDeps({ exec, execAsync: gen.execAsync }));
+    assert.equal(result.code, 1);
+    assert.equal(gen.calls.length, 6);
+    assert.equal(calls.some((c) => c.args.includes("stage3_image_parallel_fallback")), false);
+    for (const d of result.destaques) assert.match(d.error ?? "", /cota esgotada, volta em 2h54m0s/);
+    assert.ok(result.notes.some((n) => n.includes("cota de imagem esgotada")));
+  });
+
+  it("429 de concorrência, sem prazo: continua repetindo", async () => {
+    const gen = makeFakeImageGen((_args, attempt) => (attempt === 1 ? fail(1, "RESOURCE_EXHAUSTED, HTTP 429: too many concurrent requests") : ok("{}")));
+    const { exec } = makeFakeExec(happyHandlers());
+    const result = await runStage3(["--edition", "260423"], baseDeps({ exec, execAsync: gen.execAsync }));
+    assert.equal(result.code, 0);
+    assert.equal(gen.calls.length, 12);
+  });
+
+  it("com a reserva entregando, a falha com cota no stderr ainda é repetida", () => {
+    assert.equal(shouldRetrySerially([{ ok: true, stderr: QUOTA }, { ok: false, stderr: QUOTA }]), true);
+    assert.equal(shouldRetrySerially([{ ok: true, stderr: "" }, { ok: false, stderr: QUOTA }]), false);
+  });
+});

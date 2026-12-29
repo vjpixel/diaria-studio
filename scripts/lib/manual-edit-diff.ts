@@ -39,6 +39,7 @@
  */
 
 import { BEEHIIV_BASE_URL } from "./edition-url.ts";
+import { locateIsolatedBoxRanges } from "./newsletter-parse.ts";
 
 /** Seções cujo conteúdo é preenchimento de template/pipeline, não texto revisável. */
 export const PIPELINE_OWNED_SECTIONS = ["É IA?", "ERRO INTENCIONAL", "SORTEIO", "PARA ENCERRAR"] as const;
@@ -106,24 +107,6 @@ export function normalizeNewsletterForComparison(md: string): string {
   return normalizeSelfUrls(out.join("\n"))
     .replace(/\n{3,}/g, "\n\n")
     .trim() + "\n";
-}
-
-/** Título (texto do link) da 1ª linha `**[...](...)**` de cada DESTAQUE N. */
-export function extractDestaqueTitles(md: string): Map<number, string> {
-  const titles = new Map<number, string>();
-  let current: number | null = null;
-  for (const line of md.split("\n")) {
-    const header = sectionHeaderName(line);
-    if (header) {
-      const m = header.match(/^DESTAQUE (\d+)$/);
-      current = m ? Number(m[1]) : null;
-      continue;
-    }
-    if (current === null || titles.has(current)) continue;
-    const t = line.trim().match(/^\*\*\[(.+?)\]\(/);
-    if (t) titles.set(current, t[1].trim());
-  }
-  return titles;
 }
 
 /** Nº de linhas de título (`**[...](...)**`) no bloco logo após cada cabeçalho DESTAQUE N. */
@@ -248,6 +231,8 @@ export interface SectionChange {
   /** Até 2 linhas de amostra de cada lado, cortadas em 120 chars. */
   sample_removed: string[];
   sample_added: string[];
+  /** 1ª linha adicionada inteira: quem publica mascara ANTES de cortar (#17639). */
+  first_added?: string;
 }
 
 function splitSections(md: string): Map<string, string[]> {
@@ -300,9 +285,35 @@ export function diffBySection(baseline: string, final: string): SectionChange[] 
       removed: removed.length,
       sample_removed: removed.slice(0, 2).map(cut),
       sample_added: added.slice(0, 2).map(cut),
+      ...(added[0] ? { first_added: added[0] } : {}),
     });
   }
   return changes;
+}
+
+/**
+ * Separa as caixas de divulgação (os blocos que o render trata como caixa) do
+ * resto do texto. Caixa é escolha de campanha do editor, não correção do texto
+ * da pipeline (#17639). Caixa colada no destaque, sem `---`, fica no texto e
+ * segue contando. Entrada já normalizada.
+ */
+export function splitDivulgacaoBoxes(md: string): { md: string; boxes: string[] } {
+  const ranges = locateIsolatedBoxRanges(md).sort((a, b) => a.start - b.start);
+  let rest = md;
+  for (const r of [...ranges].reverse()) rest = rest.slice(0, r.start) + rest.slice(r.end);
+  return { md: rest, boxes: ranges.map((r) => md.slice(r.start, r.end).trim()) };
+}
+
+/** Caixas que saíram × entraram, pareadas na ordem. Pura. */
+export function diffDivulgacaoBoxes(baseline: readonly string[], final: readonly string[]): string[] {
+  const removed = multisetMinus(baseline, final);
+  const added = multisetMinus(final, baseline);
+  const title = (box: string) => `"${box.split("\n")[0].replace(/\*\*/g, "").slice(0, 80)}"`;
+  return Array.from({ length: Math.max(removed.length, added.length) }, (_, i) => {
+    if (removed[i] === undefined) return `caixa incluída: ${title(added[i])}`;
+    if (added[i] === undefined) return `caixa removida: ${title(removed[i])}`;
+    return `caixa: ${title(removed[i])} → ${title(added[i])}`;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -569,6 +580,62 @@ export function matchDestaquesByUrl(pipeline: readonly DestaqueEntry[], final: r
     reorders: kept.filter((_, i) => !inOrder.has(i)),
     statusByFinalPosition,
     pipelineEntryOf,
+  };
+}
+
+export interface DestaqueBlockCascade {
+  /** N de `DESTAQUE N` no lado em que o bloco estava (final se `novo`). */
+  position: number;
+  side: "novo" | "removido";
+  url: string;
+}
+
+/**
+ * Prepara os dois textos pro `diffBySection` casando os destaques por URL
+ * (#17680). Bloco de destaque trocado, cortado ou promovido sai dos dois lados
+ * e é devolvido em `cascades`. Destaque mantido em outra posição tem o
+ * cabeçalho do baseline renumerado, pra comparar com o próprio texto. O bloco
+ * vai do cabeçalho ao 1º `---` ou próximo cabeçalho (depois vem a caixa).
+ * Destaque sem linha de título fica como está. Pura.
+ */
+export function alignDestaqueBlocks(
+  baseline: string,
+  final: string,
+): { baseline: string; final: string; cascades: DestaqueBlockCascade[] } {
+  const before = extractDestaques(baseline);
+  const after = extractDestaques(final);
+  const match = matchDestaquesByUrl(before, after);
+  const finalPositionOf = new Map([...match.pipelineEntryOf].map(([to, entry]) => [entry.position, to]));
+  const cascades: DestaqueBlockCascade[] = [
+    ...before
+      .filter((d) => !finalPositionOf.has(d.position))
+      .map((d) => ({ position: d.position, side: "removido" as const, url: d.url })),
+    ...after
+      .filter((d) => match.statusByFinalPosition.get(d.position) === "new")
+      .map((d) => ({ position: d.position, side: "novo" as const, url: d.url })),
+  ];
+  const rewrite = (md: string, side: DestaqueBlockCascade["side"], renumber: ReadonlyMap<number, number>): string => {
+    const drop = new Set(cascades.filter((c) => c.side === side).map((c) => c.position));
+    const out: string[] = [];
+    let dropping = false;
+    for (const line of md.split("\n")) {
+      const header = sectionHeaderName(line);
+      if (dropping && header === null && line.trim() !== "---") continue;
+      dropping = false;
+      const n = Number(header?.match(/^DESTAQUE (\d+)$/)?.[1] ?? NaN);
+      if (drop.has(n)) {
+        dropping = true;
+        continue;
+      }
+      const to = renumber.get(n);
+      out.push(to === undefined ? line : line.replace(/DESTAQUE \d+/, `DESTAQUE ${to}`));
+    }
+    return out.join("\n");
+  };
+  return {
+    baseline: rewrite(baseline, "removido", finalPositionOf),
+    final: rewrite(final, "novo", new Map()),
+    cascades,
   };
 }
 

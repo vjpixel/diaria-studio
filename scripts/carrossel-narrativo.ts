@@ -1,11 +1,15 @@
 #!/usr/bin/env tsx
 /**
  * carrossel-narrativo.ts (#16273) — produz o carrossel narrativo pintado de um
- * destaque, só pela assinatura do Codex (nunca por API paga).
+ * destaque, pelo gerador do uso (`image_generator_by_use.carrossel` ou `.video`,
+ * #17645): `agy` ou Codex, os dois por assinatura. Com o `agy` de principal, o
+ * Codex é a reserva. A API do Google só entra como último recurso, depois da
+ * falha real do Codex (#17649).
  *
  * Uso, um passo por vez (cada um pula o que já está pronto):
  *   npx tsx scripts/carrossel-narrativo.ts personagens --dir DIR [--refazer]   (gera a `referencia` da spec)
  *   npx tsx scripts/carrossel-narrativo.ts roteiro --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4]
+ *   npx tsx scripts/carrossel-narrativo.ts revisao --dir DIR [--cenas …]   (grava `revisao-N.jpg`, o que o revisor vê; folha recusada descarta o roteiro)
  *   npx tsx scripts/carrossel-narrativo.ts pintar  --dir DIR [--cenas …] [--refazer] [--paralelo 4]
  *   npx tsx scripts/carrossel-narrativo.ts montar  --dir DIR [--cenas …] [--cta CTA.jpg] [--python EXE]
  *   npx tsx scripts/carrossel-narrativo.ts juntar  --dir DIR   (só `"formato": "video"`: os slides viram um vídeo)
@@ -25,7 +29,8 @@
  * cena: o `roteiro` já é a pintura final e o `pintar` não se aplica. Com `"video"`
  * (até 5 cenas), 5 imagens por cena e o `juntar` faz o vídeo único, sem som e sem
  * numeração (`scripts/carrossel/video_unico.py`). Cada chamada do Codex que termina
- * sem imagem repete 1 vez.
+ * sem imagem repete 1 vez. Falhando de novo, vai a API do Google (#17649);
+ * uso registrado em `_internal/paid-image-usage.jsonl` da edição.
  */
 import "dotenv/config";
 import { spawn } from "node:child_process";
@@ -37,6 +42,13 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 // @ts-expect-error — módulo JS sem tipos
 import { generateWithCodex } from "./codex-image.js";
+// @ts-expect-error — módulo JS sem tipos
+import { generateWithGemini } from "./gemini-image.js";
+import { withCodexSlot, withCodexSlotIfAvailable, withCodexSolo, type CodexLockOptions } from "./lib/codex-solo-lock.ts";
+// @ts-expect-error — módulo JS sem tipos
+import { classifyAgyFailure, generateWithAntigravity } from "./antigravity-image.js";
+import { LAST_RESORT_GENERATOR, blocksLastResort, resolveImageFallbackForUse, resolveImageGenerator, resolveImageLastResort, runWithImageFallback, type CarouselImageUse, type ImageGeneratorConfig } from "./lib/image-backends.ts";
+import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadInstagramApiMaxSeconds } from "./lib/diaria/short-video.ts";
@@ -71,6 +83,7 @@ const H = 1350;
 /** Última linha de base do texto, que vai sobre a pintura em tela cheia. */
 const TEXT_BOTTOM = 560;
 const PAD = 80;
+const STORY_SIZE = [1728, 2160];
 
 /**
  * Teto técnico do Reels, da mesma fonte que o publicador (#17599). O carrossel
@@ -220,7 +233,7 @@ function runPython(python: string, args: string[], script = PY): Promise<string>
     p.on("error", (e) => fail(new Error(`${python}: ${e.message}`)));
     p.on("close", (code) => {
       if (code === 0) ok(out.trim());
-      else fail(new Error(`${basename(script)} ${args[0]} (exit ${code}): ${out.trim().slice(-600)}`));
+      else fail(Object.assign(new Error(`${basename(script)} ${args[0]} (exit ${code}): ${out.trim().slice(-600)}`), { pyExit: code }));
     });
   });
 }
@@ -236,9 +249,47 @@ export async function retryNoImage(fn: () => Promise<unknown>, warn: (msg: strin
   }
 }
 
-/** Uma imagem do Codex. As referências vão por uma pasta temporária: o CLI não aceita espaço no caminho. */
-async function codex(prompt: string, out: string, refs: string[], [final_width, final_height] = [1728, 2160]): Promise<void> {
-  const cfg = (JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as { codex?: object }).codex ?? {};
+/** Edição de `{edicao}/_internal/carrossel/{item}`; rodada avulsa usa a própria pasta. */
+export function carouselEditionContext(dir: string): { editionDir: string; edition: string | null } {
+  const inside = basename(dirname(dir)) === "carrossel" && basename(dirname(dirname(dir))) === "_internal";
+  const editionDir = inside ? dirname(dirname(dirname(dir))) : dir;
+  const name = basename(editionDir);
+  return { editionDir, edition: /^\d{6}$/.test(name) ? name : null };
+}
+
+/** `QUOTA` = cota de imagem esgotada; `CAPACITY` = servidor cheio na hora (falha em ~35 s e costuma passar na repetição). */
+function agyFailure(e: unknown): "QUOTA" | "CAPACITY" | undefined {
+  return (e as { agyFailure?: "QUOTA" | "CAPACITY" } | null)?.agyFailure ?? classifyAgyFailure(e instanceof Error ? e.message : String(e));
+}
+
+/** Cota do `agy` esgotada neste processo: as imagens seguintes vão direto ao Codex. */
+const agyState = { exhausted: false };
+
+export interface CarouselImageDeps {
+  /** Uso que escolhe o gerador (#17645). Padrão: `carrossel`. */
+  use?: CarouselImageUse;
+  agy?: (sd: object, out: string, cfg: object) => Promise<unknown>;
+  agyState?: { exhausted: boolean };
+  codex?: (sd: object, out: string, cfg: object) => Promise<unknown>;
+  gemini?: (sd: object, out: string, opts: object) => Promise<unknown>;
+  lock?: CodexLockOptions;
+  config?: ImageGeneratorConfig & { antigravity?: object; codex?: object; gemini?: { model?: string } };
+}
+
+/**
+ * Uma imagem: o `agy`, se for o principal do uso (#17645), o Codex (com a
+ * repetição) e, só se ele falhar, a API do Google (#17649). As referências vão por uma pasta temporária: o CLI não aceita
+ * espaço no caminho.
+ */
+export async function generateCarouselImage(
+  prompt: string, out: string, refs: string[], [final_width, final_height]: number[], dir: string, deps: CarouselImageDeps = {},
+): Promise<void> {
+  const config = deps.config ?? (JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as NonNullable<CarouselImageDeps["config"]>);
+  const { editionDir, edition } = carouselEditionContext(dir);
+  const lastResort = resolveImageLastResort(config, edition);
+  const use = deps.use ?? "carrossel";
+  const generator = resolveImageGenerator(config, use);
+  const fallback = resolveImageFallbackForUse(config, use);
   // Folha de 16 poses com a máquina ocupada passa dos 300 s do padrão.
   const timeout_seconds = 600;
   const tmp = mkdtempSync(join(tmpdir(), "carrossel-"));
@@ -249,8 +300,81 @@ async function codex(prompt: string, out: string, refs: string[], [final_width, 
       return f;
     });
     const t0 = Date.now();
-    await retryNoImage(() => generateWithCodex({ raw_prompt: prompt, final_width, final_height, max_aspect_mismatch: 1.04, reference_images }, out, { ...cfg, timeout_seconds }));
-    console.log(`${basename(out)}: ${Math.round((Date.now() - t0) / 1000)} s`);
+    const sd = { raw_prompt: prompt, final_width, final_height, max_aspect_mismatch: 1.04, reference_images };
+    const codex = () => (deps.codex ?? generateWithCodex)(sd, out, { ...(config.codex ?? {}), timeout_seconds });
+    const sidecar = `${out}.generator.json`;
+    rmSync(sidecar, { force: true });
+    const runCodex = async () => {
+      const lock = { onWait: () => keepProductionAlive(dir), ...deps.lock };
+      if (!lastResort) {
+        // #17783: a vaga avisa a repetição solo de outro processo que há geração em voo.
+        await retryNoImage(() => withCodexSlotIfAvailable(codex, lock));
+        return;
+      }
+      // #17649: antes de gastar, 1 repetição sozinha na máquina (entre processos).
+      try {
+        await withCodexSlot(codex, lock);
+      } catch (e) {
+        if (blocksLastResort(e)) throw e;
+        console.warn(`${(e as Error).message}; repetindo uma vez, sozinho, antes da API paga`);
+        await withCodexSolo(codex, lock);
+      }
+    };
+    const quota = deps.agyState ?? agyState;
+    const runAgy = async () => {
+      if (quota.exhausted) throw new Error("ANTIGRAVITY_QUOTA: cota de imagem do agy esgotada nesta rodada");
+      try {
+        // O agy não faz 4:5: na pintura única, 1.08 aceita o 3:4 (razão 1,067) e recusa 1:1 e 9:16. A folha
+        // de quadros do vídeo mantém a tolerância, porque o corte desalinha a grade.
+        // Corta só embaixo: o topo vazio é onde o texto do slide vai.
+        const agySd = use === "carrossel" ? { ...sd, max_aspect_mismatch: 1.08, crop_position: "top" } : sd;
+        const agy = () => (deps.agy ?? generateWithAntigravity)(agySd, out, config.antigravity ?? {});
+        await agy().catch((e: unknown) => {
+          // Outra imagem em paralelo pode ter esgotado a cota nesse meio-tempo.
+          if (agyFailure(e) !== "CAPACITY" || quota.exhausted) throw e;
+          console.warn(`${basename(out)}: agy sem capacidade no servidor; repetindo uma vez`);
+          return agy();
+        });
+      } catch (e) {
+        if (agyFailure(e) === "QUOTA") quota.exhausted = true;
+        throw e;
+      }
+    };
+    const runners: Record<string, (() => Promise<void>) | undefined> = { antigravity: runAgy, codex: runCodex };
+    const primary = runners[generator];
+    if (!primary) throw new Error(`gerador "${generator}" não produz o carrossel (válidos: ${Object.keys(runners).join(", ")})`);
+    const result = await runWithImageFallback({
+      generator,
+      fallback: fallback && runners[fallback] ? fallback : undefined,
+      runPrimary: primary,
+      runFallback: (fb) => runners[fb]!(),
+      onFallback: (fb, e) => {
+        keepProductionAlive(dir);
+        console.warn(`${basename(out)}: ${generator} falhou (${(e as Error).message}); indo para o ${fb}`);
+      },
+      lastResort,
+      onLastResort: (causes) => console.warn(`${basename(out)}: último recurso, API paga do Google. ${causes.join(" | ")}`),
+      runLastResort: async () => {
+        const before = readPaidImageUsage(editionDir).length;
+        try {
+          await (deps.gemini ?? generateWithGemini)(
+            {
+              ...sd,
+              // O Gemini não tem a ferramenta do Codex nomeada no início do prompt.
+              raw_prompt: prompt.replace(/^Use the built-in image generation tool exactly once\. /, ""),
+              aspect_ratio: final_width > final_height ? "4:3" : "4:5",
+              image_size: "2K",
+            },
+            out,
+            { paidAuthorized: true, model: config.gemini?.model, usage: { ledger: paidImageLedgerPath(editionDir), use: `carrossel ${basename(dir)}` } },
+          );
+        } finally {
+          logPaidImageUsage(editionDir, before, { edition, stage: 4, agent: "carrossel-narrativo" });
+        }
+      },
+    });
+    writeFileSync(sidecar, JSON.stringify({ generator: result.backend, generated_at: new Date().toISOString() }) + "\n");
+    console.log(`${basename(out)}: ${Math.round((Date.now() - t0) / 1000)} s (${result.backend})`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -279,6 +403,9 @@ export function keepProductionAlive(dir: string, parentPid: number = process.ppi
     console.warn(`[aviso] não renovei o sinal de vida em ${file}: ${(e as Error).message}`);
   }
 }
+
+/** Entra no hash da pintura: mudar o recorte das poses no pintura.py pede valor novo, senão a pintura antiga é reaproveitada. */
+const ENQUADRAMENTO = "pe-inteiro-17653";
 
 const sha = (...parts: Array<string | Buffer>) => {
   const h = createHash("sha256");
@@ -327,6 +454,30 @@ export function collectSlides(dir: string, cenas: NarrativeScene[], acceptWarnin
     if (rec.avisos && !acceptWarnings) throw new Error(`slide ${n} com aviso: ${rec.avisos}\nConferir prova-${n}.jpg e repetir com --aceitar-avisos, ou refazer a pintura (aviso de enquadramento: refazer o roteiro)`);
   });
   return slides;
+}
+
+/** Exit do `revisao` do pintura.py (RECUSADA) quando a folha não serve; ambiente quebrado sai com outro código. */
+export const SHEET_REFUSED = 3;
+
+/**
+ * Grava a folha que o revisor vê: recortada como o quadro final, ou como está no `desenho`. `false` = o pintura.py
+ * recusou a folha, que não dá para pintar nem montar. Outra falha (Python ou OpenCV) sobe (#17653).
+ */
+export async function writeReviewSheet(sheet: string, out: string, n: number, still: boolean, run: (args: string[]) => Promise<string | void>): Promise<boolean> {
+  // `desenho` é uma pintura parada.
+  if (still) {
+    await sharp(sheet).resize(1600).jpeg({ quality: 85 }).toFile(out);
+    return true;
+  }
+  try {
+    const avisos = await run(["revisao", sheet, out]);
+    if (avisos) console.warn(`cena ${n}: ${avisos}`);
+    return true;
+  } catch (e) {
+    if ((e as { pyExit?: number }).pyExit !== SHEET_REFUSED) throw e;
+    console.warn(`cena ${n}: ${(e as Error).message}; roteiro descartado`);
+    return false;
+  }
 }
 
 async function upload(dir: string, spec: NarrativeSpec, editionDir: string, acceptWarnings: boolean): Promise<number> {
@@ -383,8 +534,8 @@ async function main(): Promise<number> {
   }
   const { positional, values, flags } = parseArgs(process.argv.slice(2));
   const step = positional[0];
-  if (!values.dir || !["personagens", "roteiro", "pintar", "montar", "juntar", "subir"].includes(step ?? "")) {
-    console.error("Uso: carrossel-narrativo.ts personagens|roteiro|pintar|montar|juntar|subir --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4] [--cta F] [--edition-dir E] [--aceitar-avisos]");
+  if (!values.dir || !["personagens", "roteiro", "revisao", "pintar", "montar", "juntar", "subir"].includes(step ?? "")) {
+    console.error("Uso: carrossel-narrativo.ts personagens|roteiro|revisao|pintar|montar|juntar|subir --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4] [--cta F] [--edition-dir E] [--aceitar-avisos]");
     return 2;
   }
   const dir = resolve(values.dir);
@@ -408,10 +559,11 @@ async function main(): Promise<number> {
 
   const still = spec.formato === "desenho";
   const ref = spec.referencia ? at(spec.referencia) : null;
+  const use: CarouselImageUse = spec.formato === "desenho" ? "carrossel" : "video";
   if (step === "personagens") {
     if (!ref) throw new Error('a spec não tem "referencia"');
     if (existsSync(ref) && !redo) console.log("referencia já existe (use --refazer)");
-    else await codex(buildCastPrompt(spec), ref, [], [2160, 1600]);
+    else await generateCarouselImage(buildCastPrompt(spec), ref, [], [2160, 1600], dir, { use });
     return 0;
   }
   if (ref && !existsSync(ref)) throw new Error(`referencia não encontrada: ${ref}`);
@@ -428,7 +580,7 @@ async function main(): Promise<number> {
     skipped(ready);
     return report(
       await runPool(scenes.filter((n) => !ready.includes(n)), limit, async (n) => {
-        await codex(prompt(n), at(`roteiro-${n}.jpg`), ref ? [ref] : []).finally(() => keepProductionAlive(dir));
+        await generateCarouselImage(prompt(n), at(`roteiro-${n}.jpg`), ref ? [ref] : [], STORY_SIZE, dir, { use }).finally(() => keepProductionAlive(dir));
         dropPaint(n);
         writeFileSync(hashFile(n), hash(n));
       }),
@@ -439,7 +591,16 @@ async function main(): Promise<number> {
   if (step !== "subir" && step !== "juntar" && absent.length) throw new Error(`sem roteiro das cenas ${absent.join(", ")}`);
 
   const paintedFrom = (n: number) => join(wip, `tinta-${n}.sha`);
-  const storyboardHash = (n: number) => sha(readFileSync(at(`roteiro-${n}.jpg`)));
+  const storyboardHash = (n: number) => sha(ENQUADRAMENTO, readFileSync(at(`roteiro-${n}.jpg`)));
+
+  if (step === "revisao") {
+    for (const n of scenes) {
+      const [sheet, out] = [at(`roteiro-${n}.jpg`), at(`revisao-${n}.jpg`)];
+      // Sem o roteiro, o `roteiro` gera outro; o `produce` conta a ausência como reprovação.
+      if (!(await writeReviewSheet(sheet, out, n, still, (args) => runPython(python(), args)))) [sheet, out].forEach((f) => rmSync(f, { force: true }));
+    }
+    return 0;
+  }
 
   if (step === "pintar" && still) {
     console.log("formato desenho: o roteiro já é a pintura final, nada a pintar");
@@ -450,7 +611,9 @@ async function main(): Promise<number> {
     const badStoryboards: Array<{ item: unknown; error: Error }> = [];
     for (const n of scenes) {
       // Roteiro trocado (até à mão) invalida a pintura.
-      if (redo || staleScenes([n], (i) => readText(paintedFrom(i)), storyboardHash).length) dropPaint(n);
+      const outdated = staleScenes([n], (i) => readText(paintedFrom(i)), storyboardHash).length > 0;
+      if (outdated && !redo) console.warn(`[aviso] cena ${n}: pintura de outro roteiro ou de um enquadramento anterior, pintando de novo`);
+      if (redo || outdated) dropPaint(n);
       writeFileSync(paintedFrom(n), storyboardHash(n));
       const ks = [0, 1, 2, 3].filter((k) => !existsSync(paintFile(dir, n, k)));
       if (!ks.length) skipped([n]);
@@ -464,13 +627,13 @@ async function main(): Promise<number> {
       }
       todo.push(...ks.map((k) => ({ n, k })));
     }
-    const failures = await runPool(todo, limit, ({ n, k }) => codex(PAINT_PROMPT, paintFile(dir, n, k), [join(wip, `guia-${n}-${k}.jpg`)]).finally(() => keepProductionAlive(dir)));
+    const failures = await runPool(todo, limit, ({ n, k }) => generateCarouselImage(PAINT_PROMPT, paintFile(dir, n, k), [join(wip, `guia-${n}-${k}.jpg`)], STORY_SIZE, dir, { use }).finally(() => keepProductionAlive(dir)));
     return report([...badStoryboards, ...failures]);
   }
 
   if (step === "montar") {
     const old = staleScenes(scenes, (n) => readText(paintedFrom(n)), storyboardHash);
-    if (old.length) throw new Error(`pintura feita de outro roteiro nas cenas ${old.join(", ")}: rode "pintar --cenas ${old.join(",")}"`);
+    if (old.length) throw new Error(`pintura feita de outro roteiro, ou de um enquadramento anterior, nas cenas ${old.join(", ")}: rode "pintar --cenas ${old.join(",")}"`);
     await assertBrandSerifAvailable("carrossel-narrativo");
     const py = still ? "" : python();
     // Só o vídeo lê as pinturas sem texto: desenho e animado não as gravam (#16773).

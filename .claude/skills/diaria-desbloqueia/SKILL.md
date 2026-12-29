@@ -308,10 +308,11 @@ execução de {recorded_at} ("{motivo}") segue valendo, nenhuma mudança.`
 **Nunca** perguntar de novo O QUE o `bloqueio-execucao` já documenta.
 
 > **Não repetir a revisão quando nada mudou (#12546).** Toda candidata do
-> scan traz `semMudancaDesdeUltimaRevisao`. `true` = o último comentário da
-> issue já é um "Revisado por /diaria-desbloqueia" de autor confiável e o
-> `updatedAt` da issue não passou dele (nenhum comentário, label, edição ou
-> mudança de estado depois). Aí **não postar** um novo comentário de
+> scan traz `semMudancaDesdeUltimaRevisao`. `true` = o último comentário com
+> conteúdo (notas `diaria-sem-trabalho` no fim não contam, #17737) já é um
+> "Revisado por /diaria-desbloqueia" de autor confiável e não houve comentário,
+> label, edição ou mudança de estado depois, nem dependência fechada (essa dá
+> `false`). Aí **não postar** um novo comentário de
 > revisão, aqui nem no destino (b) do Passo 3b: a issue continua contada
 > como revisada no relatório (Passo 5), com a nota "sem mudança desde a
 > revisão anterior". O que o sinal não vê é o toggle em `data/`, então a

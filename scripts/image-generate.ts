@@ -2,8 +2,10 @@
  * image-generate.ts
  *
  * Converte um prompt editorial (_internal/02-d1-prompt.md) em prompt SD (positive + negative),
- * grava o JSON de prompt e chama o gerador configurado (#16277: só assinatura
- * ou ComfyUI local) para gerar a imagem.
+ * grava o JSON de prompt e chama o gerador configurado (#16277: assinatura ou
+ * ComfyUI local; API do Google só como último recurso, #17649) para gerar a imagem.
+ * `--no-last-resort`: para sem a API (passe paralelo do stage-3-run, que ainda
+ * vai repetir em série).
  *
  * Uso:
  *   npx tsx scripts/image-generate.ts \
@@ -34,13 +36,19 @@
 import 'dotenv/config';
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { IMAGE_FALLBACK_SCRIPTS, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, type ImageUse } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125
+import { IMAGE_FALLBACK_SCRIPTS, LAST_RESORT_SCRIPT, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, resolveImageLastResort, runWithImageFallback, type ImageUse } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125, #17649
+import { runImageScript } from "./lib/run-image-script.ts";
+import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
+// @ts-expect-error — módulo JS sem tipos
+import { PIPELINE_LAST_RESORT_FLAG } from "./lib/paid-image-flag.js";
+import { codexLockArgs } from "./lib/codex-solo-lock.ts";
 import { writeImageGeneratorSidecar } from "./lib/shared/image-generator-sidecar.ts"; // #9095
 import { logEvent } from "./lib/run-log.ts"; // #9095
+import { knownAgyVersion } from "./lib/agy-version.ts"; // #17705
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSdPrompt } from "./lib/schemas/image-generate.ts"; // #649
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { parsePlatformConfig } from "./lib/schemas/platform-config.ts"; // #4625 item 4
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -315,6 +323,8 @@ async function main() {
   const force = parsed.flags.has("force") || !!args["force"];
   // #14036: o 4x5 do mesmo destaque roda junto, com --force — não purgar o nativo.
   const keep4x5Nativo = parsed.flags.has("keep-4x5-nativo") || !!args["keep-4x5-nativo"];
+  // #17783: só o `stage-3-run.ts` passa, na repetição das que falharam em paralelo.
+  const serialRetry = parsed.flags.has("serial-retry") || !!args["serial-retry"];
 
   if (!editorialPath || !outDir || !destaque) {
     console.error(
@@ -467,12 +477,16 @@ async function main() {
   // #9095: backend que DE FATO gerou a imagem (muda se o fallback assumir).
   let effectiveGenerator: string = generator;
 
-  const runBackend = (script: string): void => {
-    execFileSync(
-      process.execPath, // node
-      [resolve(ROOT, "scripts", script), sdPromptPath, outJpgPath, filenamePrefix],
-      { stdio: "inherit", cwd: ROOT },
-    );
+  const edition = editionFromOutDir(normalizedOutDir);
+  // #17649: API do Google depois de todos; `--no-last-resort` = o chamador ainda vai repetir.
+  const lastResort = parsed.flags.has("no-last-resort") || args["no-last-resort"]
+    ? undefined
+    : resolveImageLastResort(platformCfg, edition);
+  const runBackend = (script: string, extra: string[] = []): void => {
+    // #17783: com a API paga à frente, só a repetição em série da Etapa 3 vai direto
+    // sozinha; os demais tentam em paralelo (o gate 4 gera 2x1 e 4x5 juntos).
+    const lockArgs = codexLockArgs(script, lastResort ? (serialRetry ? "solo" : "retry-solo") : undefined);
+    runImageScript(resolve(ROOT, "scripts", script), [sdPromptPath, outJpgPath, filenamePrefix, ...lockArgs, ...extra], ROOT);
   };
   try {
     // #9088/#15090/#16125: fallback opcional do gerador do uso (Codex com login
@@ -501,16 +515,33 @@ async function main() {
       },
       onFallback: (fbBackend, e) => {
         const code = (e as { status?: number }).status ?? 1;
-        console.error(`image-generate: ${generator} falhou — fallback configurado: ${fbBackend} (${IMAGE_FALLBACK_SCRIPTS[fbBackend]}).`);
+        const agyVersion = generator === "antigravity" ? knownAgyVersion() : undefined;
+        console.error(`image-generate: ${generator} falhou${agyVersion ? ` (agy ${agyVersion})` : ""} — fallback configurado: ${fbBackend} (${IMAGE_FALLBACK_SCRIPTS[fbBackend]}).`);
         // #9095: fallback visível no run-log (antes só no stderr).
         logEvent({
-          edition: editionFromOutDir(normalizedOutDir),
+          edition,
           stage: 3,
           agent: "image-generate",
           level: "warn",
-          message: `${generator} falhou (exit ${code}) para ${destaque} — fallback para ${fbBackend}`,
+          message: `${generator} falhou (exit ${code}${agyVersion ? `, agy ${agyVersion}` : ""}) para ${destaque} — fallback para ${fbBackend}`,
           details: { destaque, fallback: fbBackend, use: imageUse ?? null },
         }, ROOT);
+      },
+      lastResort,
+      runLastResort: () => {
+        const before = readPaidImageUsage(normalizedOutDir).length;
+        try {
+          runBackend(LAST_RESORT_SCRIPT, [
+            PIPELINE_LAST_RESORT_FLAG,
+            "--usage-ledger", paidImageLedgerPath(normalizedOutDir),
+            "--usage-use", `${imageUse ?? ratio} ${destaque}`,
+          ]);
+        } finally {
+          logPaidImageUsage(normalizedOutDir, before, { edition, stage: 3, agent: "image-generate", rootDir: ROOT });
+        }
+      },
+      onLastResort: (causes) => {
+        console.error(`image-generate: todos os geradores por assinatura falharam — último recurso: API paga do Google. ${causes.join(" | ")}`);
       },
     });
     effectiveGenerator = outcome.backend;
@@ -525,7 +556,8 @@ async function main() {
       details: { destaque, ratio, generator: effectiveGenerator, configured: generator },
     }, ROOT);
   } catch (e: unknown) {
-    console.error(`image-generate: ${noPaidFallbackMessage(generator, resolveImageFallbackForUse(platformCfg, imageUse))}`);
+    console.error(`image-generate: ${(e as Error).message}`);
+    console.error(`image-generate: ${noPaidFallbackMessage(generator, resolveImageFallbackForUse(platformCfg, imageUse), lastResort)}`);
     process.exit((e as { status?: number }).status ?? 1);
   }
 
@@ -567,6 +599,14 @@ async function main() {
 
     process.stdout.write(wideJpgPath + "\n");
   } else {
+    // #17649: o card 4:5 também registra quem o gerou.
+    if (portrait45) {
+      writeImageGeneratorSidecar(normalizedOutDir, `${destaque}-4x5`, {
+        generator: effectiveGenerator,
+        configured: generator,
+        fallback: effectiveGenerator !== generator,
+      });
+    }
     // #5136: branch não-wide (--ratio 1x1/4x5/master, uso manual/mensal) —
     // mesmo perfil de compressão in-place, pra nenhuma imagem publicada
     // escapar do re-encode.
@@ -581,7 +621,8 @@ async function main() {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "image-generate.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   main().catch((e: unknown) => {
     console.error(e instanceof Error ? e.message : String(e));
     process.exit(1);

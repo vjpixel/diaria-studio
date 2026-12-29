@@ -30,7 +30,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs, refuseDryRun } from "./lib/cli-args.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_DOCS_DIR = join(ROOT, "docs");
@@ -318,6 +318,7 @@ function main(): number {
   return 0;
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "docs-index.ts", ["write"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   try {
     process.exitCode = main();

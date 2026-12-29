@@ -59,7 +59,7 @@ import {
   intentionalErrorJsonPath,
   type IntentionalErrorJson,
 } from "./lib/intentional-errors.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { writeSentinel } from "./check-humanizer-social.ts";
 import { computeSectionHashes } from "./lib/social-lint-rules.ts";
 
@@ -606,6 +606,7 @@ function extractEditionId(editionDir: string): string {
 }
 
 async function main(): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "apply-factcheck-autofix")) { process.exitCode = 2; return; } // #17711
   const { values: args, flags } = parseArgs(process.argv.slice(2));
   if (!args["edition-dir"]) {
     console.error("Uso: apply-factcheck-autofix.ts --edition-dir data/editions/AAMMDD/ [--dry-run]");

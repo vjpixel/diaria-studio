@@ -246,6 +246,7 @@
     ]
   },
   "pass_through": [
+    "scripts/lib/close-kit-review.ts",
     "scripts/lib/diaria/pool-sources.ts",
     "scripts/lib/fact-check-extra-sources.ts",
     "scripts/refresh-destaque-sources.ts",

@@ -386,9 +386,12 @@ export function isCredentialEnvName(name: string): boolean {
 
 /** #16506: ambiente dos processos de teste — `cleanChildEnv` sem credencial
  *  nenhuma e com a barreira da suíte (marca, `.env` fora, preload de rede e
- *  `data/`). Máquina com `.env` carregado no shell roda como a CI. */
+ *  `data/`, diretório de segredos e cache de token vazios). Máquina com `.env` carregado no shell roda como a CI. */
 export function suiteChildEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const kept = Object.fromEntries(Object.entries(cleanChildEnv(env)).filter(([name]) => !isCredentialEnvName(name)));
+  // #17776: a suíte rodada dentro da cadeia noturna não pode anotar no registro de falhas dela.
+  delete kept.DIARIA_DOTENV_FAILURE_FILE;
+  delete kept.DIARIA_DOTENV_WORKTREES;
   return withTestSuiteBarrier(kept);
 }
 

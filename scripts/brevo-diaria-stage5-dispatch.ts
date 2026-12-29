@@ -87,7 +87,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveStage5MaxAdd } from "./lib/brevo-diaria-max-add.ts";
 import { readStore, DEFAULT_STORE_PATH, type BrevoDiariaContact } from "./lib/brevo-diaria-store.ts";
 import { tryResolveEditionDirArg } from "./lib/resolve-edition-dir-arg.ts"; // #9427
@@ -626,7 +626,8 @@ export function runStage5BrevoDispatchWithRecord(
 // CLI
 // ---------------------------------------------------------------------------
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "brevo-diaria-stage5-dispatch.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   const argv = process.argv.slice(2);
   const editionDirArg = getStringArg(argv, "edition-dir");
   if (!editionDirArg) {

@@ -144,6 +144,8 @@ import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 
 import {
   foraDoEscopoItem,
+  isComentarioSemTrabalho,
+  podeSerRevisao,
   resolveDesbloqueioEscopo,
   scanDesbloqueioCandidates,
   type ClaimDeOutraSessao,
@@ -151,6 +153,7 @@ import {
   type DesbloqueioIssueInput,
   type DesbloqueioScanReport,
   type ForaDoEscopoItem,
+  type TimelineDaIssue,
   type UltimoComentario,
 } from "./lib/desbloqueia-scan.ts";
 import { latestExecutionBlockFor } from "./lib/issue-decisions.ts";
@@ -310,6 +313,55 @@ export function ultimoComentarioDaThread(comments: unknown): UltimoComentario | 
 }
 
 /**
+ * #17737 — o último comentário COM CONTEÚDO da thread; `pulou` diz se havia
+ * comentário(s) `diaria-sem-trabalho` depois dele.
+ */
+export function ultimoComentarioComConteudo(comments: unknown): {
+  ultimoComentario: UltimoComentario | null;
+  pulou: boolean;
+} {
+  const lista = Array.isArray(comments) ? comments : [];
+  let fim = lista.length;
+  while (fim > 0) {
+    const c = ultimoComentarioDaThread(lista.slice(0, fim));
+    if (!c || !isComentarioSemTrabalho(c)) break;
+    fim--;
+  }
+  return { ultimoComentario: ultimoComentarioDaThread(lista.slice(0, fim)), pulou: fim < lista.length };
+}
+
+const TIMELINE_QUERY =
+  "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){" +
+  "lastEditedAt timelineItems(last:100){pageInfo{hasPreviousPage} nodes{__typename " +
+  "... on IssueComment{createdAt lastEditedAt body authorAssociation}}}}}}";
+
+/** #17737 — `null` em qualquer falha (o miolo conta como mudança). */
+function fetchTimeline(issueNumber: number, repo: string, cwd: string, runGh: GhRunFn): TimelineDaIssue | null {
+  const [owner, name] = repo.split("/");
+  const result = runGh(
+    ["api", "graphql", "-f", `query=${TIMELINE_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${issueNumber}`],
+    cwd,
+  );
+  try {
+    if (result.status !== 0) throw new Error(result.stderr.trim() || `status ${result.status ?? "null"}`);
+    const issue = JSON.parse(result.stdout).data.repository.issue;
+    const { nodes, pageInfo } = issue.timelineItems;
+    if (!Array.isArray(nodes)) throw new Error("resposta sem timelineItems.nodes");
+    if (nodes.some((n) => typeof n?.__typename !== "string")) throw new Error("nó ilegível em timelineItems.nodes");
+    return {
+      lastEditedAt: issue.lastEditedAt ?? null,
+      incompleta: pageInfo?.hasPreviousPage !== false,
+      items: nodes,
+    };
+  } catch (err) {
+    console.error(
+      `[desbloqueia-scan] timeline de #${issueNumber} não lida (conta como mudança): ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return null;
+  }
+}
+
+/**
  * #12388 — um comentário da thread como o coordenador precisa lê-lo: autor e
  * data além do corpo. Só autor confiável (o MESMO filtro de
  * `trustedCommentBodies`, #9752 / regra 30 do dispatch): comentário de conta
@@ -383,6 +435,8 @@ export function resolveDependencyStates(
   openNumbers: ReadonlySet<number>,
   cwd: string,
   runGh: GhRunFn = spawnGhSync,
+  /** #17737 — se dado, recebe o `closedAt` das fechadas. */
+  closedAt?: Map<number, string>,
 ): Map<number, DependencyState> {
   const out = new Map<number, DependencyState>();
   for (const n of new Set(wanted)) {
@@ -390,7 +444,7 @@ export function resolveDependencyStates(
       out.set(n, "open");
       continue;
     }
-    const result = runGh(["issue", "view", String(n), "--json", "state"], cwd);
+    const result = runGh(["issue", "view", String(n), "--json", "state,closedAt"], cwd);
     if (result.status !== 0) {
       // `gh` falha tanto pra issue inexistente quanto pra rede caída. Os dois
       // viram `missing`, que NUNCA desbloqueia — a direção segura: na dúvida,
@@ -400,7 +454,8 @@ export function resolveDependencyStates(
       continue;
     }
     try {
-      const state = (JSON.parse(result.stdout) as { state?: unknown }).state;
+      const { state, closedAt: fechada } = JSON.parse(result.stdout) as { state?: unknown; closedAt?: unknown };
+      if (state === "CLOSED" && typeof fechada === "string") closedAt?.set(n, fechada);
       out.set(n, state === "CLOSED" ? "closed" : state === "OPEN" ? "open" : "missing");
     } catch {
       out.set(n, "missing");
@@ -628,7 +683,8 @@ export function runDesbloqueioScan(
     const bloco = latestExecutionBlockFor(comments);
     if (bloco?.condicao.tipo === "depends_on") deps.push(bloco.condicao.issue);
   }
-  const dependencyStates = resolveDependencyStates(deps, openNumbers, cwd, runGh);
+  const dependencyClosedAt = new Map<number, string>();
+  const dependencyStates = resolveDependencyStates(deps, openNumbers, cwd, runGh, dependencyClosedAt);
 
   // #16606 — claim de sessão que o lifecycle mostra encerrada não conta (#13172).
   const endedSessions = endedSessionsFromLifecycle(readSessionLifecycleEvents(cwd));
@@ -648,6 +704,12 @@ export function runDesbloqueioScan(
   const inputs: DesbloqueioIssueInput[] = fetched.map(({ issue, comments, ultimoComentario, raw, error }) => {
     const bloco = error ? null : latestExecutionBlockFor(comments);
     const depIssue = bloco?.condicao.tipo === "depends_on" ? bloco.condicao.issue : null;
+    // #17737 — a timeline só é lida com comentário marcado no fim de uma possível revisão.
+    const conteudo = ultimoComentarioComConteudo(raw);
+    const fechadas = [...parseDependsOn(issue.body, issue.number), ...(depIssue === null ? [] : [depIssue])]
+      .map((n) => dependencyClosedAt.get(n))
+      .filter((d): d is string => d !== undefined)
+      .sort();
     return {
       number: issue.number,
       title: issue.title,
@@ -657,11 +719,19 @@ export function runDesbloqueioScan(
       author: issue.restAuthor,
       updatedAt: issue.updatedAt,
       comments,
+      semTrabalhoDepois: conteudo.pulou
+        ? {
+            timeline: podeSerRevisao(conteudo.ultimoComentario)
+              ? fetchTimeline(issue.number, scanRepo, cwd, baseRunGh)
+              : null,
+          }
+        : null,
+      dependenciaFechadaEm: fechadas.at(-1) ?? null,
       commentsFetchError: error,
       bodyDependencyStates: dependencyStates,
       dependencyState: depIssue === null ? null : (dependencyStates.get(depIssue) ?? "missing"),
       incluirEngavetadas: opts.incluirEngavetadas,
-      ultimoComentario,
+      ultimoComentario: conteudo.pulou ? conteudo.ultimoComentario : ultimoComentario,
       claimDeOutraSessao: claimDeOutra(issue.number, raw),
     };
   });

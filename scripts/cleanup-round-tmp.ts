@@ -24,7 +24,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, un
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { getArg, hasFlag, isMainModule, applyCliAction } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, applyCliAction, refuseDryRun } from "./lib/cli-args.ts";
 
 const LOG_PREFIX = "[cleanup-round-tmp]";
 const ROUND_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -186,4 +186,5 @@ function main(argv: string[]): number {
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "cleanup-round-tmp.ts", ["create"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) process.exitCode = main(process.argv.slice(2));

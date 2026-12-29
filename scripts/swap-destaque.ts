@@ -65,6 +65,8 @@
  *     --demote d3 \
  *     --drop
  *
+ *   # Classificar o impacto negativo do promovido (#17636): --negative-impact sim|nao
+ *
  *   # Dry-run:
  *   npx tsx scripts/swap-destaque.ts \
  *     --edition 260623 \
@@ -102,7 +104,7 @@ import {
 import { execFileSync } from "node:child_process";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { assertSimpleArgValues, isMainModule, parseArgsSimple, refuseDryRunValue } from "./lib/cli-args.ts";
 import { normalizeItemTitle } from "./lib/strip-publisher-suffix.ts"; // #9381
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #3491: layout flat+nested
 import { writeFilesVerified, type VerifiedWrite } from "./lib/write-files-verified.ts"; // #9173
@@ -112,6 +114,7 @@ import { planPublicImagesInvalidation, publicImagesInvalidatedWarning } from "./
 import { clearCarouselKeepArt, updateCarouselKeepArtFile } from "./lib/carousel-keep-art.ts"; // #11213
 import { invalidateStage4D1Capture } from "./lib/stage4-capture-state.ts"; // #12589
 import { destaqueCropReviewStep, destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955, #14966
+import { NO_UNDO_JOURNAL_ENV, recordUndoOnExit } from "./lib/destaque-undo-journal.ts"; // #17637
 import { lintIntroCount, replaceIntroClaimedCount } from "./lib/newsletter-count.ts"; // #9601
 import { ALL_SECTION_NAMES_PATTERN, sectionHeaderRegex } from "./lib/section-naming.ts"; // #9601
 import { extractTitlesFromMd } from "./insert-titulo-subtitulo.ts"; // #9601
@@ -152,6 +155,12 @@ import {
   finalizeProvisionalTitulos,
   type PendingTitulo,
 } from "./lib/titulo-provisional.ts"; // #9601 review PR #9666
+import {
+  classifyPromotedHighlight,
+  parseNegativeImpactFlag,
+  unclassifiedWarning,
+  type NegativeImpactStatus,
+} from "./lib/negative-impact-classification.ts"; // #17636
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -184,6 +193,8 @@ export interface SwapArgs {
   force?: boolean;
   /** #14502: override de `data/past-editions.md` (teste). */
   pastEditionsPath?: string;
+  /** #17636: `--negative-impact sim|nao`; ausente = o editor não classificou. */
+  negativeImpact?: boolean;
 }
 
 export interface SwapResult {
@@ -214,6 +225,8 @@ export interface SwapResult {
   };
   rerenders_needed: string[];
   next_steps?: string[]; // #14542: alias compatível com os demais comandos do gate
+  /** #17636: classificação que o destaque promovido ficou gravada. */
+  negative_impact?: NegativeImpactStatus;
   /**
    * #11529: para onde foram os artefatos do rebaixado (`dir: null` = não havia
    * nada a guardar). Restaurar com `--restore dN`.
@@ -1062,30 +1075,37 @@ export function swapCappedCountWarnings(
 // CLI arg parsing
 // ---------------------------------------------------------------------------
 
-export function parseSwapArgs(argv: string[]): SwapArgs {
-  const args: Record<string, string> = {};
-  let dryRun = false;
-  let drop = false;
-  let force = false;
+/** #17659: flags de valor; aceitam `--flag valor` e `--flag=valor`. */
+const VALUE_FLAGS = [
+  "edition", "edition-dir", "editions-dir", "promote", "demote", "demote-to",
+  "past-editions", "negative-impact", "restore", "from",
+] as const;
 
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--dry-run") {
-      dryRun = true;
-      continue;
-    }
-    if (argv[i] === "--drop") {
-      drop = true;
-      continue;
-    }
-    if (argv[i] === "--force") {
-      force = true; // #14502
-      continue;
-    }
-    if (argv[i].startsWith("--") && i + 1 < argv.length) {
-      args[argv[i].slice(2)] = argv[i + 1];
-      i++;
-    }
+/** Sai com 2 em flag de valor sem valor, em vez de ignorá-la e seguir no default. */
+function readValueFlags(argv: string[]): Record<string, string> {
+  const args = parseArgsSimple(argv);
+  try {
+    // `--negative-impact` sem valor tem mensagem própria (parseNegativeImpactFlag).
+    const required = VALUE_FLAGS.filter((k) => k !== "negative-impact");
+    assertSimpleArgValues(argv, args, required);
+    const empty = required.find((k) => args[k] === "");
+    if (empty) throw new Error(`--${empty} foi passado sem valor (ex: "--${empty} <valor>").`);
+  } catch (e) {
+    console.error(`Erro: ${(e as Error).message}`);
+    process.exit(2);
   }
+  return args;
+}
+
+const hasArg = (argv: string[], flag: string): boolean => argv.some((a) => a === flag || a.startsWith(`${flag}=`));
+
+export function parseSwapArgs(argv: string[]): SwapArgs {
+  // `--dry-run=x` não casa com o `--dry-run` abaixo e o swap escreveria de verdade.
+  if (refuseDryRunValue(argv, "swap-destaque")) process.exit(2);
+  const args = readValueFlags(argv);
+  const dryRun = argv.includes("--dry-run");
+  const drop = argv.includes("--drop");
+  const force = argv.includes("--force"); // #14502
 
   if (!args.edition) {
     console.error("Erro: --edition AAMMDD é obrigatório");
@@ -1104,6 +1124,16 @@ export function parseSwapArgs(argv: string[]): SwapArgs {
 
   if (!args.demote) {
     console.error("Erro: --demote d{1|2|3} é obrigatório");
+    process.exit(2);
+  }
+
+  let negativeImpact: boolean | undefined;
+  try {
+    // flag sem valor (último argumento) não entra em `args`: recusar em vez de ignorar.
+    const raw = hasArg(argv, "--negative-impact") ? (args["negative-impact"] ?? "") : undefined;
+    negativeImpact = parseNegativeImpactFlag(raw, "--negative-impact");
+  } catch (e) {
+    console.error(`Erro: ${(e as Error).message}`);
     process.exit(2);
   }
 
@@ -1173,6 +1203,7 @@ export function parseSwapArgs(argv: string[]): SwapArgs {
     drop,
     demoteTo,
     dryRun,
+    ...(negativeImpact !== undefined ? { negativeImpact } : {}),
     ...(force ? { force } : {}),
     ...(args["past-editions"] ? { pastEditionsPath: args["past-editions"] } : {}),
   };
@@ -1189,12 +1220,9 @@ export function parseSwapArgs(argv: string[]): SwapArgs {
  * finalizar (D{N} em placeholder) — o marcador fica com o que restou.
  */
 function finalizeTituloMain(argv: string[]): void {
-  const get = (k: string): string | undefined => {
-    const i = argv.indexOf(k);
-    return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
-  };
-  const editionDirArg = get("--edition-dir");
-  const edition = get("--edition");
+  const args = readValueFlags(argv);
+  const editionDirArg = args["edition-dir"];
+  const edition = args.edition;
   if (!editionDirArg && !edition) {
     console.error("Uso: swap-destaque.ts --finalize-titulo (--edition-dir <path> | --edition AAMMDD)");
     process.exit(2);
@@ -1360,18 +1388,15 @@ function readBackupDir(dir: string): FoundBackup {
  * destino recusa sem `--force`.
  */
 function restoreMain(argv: string[]): void {
-  const get = (k: string): string | undefined => {
-    const i = argv.indexOf(k);
-    return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
-  };
-  const posRaw = get("--restore");
+  const args = readValueFlags(argv);
+  const posRaw = args.restore;
   if (!posRaw || !["d1", "d2", "d3"].includes(posRaw)) {
     console.error("Uso: swap-destaque.ts --restore d{1|2|3} (--edition-dir <path> | --edition AAMMDD) [--from <dir>] [--force]");
     process.exit(2);
   }
   const position = Number(posRaw.slice(1)) as 1 | 2 | 3;
-  const editionDirArg = get("--edition-dir");
-  const edition = get("--edition");
+  const editionDirArg = args["edition-dir"];
+  const edition = args.edition;
   if (!editionDirArg && !edition) {
     console.error("Erro: --edition-dir <path> ou --edition AAMMDD é obrigatório");
     process.exit(2);
@@ -1391,7 +1416,7 @@ function restoreMain(argv: string[]): void {
   const current = highlights[position - 1];
   const currentUrl = current ? extractUrl(current) : "";
 
-  const fromArg = get("--from");
+  const fromArg = args.from;
   let backup: FoundBackup | null;
   if (fromArg) {
     try {
@@ -1436,6 +1461,7 @@ function restoreMain(argv: string[]): void {
     console.error(`Erro: já existem no destino (use --force para sobrescrever): ${conflicts.join(", ")}`);
     process.exit(1);
   }
+  recordUndoOnExit(editionDir, "swap-destaque-restore"); // #17637
   let displacedInfo: DisplacedRestoreInfo | null = null;
   if (fromArg && !urlsMatch(backup.manifest.url, currentUrl)) {
     // Validate the backup before changing the slot. Reuse the normal swap so
@@ -1464,7 +1490,11 @@ function restoreMain(argv: string[]): void {
     try {
       childStdout = execFileSync(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url),
         "--edition", edition ?? "000000", "--edition-dir", editionDir,
-        "--promote", `${bucket}:${idx}`, "--demote", `d${position}`], { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
+        "--promote", `${bucket}:${idx}`, "--demote", `d${position}`], {
+        stdio: ["ignore", "pipe", "inherit"],
+        encoding: "utf8",
+        env: { ...process.env, [NO_UNDO_JOURNAL_ENV]: "1" }, // #17637: este processo registra o restore inteiro
+      });
     } catch (e) {
       console.error(`Erro: o swap filho do --restore --from falhou (${(e as Error).message.split("\n")[0]}); nada foi restaurado.`);
       console.error(rollbackRestoreSeed(approvedPath, seed));
@@ -1507,11 +1537,23 @@ function restoreMain(argv: string[]): void {
 }
 
 function main(): void {
+  // #17698: estes dois modos não simulam; com `--dry-run` recusam em vez de gravar.
+  const mode = process.argv.includes("--finalize-titulo")
+    ? "--finalize-titulo"
+    : hasArg(process.argv, "--restore") ? "--restore" : null;
+  if (mode) {
+    const argv = process.argv.slice(2);
+    if (refuseDryRunValue(argv, "swap-destaque")) process.exit(2);
+    if (argv.includes("--dry-run")) {
+      console.error(`[swap-destaque] ${mode} não simula: rode sem --dry-run. Nada foi feito (#17698).`);
+      process.exit(2);
+    }
+  }
   if (process.argv.includes("--finalize-titulo")) {
     finalizeTituloMain(process.argv.slice(2));
     return;
   }
-  if (process.argv.includes("--restore")) {
+  if (hasArg(process.argv, "--restore")) {
     restoreMain(process.argv.slice(2));
     return;
   }
@@ -1697,6 +1739,17 @@ function main(): void {
     (result.warnings ??= []).push(w);
   }
 
+  // #17636: no dry-run classifica uma cópia; o run real regrava no approved.
+  result.negative_impact = classifyPromotedHighlight(
+    toHighlightItem(JSON.parse(JSON.stringify(promotedItem)), demotePosition, promote.bucket),
+    args.negativeImpact,
+  );
+  if (result.negative_impact === "sem_classificacao") {
+    const warning = unclassifiedWarning(demotePosition, promotedTitle);
+    console.error(`AVISO: ${warning}`);
+    (result.warnings ??= []).push(warning);
+  }
+
   const keepArtSwapOperation = `swap trocou a história de d${demotePosition} (remover essa chave)`;
 
   // #14727: diversidade de domínio (#5735) medida já na troca — antes só o
@@ -1791,6 +1844,7 @@ function main(): void {
   // -------------------------------------------------------------------------
   // EXECUTE MUTATIONS
   // -------------------------------------------------------------------------
+  recordUndoOnExit(editionDir, "swap-destaque"); // #17637
 
   // 1. Mutate 01-approved.json
   const swapResult = swapInApprovedJson(
@@ -1805,6 +1859,7 @@ function main(): void {
     console.error(`Erro ao aplicar swap em 01-approved.json: ${swapResult.reason}`);
     process.exit(1);
   }
+  classifyPromotedHighlight((approvedData.highlights as unknown[])[demotePos], args.negativeImpact); // #17636
   // #9173: escritas de conteúdo acumuladas e gravadas num LOTE verificado
   // (writeFilesVerified) antes de apagar imagens/prompts.
   const pendingWrites: VerifiedWrite[] = [
@@ -1843,6 +1898,9 @@ function main(): void {
         );
         process.exit(1);
       }
+    }
+    if (cappedSynced) {
+      classifyPromotedHighlight((approvedCappedData.highlights as unknown[])[demotePos], args.negativeImpact); // #17636
     }
     pendingWrites.push({
       path: approvedCappedPath,

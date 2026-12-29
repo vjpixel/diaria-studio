@@ -5,21 +5,43 @@
 fallback (o fallback do fallback nunca roda; sem a chave, `codex`). Também pode
 ser escolhido em `codex.fallback`.
 
-## Nenhuma imagem por API paga (#16277)
+## API paga só como último recurso (#16277, #17649)
 
-Regra do editor (22/12/2026): toda imagem sai por assinatura, `agy` ou Codex
-(ou pelo ComfyUI local). `gemini`, `openai` e `cloudflare` são recusados como
-gerador ou fallback no schema, no resolvedor, no preflight e no invariante
-`image-generator-key-set`. Os scripts `gemini-image.js`, `openai-image.js` e
-`cloudflare-image.js` só rodam à mão, com `--allow-paid-api`. Texto (tradução,
-monitor GEO) segue pela API.
+Regra do editor: toda imagem sai por assinatura, `agy` ou Codex (ou pelo
+ComfyUI local). Desde 28/12/2026 a API do Google entra como último recurso, só
+depois da falha real de todos os geradores anteriores daquele uso
+(`"image_generator_last_resort": "gemini"`, a partir da edição
+`image_generator_last_resort_from`). `gemini` em qualquer outra chave,
+`openai` e `cloudflare` são recusados no schema, no resolvedor, no preflight e
+no invariante `image-generator-key-set`. À mão, os três scripts pagos só rodam
+com `--allow-paid-api`; a pipeline usa `--pipeline-last-resort`, aceito só
+pelo `gemini-image.js`. Texto (tradução, monitor GEO) segue pela API.
 
-| Uso | Gerador | Reserva |
-|---|---|---|
-| É IA? (`eia`) | `agy` | Codex |
-| Destaque 2:1 (`2x1`) | `agy` | Codex |
-| Card 4:5 (`4x5`) | `agy` | Codex |
-| `1x1` e `master` (manuais) | `agy` | Codex |
+| Uso | 1º | 2º | Último |
+|---|---|---|---|
+| É IA? (`eia`) | `agy` (repete 1 vez se falhar em menos de 30 s) | Codex | API do Google |
+| Destaque 2:1 (`2x1`) | `agy` | Codex | API do Google |
+| Card 4:5 (`4x5`) | `agy` | Codex | API do Google |
+| Carrossel ilustrado (`carrossel`, #17645) | `agy` (repete 1 vez só em HTTP 503) | Codex (repete 1 vez, sozinho na máquina) | API do Google |
+| Vídeo único (`video`) | Codex (repete 1 vez, sozinho na máquina) | nenhum | API do Google |
+| `1x1` e `master` (manuais) | `agy` | Codex | API do Google |
+
+Gerador morto por sinal (inclusive o CLI por baixo, exit 128+N) e falha ao
+remontar o prompt da reserva não autorizam a API. No carrossel a repetição do
+Codex espera as outras gerações da máquina terminarem
+(`scripts/lib/codex-solo-lock.ts`, `~/.cache/diaria-codex-lock`); sem a trava no
+prazo a imagem falha, sem API.
+
+No `stage-3-run.ts`, o passe paralelo não usa a API (`--no-last-resort`): a
+falha pode ser só de concorrência, e a repetição em série é que pode pagar.
+
+Custo estimado por imagem (`gemini-nano-banana-2.1`,
+https://ai.google.dev/gemini-api/docs/pricing, 29/12/2026): US$ 0,0336 em 1K
+(É IA?, 2:1) e US$ 0,0504 em 2K (4:5, carrossel). Sem teto no código; o limite
+é o do projeto no AI Studio, compartilhado com os embeddings. Cada uso fica em
+`_internal/paid-image-usage.jsonl` da edição, no run-log, no sidecar da imagem
+e no aviso do gate da Etapa 4 e da prévia do `/diaria-carrossel`. Sem
+`GEMINI_API_KEY` a etapa para com erro, como antes.
 
 O editor passou o `agy` a principal em 28/12/2026 (#17651) para reduzir a cota
 do Codex. No teste às cegas da #17308 (7 pares por formato), a preferência deu
@@ -33,7 +55,8 @@ empate técnico, e ele não publicaria 3 imagens do `agy` e 1 do Codex.
   as que faltam. O `agy usage` não mostra esse limite.
 - **Tempo:** uma chamada que gerou três imagens levou 160 s; por isso
   `timeout_seconds` é 240. Somado aos 300 s do Codex de reserva, fica abaixo dos
-  10 minutos que a Etapa 3 espera pelo É IA?.
+  10 minutos que a Etapa 3 espera pelo É IA?; por isso a repetição do `agy`
+  antes da API só acontece quando ele falha em menos de 30 s.
 
 Se o 4:5 voltar para o Codex, o `agy` não entra de reserva nele
 (`resolveImageFallbackForUse`).
@@ -61,7 +84,7 @@ O preflight do Stage 0 roda `agy usage` (mesmo ambiente reduzido da geração) e
 `codex login status`, e só bloqueia um stage quando algum uso dele fica sem
 gerador. O backend que de fato gerou fica no sidecar do hero
 (`04-d{N}-generator.json`) e, no É IA?, em `ai_backend` do `01-eia-meta.json`.
-Falha do gerador e da reserva é erro.
+Falha de toda a cadeia é erro, com a causa de cada gerador.
 
 Contrato: `node scripts/antigravity-image.js <promptJson> <outJpg> [prefix] [--ref IMG ...]`.
 O prefixo é aceito por compatibilidade. Cada execução cria um diretório
@@ -82,11 +105,14 @@ O subprocesso também recebe um HOME descartável (#16382), criado a cada
 chamada com só a credencial do `agy` (`AGY_CREDENTIAL_FILES`, link para o
 original; cópia 600 onde não dá para criar link) e apagado ao final, inclusive
 em erro e sinal; a pasta de trabalho temporária da geração segue a mesma regra.
+No Linux, sem `SSH_CONNECTION` e com token em arquivo, o subprocesso recebe um
+valor local nessa variável: sem ela o `agy` ignora o arquivo (#17753).
 A limpeza nunca derruba a geração nem o preflight: se a pasta estiver em uso, o
 script tenta por cerca de 2 s, avisa no stderr e tenta mais uma vez, por 200 ms,
 na saída do processo. Um sinal recebido durante trecho síncrono (o `agy usage`
 do preflight) só é atendido quando o event loop volta a girar. Término forçado (`taskkill /F`, `SIGKILL`) não limpa nada,
-e a pasta `agy-home-*` pode ficar no temporário. No Linux, o sinal não mata o
+e as pastas (`agy-home-*`, `antigravity-img-*`, `agy-topic-*`, `agy-agent-*`, `agy-ask-*`) ficam no temporário até uma
+execução depois de 24 h apagá-las (#17721). No Linux, o sinal não mata o
 `agy` filho, que pode seguir vivo depois do script. Se o `agy usage` do preflight passar a falhar numa máquina
 logada, conferir onde o `agy` gravou o token. A falha cai no Codex.
 
@@ -142,8 +168,13 @@ Limites:
   imagem reproduzida, com o texto dela. Uma legenda maliciosa que convencesse o
   modelo a fazer isso poderia levar o conteúdo de uma imagem do disco (de
   caminho conhecido) para a imagem gerada. Não há ação de permissão documentada
-  para isso; o que sobra é o aviso no prompt e a revisão humana da imagem no
-  gate. Não foi medido se o mesmo parâmetro aceita arquivo que não é imagem.
+  para isso. Desde a #16501, o script lê no registro da execução os caminhos que
+  o gerador recebeu e recusa a imagem (`ANTIGRAVITY_FOREIGN_IMAGE`, com
+  fallback) se algum for de fora das referências copiadas e das imagens da
+  própria execução. Isso impede o uso da imagem, não a leitura. Registro
+  ausente, ilegível ou em formato novo só avisa
+  (`ANTIGRAVITY_IMAGE_PATHS_UNVERIFIED`). Não foi medido se o mesmo parâmetro
+  aceita arquivo que não é imagem.
 - `search_web` continua disponível (a documentação não lista ação de permissão
   para ela).
 - HOME isolado não impede leitura por caminho absoluto; quem impede é o `deny`.
@@ -152,12 +183,35 @@ Limites:
   confirmação.
 - Cada regra foi medida com poucas execuções e depende do CLI: repetir depois
   de atualizar o `agy`.
+- As chamadas com HOME isolado não atualizam o `agy` (`AGY_CLI_DISABLE_AUTO_UPDATE`,
+  #17689): no Windows o atualizador segurava a pasta com o HOME isolado. A
+  atualização vem do uso interativo ou de `agy update` (ver abaixo).
 
 Regras: https://antigravity.google/docs/cli/permissions.
 
 Ausência de CLI/login, timeout ou falta de imagem falham com exit diferente
 de zero, permitindo que os chamadores acionem seu fallback configurado.
 Não configurar API key como solução para falha de autenticação.
+
+## Manter o `agy` atualizado (`300`, #17705)
+
+Na máquina que só roda automação, atualizar à mão, fora do horário da edição:
+
+```
+agy update
+ls -l "$(command -v agy)"
+```
+
+No `300` o binário é `~/.local/bin/agy`, substituído no lugar. Não há timer
+nem script do repo que o atualize: até 29/12/2026 quem atualizou foi o
+atualizador em segundo plano que o próprio CLI dispara em chamadas com o HOME
+real (uso interativo, backend de etapas), no máximo a cada 15 minutos. O estado
+fica em `~/.gemini/antigravity-cli/updater/update_status.json`. Depois de
+atualizar, rodar uma geração de teste antes da edição seguinte.
+
+O preflight (Etapa 0 e `run-edition-stages.ts`) avisa, sem bloquear, quando o
+binário (com o CLI instalado) tem mais de 14 dias e o atualizador não confirmou nesse prazo que é a
+última versão (`scripts/lib/agy-version.ts`).
 
 ## Limites da validação
 
@@ -169,10 +223,17 @@ então o script passa a unidade (`180s`). Outras duas gerações reais confirmar
 o ambiente reduzido e o `--sandbox`. O `--sandbox` sozinho não impede a
 leitura de arquivos (ver Permissões).
 
-`--ref` e `reference_images` são reconhecidos mas falham explicitamente antes
-de executar o CLI: o suporte a referências por caminho/`--add-dir` ainda
-precisa de validação real no Neo. Isso permite usar o fallback Codex sem
-ignorar silenciosamente uma referência de identidade ou outpaint.
+`--ref` e `reference_images` funcionam (#17645, testado no Zen em 29/12/2026 com o
+carrossel da 261229). O script copia cada referência para a pasta da execução e
+manda o `agy` passá-la no `ImagePaths` do gerador; arquivo ausente ou que não é
+imagem falha antes da chamada. O `agy` não faz 4:5: entrega 3:4 (864x1152), e o
+carrossel ilustrado corta só embaixo, porque o texto vai no topo. No vídeo único
+o corte desalinha a folha de quadros, então ele fica no Codex: com
+`"video": "antigravity"`, toda folha é recusada e gasta cota à toa.
+
+No carrossel, quando a cota do `agy` acaba, as imagens que faltam do passo vão
+direto ao Codex, sem refazer as prontas; `{imagem}.generator.json` diz quem gerou
+cada uma.
 
 Quota: o `agy usage` mostra a cota dos modelos de texto (cerca de 0,4 a 0,7
 ponto da semana por imagem), mas **o gerador de imagem tem um limite próprio que

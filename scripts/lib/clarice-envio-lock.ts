@@ -37,7 +37,7 @@ import { existsSync, mkdirSync, openSync, closeSync, writeSync, readFileSync, un
 import { dirname, resolve } from "node:path";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRun } from "./cli-args.ts";
 
 export interface LockInfo {
   readonly pid: number;
@@ -280,6 +280,7 @@ export function main(argv: string[]): number {
   return result.broken ? 0 : 1;
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-envio-lock.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
   process.exit(main(process.argv.slice(2)));
 }

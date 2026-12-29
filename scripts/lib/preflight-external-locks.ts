@@ -45,9 +45,12 @@ import { checkCloudflareToken } from "../check-cloudflare-token.ts";
 import { loadProjectEnv } from "./env-loader.ts";
 import { redactSecrets } from "./redact-secrets.ts";
 import { hasFlag, isMainModule } from "./cli-args.ts";
-import { IMAGE_USES, resolveImageFallbackForUse, resolveImageGenerator, type ImageFallback, type ImageGeneratorName, type ImageUse } from "./image-backends.ts"; // #15090, #16125, #16277
+// @ts-expect-error — módulo JS sem tipos
+import { PAID_IMAGE_COST_USD } from "./paid-image-ledger.js";
+import { IMAGE_USES, resolveImageFallbackForUse, resolveImageGenerator, resolveImageLastResort, type ImageFallback, type ImageGeneratorName, type ImageUse } from "./image-backends.ts"; // #15090, #16125, #16277
 import { createIsolatedHome, sanitizedEnv } from "./antigravity-env.js"; // #16294
 import { sanitizedCodexEnv } from "./codex-env.js"; // #16566
+import { agyVersionNotice } from "./agy-version.ts"; // #17705
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -66,6 +69,10 @@ export interface LockCheckResult {
   reauth_action: string;
   /** Detalhes adicionais para log (opcional) */
   detail?: string;
+  /** #17649: para algum uso, só resta a API paga de imagem (aviso, nunca bloqueia). */
+  paid_only?: boolean;
+  /** #17705: `agy` antigo ou de idade desconhecida (aviso, não muda `state`). */
+  agy_notice?: string;
 }
 
 // ── Checagem 1: OAuth Google ───────────────────────────────────────────────────
@@ -229,9 +236,9 @@ export function runCodexLoginStatus(spawnFn: typeof spawnSync = spawnSync): Code
   if (refused) return refused;
   const env = sanitizedCodexEnv(process.env) as NodeJS.ProcessEnv;
   const opts = { encoding: "utf8" as const, timeout: CODEX_STATUS_TIMEOUT_MS, env, stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"] };
-  let r = spawnFn("codex", ["login", "status"], opts);
+  let r = spawnFn("codex", ["login", "status"], { ...opts, windowsHide: true });
   if (r.error && (r.error as NodeJS.ErrnoException).code === "ENOENT" && process.platform === "win32") {
-    r = spawnFn("codex.cmd", ["login", "status"], { ...opts, shell: true });
+    r = spawnFn("codex.cmd", ["login", "status"], { ...opts, shell: true, windowsHide: true });
   }
   return {
     status: r.status,
@@ -380,9 +387,9 @@ export function runCodexRefreshProbe(spawnFn: typeof spawnSync = spawnSync): Cod
     encoding: "utf8" as const, timeout: CODEX_REFRESH_PROBE_TIMEOUT_MS, env, cwd: tmpdir(),
     input: CODEX_PROBE_PROMPT, stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
   };
-  let r = spawnFn("codex", args, opts);
+  let r = spawnFn("codex", args, { ...opts, windowsHide: true });
   if (r.error && (r.error as NodeJS.ErrnoException).code === "ENOENT" && process.platform === "win32") {
-    r = spawnFn("codex.cmd", args, { ...opts, shell: true });
+    r = spawnFn("codex.cmd", args, { ...opts, shell: true, windowsHide: true });
   }
   return {
     status: r.status,
@@ -438,6 +445,10 @@ export function classifyCodexRefreshProbe(r: CodexStatusResult, why: string): Lo
 export interface ApiKeyLockOptions {
   /** Injetável em teste — default `platform.config.json` da raiz. */
   configPath?: string;
+  /** #17649: injetável em teste — default `process.env` (só a presença de `GEMINI_API_KEY`). */
+  env?: NodeJS.ProcessEnv;
+  /** #17649: edição conferida, para o corte `image_generator_last_resort_from`. */
+  edition?: string;
   /** Injetável em teste — default roda `codex login status` de verdade. */
   runCodexStatus?: () => CodexStatusResult;
   /** #10602: injetável em teste — default lê `~/.codex/auth.json` (sem expor token). */
@@ -446,6 +457,8 @@ export interface ApiKeyLockOptions {
   runCodexProbe?: () => CodexStatusResult;
   /** #16125: injetável em teste — default roda `agy usage` (confere CLI e login, sem gerar imagem). */
   runAgyUsage?: () => CodexStatusResult;
+  /** #17705: injetável em teste — default lê a idade do `agy` instalado. */
+  agyVersion?: () => string | null;
 }
 
 /**
@@ -536,6 +549,11 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
       reauth_action: ok ? "" : "Instalar o CLI `agy` e autenticar a conta Google da assinatura nesta máquina (docs/antigravity-image.md)",
       detail: ok ? "agy usage ok" : `agy usage falhou (${why})`,
     };
+    // Na suíte o `agy` da máquina não é lido (#16506), só o injetado.
+    // Vale também com a sonda falhando: versão recusada pelo Google apareceria assim.
+    const absent = r.error?.code === "ENOENT";
+    const notice = absent ? null : (opts.agyVersion ?? (() => (isTestSuite() ? null : agyVersionNotice())))();
+    if (notice) agy.agy_notice = notice;
     results.push(agy);
   }
 
@@ -562,7 +580,19 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
     g === "codex" ? codex?.state !== "expired" && codex?.state !== "missing"
     : g === "antigravity" ? agy?.state === "ok"
     : true; // comfyui: sondado no Stage 3
-  const broken = uses.filter((u) => !up(u.gen) && !(u.fb && up(u.fb)));
+  let broken = uses.filter((u) => !up(u.gen) && !(u.fb && up(u.fb)));
+  // #17649: com o último recurso ligado e a chave presente, nenhum stage para.
+  if (broken.length > 0 && resolveImageLastResort(cfg, opts.edition) && (opts.env ?? process.env).GEMINI_API_KEY) {
+    results.push({
+      dependency: "API paga do Google (último recurso de imagem, #17649)",
+      state: "unchecked",
+      blocks_stages: [],
+      reauth_action: "",
+      detail: `AVISO: em ${broken.map((u) => u.use).join(", ")} só resta a API paga (US$ ${PAID_IMAGE_COST_USD["1K"]} a ${PAID_IMAGE_COST_USD["2K"]} por imagem). Refazer o login do Codex/agy evita o gasto.`,
+      paid_only: true,
+    });
+    broken = [];
+  }
   for (const [name, entry] of [["codex", codex], ["antigravity", agy]] as const) {
     if (!entry) continue;
     const stages = broken.filter((u) => u.gen === name || u.fb === name).map((u) => IMAGE_USE_STAGE[u.use]);
@@ -661,11 +691,12 @@ export function formatRow(r: LockCheckResult): string {
   const cause = r.state !== "ok" && r.detail
     ? `\n     Causa: ${redactSecrets(r.detail).replace(/\s+/g, " ").trim().slice(0, 300)}`
     : "";
+  const agyNotice = r.agy_notice ? `\n     AVISO: ${r.agy_notice}` : "";
   if (r.state === "ok" || r.state === "unchecked") {
     const icon = r.state === "ok" ? "✅" : "ℹ️ ";
-    return `  ${icon} ${r.dependency} — ${r.state}${cause}`;
+    return `  ${icon} ${r.dependency} — ${r.state}${cause}${agyNotice}`;
   }
-  const action = `${cause}\n     Ação: ${r.reauth_action}`;
+  const action = `${cause}\n     Ação: ${r.reauth_action}${agyNotice}`;
   if (!isBlockingLock(r)) {
     // #9316: não-ok mas sem stage bloqueado → aviso informativo, nunca "❌ bloqueia".
     return `  ⚠️  ${r.dependency} — ${r.state} (informativo, não bloqueia nenhum stage)${action}`;

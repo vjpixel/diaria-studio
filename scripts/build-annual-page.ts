@@ -18,7 +18,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { annualPaths, themeIndexFromImageFilename } from "./lib/anual/annual-paths.ts";
 import { tipoFromSlug } from "./lib/anual/annual-window.ts";
 import { AnnualTeaserCutError, buildAnnualHtml, buildAnnualTeaserHtml } from "./lib/anual/build-annual-page.ts";
@@ -138,6 +138,7 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
   }
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "build-annual-page.ts", ["push"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     process.stderr.write(`build-annual-page: erro fatal: ${(e as Error).message}\n`);

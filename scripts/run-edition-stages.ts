@@ -62,11 +62,20 @@
  * sai 0.
  *
  * **Rodízio do carrossel (#17349).** Nos mesmos momentos, avisa o que falta na
- * máquina para produzir o rodízio (Codex, OpenCV, ffmpeg). Só aviso.
+ * máquina para produzir o rodízio (`agy` ou Codex, OpenCV, ffmpeg). Só aviso.
  *
  * Uso:
  *   npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised]
  *   npx tsx scripts/run-edition-stages.ts --edition AAMMDD --check-image-generators
+ *
+ * **Backend (#17572).** `--backend agy` roda cada stage na skill `-agy` pelo
+ * `agy -p` (assinatura do Google). Sem a flag: `DIARIA_EDITION_BACKEND`, depois
+ * `platform.config.json` → `edition_backend`, depois `claude`. Depende do porte
+ * das skills `-agy` (epic #17569): sem a skill, a etapa para em "skill do agy
+ * não existe".
+ *
+ * **`.env` (#17784).** Só a entrada de CLI (`cliEntry`) o carrega; os processos
+ * abertos para `claude`/`agy` recebem o ambiente filtrado.
  *
  * Exit codes: 0 = todos os stages do plano ok/pulados; != 0 = exit code do
  * stage que falhou (o laço para no primeiro erro).
@@ -76,10 +85,12 @@ import { execFileSync } from "node:child_process";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseArgsLib, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import { resolveClaudeBin } from "./lib/resolve-claude-bin.ts";
 import { claudeCliEnv } from "./edicao-agendada/run-scheduled-edicao.ts";
+import { loadProjectEnv } from "./lib/env-loader.ts";
+import { restrictedChildEnv } from "./lib/stage-child-env.ts";
 import { intentionalErrorHeadlessWarning } from "./lib/intentional-errors.ts";
 import { classifyClaudeAuthStatus, presentAuthEnvNames } from "./lib/claude-auth-method.ts";
 import { assertSentinel } from "./lib/pipeline-state.ts";
@@ -90,11 +101,13 @@ import {
   type ImageGeneratorCheck,
 } from "./lib/image-generator-availability.ts";
 import {
+  AUTH_FAILURE_RE,
   STAGE_PLAN,
   runEditionStages,
   formatStagesSummary,
   type EditionStage,
 } from "./lib/edition-stage-runner.ts";
+import { agyPreflight, BACKEND_ENV, createAgyStageExec, resolveEditionBackend, type EditionBackend } from "./lib/agy-stage-exec.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const AAMMDD_RE = /^\d{6}$/;
@@ -175,7 +188,8 @@ export function claudeAuthPreflight(
 ): AuthPreflightResult {
   let raw: string;
   try {
-    raw = String(execFn(claudeBin, ["auth", "status"], { encoding: "utf8", env, timeout: 30_000 }));
+    // #17784: sem as chaves do `.env` no `claude`. `env` inteiro segue valendo abaixo.
+    raw = String(execFn(claudeBin, ["auth", "status"], { encoding: "utf8", env: restrictedChildEnv(env), timeout: 30_000 }));
   } catch (e) {
     const err = e as { status?: number | null; code?: string; message?: string };
     if (typeof err.status === "number" && err.status !== 0) {
@@ -215,20 +229,17 @@ export function claudeAuthPreflight(
   return { error: null, warning: null };
 }
 
-/** Assinatura de falha de autenticação no `failureTail` de um stage. */
-const AUTH_FAILURE_RE = /Failed to authenticate|OAuth (session|token)[^|]*expired|authentication_error|invalid[_ ]grant/i;
-
 /**
  * #10597: o caso que o preflight não vê (token expirado com `loggedIn: true`).
  * Quando o stage falhou com a assinatura de auth, devolve a dica acionável
  * para o resumo; `null` caso contrário.
  */
 export function authFailureHint(
-  outcomes: ReadonlyArray<{ status: string; failureTail?: string }>,
+  outcomes: ReadonlyArray<{ status: string; failureTail?: string; authFailure?: boolean }>,
   claudeBin: string,
 ): string | null {
   const failed = outcomes.find((o) => o.status === "failed");
-  if (!failed?.failureTail || !AUTH_FAILURE_RE.test(failed.failureTail)) return null;
+  if (!failed || !(failed.authFailure || AUTH_FAILURE_RE.test(failed.failureTail ?? ""))) return null;
   return `o stage falhou por autenticação do CLI, não por conteúdo da edição — ${loginHint(claudeBin)}.`;
 }
 
@@ -243,7 +254,7 @@ export interface MainDeps {
   authPreflightFn?: (claudeBin: string, env: NodeJS.ProcessEnv) => AuthPreflightResult;
   assertSentinelFn?: typeof import("./lib/pipeline-state.ts").assertSentinel;
   /** #17260: injetável em teste — default roda o preflight de geradores. */
-  imageCheckFn?: () => ImageGeneratorCheck;
+  imageCheckFn?: (opts?: { edition?: string }) => ImageGeneratorCheck;
   /** #17260: injetável em teste. Separado de `assertSentinelFn` para não
    * somar chamadas ao fake do laço de stages. */
   imagesStageDoneFn?: (editionDir: string) => boolean;
@@ -271,14 +282,11 @@ export function main(
     repoRootAbs = ROOT,
     carouselNoticeFn = (config: () => unknown, edition: string) => carouselToolsNotice(config(), edition),
   } = deps;
-  const authPreflightFn =
-    deps.authPreflightFn ?? ((bin: string, e: NodeJS.ProcessEnv) => claudeAuthPreflight(execFn, bin, e));
-
   const { values, flags } = parseArgsLib(argv);
   const aammdd = values["edition"];
   if (!aammdd || !AAMMDD_RE.test(aammdd)) {
     stderr(
-      "Uso: npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised]",
+      "Uso: npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised] [--backend claude|agy (agy depende do porte das skills, #17569)]",
     );
     return 2;
   }
@@ -296,7 +304,7 @@ export function main(
     if (imagesStageDone(dir)) return null;
     let check: ImageGeneratorCheck;
     try {
-      check = imageCheckFn();
+      check = imageCheckFn({ edition: aammdd });
     } catch (e) {
       check = { status: "unverified", reason: (e as Error).message };
     }
@@ -322,6 +330,23 @@ export function main(
     stdout((image ? [imageLine, carousel] : [carousel, imageLine]).filter(Boolean).join("\n"));
     return 0;
   }
+
+  let backend: EditionBackend;
+  try {
+    if (flags.has("backend")) throw new Error("--backend exige um valor: claude ou agy");
+    backend = resolveEditionBackend(values["backend"], env, () =>
+      JSON.parse(readFileSync(join(repoRootAbs, "platform.config.json"), "utf8")),
+    );
+  } catch (e) {
+    stderr((e as Error).message);
+    return 2;
+  }
+  const agy = backend === "agy";
+  const stageEnv = { ...env, [BACKEND_ENV]: backend };
+  const authPreflightFn =
+    deps.authPreflightFn ??
+    ((bin: string, e: NodeJS.ProcessEnv) => (agy ? agyPreflight(execFn, e) : claudeAuthPreflight(execFn, bin, e)));
+  const resolveBinFn = agy ? () => "agy" : resolveClaudeBinFn;
 
   const stage4PreGate = flags.has("stage4-pre-gate");
   let plan: EditionStage[];
@@ -359,12 +384,12 @@ export function main(
   // sem o catch, viraria stack trace.
   let claudeBin: string;
   try {
-    claudeBin = resolveClaudeBinFn();
+    claudeBin = resolveBinFn();
   } catch (e) {
     stderr(`ERRO: ${(e as Error).message}`);
     return 1;
   }
-  const auth = authPreflightFn(claudeBin, env);
+  const auth = authPreflightFn(claudeBin, stageEnv);
   if (auth.error) {
     stderr(`ERRO: ${auth.error}`);
     return 1;
@@ -382,10 +407,11 @@ export function main(
     aammdd,
     editionDir,
     repoRootAbs,
-    resolveClaudeBin: resolveClaudeBinFn,
-    env,
+    resolveClaudeBin: resolveBinFn,
+    env: stageEnv,
     plan,
-    execFn,
+    // Sem `execFn` injetado, o `agy` roda sob o supervisor que mata a árvore no prazo.
+    execFn: agy ? createAgyStageExec(deps.execFn) : execFn,
     sessionSupervised: flags.has("session-supervised"),
     stage4PreGate,
     ...(assertSentinelFn ? { assertSentinelFn } : {}),
@@ -410,7 +436,7 @@ export function main(
     const warn = intentionalErrorHeadlessWarning(editionDir);
     if (warn) stderr(`AVISO: ${warn}`);
   }
-  const authHint = authFailureHint(result.outcomes, claudeBin);
+  const authHint = agy ? null : authFailureHint(result.outcomes, claudeBin);
   if (authHint) stderr(`ERRO: ${authHint}`);
 
   const pendingImageWarning = imageWarning && !imagesStageDone(editionDir) ? imageWarning : null;
@@ -423,6 +449,17 @@ export function main(
   return result.exitCode;
 }
 
-if (isMainModule(import.meta.url)) {
-  process.exit(main());
+/**
+ * Entrada de CLI (#17784): carrega o `.env` do checkout antes de `main`, para
+ * os preflights verem as chaves sem depender de um import indireto. Fica fora
+ * do topo do módulo para que importá-lo não carregue nada por aqui.
+ */
+export function cliEntry(argv: string[] = process.argv.slice(2), deps: Partial<MainDeps> = {}): number {
+  loadProjectEnv(deps.repoRootAbs ?? ROOT);
+  return main(argv, deps);
+}
+
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "run-edition-stages.ts")) process.exitCode = 2; // #17747
+else if (isMainModule(import.meta.url)) {
+  process.exit(cliEntry());
 }

@@ -1494,7 +1494,7 @@ VOCÊ NUNCA MERGEIA NADA. Decidir e mergear (\`gh pr merge\`) é responsabilidad
   # meio da sessão; é desarmado logo depois, antes do trap do merge lock
   # (#6934) que este mesmo loop arma mais abaixo.
   REVIEW_OUT_FILE=$(mktemp) || REVIEW_OUT_FILE=/dev/null
-  (cd "$REVIEW_WORK_TREE" && echo "$PROMPT" | env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL \
+  (cd "$REVIEW_WORK_TREE" && review_unset_secrets && echo "$PROMPT" | env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL \
     -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
     ENABLE_CLAUDEAI_MCP_SERVERS=false \
     timeout 1800 claude -p \

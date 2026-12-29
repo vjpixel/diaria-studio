@@ -133,7 +133,7 @@ import {
 } from "./lib/onboarding-kit-transport.ts";
 import { loadOnboardingConfig, fetchSubscriptionByIdKit } from "./onboarding-welcome-run.ts";
 import { kitIdForEntry } from "./lib/onboarding-followup.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import { listAllTagSubscriberEmails } from "./lib/kit-broadcasts.ts";
 import {
@@ -2906,6 +2906,7 @@ export async function runPilotPlan(
 }
 
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "onboarding-kit-transport-run.ts", ["send"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     process.stderr.write(`[onboarding-kit-transport] fatal: ${(e as Error).stack ?? e}\n`);

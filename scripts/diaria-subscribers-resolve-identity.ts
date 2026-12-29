@@ -51,7 +51,8 @@
 
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { dbConflictAbortMessage } from "./lib/single-writer-guard.ts";
+import { getArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { DEFAULT_DB_PATH, getStoreCounts, openDiariaSubscribersDb } from "./lib/diaria-subscribers-db.ts";
 import {
   resolveIdentitiesByEmail,
@@ -110,6 +111,13 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     return;
   }
 
+  const dbConflict = dbConflictAbortMessage(dbPath); // #17767: escritor único
+  if (dbConflict) {
+    console.error(dbConflict);
+    process.exitCode = 1;
+    return;
+  }
+
   // --apply: escreve de verdade. Conta antes, faz backup, funde, conta
   // depois, roda o guard de conservação — nessa ordem, sempre.
   const readDb = openDiariaSubscribersDb(dbPath);
@@ -155,6 +163,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   );
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "diaria-subscribers-resolve-identity.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main();
 }

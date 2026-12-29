@@ -43,7 +43,7 @@
 
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findUnknownFlags, hasFlag, isMainModule } from "../lib/cli-args.ts";
+import { findUnknownFlags, hasFlag, isMainModule, refuseDryRunValue } from "../lib/cli-args.ts";
 import { createKvRestOps, type KvOps } from "../lib/cloudflare-kv-rest.ts";
 import { resolveOpsStateKvConfig } from "../lib/diaria/short-related-kv.ts";
 import { loadProjectEnv } from "../lib/env-loader.ts";
@@ -426,6 +426,7 @@ async function disarm(d: TakeoverDeps, dryRun: boolean, force: boolean): Promise
 }
 
 export async function main(argv: string[], deps: Partial<TakeoverDeps> = {}): Promise<number> {
+  if (refuseDryRunValue(argv, "neo-takeover")) return 2; // #17711
   const d: TakeoverDeps = { ...defaultDeps(), ...deps };
   const parsed = parseMode(argv);
   if (!parsed.ok) {

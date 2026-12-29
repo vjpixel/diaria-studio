@@ -61,10 +61,11 @@ export function dateFromPath(loc: string): string | null {
  * changelog de 13/12/2024 tem `lastmod` de abril/2026) — então, se o caminho
  * traz a data, ela manda. `lastmod` só vale quando cai no mesmo dia da data do
  * caminho (é mais preciso que meia-noite) ou quando o caminho não tem data.
+ * #17675: sem data no caminho, a que a página declara vence o `lastmod`.
  */
 export function effectiveDate(entry: SitemapEntry): string | null {
   const pathDate = dateFromPath(entry.loc);
-  if (!pathDate) return entry.lastmod;
+  if (!pathDate) return entry.published_time ?? entry.lastmod;
   if (entry.lastmod && entry.lastmod.slice(0, 10) === pathDate) return entry.lastmod;
   return `${pathDate}T00:00:00.000Z`;
 }
@@ -145,6 +146,8 @@ export async function enrichEntry(
       meta(/property=["']og:description["']/gi) ?? meta(/name=["']description["']/gi) ?? "",
     ).slice(0, MAX_META_CHARS);
 
+    const published = meta(/property=["']article:published_time["']/gi)?.trim();
+
     const paragraph = matchElement(html, /<p/gi, /<\/p>/gi);
     const body_excerpt = paragraph !== null ? stripHtml(paragraph).slice(0, 500) : undefined;
 
@@ -153,12 +156,40 @@ export async function enrichEntry(
       ...(title ? { title } : {}),
       ...(description ? { description } : {}),
       ...(body_excerpt ? { body_excerpt } : {}),
+      ...(published && !Number.isNaN(Date.parse(published)) ? { published_time: published } : {}),
     };
   } catch {
     return entry;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Sites em que todo post declara `article:published_time` (conferido em
+ * 29/12/2026: 180 de 180 páginas) → caminhos que não são post e não têm data.
+ */
+const PAGE_DATE_HOSTS = new Map([["www.anthropic.com", /^\/research\/team\//]]);
+const MAX_UNREAD_PAGES = 3;
+
+/**
+ * #17675: em `PAGE_DATE_HOSTS`, página lida sem data fica fora. Página que não
+ * abriu (sem `title`) fica com o `lastmod`, salvo se forem muitas: aí seriam
+ * posts antigos reeditados em massa. `undatedPosts` conta os posts sem data,
+ * lidos ou não: o site pode bloquear o bot ou tirar a tag, que nada garante.
+ */
+export function dropUndatedPages(entries: SitemapEntry[]): { kept: SitemapEntry[]; undatedPosts: number } {
+  const undated = entries.filter(
+    (e) => !e.published_time && URL.canParse(e.loc) && PAGE_DATE_HOSTS.has(new URL(e.loc).host),
+  );
+  const posts = undated.filter((e) => {
+    const { host, pathname } = new URL(e.loc);
+    return !PAGE_DATE_HOSTS.get(host)!.test(pathname);
+  });
+  const unread = posts.filter((e) => !e.title);
+  const keep = new Set(unread.length > MAX_UNREAD_PAGES ? [] : unread);
+  const drop = new Set(undated.filter((e) => !keep.has(e)));
+  return { kept: entries.filter((e) => !drop.has(e)), undatedPosts: posts.length };
 }
 
 function entryToArticle(entry: SitemapEntry): Article {
@@ -258,11 +289,25 @@ export async function fetchSitemapEntries(opts: {
     };
   }
 
-  const inWindow = filterByWindow(filterByPathPrefix(entries, opts.pathPrefix), days, now);
+  // #17675: janela por dia (UTC). Data de página ou de caminho é meia-noite, e o
+  // corte em milissegundos perderia o dia-limite inteiro.
+  const today = new Date(now.toISOString().slice(0, 10));
+  const inWindow = filterByWindow(filterByPathPrefix(entries, opts.pathPrefix), days, today);
   const enriched = await Promise.all(
     inWindow.map((e) => enrichEntry(e, { timeoutMs })),
   );
-  const articles = enriched.map(entryToArticle);
+  // #17675: reedição sobe o `lastmod` de página antiga; com a data da página, ela sai da janela.
+  const { kept, undatedPosts } = dropUndatedPages(enriched);
+  const articles = filterByWindow(kept, days, today).map(entryToArticle);
+  if (undatedPosts > 0) {
+    const reason = `${undatedPosts} post(s) do sitemap sem data de publicação (página não abriu ou perdeu a tag)`;
+    console.error(`[fetch-sitemap] ${opts.sourceName}: ${reason}`);
+    // Sem nenhum post legível, seria gravado como "empty" ou "ok", e o bloqueio
+    // ou a mudança do site passaria por falta de novidade.
+    if (!articles.some((a) => a.title)) {
+      return { source: opts.sourceName, method: "sitemap", sitemap_url: opts.url, articles: [], error: reason };
+    }
+  }
   // #891: cap por source — sitemap pode ter centenas de URLs. Mesmo cap
   // que fetch-rss pra consistência. Articles já vêm filtrados por janela.
   const { capped, truncated } = capArticles(articles);

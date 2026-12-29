@@ -27,6 +27,7 @@ import {
   type StepResult,
   type ExecFn,
 } from "../scripts/clarice-envio-run.ts";
+import { CONFLICT_COPY_WARNING_PREFIX } from "../scripts/lib/clarice-group-campaigns-store.ts";
 import { SCHEDULE_AT_WARNING_PREFIX } from "../scripts/clarice-schedule-group.ts"; // #7042 (achado 7 do silent-failure-hunter)
 import type { WaveProposal, WaveState } from "../scripts/lib/clarice-wave-plan.ts";
 import type { ResolveLatestMonthlyCycleResult } from "../scripts/lib/mensal/monthly-paths.ts";
@@ -1441,6 +1442,36 @@ describe("clarice-envio-run (#5026)", () => {
         !r.reportMarkdown.split("\n").some((l) => l.trim() === `- 📋 Campanha grupo — key='d12-qua12'  listId=500`),
         "só a linha com o prefixo de aviso deveria ser promovida, não o stderr inteiro linha a linha",
       );
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    it("#17767: aviso de cópia de conflito do --create e do --schedule entra no relatório uma vez só", async () => {
+      const root = freshRoot();
+      const aviso = `${CONFLICT_COPY_WARNING_PREFIX} campanha "d9" (campaignId 1) está só na cópia de conflito x`;
+      const base = { key: "d12-qua12", listId: 500, campaignId: 900 };
+      const { exec } = makeFakeExec({
+        ...goldenHandlers(),
+        "scripts/clarice-schedule-group.ts": (args) => ({
+          ...jsonResult({ ...base, status: args.includes("--create") ? "draft" : "scheduled" }),
+          stderr: `${aviso}\n`,
+        }),
+      });
+      const r = await runEnvio(baseDeps(root, { exec }));
+      assert.equal(r.code, 0, r.reportMarkdown);
+      assert.equal(r.reportMarkdown.split(aviso).length - 1, 1, r.reportMarkdown);
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    it("#17767: --create recusado aborta e o relatório diz o motivo e o que fazer", async () => {
+      const root = freshRoot();
+      const recusa = `${CONFLICT_COPY_WARNING_PREFIX} --create RECUSADO: motivo. O que fazer: reconciliar.`;
+      const { exec } = makeFakeExec({
+        ...goldenHandlers(),
+        "scripts/clarice-schedule-group.ts": { code: 1, stdout: "", stderr: `${recusa}\n` },
+      });
+      const r = await runEnvio(baseDeps(root, { exec }));
+      assert.equal(r.code, 1);
+      assert.ok(r.reportMarkdown.split("\n").includes(`- ${recusa}`), r.reportMarkdown);
       rmSync(root, { recursive: true, force: true });
     });
 

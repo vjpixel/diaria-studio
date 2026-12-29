@@ -25,7 +25,7 @@ import "dotenv/config"; // #1379 — carrega CLOUDFLARE_API_TOKEN do .env pra wr
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { wranglerKvPut } from "./lib/poll-kv.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 
 interface CliArgs {
   key?: string;
@@ -114,6 +114,7 @@ export function main(argv: string[]): number {
 
 // Run quando invocado direto (não importado).
 const isMain = isMainModule(import.meta.url);
-if (isMain) {
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "poll-kv-put.ts")) process.exitCode = 2; // #17747
+else if (isMain) {
   process.exit(main(process.argv.slice(2)));
 }

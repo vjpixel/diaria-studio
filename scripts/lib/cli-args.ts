@@ -175,6 +175,12 @@ export function hasFlag(argv: string[], flag: string): boolean {
   return parseArgs(argv).flags.has(flag);
 }
 
+/** #17747: scripts cujo ensaio tem outro nome; a recusa cita o nome. */
+const REHEARSAL_HINTS: Record<string, string> = {
+  "clarice-envio-run.ts": "--plan-only",
+  "run-merge-train.ts": "scripts/plan-merge-train.ts (só mostra o plano)",
+};
+
 /**
  * #17292: recusa `--dry-run` num script que a ignoraria e escreveria de verdade.
  * Sem `effectFlags`, o script não tem modo de ensaio e qualquer `--dry-run`
@@ -191,7 +197,8 @@ export function refuseDryRun(
   const has = (flag: string) => argv.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
   if (!has("dry-run")) return false;
   if (effectFlags === undefined) {
-    err(`[${script}] --dry-run recusado: este script não tem modo de ensaio. Nada foi feito (#17292).`);
+    const rehearsal = REHEARSAL_HINTS[script];
+    err(`[${script}] --dry-run recusado: este script ${rehearsal ? `não aceita essa flag, o ensaio é ${rehearsal}` : "não tem modo de ensaio"}. Nada foi feito (#17292).`);
     return true;
   }
   const effect = effectFlags.find(has);
@@ -337,7 +344,8 @@ export function resolveCliAction(argv: readonly string[], spec: CliSpec): CliAct
   if (flagTokens.includes("--")) {
     return { kind: "error", message: "argumento(s) inesperado(s): --" };
   }
-  if (flagTokens.includes("-h") || flagTokens.includes("--help")) return { kind: "help" };
+  // #17809: `--h` era aceito como booleano e o script rodava de verdade.
+  if (["-h", "--h", "--help"].some((h) => flagTokens.includes(h))) return { kind: "help" };
 
   const parsed = parseArgs(list);
   const extra = [...parsed.positional];

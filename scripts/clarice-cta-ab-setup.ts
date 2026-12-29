@@ -43,7 +43,7 @@ import { brevoGet, brevoPost, brevoPut, brevoListAllLists } from "./lib/brevo-cl
 import { monthlyDir as resolveMonthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { assertHtmlHasUnsubscribeLink, assertExperimentArmsInstrumented, pollUntilCount } from "./clarice-schedule-ramp.ts";
 import { EDITOR_COPY_EMAIL } from "./lib/editor-copy.ts";
-import { getIntArg, isMainModule } from "./lib/cli-args.ts";
+import { getIntArg, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { MENSAL_UTM_SOURCE } from "./lib/shared/utm-registry.ts"; // #4041: registry único
 import { rewriteAmazonAffiliateTagsInText, assertNoAmazonAffiliateTagIssues } from "./lib/amazon-affiliate.ts"; // #8059
 
@@ -438,6 +438,7 @@ async function main(): Promise<void> {
   console.error("\nLembrete manual (UI da Brevo): conferir que 'Activate Google Analytics tracking' está DESLIGADO nas 4 campanhas antes do envio — senão a Brevo reescreve os UTMs.");
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-cta-ab-setup.ts", ["apply"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => { console.error(String(e?.stack ?? e)); process.exit(1); });
 }

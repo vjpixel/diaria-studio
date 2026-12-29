@@ -1,0 +1,34 @@
+{
+  "_origem": "GitHub GraphQL Issue.timelineItems da vjpixel/diaria-studio#17584, capturada em 29/12/2026: recorte da revisão de 00:38 até antes da revisão de 06:11. Eventos reduzidos a __typename; as duas revisões seguintes e rótulos anteriores ficaram de fora.",
+  "items": [
+    {
+      "__typename": "IssueComment",
+      "createdAt": "2026-12-29T00:38:53Z",
+      "lastEditedAt": null,
+      "authorAssociation": "OWNER",
+      "body": "Revisado por /diaria-desbloqueia (28/12): segue esperando #17579. Nada a perguntar, nenhuma mudança.\n\n<!-- desbloqueia-apply: plano=desbloqueia-261228-3917 hash=7fb2d28a1683c24f -->"
+    },
+    {
+      "__typename": "ReferencedEvent"
+    },
+    {
+      "__typename": "CrossReferencedEvent"
+    },
+    {
+      "__typename": "IssueComment",
+      "createdAt": "2026-12-29T05:35:48Z",
+      "lastEditedAt": null,
+      "authorAssociation": "OWNER",
+      "body": "Sessão develop de 29/12/2026: não trabalhada nesta rodada. Dependência ainda aberta: #17579."
+    },
+    {
+      "__typename": "ReferencedEvent"
+    },
+    {
+      "__typename": "ReferencedEvent"
+    },
+    {
+      "__typename": "ReferencedEvent"
+    }
+  ]
+}

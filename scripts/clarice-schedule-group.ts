@@ -207,10 +207,12 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import {
   readGroupCampaignsRaw as readGroupCampaignsRawStore,
+  findKeyOnlyInConflictCopy, groupCampaignsConflictWarnings,
   readGroupCampaignsTracked,
   withGroupCampaignsLock,
   writeGroupCampaignsMerged,
 } from "./lib/clarice-group-campaigns-store.ts"; // #13098, #13135
+import { CREATE_REFUSED_MARKER } from "./lib/report-warning-lines.ts";
 export {
   baselineEntriesMissingFromDisk,
   mergeGroupCampaigns,
@@ -228,7 +230,7 @@ import { checkEiaGuard, applyVerifyResults, isScheduledStatus, markScheduleAccep
 // (comparação, nunca string literal "09:00").
 import { scheduledAtForDate, SEND_HOUR_UTC } from "./lib/clarice-wave-plan.ts";
 import { groupListsRegistryPath, type GroupListEntry } from "./clarice-import-waves.ts";
-import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { applyHourCellUtm } from "./lib/shared/utm-registry.ts";
 import { checkKeyAgainstHourTest } from "./lib/clarice-group-cells.ts";
 import { readClariceHourTestState } from "./lib/clarice-hour-test.ts";
@@ -1487,7 +1489,11 @@ export async function runScheduleLive(
   );
 }
 
-export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+export async function main(
+  argv: string[] = process.argv.slice(2),
+  // Só os testes passam: produção resolve as pastas pelo ciclo.
+  dirs: { segmentsDir?: string; contentMonthlyDir?: string } = {},
+): Promise<void> {
   const cycle = parseCycleArg(argv);
   if (!cycle) {
     console.error("--cycle {conteúdo}-{envio} é obrigatório (ex: --cycle 2605-06).");
@@ -1511,7 +1517,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   // do listId resolvido (fallback `list-{listId}`, comportamento inalterado).
   const keyArg = getArg(argv, "key") || undefined;
 
-  const segmentsDir = clariceSegmentsDir(cycle);
+  const segmentsDir = dirs.segmentsDir ?? clariceSegmentsDir(cycle);
   // #9761: onda liberada (seleção devolvida à fila após import falho) nunca é retomada.
   if (groupArg && isWaveReleased(segmentsDir, groupArg)) {
     console.error(waveReleasedRefusal(segmentsDir, groupArg));
@@ -1563,7 +1569,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   // as imagens pro Cloudflare KV — nada de upload aqui, ver docstring do topo).
   // #9308: key de célula de variante (`-VA`/`-VB`) usa o HTML do braço
   // declarado em `_internal/ab-test.json`; demais keys seguem no default.
-  const contentMonthlyDir = resolveMonthlyDir(contentCycle);
+  const contentMonthlyDir = dirs.contentMonthlyDir ?? resolveMonthlyDir(contentCycle);
   // #9314: só lê ab-test.json pra key de variante — config quebrada não trava
   // os fluxos sem braço (clarice-novos, ondas normais).
   const htmlPath = resolveGroupCampaignHtmlPath(contentMonthlyDir, key);
@@ -1598,6 +1604,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 
   const campaignsPath = resolve(segmentsDir, "group-campaigns.json");
   const campaigns: CampaignEntry[] = readGroupCampaigns(campaignsPath);
+  // #17767: as linhas saem com prefixo que os orquestradores levam ao relatório.
+  for (const w of groupCampaignsConflictWarnings(campaignsPath)) console.error(w);
   const byKey = new Map(campaigns.map((c) => [c.key, c]));
   const existing = byKey.get(key);
 
@@ -1659,6 +1667,21 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       }
       console.error(`↷ ${key} já criada (#${existing.campaignId}) — pulando`);
     } else {
+      // #17767: a key só na cópia de conflito já tem campanha; criar faria a 2ª
+      // para a mesma lista. `--update-existing {esse id}` reconcilia e passa.
+      const inCopy = findKeyOnlyInConflictCopy(campaignsPath, key);
+      if (inCopy && getArg(argv, "update-existing") !== String(inCopy.campaignId)) {
+        console.error(
+          `${CREATE_REFUSED_MARKER} a campanha "${key}" (campaignId ${inCopy.campaignId}, ` +
+            `status ${inCopy.status}) existe só na cópia de conflito ${inCopy.copyPath}; criar faria uma SEGUNDA ` +
+            "campanha para a mesma lista. Nada foi criado. O que fazer: conferir a campanha no painel da Brevo, " +
+            "passar a entrada dela para group-campaigns.json e mover a cópia para _conflitos-AAMMDD/. O orquestrador " +
+            "não reseleciona o lote: quem recupera é o clarice-schedule-group.ts com a mesma key, seguido de " +
+            `--send-now (novos) ou --schedule (ondas); campanha ainda em rascunho aceita antes --create --update-existing ${inCopy.campaignId}. Se a seleção desta lista ` +
+            "já está no sent-or-queued.json, os contatos ficam presos até isso: não os libere antes de conferir.",
+        );
+        process.exit(1);
+      }
       // #6307: guard preventivo — só se aplica ao braço `--group` (a key
       // digitada à mão do caminho de recuperação manual, causa raiz do
       // incidente); o braço `--list-id` usa `list-{listId}` como default,
@@ -1917,6 +1940,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   );
 }
 
+if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "clarice-schedule-group.ts", ["create", "schedule", "reschedule", "send-now", "send-test", "update-html"])) process.exit(2); // #17730
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
     console.error(String(e?.stack || e));

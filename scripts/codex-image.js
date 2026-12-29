@@ -30,6 +30,7 @@ import sharp from 'sharp';
 import { buildResizeOptions } from './gemini-image.js';
 import { sanitizedCodexEnv } from './lib/codex-env.js';
 import { killProcessTree, runWithTreeKill } from './lib/tree-kill.js';
+import { exitCodeFor } from './lib/exit-code.js';
 
 export { killProcessTree, runWithTreeKill };
 
@@ -217,6 +218,8 @@ export async function generateWithCodex(sd, outPath, userCfg = {}, run = default
     const rescued = r.error?.code === 'ETIMEDOUT' && recoverSessionImage(pngPath, r.stdout, generatedImagesDir);
     if (r.error && r.error.code === 'ETIMEDOUT' && !rescued) throw new Error(`CODEX_TIMEOUT após ${cfg.timeout_seconds}s`);
     if (r.error && !rescued) throw new Error(`CODEX_SPAWN_FAILED: ${r.error.message}`);
+    // Morto por sinal não é falha do gerador: o sinal segue no erro (#17649).
+    if (r.signal && !rescued) throw Object.assign(new Error(`CODEX_KILLED sinal=${r.signal}`), { signal: r.signal });
     if (r.status !== 0 && !rescued) throw new Error(`CODEX_FAILED exit=${r.status}: ${String(r.stderr || r.stdout).slice(-500)}`);
     if (!fs.existsSync(pngPath) && !recoverSessionImage(pngPath, r.stdout, generatedImagesDir)) throw new Error(`NO_IMAGE_FILE: Codex terminou sem gravar ${OUT_NAME}`);
     verifySessionImage(pngPath, r.stdout, generatedImagesDir);
@@ -256,9 +259,12 @@ function isMainModule() {
 }
 
 if (isMainModule()) {
-  let cli;
+  // #17783: import dinâmico: só o CLI pega a trava (quem importa este módulo cuida da sua).
+  const { parseCodexLockArgs, runCodexLocked } = await import('./lib/codex-solo-lock.ts');
+  let cli, lock;
   try {
-    cli = parseCliArgs(process.argv.slice(2));
+    lock = parseCodexLockArgs(process.argv.slice(2));
+    cli = parseCliArgs(lock.rest);
   } catch (e) {
     console.error(e.message);
     process.exit(2);
@@ -272,10 +278,10 @@ if (isMainModule()) {
   const sd = JSON.parse(fs.readFileSync(promptPath, 'utf8'));
   if (cli.refs.length) sd.reference_images = [...(Array.isArray(sd.reference_images) ? sd.reference_images : []), ...cli.refs];
   const t0 = Date.now();
-  generateWithCodex(sd, outPath, appCfg.codex ?? {})
+  runCodexLocked(lock.mode, lock.waitS, () => generateWithCodex(sd, outPath, appCfg.codex ?? {}))
     .then(() => {
       process.stderr.write(`Codex pronto em ${((Date.now() - t0) / 1000).toFixed(1)}s\n`);
       console.log(outPath);
     })
-    .catch((e) => { console.error(e.message); process.exit(1); });
+    .catch((e) => { console.error(e.message); process.exit(exitCodeFor(e)); });
 }
