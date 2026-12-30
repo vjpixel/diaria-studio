@@ -17,11 +17,11 @@
  *     via git, append-only, colisão rara;
  *   - manifesto de curadoria (`MemoryManifest`) muda raramente (reorganização
  *     manual) → sincroniza via git, conflito raro e resolvível;
- *   - `MEMORY.md` é DERIVADO dos dois → nunca sincronizado, sempre gerado
- *     localmente por `buildMemoryMd`.
+ *   - `MEMORY.md` é gerado por `buildMemoryMd`. Ele também é editado à mão,
+ *     então a CLI o relê como curadoria antes de regravar, e o manifesto o
+ *     espelha (#17939).
  *
- * Memória nova (arquivo `.md` presente no diretório mas ausente de todo
- * `MemoryRef` do manifesto) nunca é escrita no manifesto automaticamente —
+ * Memória nova (arquivo `.md` presente no diretório mas sem link no índice)
  * cai num bloco `## Recentes (não classificadas)` gerado no fim do arquivo,
  * preservando os blocos curados intactos byte a byte.
  *
@@ -336,6 +336,62 @@ export function deriveIndexLabel(frontmatter: MemoryFileFrontmatter, filename: s
   return filename.replace(/\.md$/, "");
 }
 
+/** Manifesto lido de um `MEMORY.md`, sem o cabeçalho gerado no título. */
+export function parseCuration(md: string): MemoryManifest {
+  const manifest = extractManifest(md);
+  manifest.title = stripGeneratedHeaderFromTitle(manifest.title);
+  return manifest;
+}
+
+/**
+ * Linhas não vazias do índice como `seção › linha`, sem o cabeçalho gerado.
+ * Só comentário marcado "GERADO AUTOMATICAMENTE" sai: comentário escrito à mão
+ * no topo conta como linha.
+ */
+function indexEntries(md: string): string[] {
+  const body = md.replace(/\r\n/g, "\n").replace(/^(\s*<!-- GERADO AUTOMATICAMENTE[\s\S]*?-->[ \t]*\n?)+/, "");
+  let section = "(topo)";
+  return body
+    .split("\n")
+    .filter((l) => l.trim())
+    .map((l) => {
+      if (l.startsWith("## ")) section = l.slice(3);
+      return `${section} › ${l}`;
+    });
+}
+
+/** Linhas de `before` que `after` não tem na mesma seção (#17939). */
+export function findLostLines(before: string, after: string): string[] {
+  const kept = new Set(indexEntries(after));
+  return indexEntries(before).filter((entry) => !kept.has(entry));
+}
+
+/** Diff de linhas (LCS) entre dois índices, só com as que saem (`-`) e entram (`+`). */
+export function diffIndex(before: string, after: string): string[] {
+  const a = indexEntries(before);
+  const b = indexEntries(after);
+  const lcs = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    }
+  }
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      i++;
+      j++;
+    } else if (j >= b.length || (i < a.length && lcs[i + 1][j] >= lcs[i][j + 1])) {
+      out.push(`- ${a[i++]}`);
+    } else {
+      out.push(`+ ${b[j++]}`);
+    }
+  }
+  return out;
+}
+
 /**
  * Gera o `MEMORY.md` final: blocos curados do manifesto, inalterados, mais
  * um bloco `## Recentes (não classificadas)` (append-only, sempre por
@@ -355,14 +411,23 @@ export function buildMemoryMd(
   options: { discardedFilenames?: readonly string[] } = {},
 ): string {
   const referenced = collectReferencedFilenames(manifest);
+  // Link escrito na descrição (ou colado no título) também indexa o arquivo.
+  const prose = [manifest.title, ...manifest.blocks.flatMap((b) => b.lines.map((l) => l.description))].join("\n");
+  for (const m of prose.matchAll(REF_REGEX)) referenced.add(m[2]);
   const discarded = new Set(options.discardedFilenames ?? []);
   const unclassified = files.filter((f) => !referenced.has(f.filename) && !discarded.has(f.filename));
 
   // O bloco gerado volta pro manifesto num extract → regenerate: nunca emitir
   // um segundo (#16525).
-  const isRecentes = (b: MemoryBlock) => b.heading === RECENTES_HEADING;
+  // Bloco sem cabeçalho continua a seção anterior (linha em branco no meio):
+  // tirá-lo de "Recentes" o faria subir para a seção curada de cima.
+  let section: string | undefined;
+  const inRecentes = new Set(
+    manifest.blocks.filter((b) => (section = b.heading ?? section) === RECENTES_HEADING),
+  );
+  const isRecentes = (b: MemoryBlock) => inRecentes.has(b);
   const previous = manifest.blocks.filter(isRecentes);
-  if (unclassified.length === 0 && previous.length < 2) {
+  if (unclassified.length === 0 && previous.filter((b) => b.heading !== undefined).length < 2) {
     return generateMemoryMd(manifest);
   }
 
