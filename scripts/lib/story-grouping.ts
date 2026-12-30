@@ -65,7 +65,7 @@ import { OFFICIAL_SOURCES } from "./official-domains.ts";
 import { isOfficialLancamentoUrl } from "./launch-heuristics.ts";
 import { sameEvent, companiesIn, EVENT_COMPANY_ALIASES, SAME_EDITION } from "./event-dedup.ts";
 import { canonicalize } from "./url-utils.ts";
-import { coverageBonus } from "./coverage-bonus.ts";
+import { coverageBonus, coverageSourceCount } from "./coverage-bonus.ts";
 import { articleNewsletterMentions, newsletterMentionBonus } from "./newsletter-mention-bonus.ts";
 import { toClusterSource, type ClusterSource, type ClusterArticle } from "./cluster-sources.ts";
 
@@ -214,7 +214,7 @@ interface Member {
 function rebonusPrimary(art: StoryArticle, sources: ClusterSource[]): StoryArticle {
   const a = art as StoryArticle & { score_bonus_coverage?: number; score_bonus_newsletter?: number };
   const merged = { ...a, cluster_sources: sources };
-  const newCoverage = coverageBonus(sources.length);
+  const newCoverage = coverageBonus(coverageSourceCount(merged));
   const newNewsletter = newsletterMentionBonus(articleNewsletterMentions(merged).length);
   const delta = (newCoverage - (a.score_bonus_coverage ?? 0)) + (newNewsletter - (a.score_bonus_newsletter ?? 0));
   if (delta === 0) return merged;

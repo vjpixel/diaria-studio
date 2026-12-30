@@ -59,7 +59,7 @@ import {
   type Categorized,
 } from "./split-articles-for-scoring.ts";
 import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
-import { coverageBonus } from "./lib/coverage-bonus.ts"; // #3920
+import { coverageBonus, coverageSourceCount } from "./lib/coverage-bonus.ts"; // #3920
 import { articleNewsletterMentions, newsletterMentionBonus } from "./lib/newsletter-mention-bonus.ts"; // #9365
 import { SOURCE_UNREADABLE_BONUS_ENTRY, sourceUnreadablePenalty } from "./lib/diaria/source-readability.ts"; // #12258
 import { isGuaranteedFrontierLaunch, pickFrontierLaunchFinalists } from "./lib/frontier-signals.ts"; // #9359
@@ -265,13 +265,11 @@ export function mergeChunks(
     const has = scoreByUrl.has(article.url);
     if (has) scoredCount++;
     const baseScore = scoreByUrl.get(article.url) ?? 0;
-    // #3920: bônus de cobertura determinístico — +5 por fonte extra do cluster
+    // #3920: bônus de cobertura determinístico — +5 por veículo extra (#17896) do cluster
     // same-story (cluster_sources[] anexado pelo dedup ou pelo topic-cluster). Aplicado ANTES da
     // seleção (finalists → scorer-select) pra empurrar histórias muito cobertas
     // pra destaque. Registrado em score_base/score_bonus_coverage pra auditoria.
-    const clusterSources = (article as { cluster_sources?: unknown[] }).cluster_sources;
-    const extraSources = Array.isArray(clusterSources) ? clusterSources.length : 0;
-    const bonus = coverageBonus(extraSources);
+    const bonus = coverageBonus(coverageSourceCount(article));
     if (bonus > 0) {
       (article as { score_bonus_coverage?: number }).score_bonus_coverage = bonus;
     }

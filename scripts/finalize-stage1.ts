@@ -34,7 +34,7 @@ import { extractPastUrlsWithinDays, extractPastDestaqueUrls, DEFAULT_PAST_WINDOW
 import { dedupUrlKey, sanitizeUrlsDeep } from "./lib/url-utils.ts"; // #1863
 import { normalizeCategorizedBuckets } from "./lib/categorized-buckets.ts"; // #1670
 import { rootDomain, promoteHowTosFromRadar } from "./lib/use-melhor-curation.ts"; // #2336: domain-cap; #2448: radar→use_melhor
-import { coverageBonus } from "./lib/coverage-bonus.ts"; // #3920
+import { coverageBonus, coverageSourceCount } from "./lib/coverage-bonus.ts"; // #3920
 import { assessSourceReadability } from "./lib/diaria/source-readability.ts"; // #12258
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -571,8 +571,7 @@ export function finalizeStage1(
       // já vem BOOSTADO do all_scored (bônus somado em merge-scored-chunks).
       // Recompute determinístico a partir do cluster_sources (mesmo helper),
       // sem re-somar — mantido só pra `score_bonus_coverage` (compat).
-      const clusterSources = (enrichedArticle as { cluster_sources?: unknown[] }).cluster_sources;
-      const extraSources = Array.isArray(clusterSources) ? clusterSources.length : 0;
+      const extraSources = coverageSourceCount(enrichedArticle);
       const score = enrichedArticle.score as number | null | undefined;
       if (extraSources > 0 && typeof score === "number") {
         const bonus = coverageBonus(extraSources);
@@ -606,7 +605,7 @@ export function finalizeStage1(
       // anterior ao #4842) — nesse caso o único bônus rastreável é o de
       // cobertura, recomputado acima.
       if (typeof enrichedArticle.score_base !== "number" && typeof score === "number") {
-        const bonus = extraSources > 0 ? coverageBonus(extraSources) : 0;
+        const bonus = coverageBonus(extraSources);
         (enrichedArticle as { score_base?: number }).score_base = score - bonus;
       }
       joined.push(enrichedArticle);
