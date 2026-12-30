@@ -38,6 +38,8 @@ A saída é um JSON com os pedidos das últimas 24h. Cada pendente é conferido 
 
 Cada pendente conferido sai com os dois comandos prontos em `comandos`, já com o `--repo` do pedido.
 
+**Entre rodadas (#17978):** `grant-merge` recusa beneficiária que é coordenadora ativa (#6303), então o pedido de uma rodada a outra não vira concessão. A dona do trem põe a PR no trem ou merge dela, pelo gate extra de `context/rodadas/nucleo.md`; quem pediu solta a claim da issue antes (senão `check-pr-session-claims.ts` barra). O pedido vira `invalid` sozinho quando a PR sai de `OPEN`.
+
 Quem pediu lê a resposta com o mesmo `merge-requests` e, concedido, segue a ordem de sempre (`check-merge-grant`, `merge-lock-acquire --pr N`, merge, `merge-lock-release --pr N`). Entre máquinas o pedido viaja pelo sync do Drive, como o resto de `data/sessions/`.
 
 ## Razão adição:remoção (#7113, defeito 1 da #7292)

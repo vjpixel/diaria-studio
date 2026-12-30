@@ -179,7 +179,7 @@ export function buildAgentPrompt(opts: { body: string; input: string; files: { p
   const { body, input, files, outs, images } = opts;
   const parts = [
     "# Como esta sessão funciona",
-    "Você executa o agente descrito abaixo, mas sem acesso a disco nem a shell. Onde as instruções mandam ler um arquivo (Read), use o conteúdo em ARQUIVOS. Onde mandam gravar (Write/Edit), devolva o arquivo inteiro em `files`, com `path` igual ao pedido. Não tente chamar essas ferramentas. Se faltar um arquivo indispensável, diga qual em `reply` e não invente o conteúdo. Onde mandam WebSearch ou WebFetch, use a busca na web, se houver.",
+    "Você executa o agente descrito abaixo, mas sem acesso a disco nem a shell. Onde as instruções mandam ler um arquivo (Read), use o conteúdo em ARQUIVOS. Onde mandam gravar (Write/Edit), devolva o arquivo inteiro em `files`, com `path` igual ao pedido. Não tente chamar essas ferramentas. Se faltar um arquivo indispensável, diga qual em `reply` e não invente o conteúdo. Onde mandam WebSearch ou WebFetch, use a busca na web, se houver, só para conferir fatos. Nunca colha links da busca do Google: URL vinda dela não entra em `files` nem em `reply` (termos do Google).",
     outs.length
       ? `Devolva exatamente estes arquivos em \`files\`:\n${outs.map((o) => `- ${o}`).join("\n")}`
       : "Nenhum arquivo a gravar: `files` vazio.",

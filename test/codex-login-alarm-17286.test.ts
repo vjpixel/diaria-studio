@@ -81,6 +81,43 @@ describe("#17286 — veredito da sonda", () => {
   });
 });
 
+/** Corpo do erro gravado na #17973 (`subreason` já saiu redigido). */
+const MODEL_NOT_FOUND = JSON.stringify({
+  type: "error",
+  status: 400,
+  error: {
+    type: "invalid_request_error",
+    message: "The 'gpt-6.1-sol' model is not supported when using Codex with a ChatGPT account.",
+    code: "model_not_found",
+    subreason: "<redigido>",
+  },
+});
+const MODEL_STDOUT = [
+  JSON.stringify({ type: "error", message: MODEL_NOT_FOUND }),
+  JSON.stringify({ type: "turn.failed", error: { message: MODEL_NOT_FOUND } }),
+].join("\n");
+
+describe("#17986 — model_not_found não é login recusado", () => {
+  it("sem ruído no stderr é unverified e mantém o motivo no detalhe", () => {
+    const p = classifyLoginProbe(run(1, "", MODEL_STDOUT));
+    assert.equal(p.status, "unverified");
+    assert.match(p.detail, /model_not_found/);
+  });
+
+  it("ruído de autenticação no stderr não vira recusa", () => {
+    for (const noise of [REFRESH_USED, "ERROR rmcp: 401 Unauthorized", "plugin: not logged in, run codex login"]) {
+      assert.equal(classifyLoginProbe(run(1, noise, MODEL_STDOUT)).status, "unverified", noise);
+    }
+  });
+
+  it("recusa real num evento, junto do model_not_found, continua refused", () => {
+    for (const msg of [REFRESH_USED, "unexpected status 401 Unauthorized"]) {
+      const stdout = `${MODEL_STDOUT}\n${JSON.stringify({ type: "turn.failed", error: { message: msg } })}`;
+      assert.equal(classifyLoginProbe(run(1, "", stdout)).status, "refused", msg);
+    }
+  });
+});
+
 let dir: string;
 let sent: NotifyEditorFinding[];
 let ghCalls: string[][];
