@@ -23,6 +23,7 @@ import {
   extractRefs,
   planEvents,
   summarizeTranscript,
+  readSessionSubagents,
   FLEET_REVIEW_METRICS_MESSAGE,
   REVIEW_METRICS_MESSAGE,
   SUBAGENT_METRICS_MESSAGE,
@@ -736,5 +737,48 @@ describe("review por PR sem a palavra PR (#17279)", () => {
     assert.deepEqual(extractRefs("Review PRs #1; #2"), { issues: [], prs: [1, 2] });
     assert.deepEqual(extractRefs("Review PR #17277 1500 linhas"), { issues: [], prs: [17277] });
     assert.deepEqual(extractRefs("Review PR #17277, 2000 adições"), { issues: [], prs: [17277] });
+  });
+});
+
+describe("anexo herdado antes do prompt (#17969)", () => {
+  const INHERITED = JSON.stringify({ type: "attachment", timestamp: "2026-12-30T04:02:13.948Z" });
+  const transcript = (start: string, end: string) =>
+    [
+      INHERITED,
+      JSON.stringify({ type: "user", timestamp: start }),
+      assistantLine({ id: `m-${start}`, ts: end, stopReason: "end_turn" }),
+    ].join("\n");
+
+  it("o início é a 1ª linha user/assistant, não o attachment", () => {
+    const s = summarizeTranscript(transcript("2026-12-30T05:30:54.256Z", "2026-12-30T05:32:21.453Z"));
+    assert.equal(s.firstTimestamp, "2026-12-30T05:30:54.256Z");
+    assert.equal(s.lastTimestamp, "2026-12-30T05:32:21.453Z");
+  });
+
+  it("duração e depth dos reviews seguem o despacho, não o horário herdado", () => {
+    // Os ids ordenam ao contrário da cronologia: com o horário herdado, o empate
+    // caía no id e a mini-rodada 2 saía com depth 0.
+    const reviewers: [string, string, string, string][] = [
+      ["a732", "Revisão da mini-rodada 2", "2026-12-30T05:30:54.000Z", "2026-12-30T05:32:21.000Z"],
+      ["a954", "Revisão da mini-rodada 1", "2026-12-30T05:11:50.000Z", "2026-12-30T05:13:00.000Z"],
+      ["acd2", "Revisão consolidada da rodada 261230", "2026-12-30T04:53:20.000Z", "2026-12-30T04:55:50.000Z"],
+    ];
+    const root = mkdtempSync(join(tmpdir(), "subagent-17969-"));
+    const home = makeSession(
+      root,
+      reviewers.map(([id, description, start, end]) => ({
+        id,
+        agentType: "pr-review-toolkit:code-reviewer",
+        description,
+        lines: [transcript(start, end)],
+      })),
+    );
+    const records = readSessionSubagents(join(home, ".claude", "projects", encodeProjectDirName(root)), SESSION);
+    const { events } = planEvents(records, [], "261230", undefined, Date.parse("2026-12-30T12:00:00.000Z"), SESSION);
+    const byId = new Map(events.map((e) => [e.details.agent_id, e.details]));
+    assert.equal(byId.get("acd2")?.depth, 0);
+    assert.equal(byId.get("a954")?.depth, 1);
+    assert.equal(byId.get("a732")?.depth, 2);
+    assert.equal(byId.get("a732")?.duration_ms, 87_000);
   });
 });
