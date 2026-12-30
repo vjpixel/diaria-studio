@@ -14,9 +14,10 @@ import {
 import {
   captionForGenerator,
   draftToEmail,
-  applyMonthlyImageToolToCredits,
+  resolveMonthlyCreditMarkers,
   CLARICE_UTM_PROFILE,
 } from "../scripts/lib/mensal/monthly-render.ts";
+import { applyImageToolToMonthlyDraft } from "../scripts/lib/mensal/monthly-image-tool-draft.ts";
 import { draftToWebArticle } from "../scripts/lib/mensal/monthly-web-render.ts";
 
 const TOOLS =
@@ -44,32 +45,46 @@ describe("#10826 — imageToolNameFromCaption", () => {
   });
 });
 
-describe("#10826 — rodapé do mensal segue o gerador real", () => {
-  it("cenário da issue: imagens do Codex → e-mail diz ChatGPT, não Gemini", () => {
-    const { html } = draftToEmail(DRAFT, null, "2610", undefined, undefined, undefined, undefined, captionForGenerator("codex"));
-    assert.match(html, /ChatGPT para criar imagens/);
-    assert.doesNotMatch(html, /Gemini para criar imagens/);
-  });
+const email = (draft: string) =>
+  draftToEmail(draft, null, "2610", undefined, undefined, undefined, undefined, captionForGenerator("codex")).html;
+const web = (draft: string) =>
+  draftToWebArticle({
+    draft,
+    yymm: "2610",
+    utmProfile: CLARICE_UTM_PROFILE,
+    leaderboardBrand: "clarice",
+    destaqueImageCaption: captionForGenerator("codex"),
+  }).bodyHtml;
 
-  it("página web (retrospectiva) aplica o mesmo ajuste", () => {
-    const web = draftToWebArticle({
-      draft: DRAFT,
-      yymm: "2610",
-      utmProfile: CLARICE_UTM_PROFILE,
-      leaderboardBrand: "clarice",
-      destaqueImageCaption: captionForGenerator("codex"),
+for (const [superficie, render] of [["e-mail", email], ["página", web]] as const) {
+  describe(`#10826/#17957 — rodapé do mensal no ${superficie}`, () => {
+    it("#10826: texto gerado, alinhado pelo passo, chega com o gerador real", () => {
+      const html = render(applyImageToolToMonthlyDraft(DRAFT, "codex", {}).draft);
+      assert.match(html, /ChatGPT para criar imagens/);
+      assert.doesNotMatch(html, /Gemini para criar imagens/);
     });
-    assert.match(web.bodyHtml, /ChatGPT para criar imagens/);
-    assert.doesNotMatch(web.bodyHtml, /Gemini para criar imagens/);
-  });
 
-  it("sem legenda (caller que não resolve gerador) o texto sai intacto", () => {
-    assert.equal(applyMonthlyImageToolToCredits(TOOLS, undefined), TOOLS);
-    const { html } = draftToEmail(DRAFT, null, "2610");
-    assert.match(html, /Gemini para criar imagens/);
-  });
+    for (const nomes of ["Gemini", "Codex e Gemini"]) {
+      it(`#17957: "${nomes} para criar imagens" sai como está no draft`, () => {
+        const html = render(DRAFT.replace("Gemini para criar", `${nomes} para criar`));
+        assert.ok(html.includes(`resumos, ${nomes} para criar imagens`), html);
+      });
+    }
 
-  it("Gemini continua Gemini quando o gerador é gemini", () => {
-    assert.equal(applyMonthlyImageToolToCredits(TOOLS, captionForGenerator("gemini")), TOOLS);
+    it("#17957: marcadores crus são resolvidos e não chegam ao leitor", () => {
+      const html = render(
+        DRAFT.replace("Claude Code", "{{EDITION_TOOL}}").replace("Gemini para criar", "{{IMAGE_TOOL}} para criar"),
+      );
+      assert.match(html, /ChatGPT para criar imagens/);
+      assert.match(html, /usei (Claude Code|Antigravity) para automatizar/);
+      assert.doesNotMatch(html, /\{\{(IMAGE|EDITION)_TOOL\}\}/);
+    });
+  });
+}
+
+describe("#17957 — resolveMonthlyCreditMarkers sem legenda", () => {
+  it("texto sem marcador sai intacto; marcador vira 'IA'", () => {
+    assert.equal(resolveMonthlyCreditMarkers(TOOLS, undefined), TOOLS);
+    assert.equal(resolveMonthlyCreditMarkers("{{IMAGE_TOOL}}", undefined), "IA");
   });
 });

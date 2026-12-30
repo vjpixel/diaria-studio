@@ -138,3 +138,61 @@ describe("#14723 — CLI monthly-image-tool-credit grava o draft com o gerador r
     });
   });
 });
+
+describe("#17957 — rodar o passo de novo não desfaz a edição do editor", () => {
+  const run = (dir: string, generator: string, logs: string[] = []) =>
+    runImageToolCredit({
+      monthlyDir: dir,
+      config: { image_generator: generator },
+      dryRun: false,
+      env: {},
+      log: (m) => logs.push(m),
+    });
+
+  /** Etapa 2 (1ª rodada) → edição do editor → Etapa 4 (2ª rodada). */
+  function cycle(edit: (d: string) => string, second: string, first = DRAFT, gen = "codex") {
+    const dir = mkdtempSync(join(tmpdir(), "img-tool-17957-"));
+    try {
+      const path = join(dir, "draft.md");
+      writeFileSync(path, first, "utf8");
+      run(dir, gen);
+      const edited = edit(readFileSync(path, "utf8"));
+      writeFileSync(path, edited, "utf8");
+      const logs: string[] = [];
+      run(dir, second, logs);
+      run(dir, second);
+      return { edited, out: readFileSync(path, "utf8"), logs: logs.join("\n") };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  for (const nomes of ["Gemini", "Codex e Gemini", "Codex, Gemini", "o Gemini"]) {
+    it(`editor escreveu "${nomes}" → fica, com aviso`, () => {
+      const res = cycle((d) => d.replace("ChatGPT para criar", `${nomes} para criar`), "codex");
+      assert.equal(res.out, res.edited);
+      assert.match(res.logs, /editado depois da geração/);
+    });
+  }
+
+  it("#10826: texto intocado é realinhado quando o gerador muda", () => {
+    const res = cycle((d) => d.replace("Quer sugerir", "Quer propor"), "comfyui");
+    assert.match(res.out, /resumos, ComfyUI para criar imagens/);
+    assert.match(res.out, /Quer propor/);
+  });
+
+  it("texto que nasceu de {{IMAGE_TOOL}} também é realinhado", () => {
+    const first = DRAFT.replace("Gemini para criar", "{{IMAGE_TOOL}} para criar");
+    assert.match(cycle((d) => d, "antigravity", first).out, /resumos, Gemini para criar imagens/);
+  });
+
+  it("marcador colado pelo editor depois é resolvido", () => {
+    const res = cycle((d) => d.replace("ChatGPT para criar", "Codex e {{IMAGE_TOOL}} para criar"), "codex");
+    assert.match(res.out, /Codex e ChatGPT para criar imagens/);
+  });
+
+  it("editor trocou a ferramenta de automação: agy não desfaz na 2ª rodada", () => {
+    const res = applyImageToolToMonthlyDraft(DRAFT, "gemini", { DIARIA_EDITION_BACKEND: "agy" }, ["resumos, Gemini"]);
+    assert.equal(res.draft, DRAFT); // "Claude Code" posto pelo editor fica
+  });
+});

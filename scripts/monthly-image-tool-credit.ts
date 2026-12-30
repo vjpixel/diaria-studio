@@ -4,9 +4,9 @@
  *
  * Alinha o crédito da ferramenta de imagem no PARA ENCERRAR do `draft.md` da
  * mensal ("…, Gemini para criar imagens…", texto fixo do snippet
- * `encerramento-social-apoio.md`) com o gerador real das imagens. O render já
- * fazia esse ajuste na saída (#10826); este passo faz o draft que o editor
- * revisa no gate da Etapa 4 dizer o mesmo que o leitor recebe.
+ * `encerramento-social-apoio.md`) com o gerador real das imagens (#10826). O
+ * render não troca nome (#17957): o draft revisado no gate da Etapa 4 é o que
+ * o leitor recebe.
  *
  * Gerador: o mesmo do render (`publish-monthly.ts`,
  * `monthly-preview-cloudflare.ts`) — sidecars `_internal/04-d{N}-generator.json`
@@ -14,6 +14,10 @@
  * Rodado na Etapa 2 (sem sidecars ainda: vale o config) e de novo na Etapa 4,
  * depois do pull do Drive (já com os sidecars). Miolo puro em
  * `lib/mensal/monthly-image-tool-draft.ts`.
+ *
+ * #17957: o que o passo escreveu fica em `_internal/image-tool-credit.json`; a
+ * rodada seguinte só realinha o trecho ainda igual, para não desfazer a edição
+ * do editor. Gerador trocado depois da Etapa 4: rodar este passo de novo.
  *
  * #17928: o mesmo passo resolve `{{EDITION_TOOL}}` (ferramenta que gerou o
  * mensal, por `DIARIA_EDITION_BACKEND`).
@@ -27,7 +31,7 @@
  *   2  argumento inválido
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
@@ -48,6 +52,21 @@ export interface RunImageToolCreditOptions {
   log?: (m: string) => void;
 }
 
+const STATE_FILE = join("_internal", "image-tool-credit.json");
+
+/** `undefined` = nunca rodou; ilegível = `[]` (não troca nome nenhum). */
+function readGenerated(path: string, log: (m: string) => void): string[] | undefined {
+  if (!existsSync(path)) return undefined;
+  try {
+    const { generated } = JSON.parse(readFileSync(path, "utf8")) as { generated?: unknown };
+    if (Array.isArray(generated)) return generated.map(String);
+  } catch {
+    // cai no aviso abaixo
+  }
+  log(`[image-tool-credit] aviso: ${path} ilegível; só marcadores serão resolvidos`);
+  return [];
+}
+
 /** Roda o passo; devolve o exit code. */
 export function runImageToolCredit(o: RunImageToolCreditOptions): number {
   const log = o.log ?? ((m: string) => console.log(m));
@@ -64,13 +83,25 @@ export function runImageToolCredit(o: RunImageToolCreditOptions): number {
     log("[image-tool-credit] draft.md ainda não existe — rodar de novo depois do writer-monthly");
     return 0;
   }
-  const res = applyImageToolToMonthlyDraft(readFileSync(draftPath, "utf8"), generator, o.env);
+  const statePath = join(o.monthlyDir, STATE_FILE);
+  const res = applyImageToolToMonthlyDraft(
+    readFileSync(draftPath, "utf8"), generator, o.env, readGenerated(statePath, log),
+  );
   if (!res.hasEncerramento) {
     log("[image-tool-credit] draft.md sem seção PARA ENCERRAR — nada a alinhar");
     return 0;
   }
+  for (const kept of res.preserved) {
+    log(`[image-tool-credit] aviso: "${kept} para criar imagens" foi editado depois da geração e fica como está (gerador ${generator} = ${name})`);
+  }
+  if (!o.dryRun) {
+    mkdirSync(dirname(statePath), { recursive: true });
+    writeFileSync(statePath, JSON.stringify({ generated: res.generated }, null, 2) + "\n", "utf8");
+  }
   if (!res.changed) {
-    log(`[image-tool-credit] draft.md já credita ${name} (gerador ${generator})`);
+    log(res.preserved.length > 0
+      ? "[image-tool-credit] draft.md não alterado"
+      : `[image-tool-credit] draft.md já credita ${name} (gerador ${generator})`);
     return 0;
   }
   if (o.dryRun) {
