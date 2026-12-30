@@ -32,6 +32,7 @@
 import { execFileSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { coverageSourceCount } from "./coverage-bonus.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -52,6 +53,13 @@ export interface ScoringFeatureRow {
   howto_br: boolean;
   howto_br_source: boolean;
   cluster_sources_count: number;
+  /**
+   * Fontes extras que contam pro bônus de cobertura (`coverageSourceCount`,
+   * #17896): pode ser 0 com `cluster_sources_count > 0` (só o mesmo veículo
+   * ou espelhos). Ausente em linha gravada antes do #17940: ler por
+   * `trackAFeatureValue`, nunca tratar ausência como 0.
+   */
+  coverage_source_count?: number;
   negative_impact: boolean;
   category: string | null;
   origin: ArticleOrigin;
@@ -283,6 +291,7 @@ export async function extractScoringFeatures(
         howto_br: hasBonusPrefix(bonuses, "howto_br"),
         howto_br_source: hasBonusPrefix(bonuses, "howto_br_source"),
         cluster_sources_count: clusterSources.length,
+        coverage_source_count: coverageSourceCount({ url, title, cluster_sources: clusterSources }),
         negative_impact: (article?.negative_impact ?? a?.negative_impact) === true,
         category: typeof (article?.category ?? a?.category) === "string" ? ((article?.category ?? a?.category) as string) : null,
         origin: extractOrigin(article?.flag !== undefined || article?.discovered_source !== undefined ? article : a),
