@@ -115,6 +115,23 @@ describe("regenerate recusa o que não consegue preservar", () => {
   }
 });
 
+describe("regenerate recusa índice ilegível sem linha perdida", () => {
+  it("linha em branco antes do título: sai 1 com o motivo, sem lista vazia", (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const index = `\n\n${STALE}`;
+    setup(index, [], (dir) => {
+      const manifest = read(dir, "_index.json");
+      assert.equal(regenerate(dir), 1);
+      assert.equal(read(dir, "MEMORY.md"), index);
+      assert.equal(read(dir, "_index.json"), manifest);
+      const out = errors.mock.calls.map((c) => String(c.arguments[0])).join("\n");
+      assert.match(out, /vazio ou sem linha de título/);
+      assert.match(out, /Nada foi escrito/);
+      assert.doesNotMatch(out, /Seriam perdidas|essas linhas/);
+    });
+  });
+});
+
 describe("--dry-run mostra o diff e não escreve", () => {
   const edited = STALE.replace("texto antigo", "texto novo");
   for (const [name, run] of [

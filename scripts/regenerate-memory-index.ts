@@ -89,7 +89,9 @@ export function runRegenerate(argv: string[]): number {
       manifest = parseCuration(current);
     } catch (e) {
       console.error(`Recusado: não consigo reler ${indexPath} como curadoria. ${(e as Error).message}`);
-      printLost(findLostLines(current, buildMemoryMd(saved, files, { discardedFilenames })));
+      const lost = findLostLines(current, buildMemoryMd(saved, files, { discardedFilenames }));
+      if (lost.length > 0) printLost(lost);
+      else console.error("Nada foi escrito. Ajuste o MEMORY.md (#17939).");
       return 1;
     }
   }
