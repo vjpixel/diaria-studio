@@ -17,25 +17,29 @@
  *   # ou
  *   MEMORY_DIR=<dir> npx tsx scripts/extract-memory-index.ts
  *
+ * --dry-run mostra o diff do manifesto sem escrever. É o caminho para um
+ * `_index.json` defasado voltar a refletir o `MEMORY.md` (#17939).
+ *
  * Default de --out: <memory-dir>/_index.json
  *
  * Exit codes:
  *   0 — ok
+ *   1 — recusado: o manifesto não preservaria alguma linha do MEMORY.md
  *   2 — argumento/ambiente inválido (memory-dir ausente ou sem MEMORY.md)
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
-import { extractManifest, stripGeneratedHeaderFromTitle } from "./lib/memory-index.ts";
-refuseDryRunEntrypoint(import.meta.url, "extract-memory-index.ts"); // #17821
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
+import { diffIndex, findLostLines, generateMemoryMd, parseCuration } from "./lib/memory-index.ts";
 
 export function resolveMemoryDir(values: Record<string, string>): string | undefined {
   return values["memory-dir"] ?? process.env.MEMORY_DIR;
 }
 
 export function runExtract(argv: string[]): number {
-  const { values } = parseArgs(argv);
+  if (refuseDryRunValue(argv, "extract-memory-index.ts")) return 2;
+  const { values, flags } = parseArgs(argv);
   const memoryDir = resolveMemoryDir(values);
   if (!memoryDir) {
     console.error("Uso: extract-memory-index.ts --memory-dir <dir> [--out <path>] (ou env MEMORY_DIR)");
@@ -49,7 +53,8 @@ export function runExtract(argv: string[]): number {
   const raw = readFileSync(memoryMdPath, "utf-8");
   let manifest;
   try {
-    manifest = extractManifest(raw);
+    // #7845: sem o cabeçalho gerado no título, senão ele cresce a cada ciclo.
+    manifest = parseCuration(raw);
   } catch (e) {
     // #7601: a mensagem de `extractManifest` já traz linha + o que era
     // esperado — só prefixamos o arquivo real (o erro em si é agnóstico de
@@ -57,13 +62,20 @@ export function runExtract(argv: string[]): number {
     console.error(`Falha ao extrair ${memoryMdPath}: ${(e as Error).message}`);
     return 2;
   }
-  // #7845: se este MEMORY.md já foi gerado por regenerate-memory-index.ts,
-  // seu cabeçalho `<!-- GERADO AUTOMATICAMENTE ... -->` entrou no mesmo
-  // chunk do título (sem linha em branco entre os dois) — descartar aqui
-  // pra não gravar o cabeçalho DENTRO do manifesto, o que faria a próxima
-  // regeneração prepender um 2º cabeçalho por cima (cresce a cada ciclo).
-  manifest.title = stripGeneratedHeaderFromTitle(manifest.title);
+  const lost = findLostLines(raw, generateMemoryMd(manifest));
+  if (lost.length > 0) {
+    console.error(`Recusado: o manifesto não preservaria ${lost.length} linha(s) de ${memoryMdPath}:`);
+    for (const line of lost) console.error(`  ${line}`);
+    return 1;
+  }
   const outPath = resolve(values.out ?? join(memoryDir, "_index.json"));
+  if (flags.has("dry-run")) {
+    const saved = existsSync(outPath) ? generateMemoryMd(JSON.parse(readFileSync(outPath, "utf-8"))) : "";
+    console.log(`[dry-run] ${outPath}:`);
+    for (const line of diffIndex(saved, generateMemoryMd(manifest))) console.log(line);
+    console.log("[dry-run] nada foi escrito.");
+    return 0;
+  }
   writeFileSync(outPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf-8");
   console.log(`Manifesto extraído: ${manifest.blocks.length} blocos → ${outPath}`);
   return 0;
