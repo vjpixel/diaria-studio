@@ -6,7 +6,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyImageToolToMonthlyDraft } from "../scripts/lib/mensal/monthly-image-tool-draft.ts";
@@ -271,6 +271,135 @@ describe("#17964 — Etapa 2 refeita e registro depois do humanizador/Clarice", 
       const edited = read();
       run("comfyui");
       assert.equal(read(), edited);
+    });
+  });
+});
+
+describe("#17966 — --record depois da revisão e --fresh sem PARA ENCERRAR", () => {
+  type Extra = { fresh?: boolean; record?: boolean; dryRun?: boolean };
+  const MALFORMED = DRAFT.replace("**PARA ENCERRAR**", "Para encerrar:");
+
+  function withCycle(fn: (ctx: {
+    read: () => string;
+    write: (d: string) => void;
+    run: (generator: string, extra?: Extra) => string;
+    state: string;
+  }) => void): void {
+    const dir = mkdtempSync(join(tmpdir(), "img-tool-17966-"));
+    try {
+      const path = join(dir, "draft.md");
+      writeFileSync(path, DRAFT, "utf8");
+      fn({
+        read: () => readFileSync(path, "utf8"),
+        write: (d) => writeFileSync(path, d, "utf8"),
+        run: (generator, extra = {}) => {
+          const logs: string[] = [];
+          const code = runImageToolCredit({
+            monthlyDir: dir,
+            config: { image_generator: generator },
+            dryRun: false,
+            env: {},
+            log: (m) => logs.push(m),
+            ...extra,
+          });
+          assert.equal(code, 0);
+          return logs.join("\n");
+        },
+        state: join(dir, "_internal", "image-tool-credit.json"),
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const editorEdit = (d: string) => d.replace("ChatGPT para criar", "Codex e ChatGPT para criar");
+
+  it("editor edita, 4a, volta à Etapa 2 com --record, 4a com outro gerador: edição fica", () => {
+    withCycle(({ read, write, run }) => {
+      run("codex", { fresh: true });
+      run("codex", { record: true });
+      write(editorEdit(read()));
+      const edited = read();
+      run("codex");
+      assert.match(run("codex", { record: true }), /--record recusado/);
+      run("comfyui");
+      assert.equal(read(), edited);
+    });
+  });
+
+  it("registro antigo sem o campo conta como já revisado", () => {
+    withCycle(({ read, write, run, state }) => {
+      run("codex", { fresh: true });
+      write(editorEdit(read()));
+      const edited = read();
+      writeFileSync(state, JSON.stringify({ generated: ["resumos, ChatGPT"] }), "utf8");
+      assert.match(run("codex", { record: true }), /--record recusado/);
+      run("comfyui");
+      assert.equal(read(), edited);
+    });
+  });
+
+  it("4a com label quebrado também fecha o --record", () => {
+    withCycle(({ read, write, run }) => {
+      run("codex", { fresh: true });
+      const edited = editorEdit(read());
+      write(edited.replace("**PARA ENCERRAR**", "Para encerrar:"));
+      run("codex");
+      write(edited);
+      run("codex", { record: true });
+      run("comfyui");
+      assert.equal(read(), edited);
+    });
+  });
+
+  it("registro ilegível: --record não grava e o 4a preserva", () => {
+    withCycle(({ read, write, run, state }) => {
+      run("codex", { fresh: true });
+      write(editorEdit(read()));
+      const edited = read();
+      writeFileSync(state, "{", "utf8");
+      run("codex", { record: true });
+      assert.equal(readFileSync(state, "utf8"), "{");
+      run("comfyui");
+      assert.equal(read(), edited);
+    });
+  });
+
+  it("--fresh reabre o --record depois de um 4a", () => {
+    withCycle(({ read, write, run }) => {
+      run("codex", { fresh: true });
+      run("codex");
+      write(DRAFT);
+      run("codex", { fresh: true });
+      write(read().replace("resumos, ChatGPT", "resumos e ChatGPT"));
+      run("codex", { record: true });
+      run("comfyui");
+      assert.match(read(), /resumos e ComfyUI para criar imagens/);
+    });
+  });
+
+  it("--fresh com label malformado, label corrigido, 4a: nome do snippet não fica", () => {
+    withCycle(({ read, write, run, state }) => {
+      run("codex", { fresh: true });
+      write(MALFORMED);
+      run("codex", { fresh: true });
+      assert.equal(existsSync(state), false);
+      write(DRAFT);
+      run("codex");
+      assert.match(read(), /resumos, ChatGPT para criar imagens/);
+    });
+  });
+
+  it("--dry-run não grava nem apaga o registro, em nenhum modo", () => {
+    withCycle(({ write, run, state }) => {
+      run("codex", { fresh: true });
+      const before = readFileSync(state, "utf8");
+      for (const draft of [DRAFT, MALFORMED]) {
+        write(draft);
+        for (const mode of [{ fresh: true }, { record: true }, {}]) {
+          run("comfyui", { ...mode, dryRun: true });
+          assert.equal(readFileSync(state, "utf8"), before);
+        }
+      }
     });
   });
 });
