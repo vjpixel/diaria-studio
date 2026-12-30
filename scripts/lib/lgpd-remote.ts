@@ -58,7 +58,14 @@ import { apoioGateTokenKvKey, computeApoioGateToken } from "./shared/apoio-gate-
 import { apoioLevelKvKey } from "./shared/apoio-level-verify.ts";
 import { computePrefToken, prefRecordKvKey, prefTokenKvKey } from "./shared/apoio-preferencias.ts";
 import { computePollToken, computePollTokenEmail, pollTokenKvKey } from "./shared/poll-token.ts";
-import { isQuizNivelSessao, isQuizNivelVid, QUIZ_NIVEL_KV_PREFIX, QUIZ_NIVEL_TTL_SECONDS, quizNivelKeySessao } from "./shared/quiz-nivel.ts";
+import {
+  isQuizNivelSessao,
+  isQuizNivelVid,
+  QUIZ_NIVEL_COMENTARIO_KV_PREFIX,
+  QUIZ_NIVEL_KV_PREFIX,
+  QUIZ_NIVEL_TTL_SECONDS,
+  quizNivelKeySessao,
+} from "./shared/quiz-nivel.ts";
 import { subscriberKvKey } from "./shared/subscriber-verify.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -287,8 +294,12 @@ export async function runMetaPublicos(ctx: RemoteCtx): Promise<StoreResult> {
 const QUIZ_UNREADABLE_SHOWN = 10;
 const QUIZ_EXPIRA = `expira ${QUIZ_NIVEL_TTL_SECONDS / 86400} dias depois de gravado`;
 
-/** Chaves cujo registro tem um dos `vids`. Nenhum valor é impresso, nem em erro. */
-async function quizKeysByVid(ctx: RemoteCtx, keys: string[], vids: Set<string>): Promise<{ matched: string[]; unreadable: string[] }> {
+/** Chaves cujo registro satisfaz `casa`. Nenhum valor é impresso, nem em erro. */
+async function quizKeysByValue(
+  ctx: RemoteCtx,
+  keys: string[],
+  casa: (record: { vid?: unknown; comentario?: unknown }) => boolean,
+): Promise<{ matched: string[]; unreadable: string[] }> {
   const cfg = {
     accountId: ctx.env.CLOUDFLARE_ACCOUNT_ID!,
     token: ctx.env.CLOUDFLARE_API_TOKEN!,
@@ -315,19 +326,26 @@ async function quizKeysByVid(ctx: RemoteCtx, keys: string[], vids: Set<string>):
         record = null;
       }
       if (record === null || typeof record !== "object") unreadable.push(key);
-      else {
-        const vid = (record as { vid?: unknown }).vid;
-        if (typeof vid === "string" && vids.has(vid)) matched.push(key);
-      }
+      else if (casa(record)) matched.push(key);
     }
   }
   return { matched, unreadable };
+}
+
+/** O comentário cita um dos endereços da pessoa (#17995). Endereço inteiro,
+ * para um endereço contido em outro, mais longo, não casar. */
+function citaEndereco(texto: unknown, emails: Set<string>): boolean {
+  if (typeof texto !== "string") return false;
+  const achados = texto.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? [];
+  return achados.some((e) => emails.has(e));
 }
 
 /**
  * #17250. Acha os resultados por dois elos gravados no Kit: a sessão (inscrição
  * na aula) e o `vid` (cadastro). Roda ANTES dos `runKit`: enquanto não termina
  * bem, os dois campos ficam para a próxima tentativa.
+ * #17995: os comentários do quiz saem pelos mesmos elos, pela sessão dos
+ * resultados achados e, por serem texto livre, pelo endereço escrito neles.
  * Limite: em link de aula compartilhado ou navegador compartilhado, sessão e
  * `vid` podem ser de outra pessoa.
  */
@@ -359,25 +377,46 @@ export async function runKvQuiz(ctx: RemoteCtx): Promise<StoreResult> {
     return { status: "falhou", detail: `não verificado: a leitura do Kit falhou (${safeError(e, ctx.subject)})` };
   }
   const odd = malformed > 0 ? `; ${malformed} valor(es) fora do formato no Kit, não usado(s)` : "";
-  if (sessions.size === 0 && vids.size === 0) {
-    ctx.keepQuizLinks = false;
-    return { status: "retido", detail: `não localizável: o Kit não tem sessão nem código de visita válidos para o endereço${odd}; se a pessoa fez o quiz, o resultado (sem nome nem e-mail) ${QUIZ_EXPIRA}` };
-  }
+  const linked = sessions.size > 0 || vids.size > 0;
+  // Sem elo não há o que preservar no Kit.
+  if (!linked) ctx.keepQuizLinks = false;
   const ops = kvOps(ctx, "cursos", "CURSOS_SUBSCRIBERS");
   if (!ops) return unverified("CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN");
-  const all = await ops.list(QUIZ_NIVEL_KV_PREFIX);
-  const found = new Set(
-    all.filter((k) => {
+  const found = new Set<string>();
+  const unreadable: string[] = [];
+  const emails = new Set([...ctx.subject.emails].map((e) => e.toLowerCase()));
+  let comments = 0;
+  if (linked) {
+    const all = await ops.list(QUIZ_NIVEL_KV_PREFIX);
+    for (const k of all) {
       const sessao = quizNivelKeySessao(k);
-      return sessao !== null && sessions.has(sessao);
-    }),
-  );
-  let unreadable: string[] = [];
-  if (vids.size > 0) {
-    const byVid = await quizKeysByVid(ctx, all.filter((k) => !found.has(k)), vids);
-    for (const k of byVid.matched) found.add(k);
-    unreadable = byVid.unreadable;
+      if (sessao !== null && sessions.has(sessao)) found.add(k);
+    }
+    if (vids.size > 0) {
+      const byVid = await quizKeysByValue(ctx, all.filter((k) => !found.has(k)), (r) => typeof r.vid === "string" && vids.has(r.vid));
+      for (const k of byVid.matched) found.add(k);
+      unreadable.push(...byVid.unreadable);
+    }
   }
+  // As sessões dos resultados achados pelo `vid` também levam ao comentário.
+  const commentSessions = new Set(sessions);
+  for (const k of found) {
+    const sessao = quizNivelKeySessao(k);
+    if (sessao !== null) commentSessions.add(sessao);
+  }
+  const commentKeys = await ops.list(QUIZ_NIVEL_COMENTARIO_KV_PREFIX);
+  const bySession = new Set(commentKeys.filter((k) => commentSessions.has(k.slice(QUIZ_NIVEL_COMENTARIO_KV_PREFIX.length))));
+  const byText = await quizKeysByValue(
+    ctx,
+    commentKeys.filter((k) => !bySession.has(k)),
+    (r) => (typeof r.vid === "string" && vids.has(r.vid)) || citaEndereco(r.comentario, emails),
+  );
+  for (const k of [...bySession, ...byText.matched]) {
+    found.add(k);
+    comments++;
+  }
+  unreadable.push(...byText.unreadable);
+  const what = comments > 0 ? "registro(s) do quiz" : "resultado(s) do quiz";
   if (ctx.execute) {
     let deleted = 0;
     let left = 0;
@@ -388,20 +427,27 @@ export async function runKvQuiz(ctx: RemoteCtx): Promise<StoreResult> {
       }
       for (const key of found) if ((await ops.get(key)) !== null) left++;
     } catch (e) {
-      return { status: "falhou", detail: `${deleted} de ${found.size} resultado(s) do quiz já apagado(s), e a operação falhou (${safeError(e, ctx.subject)}); rodar de novo` };
+      ctx.keepQuizLinks = linked;
+      return { status: "falhou", detail: `${deleted} de ${found.size} ${what} já apagado(s), e a operação falhou (${safeError(e, ctx.subject)}); rodar de novo` };
     }
     if (left > 0) {
-      return { status: "falhou", detail: `${deleted - left} resultado(s) do quiz já apagado(s) e ${left} ainda aparecem depois de apagar; rodar de novo` };
+      ctx.keepQuizLinks = linked;
+      return { status: "falhou", detail: `${deleted - left} ${what} já apagado(s) e ${left} ainda aparecem depois de apagar; rodar de novo` };
     }
   }
   ctx.keepQuizLinks = false;
-  const count = `${found.size} resultado(s) do quiz ${ctx.execute ? "apagado(s)" : "a apagar"}`;
+  const verb = ctx.execute ? "apagado(s)" : "a apagar";
+  const results = found.size - comments;
+  const count = `${results} resultado(s) do quiz ${verb}${comments > 0 ? ` e ${comments} comentário(s) do quiz ${verb}` : ""}`;
   const other = `tentativas sem a sessão ou o código gravados no Kit não são localizáveis e cada uma ${QUIZ_EXPIRA}${odd}`;
   if (unreadable.length > 0) {
     // Só os nomes das chaves (data e sessão), nunca o valor.
     const more = unreadable.length - QUIZ_UNREADABLE_SHOWN;
     const names = `${unreadable.slice(0, QUIZ_UNREADABLE_SHOWN).join(", ")}${more > 0 ? ` e mais ${more}` : ""}`;
     return { status: "conferir", detail: `${count}; ${unreadable.length} registro(s) não puderam ser lidos e não foram apagados: ${names}; ${other}` };
+  }
+  if (!linked && found.size === 0) {
+    return { status: "retido", detail: `não localizável: o Kit não tem sessão nem código de visita válidos para o endereço${odd}; se a pessoa fez o quiz, o resultado (sem nome nem e-mail) ${QUIZ_EXPIRA}; um comentário que não cite o endereço pode conter o que ela escreveu e tem o mesmo prazo` };
   }
   if (found.size === 0) return { status: "nada", detail: `nenhum resultado no KV com a sessão ou o código do cadastro; ${other}` };
   return { status: "ok", detail: `${count}; ${other}` };

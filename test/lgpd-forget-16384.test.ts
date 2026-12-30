@@ -494,6 +494,33 @@ describe("comando de exclusão", () => {
   const campo = (sim: Sim) => sim.kit.get("kit-cursos")!.fields.quiz_sessao;
   const listouQuiz = (sim: Sim) => sim.calls.some((c) => c.url.includes("/keys?") && decodeURIComponent(c.url).includes("quiz:nivel-ia:"));
 
+  const comentKey = (sessao: string) => `${kvNamespaceId("cursos", "CURSOS_SUBSCRIBERS")}|quiz:nivel-ia-comentario:${sessao}`;
+  const coment = (comentario: string, vid?: string) => JSON.stringify({ comentario, ...(vid ? { vid } : {}) });
+
+  it("quiz: comentário sai pela sessão do cadastro, sem tocar o de outra sessão (#17995)", async () => {
+    const dir = make();
+    const sim = quizSim(SESSAO);
+    sim.kv.set(comentKey(SESSAO), coment("gostei"));
+    sim.kv.set(comentKey("aaaaaaaaaaaaaaaa"), coment("de outra pessoa"));
+    const dry = await run(dir, sim);
+    assert.match(dry.out, /\[ok\] quiz-nivel .*1 comentário\(s\) do quiz a apagar/);
+    assert.ok(sim.kv.has(comentKey(SESSAO)));
+    const exec = await run(dir, sim, ["--execute"]);
+    assert.match(exec.out, /\[ok\] quiz-nivel .*1 comentário\(s\) do quiz apagado/);
+    assert.ok(!sim.kv.has(comentKey(SESSAO)) && sim.kv.has(comentKey("aaaaaaaaaaaaaaaa")));
+    assert.ok(!exec.out.includes("gostei"), exec.out);
+  });
+
+  it("quiz: sem elo no Kit, acha o comentário que cita o endereço inteiro (#17995)", async () => {
+    const dir = make();
+    const sim = quizSim(undefined);
+    sim.kv.set(comentKey(SESSAO), coment(`meu e-mail é ${EMAIL.toUpperCase()}.`));
+    sim.kv.set(comentKey("aaaaaaaaaaaaaaaa"), coment(`x${EMAIL}`));
+    const exec = await run(dir, sim, ["--execute"]);
+    assert.match(exec.out, /\[ok\] quiz-nivel .*1 comentário\(s\) do quiz apagado/);
+    assert.ok(!sim.kv.has(comentKey(SESSAO)) && sim.kv.has(comentKey("aaaaaaaaaaaaaaaa")));
+  });
+
   it("quiz: apaga todas as rodadas e dias da sessão do cadastro, paginando, sem tocar sessão parecida (#17250)", async () => {
     const sim = quizSim(SESSAO);
     sim.kvPage = 2;

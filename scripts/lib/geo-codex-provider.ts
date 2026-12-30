@@ -217,6 +217,19 @@ export function classifyCodexFailure(text: string): "quota" | "auth" | "provider
   return "provider";
 }
 
+const MODEL_UNAVAILABLE_RE = /model_not_found/i;
+
+/**
+ * Pure: o texto de uma falha do `codex exec` que vale classificar. Um
+ * `model_not_found` nos eventos diz que o servidor aceitou o login e recusou o
+ * modelo: aí o stderr (401 de plugin etc.) é ruído, e só os outros eventos de
+ * erro contam (#17986, #17991). Compartilhada com o alarme de login.
+ */
+export function codexFailureText(eventErrors: readonly string[], stderr: string): string {
+  const others = eventErrors.filter((e) => !MODEL_UNAVAILABLE_RE.test(e));
+  return (others.length < eventErrors.length ? others : [...eventErrors, stderr]).join("\n");
+}
+
 export interface CodexRunResult {
   status: number | null;
   stdout: string;
@@ -288,7 +301,7 @@ export async function queryCodex(
     if (r.error) {
       return { ok: false, error: `codex: falha ao iniciar (${r.error.code ?? "?"}): ${r.error.message}`, errorKind: "provider" };
     }
-    const failureText = [...events.errors, String(r.stderr || "")].join("\n");
+    const failureText = codexFailureText(events.errors, String(r.stderr || ""));
     if (r.status !== 0) {
       const detail = (events.errors.join(" | ") || String(r.stderr || r.stdout || "")).slice(-300);
       return { ok: false, error: `codex: exit ${r.status}: ${detail}`, errorKind: classifyCodexFailure(failureText) };
