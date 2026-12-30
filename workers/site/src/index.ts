@@ -130,6 +130,13 @@ import {
   quizNivelKvKey,
   quizNivelRateLimitKey,
   lerQuizNivel,
+  QUIZ_NIVEL_COMENTARIO_PATH,
+  QUIZ_NIVEL_COMENTARIO_BODY_MAX_BYTES,
+  QUIZ_NIVEL_COMENTARIO_RATE_LIMIT,
+  buildQuizNivelComentario,
+  quizNivelComentarioKvKey,
+  quizNivelComentarioRateLimitKey,
+  lerQuizNivelComentarios,
 } from "../../../scripts/lib/shared/quiz-nivel.ts";
 import { checkKvRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts";
 // #12735: `/video`, o link fixo da bio até o horizontal mais recente.
@@ -526,6 +533,57 @@ async function handleQuizNivelResultado(request: Request, env: Env): Promise<Res
   return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 }
 
+/**
+ * #17995: `POST /quiz/nivel-ia/comentario` — o comentário opcional do fim do
+ * quiz, privado. Mesmas proteções do resultado (Origin, Content-Type, tamanho
+ * antes de ler, teto por IP em contador próprio). Uma chave por sessão: o
+ * reenvio substitui o anterior. 204 em sucesso. O texto pode trazer dado
+ * pessoal: nunca entra em log nem na metadata.
+ */
+async function handleQuizNivelComentario(request: Request, env: Env): Promise<Response> {
+  const pre = checkQuizNivelRequest(request.headers, QUIZ_NIVEL_COMENTARIO_BODY_MAX_BYTES);
+  if (!pre.ok) return jsonResponse({ ok: false, error: pre.reason }, pre.status);
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).length > QUIZ_NIVEL_COMENTARIO_BODY_MAX_BYTES) {
+    return jsonResponse({ ok: false, error: "invalid_body" }, 400);
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_body" }, 400);
+  }
+  const built = buildQuizNivelComentario(body, Date.now());
+  if (!built.ok) return jsonResponse({ ok: false, error: built.reason }, 400);
+  if (!env.CURSOS_SUBSCRIBERS) {
+    console.error("quiz-nivel-comentario: KV CURSOS_SUBSCRIBERS indisponível (503)");
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+  const record = built.record;
+  try {
+    const rl = await checkKvRateLimit(
+      env.CURSOS_SUBSCRIBERS,
+      quizNivelComentarioRateLimitKey(clientIpFromRequest(request)),
+      QUIZ_NIVEL_COMENTARIO_RATE_LIMIT,
+      QUIZ_NIVEL_RATE_WINDOW_SEC,
+    );
+    if (!rl.allowed) return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+  } catch (err) {
+    console.warn(`quiz-nivel-comentario: rate limit indisponível: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const key = quizNivelComentarioKvKey(record.sessao);
+  try {
+    await env.CURSOS_SUBSCRIBERS.put(key, JSON.stringify(record), {
+      metadata: { dia: record.dia },
+      expirationTtl: QUIZ_NIVEL_TTL_SECONDS,
+    });
+  } catch (err) {
+    console.error(`quiz-nivel-comentario: falha ao gravar ${key}: ${err instanceof Error ? err.message : String(err)}`);
+    return jsonResponse({ ok: false, error: "storage_error" }, 500);
+  }
+  return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+}
+
 /** Contagem calculada, reaproveitada pelo mesmo isolate para não listar o KV a cada visita. */
 let quizContagemCache: { kv: unknown; ate: number; dados: Awaited<ReturnType<typeof contarRespostasQuizNivel>> } | null = null;
 
@@ -558,7 +616,10 @@ async function handleQuizNivelContagem(env: Env): Promise<Response> {
 /**
  * `GET /quiz/nivel-ia/resultados?de=AAAA-MM-DD&ate=AAAA-MM-DD` —
  * resultados do período (mesmas regras de período da leitura de abandonos),
- * com os testes do editor à parte em `testes_do_dono`. Autenticada por
+ * com os testes do editor à parte em `testes_do_dono`, e os comentários
+ * (#17995) em `comentarios`/`comentarios_do_dono`. Se só a leitura dos
+ * comentários falhar, os resultados saem e `comentarios` vem `null` com
+ * `comentarios_erro: true`. Autenticada por
  * `Authorization: Bearer <QUIZ_RESULTADOS_TOKEN>`, fail-closed.
  */
 async function handleQuizNivelResultados(request: Request, env: Env, reqUrl: URL): Promise<Response> {
@@ -577,10 +638,23 @@ async function handleQuizNivelResultados(request: Request, env: Env, reqUrl: URL
     console.error(`quiz-nivel: falha ao ler o KV (${periodo.de} a ${periodo.ate}): ${err instanceof Error ? err.message : String(err)}`);
     return jsonResponse({ ok: false, error: "storage_error" }, 502);
   }
+  let coment: Awaited<ReturnType<typeof lerQuizNivelComentarios>> | null = null;
+  try {
+    coment = await lerQuizNivelComentarios(env.CURSOS_SUBSCRIBERS, periodo.dias);
+  } catch (err) {
+    console.error(`quiz-nivel-comentario: falha ao ler o KV (${periodo.de} a ${periodo.ate}): ${err instanceof Error ? err.message : String(err)}`);
+  }
   return jsonResponse({
     ok: true,
     de: periodo.de,
     ate: periodo.ate,
+    ...(coment
+      ? {
+          comentarios: coment.comentarios,
+          comentarios_do_dono: coment.comentarios_do_dono,
+          comentarios_ignorados: coment.ignorados,
+        }
+      : { comentarios: null, comentarios_erro: true }),
     total: lidos.registros.length,
     registros: lidos.registros,
     total_testes_do_dono: lidos.testes_do_dono.length,
@@ -801,6 +875,7 @@ export default withSecurityHeaders(withPageUsage("site", {
       if (pathname === QUIZ_NIVEL_RESULTADO_PATH && request.method === "POST") return handleQuizNivelResultado(request, env);
       if (pathname === QUIZ_NIVEL_RESULTADOS_PATH && request.method === "GET") return handleQuizNivelResultados(request, env, hotmartUrl);
       if (pathname === QUIZ_NIVEL_CONTAGEM_PATH && request.method === "GET") return handleQuizNivelContagem(env);
+      if (pathname === QUIZ_NIVEL_COMENTARIO_PATH && request.method === "POST") return handleQuizNivelComentario(request, env);
     }
     // #8062: mesmo par de blocos fail-soft de workers/arquivo/src/index.ts —
     // log de Referer de assistente + contador de fetch por bot nomeado.

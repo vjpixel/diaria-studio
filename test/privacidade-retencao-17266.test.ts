@@ -19,7 +19,7 @@ describe("#17266: retenção na política de privacidade", () => {
     const dias = QUIZ_NIVEL_TTL_SECONDS / 86400;
     assert.ok(
       retencao.includes(
-        `O registro do quiz de nível de IA, sem nome nem e-mail, é apagado ${dias} dias depois de gravado, ou antes, no pedido de exclusão, quando dá para ligá-lo ao seu cadastro.`,
+        `O registro das respostas e do resultado do quiz de nível de IA, sem nome nem e-mail, é apagado ${dias} dias depois de gravado, ou antes, no pedido de exclusão, quando dá para ligá-lo ao seu cadastro.`,
       ),
     );
   });
