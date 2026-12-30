@@ -293,8 +293,10 @@ terminaria em "segue esperando", inclusive `revisadasSemMudanca` e
    marcador `depends-on` (`gh issue view {N} -R {owner/repo} --json body`,
    editar com Write no scratchpad, `gh issue edit {N} -R {owner/repo}
    --body-file {arquivo}`), rodar `npx tsx scripts/reconcile-issue-dependencies.ts
-   --issue {ref} --apply`, comentar citando a decisão do épico e a data e
-   rotear com `route-issue.ts` (`develop` ou `overnight`).
+   --issue {ref} --apply` e comentar citando a decisão do épico e a data. Só
+   rotear com `route-issue.ts` (`develop` ou `overnight`) se não sobrar outra
+   dependência aberta no marcador. Sobrando, não rotear: a issue segue
+   bloqueada pelas que ficaram, e o comentário diz quais.
 
 ## Passo 2 — resolver `jaDestravadas` e `bloqueioConfirmado` sem perguntar
 

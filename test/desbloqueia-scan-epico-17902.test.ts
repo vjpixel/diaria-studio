@@ -52,6 +52,10 @@ describe("#17902 — épico junto da issue parada por dependência", () => {
 
   it("parseEpicosCitados aceita negrito e link, sem repetir", () => {
     assert.deepEqual(parseEpicosCitados("**Parte do épico #12**\nparte do epico [#12](x)"), [12]);
+    assert.deepEqual(parseEpicosCitados("Parte dos épicos #1 e #2."), [1, 2]);
+    assert.deepEqual(parseEpicosCitados("Parte dos épicos #1, #2 e #3"), [1, 2, 3]);
+    assert.deepEqual(parseEpicosCitados("Parte dos épicos [#1](u#9) e [#2](u)"), [1, 2]);
+    assert.deepEqual(parseEpicosCitados("Parte do épico #1, fase 2 (ver #5)"), [1]);
     assert.deepEqual(parseEpicosCitados('cita "Parte do épico #N" como exemplo; épico #9'), []);
   });
 });

@@ -358,11 +358,16 @@ export interface DesbloqueioCandidate {
   epicosAConferir: number[];
 }
 
-const EPICO_CITADO_RE = /\bparte\s+d[oe]s?\s+[*_]*(?:é|e)picos?[\s*_:\[]*#(\d+)/gi;
+const EPICO_CITADO_RE =
+  /\bparte\s+d[oe]s?\s+[*_]*(?:é|e)picos?[\s*_:]*(\[?#\d+(?:\]\([^)]*\))?(?:[*_]*(?:\s*,\s*|\s+e\s+)[*_]*\[?#\d+(?:\]\([^)]*\))?)*)/gi;
 
-/** #17902 — números dos épicos citados como "Parte do épico #N", sem repetição. */
+/** #17902 — números dos épicos citados como "Parte do épico #N" (ou "dos
+ * épicos #1 e #2"), sem repetição. */
 export function parseEpicosCitados(body: string | null | undefined, excluir?: number): number[] {
-  const nums = [...(body ?? "").matchAll(EPICO_CITADO_RE)].map((m) => Number(m[1]));
+  const nums = [...(body ?? "").matchAll(EPICO_CITADO_RE)].flatMap((m) =>
+    // O `(...)` de um link sai antes: a URL pode ter âncora `#123`.
+    [...m[1].replace(/\]\([^)]*\)/g, "").matchAll(/#(\d+)/g)].map((n) => Number(n[1])),
+  );
   return [...new Set(nums)].filter((n) => n > 0 && n !== excluir);
 }
 
