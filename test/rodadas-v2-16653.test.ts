@@ -325,7 +325,8 @@ describe("#16653 — regras que não podem se perder", () => {
       ["N", /PR que aparece em aviso só se revisa, nunca mergear nem fechar por causa dele\./],
     ]],
     ["#17996: branch-drift real, PR pedida, prazo e autoria", [
-      ["N", /Com a do checkout, `branch-drift` é real: não commitar nele nem trocar de volta; anotar no plano e seguir por worktree\./],
+      ["N", /Com a do checkout, `branch-drift` é real: não commitar nele nem trocar de volta; anotar no plano e seguir por worktree \(o `pull-master\.ts` sairá 1: soltar o lock assim mesmo\)\./],
+      ["N", /`flag-invalida` \(também sai 1\): corrigir o comando\./],
       ["N", /PR pedida, quem conta é quem pediu:\*\* só o passo 1 do pós-merge\. No trem, `--pr` do trem e `--branch` da original; avulsa, o `--pr` dela\. A dona pula o item 5 do gate extra e esse passo 1\./],
       ["N", /sem resposta em 30 min, seguir sozinho\./],
       ["N", /salvo redirecionamento explícito do editor\./],

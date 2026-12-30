@@ -129,16 +129,16 @@ sem `pr`, o número vai em `nota: "PR #N"`. Assumir PR de `pr-em-voo` não pede 
 `dispatch` (o `wave-end` recusa) até mergear ou sair desse `orphan_action`. Desistiu dela
 sem mergear: `orphan_action: "editor"` e `pr`. Fora isso, quem grava `pr` é o
 `plan-record-merge.ts`, depois do merge. PR dessas fechada sem merge: tirar o `pr`
-(o número fica na `nota`). Reavaliar: nenhum script muda o status.
+(o número fica na `nota`). Reavaliar a `pr-em-voo`: nenhum script muda o status.
 
 **Por onda:**
 
 1. `npx tsx scripts/check-open-pr-cap.ts`. Despachar no máximo `slots`; 0 = só drenar o que está aberto. Exit 2: não mediu, vale o teto da skill.
 2. `npx tsx scripts/check-disk-space-guard.ts`. 1: não abrir onda, terminar o que está em voo e ir ao fechamento. 2: aviso, seguir.
-3. `npx tsx scripts/check-memory-guard.ts --units-in-flight N --plan {plano}`, antes de **todo** despacho, fixer ou retomada. 0: até `vagas` unidades. 1 ou 137: não despachar, medir de novo quando uma unidade voltar ou depois de `sleep 600` em segundo plano. 2: não mede aqui, seguir.
-4. Reivindicar a onda numa chamada só, sozinha: `npx tsx scripts/lib/session-registry.ts claim-issue --kind {K} --issues A,B,C`. 1: tirar da onda a recusada. O `claim-issue` já publica a claim no GitHub (#17346): se o stderr avisar claim viva de outra sessão, tirar a issue e soltar. **3: registro indisponível, parar tudo com halt.** Unidade do coordenador também reivindica e segue o `context/rodadas/subagente.md` menos os limites 2 (merge) e 8 (perguntar).
+3. `npx tsx scripts/check-memory-guard.ts --units-in-flight N --plan {plano}`, antes de **todo** despacho, fixer ou retomada. 0: até `vagas` unidades. 1 ou 137: não despachar, medir de novo quando uma unidade voltar ou depois de `sleep 600` em segundo plano. 2: não mede aqui, seguir. `flag-invalida` (também sai 1): corrigir o comando.
+4. Reivindicar a onda numa chamada só, sozinha: `npx tsx scripts/lib/session-registry.ts claim-issue --kind {K} --issues A,B,C`. 1: tirar da onda a recusada. Se o stderr avisar claim viva de outra sessão, tirar a issue e soltar. **3: registro indisponível, parar tudo com halt.** Unidade do coordenador também reivindica e segue o `context/rodadas/subagente.md` menos os limites 2 (merge) e 8 (perguntar).
 5. `npx tsx scripts/check-pre-dispatch-claim.ts --issues A,B,C --session-id {ID} --kind {K} --announce`. 0: despachar. 1: a ocupada é solta com `unclaim-issue` e sai como `claimed-por-outra-sessao` (só `pr-aberta`: regra acima; `autor-sem-vinculo`: fica fora). 2: não despachar, tentar de novo. `--ignore-plan-session` só com o editor confirmando que a outra rodada morreu.
-6. `npx tsx scripts/lib/session-registry.ts conflicts --paths a,b --branch {branch atual}`: a do checkout (`git branch --show-current`), não a da unidade, que acusa `branch-drift` falso. Com a do checkout, `branch-drift` é real: não commitar nele nem trocar de volta; anotar no plano e seguir por worktree. 1 com `path-overlap`: avisar a sessão por `SendMessage` e evitar a sobreposição; sem resposta, registrar no plano e seguir. `branch-shared` só informa.
+6. `npx tsx scripts/lib/session-registry.ts conflicts --paths a,b --branch {branch atual}`: a do checkout (`git branch --show-current`), não a da unidade, que acusa `branch-drift` falso. Com a do checkout, `branch-drift` é real: não commitar nele nem trocar de volta; anotar no plano e seguir por worktree (o `pull-master.ts` sairá 1: soltar o lock assim mesmo). 1 com `path-overlap`: avisar a sessão por `SendMessage` e evitar a sobreposição; sem resposta, registrar no plano e seguir. `branch-shared` só informa.
 7. `npx tsx scripts/plan-record-merge.ts dispatch --plan {plano} --issues A,B --branch {branch} --wave {id}`, uma vez por unidade. Falhou: não despachar.
 8. Depois de abrir a onda: `npx tsx scripts/lib/session-registry.ts heartbeat --kind {K} --active-worktrees N`. Repetir se o número mudar.
 
@@ -263,7 +263,7 @@ sempre com `--pr`. Nunca mandar alguém se registrar como coordenadora.
 - **`## Escrita pendente em data/` no corpo da PR.** Depois do merge, nunca antes: `npx tsx scripts/register-pending-data-writes.ts --pr N --dry-run`, e aplicar no checkout principal, com Edit, cada linha aceita. No trem, ler cada PR original. Anotar na unidade `escrita data/: aplicada` ou `pendente` com o motivo; sem isso ela não está concluída.
 - **`requer agent-eval:` no corpo, ou check `Check agent-eval gate` vermelho.** No worktree da PR: `npx tsx scripts/run-agent-eval-for-pr.ts --pr N --live`. Regressão: não mergear. A label é do script, nunca à mão. Eval que não rodou é pendência no relatório.
 - **Ausência de arquivo em `data/`** não prova que a task não rodou: `npx tsx scripts/check-replicated-absence.ts --file {caminho}`, ou conferir na máquina que executa.
-- **Superfície tocada** (e-mail, site, Studio): conferência que só dá depois do merge ou do deploy (skills `diaria-verify-*`) é do coordenador. O que não foi conferido entra no relatório como não verificado.
+- **Superfície tocada** (e-mail, site, Studio): conferência que só dá depois do merge ou do deploy (skills `diaria-verify-*`) é do coordenador. O não conferido vai ao relatório como tal.
 - **Arquivo que o editor pode ter editado:** edição cirúrgica.
 
 ## 7. Review consolidado
@@ -283,7 +283,7 @@ pular e dizer.
 aberta tem `pr`, como número puro, sem aspas nem `#`: texto é ignorado. É o que faz o passo 1
 reprovar PR retida sem a label.
 
-1. Do checkout principal (sem `data/sessions/` a cobertura sai incompleta): `npx tsx scripts/check-round-closing-gates.ts --plan {plano} --kind {K}`. Cada linha traz status, itens e ação; embaixo, a prova (`detail` no `--json`).
+1. Do checkout principal (sem `data/sessions/` a cobertura sai incompleta): `npx tsx scripts/check-round-closing-gates.ts --plan {plano} --kind {K}`.
    - 0: nenhum `falta`. 1: fazer a ação de cada `falta` e rodar de novo. 2: plano ausente ou ilegível, ou flag errada: corrigir.
    - `não verificado` não muda o exit: rodar o script avulso que ele cita e, persistindo, levar ao relatório.
    - `aviso`: seguir a ação do próprio aviso e levar ao relatório. PR que aparece em aviso só se revisa, nunca mergear nem fechar por causa dele.
