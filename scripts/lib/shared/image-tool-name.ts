@@ -10,9 +10,9 @@
  * o gerador; sai sempre com `GENERIC_IMAGE_TOOL` ("IA para criar imagens").
  *
  * #10826: o mensal passou a ler este mesmo helper — `captionForGenerator`
- * (`mensal/monthly-render.ts`) delega a `imageCreditCaption`, e o rodapé do
- * PARA ENCERRAR do mensal passa por `applyImageToolNameToCredits` com o nome
- * extraído da legenda (`imageToolNameFromCaption`).
+ * (`mensal/monthly-render.ts`) delega a `imageCreditCaption`. O rodapé do PARA
+ * ENCERRAR do mensal é alinhado no `draft.md` (`monthly-image-tool-draft.ts`),
+ * não no render (#17957), que só resolve o marcador.
  *
  * Genérico, sem import de diaria/ nem mensal/ → `lib/shared/` (#2747).
  */
@@ -46,8 +46,8 @@ export function imageCreditCaption(generator: string | null | undefined): string
 /**
  * #10826: nome da ferramenta a partir de uma legenda "Criada com {ferramenta}"
  * (o formato de `imageCreditCaption`). `null` quando a legenda está ausente ou
- * em outro formato — aí o caller não mexe no texto do rodapé. Existe pro
- * mensal, cujo render recebe só a legenda pronta, não o slug do gerador.
+ * em outro formato. Existe pro mensal, cujo render recebe só a legenda
+ * pronta, não o slug do gerador.
  */
 export function imageToolNameFromCaption(caption: string | null | undefined): string | null {
   if (!caption || !caption.startsWith(CAPTION_PREFIX)) return null;
@@ -69,7 +69,7 @@ const KNOWN_TOOL_ALTERNATION = [...new Set([...Object.values(IMAGE_TOOL_NAMES), 
  * nessa expressão pra nunca trocar uma menção a "Gemini"/"ChatGPT" em outro
  * contexto do texto.
  */
-const TOOL_BEFORE_PURPOSE_RE = new RegExp(`(^|[\\s,(])(${KNOWN_TOOL_ALTERNATION})(?= para criar imagens)`, "g");
+export const TOOL_BEFORE_PURPOSE_RE = new RegExp(`(^|[\\s,(])(${KNOWN_TOOL_ALTERNATION})(?= para criar imagens)`, "g");
 
 /**
  * Alinha o parágrafo de ferramentas do PARA ENCERRAR com o gerador real:
