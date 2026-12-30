@@ -7,7 +7,7 @@
  * O recorte sai do HTML cru, antes dessa limpeza, e detecta o Discourse pela
  * meta `generator` (vale para qualquer domínio).
  */
-import { matchTextElement, stripComments, stripElements, stripTags, tagSegments } from "./html-linear.ts";
+import { matchTextElement, stripComments, stripElements, stripTagsQuoted, tagSegments } from "./html-linear.ts";
 
 const GENERATOR = /<meta\s+name=["']generator["']\s+content=["']Discourse\b/i;
 
@@ -33,7 +33,7 @@ function hasOwnText(html: string): boolean {
     ["script", "style", "noscript", "svg", "template", "nav", "footer", "aside", "form"],
     " ",
   );
-  return stripTags(s, " ").replace(/&(nbsp|#160|#xa0);/gi, " ").trim() !== "";
+  return stripTagsQuoted(s, " ").replace(/&(nbsp|#160|#xa0);/gi, " ").trim() !== "";
 }
 
 /**
