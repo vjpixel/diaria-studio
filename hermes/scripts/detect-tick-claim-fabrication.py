@@ -784,44 +784,43 @@ _OTHERS_CLAIM_NOUN_REFS = re.compile(
     re.IGNORECASE,
 )
 
-# Tomar posse do claim alheio é claim PRÓPRIO: "assumi/herdei/tomei claims de
-# outras sessões em #N" segue verificado. 3ª pessoa só quando o sujeito é o
-# worker do tick ("a sessão X assumiu" descreve terceiro).
-_OWN_TAKEOVER_BEFORE = re.compile(
-    r"(?:\b(?:assumi|assumimos|herdei|herdamos|tomei|tomamos)"
-    r"|\bworker\s+(?:j[áa]\s+)?(?:assumiu|herdou|tomou))\s+"
-    r"(?:tamb[ée]m\s+)?(?:posse\s+(?:d[eao]s?\s+)?|(?:a|o|as|os)\s+)?(?:\d+\s+)?$",
+# Isenção só quando o que vem ANTES do substantivo descreve claramente claim de
+# terceiro. Lista fechada de propósito: não enumerar verbos de posse própria
+# ("assumi", "peguei", "herdou"...), que são abertos; fora daqui, alarma.
+_THIRD_PARTY_CONTEXT = re.compile(
+    r"(?:\bcobert[ao]s?\b[^.;]*\bem\s+worktrees\s*/\s*"
+    r"|\b(?:h[áa]|havia|existem?|existiam?)\s+"
+    r"|\b(?:as|os)\s+(?:demais|outras|outros|restantes)\s+(?:issues\s+)?"
+    r"(?:s[ãa]o|est[ãa]o\s+(?:com|sob|em))\s+"
+    r"|(?:" + _ACTOR_NOUN_ADJ + r"|\boutra\s+sess[ãa]o|\bsess[ãa]o\s+(?:do\s+)?(?:overnight|develop))"
+    r"\s+(?:j[áa]\s+)?(?:assumiu|herdou|pegou|tem|tinha|mant[ée]m|det[ée]m)\s+(?:(?:a|o|as|os)\s+)?)$",
     re.IGNORECASE,
 )
 
 
 def _is_others_claim_noun(segment: str, start: int) -> bool:
-    return bool(
-        _OTHERS_CLAIM_NOUN.match(segment, start)
-        and not _OWN_TAKEOVER_BEFORE.search(segment[:start])
-    )
+    if not _OTHERS_CLAIM_NOUN.match(segment, start):
+        return False
+    before = segment[:start]
+    # "não há claims de outras sessões em #N" não atribui #N a ninguém.
+    window = before[-_NEGATION_WINDOW:]
+    if _NEGATION_MARKER.search(window) or re.search(r"\bsem\b", window, re.IGNORECASE):
+        return False
+    # "... claims de outras sessões (#N) que assumi": a relativa pode retomar a
+    # claim como própria; na dúvida, alarma.
+    tail = _OTHERS_CLAIM_NOUN_REFS.match(segment, start) or _OTHERS_CLAIM_NOUN.match(segment, start)
+    if re.compile(r"[)\s]*,?\s+que\b", re.IGNORECASE).match(segment, tail.end()):
+        return False
+    return bool(_THIRD_PARTY_CONTEXT.search(before))
 
 
 # #17997: "... na PR #17989/#17986 e soltou a claim" — a claim solta é a do
-# assunto do parágrafo (#17991), não a da lista mais próxima. Vale só para a
-# associação por proximidade e só quando nenhuma ref vem logo depois do
-# keyword ("soltou a claim de #N" segue ligado a #N); a lista que ABRE o item
-# continua valendo.
+# assunto do parágrafo (#17991), não a da lista de PR logo atrás. Só descarta
+# lista À ESQUERDA introduzida por "PR"; as demais continuam valendo.
 _DROPPED_CLAIM_BEFORE = re.compile(
     r"\bsolt(?:ou|ei|amos|aram)\s+(?:(?:a|o|as|os|sua|seu)\s+)?$", re.IGNORECASE,
 )
-_REF_RIGHT_AFTER = re.compile(
-    r"\w*\s*[:(]?\s*(?:(?:d[aeo]s?|em|para|n[ao]s?)\s+)?(?:(?:a\s+)?issues?\s+)?"
-    + _OPT_REPO + r"#\d",
-    re.IGNORECASE,
-)
-
-
-def _is_unbound_dropped_claim(segment: str, keyword: re.Match) -> bool:
-    return bool(
-        _DROPPED_CLAIM_BEFORE.search(segment[: keyword.start()])
-        and not _REF_RIGHT_AFTER.match(segment, keyword.end())
-    )
+_PR_LIST_INTRO = re.compile(r"\bPRs?\s+" + _OPT_REPO + r"$", re.IGNORECASE)
 
 
 def _is_negated_claim_keyword(segment: str, keyword_start: int, keyword_text: str) -> bool:
@@ -1071,8 +1070,12 @@ def extract_claimed_issue_refs(report_text: str) -> dict[int | str, bool]:
                         kw.start() - lists[0].end() <= _LEADING_MAX_GAP
                     ) and (not before or before[-1] is lists[0]):
                         attached.append(lists[0])
-                    if _is_unbound_dropped_claim(segment, kw):
-                        continue
+                    if (
+                        before
+                        and _DROPPED_CLAIM_BEFORE.search(segment[: kw.start()])
+                        and _PR_LIST_INTRO.search(segment[: before[-1].start()])
+                    ):
+                        before = []
                     cand = []
                     db = kw.start() - before[-1].end() if before else None
                     da = after[0].start() - kw.end() if after else None

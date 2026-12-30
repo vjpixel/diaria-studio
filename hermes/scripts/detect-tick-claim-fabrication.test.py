@@ -1300,6 +1300,39 @@ def test_regressao_17997_claims_de_outras_sessoes_e_claim_solta():
         report, set(), True, True, True, set(),
     )["status"] == "not_applicable"
 
+    # Review da PR #18001: frases que alarmavam e não podem deixar de alarmar.
+    for text, fabricadas in (
+        ("Verifiquei que não há claims de outras sessões em #17986 e reivindiquei.", {17986}),
+        ("Sem claims de outras sessões em #17986, então reivindiquei #17986.", {17986}),
+        ("Reivindiquei #17986 (sem claims de outras sessões em #17986).", {17986}),
+        ("Conferi que não havia claim de outra sessão em #17986 e registrei a claim.", {17986}),
+        ("Soltou a claim **#17986**.", {17986}),
+        ("Soltou a claim `#17986`.", {17986}),
+        ("Soltou a claim — #17986.", {17986}),
+        ("Soltou as claims das duas issues (#17986 e #17987).", {17986, 17987}),
+        ("Soltei a claim no fim: #17986 e #17987.", {17986, 17987}),
+        ("O worker soltou a claim que tinha em #17986.", {17986}),
+        ("Soltei a claim ao terminar a #17986.", {17986}),
+        ("Trabalhei em #17986 e soltei a claim.", {17986}),
+        ("Reivindiquei as claims de outras sessões (#17977 e #17978).", {17977, 17978}),
+        ("O tick assumiu a claim de outra sessão (#17977).", {17977}),
+        ("Este tick herdou claims de outra sessão em #17977.", {17977}),
+        ("Peguei a claim de outra sessão em #17977.", {17977}),
+        ("Recuperei a claim de outra sessão em #17977.", {17977}),
+        ("Retomei a claim de outra sessão em #17977.", {17977}),
+        ("Renovei a claim de outra sessão em #17977.", {17977}),
+        ("O coordenador assumiu a claim de outra sessão em #17977.", {17977}),
+        ("O worker pegou a claim de outra sessão em #17977.", {17977}),
+        ("#17977: claim de outra rodada herdada neste tick.", {17977}),
+        ("Claim de outra sessão assumida: #17977.", {17977}),
+        ("Há claims de outras sessões em #17977 que assumi.", {17977}),
+    ):
+        refs = mod.extract_claimed_issue_refs(text)
+        assert set(refs) == fabricadas, (text, refs)
+        assert mod.check_claimed_issues(
+            text, set(), True, True, True, set(),
+        )["status"] == "fabrication_suspected", text
+
     # Controle: sem tomada de posse própria, segue sem alarmar.
     for text in (
         "#17977: não assumi claims de outras sessões.",
