@@ -29,7 +29,12 @@
  *    o total de assinantes em qualquer estado terminal. Não é uma janela de
  *    dias (o Kit não expõe bounce/complaint por broadcast — só o estado
  *    cumulativo do assinante, ver ponto 1 da docstring do módulo de
- *    política) — limitação documentada, não escondida.
+ *    política) — limitação documentada, não escondida. Fica fora dos dois
+ *    lados da taxa a coorte de cadastros automáticos (#16560, `isBotWindowSignup`:
+ *    origem `diaria-apex` criada numa janela fechada), exceto quem está
+ *    `active`; o Kit não guarda o país, então pessoa real da mesma janela e
+ *    origem que não está `active` também sai. A contagem do que saiu vai na
+ *    saída (`excludedBotSignups`).
  * 2. **Maturidade do domínio** — `GET /v4/broadcasts?status=completed`,
  *    achando o broadcast mais antigo pra calcular há quantos dias o domínio
  *    envia de verdade.
@@ -41,7 +46,8 @@
  * `insufficient-volume`/`unhealthy` — isso é reportado no JSON, não erro de
  * processo); 1 se qualquer fetch/DNS falhar por erro estrutural.
  */
-import { listAllKitSubscribers } from "./lib/kit-subscribers.ts";
+import { listAllKitSubscribers, type KitSubscriberSummary } from "./lib/kit-subscribers.ts";
+import { isBotWindowSignup } from "./lib/kit-inactive-reativacao.ts"; // #16560
 import { listAllBroadcasts, type KitBroadcastSummary } from "./lib/kit-client.ts";
 import { isKitTestBroadcast } from "./lib/shared/kit-test-broadcast.ts";
 import {
@@ -120,21 +126,42 @@ export async function readCurrentDmarcPolicy(
   return { policy, raw: dmarcRecord };
 }
 
+/** O que saiu da conta por ser da coorte automática (#16560). */
+export interface DmarcExcludedCohort {
+  readonly total: number;
+  readonly bouncedCount: number;
+  readonly complainedCount: number;
+}
+
 /** Assinantes por `state` (Kit) — conta `bounced`/`complained`/total sobre
  *  `status=all` (todos os estados terminais observáveis, ver docstring de
- *  `DmarcSignals.totalConsidered`). */
-export function summarizeSubscriberStates(subs: { state: string }[]): {
+ *  `DmarcSignals.totalConsidered`), sem a coorte automática do #16560.
+ *  `active` da janela continua na conta: confirmou, é gente (mesmo corte de
+ *  `selectBotWindowQueueExits`). */
+export function summarizeSubscriberStates(subs: readonly KitSubscriberSummary[]): {
   totalConsidered: number;
   bouncedCount: number;
   complainedCount: number;
+  excludedBotSignups: DmarcExcludedCohort;
 } {
-  let bouncedCount = 0;
-  let complainedCount = 0;
+  const considered = { total: 0, bouncedCount: 0, complainedCount: 0 };
+  const excluded = { total: 0, bouncedCount: 0, complainedCount: 0 };
   for (const s of subs) {
-    if (s.state === "bounced") bouncedCount++;
-    else if (s.state === "complained") complainedCount++;
+    const bucket = s.state !== "active" && isBotWindowSignup(s) ? excluded : considered;
+    bucket.total++;
+    if (s.state === "bounced") bucket.bouncedCount++;
+    else if (s.state === "complained") bucket.complainedCount++;
   }
-  return { totalConsidered: subs.length, bouncedCount, complainedCount };
+  const { total: totalConsidered, bouncedCount, complainedCount } = considered;
+  return { totalConsidered, bouncedCount, complainedCount, excludedBotSignups: excluded };
+}
+
+/** Linha única sobre a exclusão, usada na saída do motor e no alarme. */
+export function formatExcludedCohort(excluded: DmarcExcludedCohort): string {
+  return (
+    `fora da conta (cadastros automáticos, #16560): ${excluded.total} assinante(s), ` +
+    `${excluded.bouncedCount} bounced, ${excluded.complainedCount} complained`
+  );
 }
 
 /** Dias corridos entre o `send_at`/`published_at` do broadcast COMPLETADO
@@ -168,6 +195,9 @@ export interface FetchDmarcSignalsOptions {
   readonly domain: string;
   readonly now: Date;
   readonly resolveTxtFn?: typeof resolveTxt;
+  /** Injetáveis em teste; default é a leitura ao vivo do Kit. */
+  readonly listSubscribersFn?: typeof listAllKitSubscribers;
+  readonly listBroadcastsFn?: typeof listAllBroadcasts;
 }
 
 export interface DmarcEnforcementReport {
@@ -175,6 +205,7 @@ export interface DmarcEnforcementReport {
   readonly currentPolicy: DmarcPolicy | null;
   readonly currentPolicyRaw: string | null;
   readonly signals: DmarcSignals;
+  readonly excludedBotSignups: DmarcExcludedCohort;
   readonly decision: DmarcEnforcementDecision;
 }
 
@@ -183,14 +214,14 @@ export async function buildDmarcEnforcementReport(
   opts: FetchDmarcSignalsOptions,
 ): Promise<DmarcEnforcementReport> {
   const [subs, allBroadcasts, dmarc] = await Promise.all([
-    listAllKitSubscribers(undefined, { status: "all" }),
+    (opts.listSubscribersFn ?? listAllKitSubscribers)(undefined, { status: "all" }),
     // #10400: todas as páginas — o "mais antigo" não está garantido na 1ª
     // (a ordem da listagem do Kit não é fixada).
-    listAllBroadcasts({ status: "completed" }),
+    (opts.listBroadcastsFn ?? listAllBroadcasts)({ status: "completed" }),
     readCurrentDmarcPolicy(opts.domain, opts.resolveTxtFn),
   ]);
 
-  const { totalConsidered, bouncedCount, complainedCount } = summarizeSubscriberStates(subs);
+  const { totalConsidered, bouncedCount, complainedCount, excludedBotSignups } = summarizeSubscriberStates(subs);
   const daysSinceFirstSend = daysSinceFirstCompletedBroadcast(allBroadcasts.broadcasts, opts.now);
 
   const signals: DmarcSignals = { totalConsidered, bouncedCount, complainedCount, daysSinceFirstSend };
@@ -206,6 +237,7 @@ export async function buildDmarcEnforcementReport(
     currentPolicy: dmarc.policy,
     currentPolicyRaw: dmarc.raw,
     signals,
+    excludedBotSignups,
     decision,
   };
 }
@@ -225,6 +257,7 @@ if (isMainModule(import.meta.url)) {
         console.log(
           `Sinais: bounce ${report.decision.bounceRatePct.toFixed(2)}% (${report.signals.bouncedCount}/${report.signals.totalConsidered}), complaint ${report.decision.complaintRatePct.toFixed(2)}% (${report.signals.complainedCount}/${report.signals.totalConsidered}), maturidade: ${report.signals.daysSinceFirstSend ?? "sem broadcast completado"} dia(s).`,
         );
+        console.log(`Exclusão: ${formatExcludedCohort(report.excludedBotSignups)}.`);
         console.log(`Nível: ${report.decision.level} — recomendação: ${report.decision.recommendation}${report.decision.nextPolicy ? ` (${report.decision.nextPolicy})` : ""}`);
         for (const r of report.decision.reasons) console.log(`  - ${r}`);
         console.log("\nREAD-ONLY: nenhuma alteração de DNS foi feita. Aplicar manualmente no Cloudflare se decidir seguir a recomendação.");
