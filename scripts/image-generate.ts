@@ -40,7 +40,7 @@
 import 'dotenv/config';
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { IMAGE_FALLBACK_SCRIPTS, LAST_RESORT_SCRIPT, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, resolveImageLastResort, runWithImageFallback, type ImageUse } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125, #17649
+import { generatorFailureLog, IMAGE_FALLBACK_SCRIPTS, LAST_RESORT_SCRIPT, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, resolveImageLastResort, runWithImageFallback, type ImageUse } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125, #17649
 import { runImageScript } from "./lib/run-image-script.ts";
 import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
 // @ts-expect-error — módulo JS sem tipos
@@ -520,6 +520,7 @@ async function main() {
       onFallback: (fbBackend, e) => {
         const code = (e as { status?: number }).status ?? 1;
         const agyVersion = generator === "antigravity" ? knownAgyVersion() : undefined;
+        const { note, details } = generatorFailureLog(generator, e); // #17893
         console.error(`image-generate: ${generator} falhou${agyVersion ? ` (agy ${agyVersion})` : ""} — fallback configurado: ${fbBackend} (${IMAGE_FALLBACK_SCRIPTS[fbBackend]}).`);
         // #9095: fallback visível no run-log (antes só no stderr).
         logEvent({
@@ -527,8 +528,8 @@ async function main() {
           stage: 3,
           agent: "image-generate",
           level: "warn",
-          message: `${generator} falhou (exit ${code}${agyVersion ? `, agy ${agyVersion}` : ""}) para ${destaque} — fallback para ${fbBackend}`,
-          details: { destaque, fallback: fbBackend, use: imageUse ?? null },
+          message: `${generator} falhou (exit ${code}${agyVersion ? `, agy ${agyVersion}` : ""}${note ? `, ${note}` : ""}) para ${destaque} — fallback para ${fbBackend}`,
+          details: { destaque, fallback: fbBackend, use: imageUse ?? null, ...details },
         }, ROOT);
       },
       lastResort,
