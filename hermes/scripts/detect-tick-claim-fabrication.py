@@ -765,6 +765,47 @@ _NON_OWN_CLAIM = re.compile(
 )
 
 
+# #17997: "worktrees/claims de outras sessões (#17977–#17990)" — o claim é de
+# terceiro pelo próprio substantivo, sem "reivindicad* por" nem "tinha claims".
+# Ancorado no keyword, para um claim próprio na mesma cláusula seguir valendo.
+_OTHERS_CLAIM_NOUN = re.compile(
+    r"(?:claims?|reivindica[çc](?:[ãa]o|[õo]es))\s+(?:d[eao]s?\s+)outr[oa]s?\s+"
+    r"(?:sess\w+|rodadas?|coordenador\w*|ticks?|inst[âa]ncias?|agentes?|workers?)\b",
+    re.IGNORECASE,
+)
+
+# A lista (ou intervalo) entre parênteses / após "em" é desses terceiros: sai
+# mesmo quando outro keyword próprio da cláusula ("e reivindiquei #N") a
+# alcançaria por proximidade.
+_OTHERS_CLAIM_NOUN_REFS = re.compile(
+    r"(?<![A-Za-zÀ-ÿ])" + _OTHERS_CLAIM_NOUN.pattern
+    + r"(?:\s+(?:ativ[oa]s?|concorrentes?|interativ[oa]s?))?\s*(?:\(|em\s+)\s*"
+    + r"(?P<refs>" + _REF_LIST.pattern + r"(?:\s*[–—-]\s*" + _OPT_REPO + r"#\d+)?)",
+    re.IGNORECASE,
+)
+
+# #17997: "... na PR #17989/#17986 e soltou a claim" — a claim solta é a do
+# assunto do parágrafo (#17991), não a da lista mais próxima. Vale só para a
+# associação por proximidade e só quando nenhuma ref vem logo depois do
+# keyword ("soltou a claim de #N" segue ligado a #N); a lista que ABRE o item
+# continua valendo.
+_DROPPED_CLAIM_BEFORE = re.compile(
+    r"\bsolt(?:ou|ei|amos|aram)\s+(?:(?:a|o|as|os|sua|seu)\s+)?$", re.IGNORECASE,
+)
+_REF_RIGHT_AFTER = re.compile(
+    r"\w*\s*[:(]?\s*(?:(?:d[aeo]s?|em|para|n[ao]s?)\s+)?(?:(?:a\s+)?issues?\s+)?"
+    + _OPT_REPO + r"#\d",
+    re.IGNORECASE,
+)
+
+
+def _is_unbound_dropped_claim(segment: str, keyword: re.Match) -> bool:
+    return bool(
+        _DROPPED_CLAIM_BEFORE.search(segment[: keyword.start()])
+        and not _REF_RIGHT_AFTER.match(segment, keyword.end())
+    )
+
+
 def _is_negated_claim_keyword(segment: str, keyword_start: int, keyword_text: str) -> bool:
     """True quando um marcador de negação ('não'/'nunca'/'nenhum(a)') aparece
     dentro de `_NEGATION_WINDOW` caracteres imediatamente ANTES do keyword de
@@ -786,6 +827,8 @@ def _is_negated_claim_keyword(segment: str, keyword_start: int, keyword_text: st
     é ausência de claim (#10563). Idem para "sem vaga/espaço/slot para
     (nova) claim" (`_SEM_VAGA_CLAIM`, #15257): o cap barrou a claim."""
     if _NON_OWN_CLAIM.match(segment, keyword_start):
+        return True
+    if _OTHERS_CLAIM_NOUN.match(segment, keyword_start):
         return True
     if _ABSENT_CLAIM.match(segment, keyword_start):
         return True
@@ -1010,6 +1053,8 @@ def extract_claimed_issue_refs(report_text: str) -> dict[int | str, bool]:
                         kw.start() - lists[0].end() <= _LEADING_MAX_GAP
                     ) and (not before or before[-1] is lists[0]):
                         attached.append(lists[0])
+                    if _is_unbound_dropped_claim(segment, kw):
+                        continue
                     cand = []
                     db = kw.start() - before[-1].end() if before else None
                     da = after[0].start() - kw.end() if after else None
@@ -1046,6 +1091,8 @@ def extract_claimed_issue_refs(report_text: str) -> dict[int | str, bool]:
             for om in _OTHERS_CLAIM.finditer(segment):
                 others_n.update(_keys_in_span(segment, om.start("refs"), om.end("refs")))
             for om in _OTHERS_CLAIM_HELD.finditer(segment):
+                others_n.update(_keys_in_span(segment, om.start("refs"), om.end("refs")))
+            for om in _OTHERS_CLAIM_NOUN_REFS.finditer(segment):
                 others_n.update(_keys_in_span(segment, om.start("refs"), om.end("refs")))
             covered_n = {
                 _issue_key_at(segment, cm.start(1) - 1, int(cm.group(1)))

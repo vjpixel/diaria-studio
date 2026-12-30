@@ -1271,7 +1271,56 @@ def test_regressao_15257_sem_vaga_para_claim():
         )["status"] == "fabrication_suspected"
 
 
+def test_regressao_17997_claims_de_outras_sessoes_e_claim_solta():
+    mod = _load_module()
+    # Trechos literais do data/continuo/last-tick-report.md de 30/12/2026
+    # (13:25 BRT). Duas causas: "soltou a claim" (do #17991) ligava a lista
+    # "PR #17989/#17986"; "claims de outras sessões (#17977–#17990)" não era
+    # reconhecido como claim de terceiro.
+    soltou = (
+        "O worker registrou o bloqueio da issue como `dependencia-aberta`, "
+        "explicou que depende da regra ainda não mergeada na PR #17989/#17986 "
+        "e soltou a claim. Verificado depois: #17991 aberta e classificada "
+        "`bloqueada`; sem PR ou mudanças no checkout principal."
+    )
+    outras = (
+        "#17991 aguarda a dependência da regra de `model_not_found` na PR "
+        "#17989 e fechamento da #17986. As outras issues `overnight` "
+        "observadas estão cobertas por PRs abertas ou em worktrees/claims de "
+        "outras sessões (#17977–#17990); não reivindicadas neste tick. Fila "
+        "secundária vjpixel/hermes sem issues abertas."
+    )
+    report = (
+        "## Tick 13:25 BRT\n### Trabalhado\n" + soltou + "\n"
+        "### Pendente para próximo tick\n" + outras + "\n"
+    )
+    for text in (soltou, outras, report):
+        assert mod.extract_claimed_issue_refs(text) == {}, mod.extract_claimed_issue_refs(text)
+    assert mod.check_claimed_issues(
+        report, set(), True, True, True, set(),
+    )["status"] == "not_applicable"
+
+    # Fabricação continua detectada, inclusive em cláusula mista.
+    for text, fabricadas in (
+        ("Reivindiquei #17977 e #17986 neste tick.", {17977, 17986}),
+        ("#17977 e #17986 reivindicadas neste tick.", {17977, 17986}),
+        ("Reivindiquei #17986; as demais são claims de outras sessões (#17977–#17990).", {17986}),
+        ("Há claims de outras sessões (#17977) e reivindiquei #17986.", {17986}),
+        ("Reivindiquei #17986 e soltei a claim.", {17986}),
+        ("O worker soltou a claim de #17986.", {17986}),
+        ("Soltei a claim da issue #17986.", {17986}),
+        ("- #17986: implementei e soltei a claim.", {17986}),
+        ("#17977: claim registrada, sem conflito com claims de outras sessões.", {17977}),
+    ):
+        refs = mod.extract_claimed_issue_refs(text)
+        assert set(refs) == fabricadas, (text, refs)
+        assert mod.check_claimed_issues(
+            text, set(), True, True, True, set(),
+        )["status"] == "fabrication_suspected", text
+
+
 def main() -> int:
+    test_regressao_17997_claims_de_outras_sessoes_e_claim_solta()
     test_regressao_12340_sem_comentario_ou_claim()
     test_regressao_15257_sem_vaga_para_claim()
     mod = _load_module()
