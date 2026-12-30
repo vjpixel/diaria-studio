@@ -334,6 +334,8 @@ legada pré-#7420, arquivos regravados) → re-dispatchar os 2 canais:
 
 Fail-soft nos 2 — nunca bloqueia o resto do Stage 6. Seguir pra §6d-brevo/§6f.
 
+**Corrigir o texto depois de agendado (e-mail no Kit e página do site):** seguir `docs/corrigir-edicao-agendada.md` (#17950).
+
 ### 6d-brevo. Agendar campanha Brevo diária (#5772)
 
 **Roda SÓ se `_internal/brevo-diaria-published.json` existir** (lido em §6a) — canal pulado/falhou na Etapa 5 (`--skip brevo`, config ausente, store ausente) significa nada a agendar aqui; pular esta seção inteira sem erro. Usa o MESMO `scheduled_at` confirmado em §6c para a newsletter principal (Kit) — decisão do editor, #5772: um único gate, um único horário para todos os canais.
