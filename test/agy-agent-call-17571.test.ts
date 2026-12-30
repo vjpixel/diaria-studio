@@ -129,3 +129,10 @@ test("agente que colhe links é recusado antes de gastar cota (#17573)", async (
     assert.ok(readFileSync(join(import.meta.dirname, "../.claude/agents", `${agent}.md`), "utf8"));
   }
 });
+
+// #17937: no 300 o `--sandbox` não vale (medido), então o aviso do AppArmor não se filtra.
+test("aviso de AppArmor no stderr continua no resumo", async () => {
+  const warning = "warning: --mode auto is not available: AppArmor restricts unprivileged user namespaces; continuing in the default mode.";
+  const r = await call(fakeRoot(), async () => ({ ...ok([]), stderr: warning }));
+  assert.ok(r.warnings.some((w) => w.includes(warning)));
+});
