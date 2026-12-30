@@ -299,7 +299,7 @@ reprovar PR retida sem a label.
 4. `npx tsx scripts/render-overnight-timeline.ts --plan {plano}`. Faltou horário: `npx tsx scripts/backfill-overnight-timeline.ts --plan {plano}` antes.
 5. Escrever `{dir}/report.md`:
    - 1ª linha: **"Rodada do piloto v2 (#16653)"** e o nome da skill;
-   - resultado em uma frase; tabela de unidades precedida de `<!-- unidades-mergeadas -->`;
+   - resultado em uma frase; tabela de unidades precedida de `<!-- unidades-mergeadas -->`. Zero merges: só cabeçalho e separador, título "0 unidades, 0 issues";
    - o que ficou de fora, com motivo e próximo passo; issues abertas; o que depende do editor;
    - custo em três linhas (implementação, review, coordenador), com `unavailable` escrito quando não há dado; adições e remoções; timeline;
    - a medição do piloto (seção 9).
@@ -316,7 +316,7 @@ reprovar PR retida sem a label.
 A comparação entre a versão atual e a v2 é por **quota gasta por PR mergeada**,
 com os tokens por PR ao lado. Gravar em `piloto` no `{plano}` e repetir no relatório:
 
-- `uso_inicio` e `uso_fim`: percentual da janela de 5 h e da semanal, com a hora. Nenhum script do repo lê esse número: ele aparece no `/usage` do Claude Code, que o editor abre e informa. A skill diz quando pedir. Não informado = `null` e "não medido"; nunca estimar.
+- `uso_inicio` e `uso_fim`: percentual da janela de 5 h e da semanal, com a hora. Tentar `mcp__ccd_session_mgmt__get_usage` no início e no fim; perguntar (`/usage`) só o que não vier, com editor presente. Sem valor: `null`, "não medido"; nunca estimar.
 - `outras_sessoes`: saída de `npx tsx scripts/lib/session-registry.ts list-active` no começo e no fim, mais o que o editor disser que rodou na conta. Uso paralelo relevante, ou virada de janela no meio: `comparavel: false`, com o motivo.
 - `tokens`: entrada nova, escrita de cache, leitura de cache e saída. Os eventos do passo 2 do fechamento só separam `cache_read_tokens` e `uncached_tokens`. Para os quatro tipos, somar `message.usage` dos transcripts desta sessão e dos subagentes dela, uma vez por `message.id`, com um script no scratchpad que imprima só números.
 - `prs_mergeadas`, quota por PR e tokens por PR (nenhuma PR: sem divisão, dizer).

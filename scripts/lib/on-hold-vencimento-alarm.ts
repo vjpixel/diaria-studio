@@ -120,6 +120,23 @@ export function parseVencimentoLine(body: string): VencimentoParseResult {
 }
 
 /**
+ * Pure (#17903): corpo com a linha `Vencimento:` que `parseVencimentoLine` lê.
+ * Sem `date`, só acrescenta `Vencimento: sem data` quando não há linha
+ * nenhuma; com `date` (AAAA-MM-DD), reescreve a linha existente. O resto do
+ * corpo não muda.
+ */
+export function upsertVencimentoLine(body: string, date?: string): string {
+  if (date === undefined && parseVencimentoLine(body).kind !== "absent") return body;
+  const line = `Vencimento: ${date ?? "sem data"}`;
+  // Linha vazia (`Vencimento:`) também é reescrita: acrescentar outra deixaria
+  // o parser ler a primeira junto com o texto seguinte.
+  const existing = /^Vencimento:.*$/m;
+  if (existing.test(body)) return body.replace(existing, line);
+  if (body.length === 0) return `${line}\n`;
+  return `${body}${body.endsWith("\n") ? "\n" : "\n\n"}${line}\n`;
+}
+
+/**
  * Pure (#6199 item 1): resolve o vencimento de uma issue combinando as DUAS
  * convenções — `Vencimento:` explícita primeiro (única capaz de expressar
  * "sem data conhecida"), e só na ausência dela o marcador `aguardando-ate:`
