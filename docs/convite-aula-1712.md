@@ -33,7 +33,20 @@ npx tsx scripts/list-convite-aula.ts                                  # só cont
 npx tsx scripts/list-convite-aula.ts --out data/convite-aula/1712.json
 ```
 
-O script só lê. Se o Kit ou a Brevo falhar ou responder pela metade, não grava lista (e apaga a do mesmo `--out`). Para a onda de 14/01: `--turma 2027-01-14`. Nessa onda o texto precisa trocar a data da aula e o link (usar o que o script imprime com `--turma 2027-01-14`, terminado em `-1401-a`).
+O script só lê. Se o Kit ou a Brevo falhar ou responder pela metade, não grava lista (e apaga a do mesmo `--out`). ### Segunda onda (aula de 14/01)
+
+Sempre com `--onda-anterior`, apontando para a lista gravada no envio de 05/01:
+
+```
+npx tsx scripts/list-convite-aula.ts --turma 2027-01-14 --onda-anterior data/convite-aula/1712.json                                   # só contagens
+npx tsx scripts/list-convite-aula.ts --turma 2027-01-14 --onda-anterior data/convite-aula/1712.json --out data/convite-aula/1401.json
+```
+
+Sem a opção, quem recebeu o convite em 05/01 e se inscreveu na aula de 14/01 recebe o mesmo convite de novo. A saída conta essas pessoas em `excluidos["ja-convidado"]`. Arquivo ausente, vazio ou ilegível para o script, sem gravar lista.
+
+Depois do envio de 05/01, não regravar `data/convite-aula/1712.json`: ele é o registro de quem foi convidado. Uma onda posterior repete `--onda-anterior`, uma vez para cada lista já enviada.
+
+Nessa onda o texto precisa trocar a data da aula e o link (usar o que o script imprime com `--turma 2027-01-14`, terminado em `-1401-a`).
 
 Fora da lista: quem assina no Kit da diária; quem está na lista Brevo da diária; quem está `inactive` ou `invalid` no último snapshot da Beehiiv (`data/beehiiv-backup/`); quem saiu, marcou spam ou teve devolução (Kit da diária, Brevo, conta dos cursos); inscrito dos cursos que não está ativo; pedidos de exclusão (LGPD); equipe (endereços do editor e os domínios `diar.ia.br` e `memelab.com.br`) e e-mails de teste.
 
