@@ -216,6 +216,8 @@ describe("verify-scheduled-email (#16654)", () => {
   });
 });
 
+// Campos de GET /v4/broadcasts/{id} (subject, preview_text, content, status, send_at):
+// https://developers.kit.com/api-reference/broadcasts/get-a-broadcast
 describe("verify-scheduled-email --diff (#17950)", () => {
   const scheduled =
     '<p style="margin:0">A  OpenAI lan&ccedil;ou o <a class="dl" href="https://example.com/a">modelo</a> ontem.</p><!-- x --><p>Segundo parágrafo.</p>';
