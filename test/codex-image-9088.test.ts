@@ -73,6 +73,17 @@ describe("codex-image (#9088)", () => {
     assert.ok(buildCodexArgs(DEFAULTS).includes('forced_login_method="chatgpt"'));
   });
 
+  it("#18010: args desligam o pedido de aprovação sem remover o sandbox", () => {
+    for (const refs of [[], ["a.jpg"]]) {
+      const args = buildCodexArgs(DEFAULTS, refs);
+      const i = args.indexOf('approval_policy="never"');
+      assert.equal(args[i - 1], "-c");
+      // antes do `-i`/`--`, senão viraria imagem ou prompt
+      assert.ok(!refs.length || i < args.indexOf("-i"));
+      assert.equal(args[args.indexOf("--sandbox") + 1], "workspace-write");
+    }
+  });
+
   it("checkAspect aceita 3:2 p/ 2:1, rejeita quadrado e retrato p/ wide", () => {
     assert.equal(checkAspect(1536, 1024, 1600, 800), null);
     assert.match(checkAspect(1024, 1024, 1600, 800)!, /proporção errada/);
