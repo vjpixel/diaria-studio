@@ -75,8 +75,10 @@ grava no fim do arquivo o estado real de cada PR da rodada (bloco
 idempotente); `run-merge-train.ts --report <path>` roda o mesmo ao terminar.
 
 **Depois de mergear calibração** (PR com `editorial-signoff:approved`, #7972):
-`npx tsx scripts/check-calibration-regression.ts --applied-at AAAA-MM-DD` (data do
-merge; roda a suíte inteira, `--skip-tests` se a CI do merge já cobriu). O sinal
+`npx tsx scripts/check-calibration-regression.ts --applied-at AAAA-MM-DD --pr N`
+(data do merge; a PR da calibração, mesmo fechada por ter ido num trem). O script
+confere a CI do squash e só roda a suíte local, demorada, se ela não der veredito
+(#17975). O sinal
 de leitor só existe com edições publicadas depois da data: repetir então. Exit 1 =
 abrir issue P1; o revert não é automático. Exit 3 = a suíte não rodou: não vale
 como verde, consertar e repetir.
