@@ -319,13 +319,21 @@ comando). Os comandos `git` rodam no diretório de memória:
 `regenerate-memory-index.ts` recusa escrever quando o manifesto aponta para
 arquivo que não existe (`--allow-dead-links` para forçar).
 
-`MEMORY.md` em si passa a ser **gerado**, não sincronizado diretamente —
-é o único arquivo do acervo que de fato colidia (curadoria editada em
-paralelo em máquinas diferentes); o design completo (extrator/gerador,
-manifesto de curadoria, bloco `## Recentes (não classificadas)` para
-memória nova ainda não classificada) está em
-`scripts/lib/memory-index.ts` e na issue #7533. `scripts/extract-memory-index.ts`
-e `scripts/regenerate-memory-index.ts` fecham esse round-trip.
+`regenerate-memory-index.ts` relê o `MEMORY.md` como curadoria antes de
+regravar: linha editada à mão é copiada para o `_index.json`, e linha que não
+pode ser preservada faz o script sair com 1 sem escrever (#17939). Para o
+manifesto defasado voltar a refletir o índice:
+`npx tsx scripts/extract-memory-index.ts --memory-dir <dir> --dry-run` e depois
+sem `--dry-run`. Para aplicar uma reorganização feita no `_index.json`,
+renomeie o `MEMORY.md` antes de regenerar.
+
+O `MEMORY.md` é gerado pelo script e também editado à mão, e é sincronizado
+pelo git como os demais arquivos do acervo. É o único que de fato colidia
+(curadoria editada em paralelo em máquinas diferentes); o design (extrator/
+gerador, manifesto de curadoria, bloco `## Recentes (não classificadas)` para
+memória nova ainda não classificada) está em `scripts/lib/memory-index.ts` e na
+issue #7533. `scripts/extract-memory-index.ts` e
+`scripts/regenerate-memory-index.ts` fecham esse round-trip.
 
 ### Guard contra máquina fora do mecanismo (#7759 item 2, 09/09/2026)
 
