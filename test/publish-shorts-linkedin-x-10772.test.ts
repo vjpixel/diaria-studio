@@ -355,9 +355,9 @@ describe("#10772 registro e estado", () => {
     const sem = buildMarkEntry(parseMarkArg("x=buffer:abc"), undefined, "2026-10-22T03:00:00.000Z");
     assert.equal(sem.ok && sem.entry.scheduled_at, null);
     assert.deepEqual(buildMarkEntry(parseMarkArg("x=buffer:abc"), "amanhã", "t"), { ok: false, error: "--scheduled-at só vale com --mark x=buffer:{id} (ou tiktok=buffer:{id}) e precisa ser ISO 8601" });
-    assert.equal(buildMarkEntry(parseMarkArg("youtube_shorts=https://youtu.be/x"), "2026-10-22T15:00:00Z", "t").ok, false);
-    const url = buildMarkEntry(parseMarkArg("youtube_shorts=https://youtu.be/x"), undefined, "t");
-    assert.deepEqual(url, { ok: true, entry: { destination: "youtube_shorts", status: "published", id: "https://youtu.be/x", url: "https://youtu.be/x", at: "t" } });
+    assert.equal(buildMarkEntry(parseMarkArg("youtube_shorts=https://youtu.be/AbCdEfGhIjK"), "2026-10-22T15:00:00Z", "t").ok, false);
+    const url = buildMarkEntry(parseMarkArg("youtube_shorts=https://youtu.be/AbCdEfGhIjK"), undefined, "t");
+    assert.deepEqual(url, { ok: true, entry: { destination: "youtube_shorts", status: "published", id: "AbCdEfGhIjK", url: "https://youtu.be/AbCdEfGhIjK", at: "t" } });
   });
 
   it("F6: ramo buffer do --publish sobe o vídeo e devolve text/dueAt/videoUrl; erro do R2 (síncrono ou não) vira ok:false", async () => {
