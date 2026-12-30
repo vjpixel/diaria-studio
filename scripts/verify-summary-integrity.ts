@@ -141,8 +141,9 @@ function readJson(path: string): unknown {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-function main(): void {
-  const args = parseArgs(process.argv.slice(2));
+/** `argv` explícito: o runner da Etapa 1 roda este CLI no mesmo processo (#14599). */
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgs(argv);
   const rawPath = args["raw"];
   const checkPath = args["check"];
   const edition = args["edition"] ?? null;
