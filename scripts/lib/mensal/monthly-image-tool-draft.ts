@@ -14,6 +14,10 @@
  * + o nome, ex.: "resumos, ChatGPT"); nas seguintes (`previous` presente) só
  * realinha o que ainda está igual a isso. "Codex e Gemini" não bate e fica.
  *
+ * #17964: `previous` ausente também é o caso do draft reescrito (`--fresh` no
+ * CLI), e `recordMonthlyImageCredits` atualiza o registro depois do
+ * humanizador e da Clarice, sem tocar o draft.
+ *
  * #17928: o mesmo snippet pode trazer `{{EDITION_TOOL}}`. O mensal sabe quem o
  * gerou pelo mesmo sinal da diária (`DIARIA_EDITION_BACKEND` no processo deste
  * passo). O nome por extenso ("Claude Code para automatizar") só é trocado na
@@ -82,11 +86,25 @@ export function applyImageToolToMonthlyDraft(
       return `${pre}${name}`;
     });
   };
-  const lines = draft.split("\n");
+  const walked = mapEncerramentoLines(draft, (line) => applyEditionTool(applyImageTool(line)));
+  const { hasEncerramento, linesChanged } = walked;
+  return {
+    draft: walked.draft,
+    changed: linesChanged > 0,
+    linesChanged,
+    hasEncerramento,
+    // Nada gerado nesta rodada: mantém o registro anterior.
+    generated: generated.size > 0 ? [...generated] : [...(previous ?? [])],
+    preserved,
+  };
+}
+
+/** Aplica `fn` só às linhas do PARA ENCERRAR/ENCERRAMENTO. */
+function mapEncerramentoLines(draft: string, fn: (line: string) => string) {
   let inEncerramento = false;
   let hasEncerramento = false;
   let linesChanged = 0;
-  const out = lines.map((line) => {
+  const out = draft.split("\n").map((line) => {
     // `isSectionLabel` não tolera o `\r` de um draft CRLF; o label é testado
     // sem ele e a linha devolvida mantém o terminador original.
     const bare = line.endsWith("\r") ? line.slice(0, -1) : line;
@@ -96,17 +114,27 @@ export function applyImageToolToMonthlyDraft(
       return line;
     }
     if (!inEncerramento) return line;
-    const next = applyEditionTool(applyImageTool(line));
+    const next = fn(line);
     if (next !== line) linesChanged++;
     return next;
   });
-  return {
-    draft: out.join("\n"),
-    changed: linesChanged > 0,
-    linesChanged,
-    hasEncerramento,
-    // Nada gerado nesta rodada: mantém o registro anterior.
-    generated: generated.size > 0 ? [...generated] : [...(previous ?? [])],
-    preserved,
-  };
+  return { draft: out.join("\n"), hasEncerramento, linesChanged };
+}
+
+/**
+ * #17964: registro novo depois que o humanizador/Clarice mexeram no texto em
+ * volta do nome. Só adota o trecho cujo nome de ferramenta já está em
+ * `previous` (nome diferente é edição de alguém e não entra); sem nenhum,
+ * devolve `previous`. Nunca altera o draft.
+ */
+export function recordMonthlyImageCredits(draft: string, previous: readonly string[]): string[] {
+  const tools = new Set(previous.map((key) => key.slice(key.indexOf(" ") + 1)));
+  const found = new Set<string>();
+  mapEncerramentoLines(draft, (line) => {
+    for (const m of line.matchAll(TOOL_BEFORE_PURPOSE_RE)) {
+      if (tools.has(m[2])) found.add(creditKey(line.slice(0, m.index + m[1].length), m[2]));
+    }
+    return line;
+  });
+  return found.size > 0 ? [...found] : [...previous];
 }

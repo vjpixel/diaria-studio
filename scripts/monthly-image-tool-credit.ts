@@ -19,15 +19,21 @@
  * rodada seguinte só realinha o trecho ainda igual, para não desfazer a edição
  * do editor. Gerador trocado depois da Etapa 4: rodar este passo de novo.
  *
+ * #17964: `--fresh` (logo depois do writer-monthly, draft recém-escrito) ignora
+ * o registro e o regrava; nunca usar depois da revisão do editor. `--record`
+ * (fim da Etapa 2, depois do humanizador e da Clarice) só atualiza o registro,
+ * sem tocar o draft.
+ *
  * #17928: o mesmo passo resolve `{{EDITION_TOOL}}` (ferramenta que gerou o
  * mensal, por `DIARIA_EDITION_BACKEND`).
  *
  * Uso:
- *   npx tsx scripts/monthly-image-tool-credit.ts --cycle 2611-12 [--dry-run]
- *     [--monthly-dir DIR] [--config PATH]
+ *   npx tsx scripts/monthly-image-tool-credit.ts --cycle 2611-12 [--fresh | --record]
+ *     [--dry-run] [--monthly-dir DIR] [--config PATH]
  *
  * Exit codes:
- *   0  draft alinhado (alterado ou já correto), ou draft ainda inexistente
+ *   0  draft alinhado (alterado ou já correto), registro atualizado, ou draft
+ *      ainda inexistente
  *   2  argumento inválido
  */
 
@@ -36,7 +42,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { isValidMonthlyCycle, monthlyDir } from "./lib/mensal/monthly-paths.ts";
-import { applyImageToolToMonthlyDraft } from "./lib/mensal/monthly-image-tool-draft.ts";
+import { applyImageToolToMonthlyDraft, recordMonthlyImageCredits } from "./lib/mensal/monthly-image-tool-draft.ts";
 import { resolveEditionImageGenerator } from "./lib/shared/image-generator-sidecar.ts";
 import { imageToolName } from "./lib/shared/image-tool-name.ts";
 import { resolveImageGenerator, type ImageGeneratorConfig } from "./lib/image-backends.ts"; // #16125
@@ -47,6 +53,10 @@ export interface RunImageToolCreditOptions {
   monthlyDir: string;
   config: unknown;
   dryRun: boolean;
+  /** Draft recém-escrito: ignora o registro da rodada anterior (#17964). */
+  fresh?: boolean;
+  /** Só atualiza o registro; não escreve o draft (#17964). */
+  record?: boolean;
   /** Diz qual ferramenta conduz o ciclo (#17928). */
   env?: NodeJS.ProcessEnv;
   log?: (m: string) => void;
@@ -67,6 +77,11 @@ function readGenerated(path: string, log: (m: string) => void): string[] | undef
   return [];
 }
 
+function writeState(path: string, generated: string[]): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ generated }, null, 2) + "\n", "utf8");
+}
+
 /** Roda o passo; devolve o exit code. */
 export function runImageToolCredit(o: RunImageToolCreditOptions): number {
   const log = o.log ?? ((m: string) => console.log(m));
@@ -84,8 +99,18 @@ export function runImageToolCredit(o: RunImageToolCreditOptions): number {
     return 0;
   }
   const statePath = join(o.monthlyDir, STATE_FILE);
+  if (o.record) {
+    const previous = readGenerated(statePath, log);
+    if (!previous?.length) {
+      log("[image-tool-credit] --record: sem registro anterior a atualizar");
+      return 0;
+    }
+    if (!o.dryRun) writeState(statePath, recordMonthlyImageCredits(readFileSync(draftPath, "utf8"), previous));
+    log(`[image-tool-credit] --record: registro ${o.dryRun ? "seria atualizado" : "atualizado"}; draft.md não alterado`);
+    return 0;
+  }
   const res = applyImageToolToMonthlyDraft(
-    readFileSync(draftPath, "utf8"), generator, o.env, readGenerated(statePath, log),
+    readFileSync(draftPath, "utf8"), generator, o.env, o.fresh ? undefined : readGenerated(statePath, log),
   );
   if (!res.hasEncerramento) {
     log("[image-tool-credit] draft.md sem seção PARA ENCERRAR — nada a alinhar");
@@ -94,10 +119,7 @@ export function runImageToolCredit(o: RunImageToolCreditOptions): number {
   for (const kept of res.preserved) {
     log(`[image-tool-credit] aviso: "${kept} para criar imagens" foi editado depois da geração e fica como está (gerador ${generator} = ${name})`);
   }
-  if (!o.dryRun) {
-    mkdirSync(dirname(statePath), { recursive: true });
-    writeFileSync(statePath, JSON.stringify({ generated: res.generated }, null, 2) + "\n", "utf8");
-  }
+  if (!o.dryRun) writeState(statePath, res.generated);
   if (!res.changed) {
     log(res.preserved.length > 0
       ? "[image-tool-credit] draft.md não alterado"
@@ -117,8 +139,10 @@ function main(): void {
   if (refuseDryRunValue(process.argv.slice(2), "monthly-image-tool-credit")) { process.exitCode = 2; return; } // #17711
   const argv = process.argv.slice(2);
   const cycle = getArg(argv, "cycle");
-  if (!isValidMonthlyCycle(cycle)) {
-    console.error("uso: monthly-image-tool-credit.ts --cycle YYMM-MM [--dry-run] [--monthly-dir DIR] [--config PATH]");
+  const fresh = hasFlag(argv, "fresh");
+  const record = hasFlag(argv, "record");
+  if (!isValidMonthlyCycle(cycle) || (fresh && record)) {
+    console.error("uso: monthly-image-tool-credit.ts --cycle YYMM-MM [--fresh | --record] [--dry-run] [--monthly-dir DIR] [--config PATH]");
     process.exitCode = 2;
     return;
   }
@@ -128,6 +152,8 @@ function main(): void {
     monthlyDir: resolve(getArg(argv, "monthly-dir") || monthlyDir(cycle)),
     config,
     dryRun: hasFlag(argv, "dry-run"),
+    fresh,
+    record,
   });
 }
 

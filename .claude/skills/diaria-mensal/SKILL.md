@@ -222,8 +222,10 @@ Põe o box `**DIVULGAÇÃO**` de produto nosso entre o D2 e o D3, com o texto do
 ### 2a-5. Ferramenta de imagem no PARA ENCERRAR (#14723)
 
 ```bash
-npx tsx scripts/monthly-image-tool-credit.ts --cycle $CYCLE
+npx tsx scripts/monthly-image-tool-credit.ts --cycle $CYCLE --fresh
 ```
+
+`--fresh` (#17964): o `draft.md` acabou de ser escrito pelo `writer-monthly` (inclusive Etapa 2 refeita), então o registro da rodada anterior é ignorado e regravado. Só rodar logo depois do writer: sobre um draft já revisado pelo editor, `--fresh` desfaz a edição dele.
 
 O parágrafo de ferramentas vem do snippet `encerramento-social-apoio.md` com o nome da ferramenta de imagem fixo ("Gemini para criar imagens"). O passo troca esse nome (e o marcador `{{IMAGE_TOOL}}`) pelo gerador real, só dentro do `PARA ENCERRAR`: sidecars `_internal/04-d{N}-generator.json` quando existem, senão `platform.config.json` → `image_generator`, a mesma resolução do render (#10826). Assim o draft do gate diz o mesmo que o e-mail. Idempotente, sempre exit 0; roda de novo no 4a, já com os sidecars da Etapa 3. O passo registra o que escreveu (`_internal/image-tool-credit.json`) e preserva o nome que o editor mudou (#17957).
 
@@ -277,6 +279,14 @@ npx tsx scripts/clarice-mcp-chunks.ts merge \
    Não re-aplicar `02-clarice-suggestions.json` com `clarice-apply.ts` no texto inteiro: âncora única no bloco pode ser ambígua no texto todo. Exit 3 = o `draft.md` mudou depois do split: refazer os passos 1-3. Exit 4 = sem a resposta da sonda: mandar `probe.md` e rodar o merge de novo (se a chamada da sonda falhar, é o MCP fora do ar, abaixo). Exit 5 = a sonda voltou com 0 sugestões: a Clarice respondeu sem revisar, nada foi gravado; warning ao editor e seguir com o arquivo original.
 
 Se o MCP falhar em todos os blocos, ou `clarice-mcp-chunks.ts` falhar: warning, seguir com o arquivo original (não bloqueia).
+
+### 2d-2. Registro do crédito de ferramentas depois da revisão automática (#17964)
+
+```bash
+npx tsx scripts/monthly-image-tool-credit.ts --cycle $CYCLE --record
+```
+
+Sempre antes do push ao Drive: o humanizador (2c) e a Clarice (2d) podem mudar o texto em volta do nome da ferramenta, e sem atualizar o registro o 4a trataria isso como edição do editor. `--record` só regrava `_internal/image-tool-credit.json`, nunca o `draft.md`.
 
 ### Checkpoint Etapa 2 (#5321 — deixou de ser gate interativo)
 
