@@ -1,18 +1,13 @@
 /**
  * image-tool-name.ts (#10783)
  *
- * Fonte única do NOME da ferramenta de imagem citada ao leitor da diária, nos
- * dois lugares onde ela aparece:
- *   - a legenda do hero de cada destaque ("Criada com ChatGPT",
- *     `imageGeneratorCredit` em `newsletter-render-html.ts`);
- *   - o parágrafo de ferramentas do PARA ENCERRAR ("…, ChatGPT para criar
- *     imagens e …"), que vinha de texto fixo (`data/snippets/
- *     encerramento-social-apoio.md` + `FIXED_BLOCKS.para_encerrar_tools`) e
- *     continuou dizendo "Gemini" depois que `image_generator` virou `codex`.
- *     O leitor via as duas afirmações, contraditórias, na mesma edição.
+ * Fonte única do NOME da ferramenta de imagem citada ao leitor, na legenda do
+ * hero de cada destaque ("Criada com ChatGPT", `imageGeneratorCredit` em
+ * `newsletter-render-html.ts`), derivada do slug de `image_generator` ou do
+ * sidecar `_internal/04-d{N}-generator.json` (#9095).
  *
- * As duas saídas derivam do MESMO slug de `image_generator` (ou do sidecar
- * `_internal/04-d{N}-generator.json`, #9095), então não divergem mais.
+ * #17907: o parágrafo de ferramentas do PARA ENCERRAR da DIÁRIA não nomeia mais
+ * o gerador; sai sempre com `GENERIC_IMAGE_TOOL` ("IA para criar imagens").
  *
  * #10826: o mensal passou a ler este mesmo helper — `captionForGenerator`
  * (`mensal/monthly-render.ts`) delega a `imageCreditCaption`, e o rodapé do
