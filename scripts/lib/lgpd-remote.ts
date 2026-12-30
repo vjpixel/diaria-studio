@@ -447,7 +447,7 @@ export async function runKvQuiz(ctx: RemoteCtx): Promise<StoreResult> {
     return { status: "conferir", detail: `${count}; ${unreadable.length} registro(s) não puderam ser lidos e não foram apagados: ${names}; ${other}` };
   }
   if (!linked && found.size === 0) {
-    return { status: "retido", detail: `não localizável: o Kit não tem sessão nem código de visita válidos para o endereço${odd}; se a pessoa fez o quiz, o resultado (sem nome nem e-mail) ${QUIZ_EXPIRA}` };
+    return { status: "retido", detail: `não localizável: o Kit não tem sessão nem código de visita válidos para o endereço${odd}; se a pessoa fez o quiz, o resultado (sem nome nem e-mail) ${QUIZ_EXPIRA}; um comentário que não cite o endereço pode conter o que ela escreveu e tem o mesmo prazo` };
   }
   if (found.size === 0) return { status: "nada", detail: `nenhum resultado no KV com a sessão ou o código do cadastro; ${other}` };
   return { status: "ok", detail: `${count}; ${other}` };

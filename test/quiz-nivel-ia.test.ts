@@ -496,5 +496,6 @@ describe("quiz nível: comentário (#17995)", () => {
     assert.ok(html.indexOf('class="coment"') > html.indexOf("${oferta}"), "vem depois do convite");
     const funcao = html.slice(html.indexOf("function ligarComentario"), html.indexOf("const restantes"));
     assert.ok(!funcao.includes("innerHTML"));
+    assert.ok(funcao.includes("campo.readOnly = true") && funcao.includes("campo.readOnly = false"));
   });
 });

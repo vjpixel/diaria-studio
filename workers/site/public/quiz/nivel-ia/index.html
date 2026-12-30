@@ -303,7 +303,8 @@ function ligarComentario(nivel){
   botao.addEventListener("click", async () => {
     const comentario = campo.value.trim();
     if (!comentario){ avisar("Escreva o comentário antes de enviar.", true); campo.focus(); return; }
-    botao.disabled = true; avisar("Enviando...");
+    // Somente leitura durante o envio: a confirmação vale para o texto que está no campo.
+    botao.disabled = true; campo.readOnly = true; avisar("Enviando...");
     const corta = new AbortController(), prazo = setTimeout(() => corta.abort(), 15000);
     try {
       const resp = await fetch("/quiz/nivel-ia/comentario", {method:"POST", headers:{"Content-Type":"application/json"}, signal: corta.signal,
@@ -314,7 +315,7 @@ function ligarComentario(nivel){
     } catch (e) {
       avisar("Não deu para enviar agora. O seu texto continua aqui; tente de novo.", true);
     } finally {
-      clearTimeout(prazo); botao.disabled = false;
+      clearTimeout(prazo); botao.disabled = false; campo.readOnly = false;
     }
   });
 }
