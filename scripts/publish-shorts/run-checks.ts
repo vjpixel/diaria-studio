@@ -8,6 +8,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CORTE_TIMER_DESTINATIONS, CORTE_TIMER_LOCK_FILE } from "../lib/diaria/short-corte.ts";
 import type { ShortPublishedEntry, ShortsPublishedFile } from "../lib/diaria/short-video.ts";
+import { extractYouTubeVideoId } from "../lib/diaria/d1-video-link.ts";
 import { readShortsRegistry } from "../lib/diaria/shorts-published-store.ts";
 import {
   gridFromLinkedInPersonalIntent,
@@ -289,14 +290,44 @@ export function parseMarkArg(raw: string): { destination: string; url: string | 
   return { destination: m[1], url: m[2] };
 }
 
+/** URL sem esquema, `www.` e barra final, para comparar o mesmo post. */
+function comparableUrl(raw: string | undefined): string {
+  return (raw ?? "").replace(/^https?:\/\/(www\.)?/i, "").replace(/\/+(?=$|\?)/, "");
+}
+
+/**
+ * #17899: o id do registro anterior é do mesmo post da URL? Só com prova: a
+ * URL é a registrada ou traz o id como trecho inteiro (URN do LinkedIn, id do
+ * Reel). Sem prova, o `--mark` não herda o id.
+ */
+function isIdOfMarkedPost(previous: ShortPublishedEntry, url: string): boolean {
+  const marked = comparableUrl(url);
+  if (comparableUrl(previous.url) === marked || comparableUrl(previous.id) === marked) return true;
+  return marked.replace(/%3A/gi, ":").split(/[/?&=#]/).includes(previous.id);
+}
+
+/**
+ * #17899: o registro que empresta a capa à entrada marcada. No YouTube, outro
+ * vídeo (ou registro sem videoId) não empresta: a capa é do vídeo anterior.
+ */
+export function coverSourceForMark(previous: ShortPublishedEntry | undefined, marked: ShortPublishedEntry): ShortPublishedEntry | undefined {
+  if (!previous || marked.destination !== "youtube_shorts") return previous;
+  const previousId = extractYouTubeVideoId(previous.url ?? previous.id) ?? previous.id;
+  return previousId === marked.id ? previous : undefined;
+}
+
 /**
  * Entrada que o `--mark` grava (#10772 F6). `x=buffer:{id}` vira `scheduled`
  * com o `--scheduled-at` (ISO) — sem ele, `scheduled_at` null (estado
  * `unknown` até conferir). Os demais viram `published` com a URL.
  *
  * #17879: com URL, o `scheduled_at` do registro anterior (`previous`) fica em
- * qualquer destino; ainda no futuro, a entrada segue `scheduled` (e guarda o id
- * da plataforma, que o `--cancel`/`--update-scheduled` usam).
+ * qualquer destino; ainda no futuro, a entrada segue `scheduled`.
+ *
+ * #17899: o `id` é o que o `--cancel`/`--update-scheduled` usam na plataforma.
+ * No `youtube_shorts` é o videoId da URL (URL sem videoId é recusada); nos
+ * demais, o anterior só fica quando é do mesmo post da URL. Post agendado na
+ * Buffer (`buffer:`) só tem URL depois de sair: vira `published`.
  */
 export function buildMarkEntry(
   mark: ReturnType<typeof parseMarkArg>,
@@ -321,14 +352,19 @@ export function buildMarkEntry(
       ),
     };
   }
-  const marked: ShortPublishedEntry = { destination: mark.destination, status: "published", id: mark.url!, url: mark.url!, at };
+  const youtubeId = mark.destination === "youtube_shorts" ? extractYouTubeVideoId(mark.url!) : null;
+  if (mark.destination === "youtube_shorts" && !youtubeId) {
+    return { ok: false, error: `--mark youtube_shorts espera a URL do vídeo (youtube.com/shorts/{id}, youtu.be/{id} ou watch?v={id}), recebido ${JSON.stringify(mark.url)}: nada registrado` };
+  }
+  const marked: ShortPublishedEntry = { destination: mark.destination, status: "published", id: youtubeId ?? mark.url!, url: mark.url!, at };
   // Agendamento cancelado não empresta horário nem id ao registro novo.
   const prev = previous && !previous.cancelled_at ? previous : undefined;
   const facebook = mark.destination.startsWith("facebook:");
   if (!prev || (!prev.scheduled_at && !facebook)) return { ok: true, entry: marked };
-  const pending = Date.parse(prev.scheduled_at ?? "") > Date.parse(at);
-  // `send_unknown-{ISO}` é id de preenchimento, não da plataforma.
-  const keepId = facebook || (pending && !prev.id.startsWith("send_unknown-"));
+  // A URL do post prova que o agendado na Buffer já saiu, mesmo antes do horário.
+  const pending = !prev.id.startsWith("buffer:") && Date.parse(prev.scheduled_at ?? "") > Date.parse(at);
+  // O videoId do YouTube vem sempre da URL, nunca do registro anterior.
+  const keepId = facebook || (pending && !youtubeId && isIdOfMarkedPost(prev, mark.url!));
   return {
     ok: true,
     entry: {

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { isDestinationDone, type ShortPublishedEntry } from "../scripts/lib/diaria/short-video.ts";
 import { persistShortEntry, readShortsRegistry, SHORTS_NOT_SENT_FILE } from "../scripts/lib/diaria/shorts-published-store.ts";
 import { markShortSending, readShortsSending } from "../scripts/lib/diaria/shorts-sending-marker.ts";
-import { buildMarkEntry, parseMarkArg } from "../scripts/publish-shorts/run-checks.ts";
+import { buildMarkEntry, coverSourceForMark, parseMarkArg } from "../scripts/publish-shorts/run-checks.ts";
 import { runMarkNotSent } from "../scripts/publish-shorts/mark.ts";
 import { markNotSentArgsError, parseShortsCliArgs } from "../scripts/publish-shorts/cli.ts";
 
@@ -27,20 +27,56 @@ function build(arg: string, previous: ShortPublishedEntry) {
 }
 
 describe("#17879 --mark preserva o scheduled_at anterior", () => {
-  for (const d of ["youtube_shorts", "linkedin_profile", "x", "threads_profile", "instagram"]) {
-    it(`${d}: agendado no futuro segue scheduled, com horário e id`, () => {
-      const e = build(`${d}=https://example.com/p`, { destination: d, status: "scheduled", id: "plat-1", scheduled_at: FUTURE, at: PAST });
-      assert.deepEqual([e.status, e.scheduled_at, e.id, e.url], ["scheduled", FUTURE, "plat-1", "https://example.com/p"]);
+  const VID = "AbCdEfGhIjK";
+  const OTHER = "ZyXwVuTsRqP";
+  const scheduled = (d: string, id: string, at: string, url?: string): ShortPublishedEntry => ({ destination: d, status: "scheduled", id, scheduled_at: at, at: PAST, ...(url ? { url } : {}) });
+  const fields = (e: ShortPublishedEntry) => [e.status, e.scheduled_at, e.id];
+
+  for (const d of ["linkedin_profile", "x", "threads_profile", "instagram"]) {
+    const url = "https://example.com/p";
+    it(`${d}: agendado no futuro segue scheduled, com horário e o id do mesmo post`, () => {
+      const e = build(`${d}=${url}/`, scheduled(d, "plat-1", FUTURE, url));
+      assert.deepEqual([...fields(e), e.url], ["scheduled", FUTURE, "plat-1", `${url}/`]);
     });
     it(`${d}: horário passado vira published e mantém o horário`, () => {
-      const e = build(`${d}=https://example.com/p`, { destination: d, status: "scheduled", id: "plat-1", scheduled_at: PAST, at: PAST });
-      assert.deepEqual([e.status, e.scheduled_at, e.id], ["published", PAST, "https://example.com/p"]);
+      const e = build(`${d}=${url}`, scheduled(d, "plat-1", PAST, url));
+      assert.deepEqual(fields(e), ["published", PAST, url]);
+    });
+    it(`#17899 ${d}: id anterior que não é do post da URL não é herdado`, () => {
+      const e = build(`${d}=${url}`, scheduled(d, "plat-1", FUTURE));
+      assert.deepEqual(fields(e), ["scheduled", FUTURE, url]);
     });
   }
-  it("id de preenchimento do send_unknown não é preservado", () => {
-    const e = build("youtube_shorts=https://youtu.be/x", { destination: "youtube_shorts", status: "send_unknown", id: `send_unknown-${PAST}`, scheduled_at: FUTURE, at: PAST });
-    assert.deepEqual([e.status, e.id], ["scheduled", "https://youtu.be/x"]);
+  it("#17899: id presente na URL (URN do LinkedIn) fica", () => {
+    const e = build("linkedin_profile=https://www.linkedin.com/feed/update/urn%3Ali%3Ashare%3A123/", scheduled("linkedin_profile", "urn:li:share:123", FUTURE));
+    assert.equal(e.id, "urn:li:share:123");
   });
+  it("#17899: youtube_shorts grava o videoId da URL, também depois de send_unknown", () => {
+    const unknown: ShortPublishedEntry = { destination: "youtube_shorts", status: "send_unknown", id: `send_unknown-${PAST}`, scheduled_at: FUTURE, at: PAST };
+    for (const url of [`https://youtu.be/${VID}`, `https://youtube.com/shorts/${VID}`, `https://www.youtube.com/watch?v=${VID}`]) {
+      assert.deepEqual(fields(build(`youtube_shorts=${url}`, unknown)), ["scheduled", FUTURE, VID], url);
+    }
+  });
+  it("#17899: URL de outro vídeo não mistura o id nem a capa do anterior", () => {
+    const previous: ShortPublishedEntry = { ...scheduled("youtube_shorts", VID, FUTURE, `https://youtube.com/shorts/${VID}`), cover: { method: "thumbnails_set", ok: true } };
+    const e = build(`youtube_shorts=https://youtu.be/${OTHER}`, previous);
+    assert.deepEqual(fields(e), ["scheduled", FUTURE, OTHER]);
+    assert.equal(coverSourceForMark(previous, e), undefined);
+    assert.equal(coverSourceForMark(previous, build(`youtube_shorts=https://youtu.be/${VID}`, previous)), previous);
+  });
+  it("#17899: URL do YouTube sem videoId é recusada, sem gravar id falso", () => {
+    for (const url of ["https://youtube.com/@diariabr", `https://studio.youtube.com/video/${VID}/edit`]) {
+      const r = buildMarkEntry(parseMarkArg(`youtube_shorts=${url}`), undefined, AT);
+      assert.equal(r.ok, false, url);
+    }
+  });
+  for (const d of ["x", "x_profile", "tiktok"]) {
+    it(`#17899 ${d}: agendado na Buffer e confirmado com a URL antes do horário vira published`, () => {
+      const url = "https://example.com/p";
+      const e = build(`${d}=${url}`, scheduled(d, "buffer:abc", FUTURE));
+      assert.deepEqual(fields(e), ["published", FUTURE, url]);
+    });
+  }
   it("página do Facebook sem horário mantém o video_id", () => {
     const e = build("facebook:diaria=https://facebook.com/reel/1", { destination: "facebook:diaria", status: "send_unknown", id: "987", scheduled_at: null, at: PAST });
     assert.deepEqual([e.status, e.id, e.scheduled_at], ["published", "987", null]);

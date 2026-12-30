@@ -104,7 +104,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveImageGeneratorsInUse, resolveImageLastResort, type ImageGeneratorConfig } from "./lib/image-backends.ts"; // #16125
+import { QUOTA_RESET_RE, quotaResetIn, resolveImageGeneratorsInUse, resolveImageLastResort, type ImageGeneratorConfig } from "./lib/image-backends.ts"; // #16125
 import { existsSync, readFileSync } from "node:fs";
 import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -322,14 +322,7 @@ export function realExecAsync(rootDir: string, opts: RealExecAsyncOptions = {}):
 export const CONCURRENCY_ERROR_RE =
   /\bHTTP(?:\/[\d.]+)?\s+429\b|\bstatus(?:[ _]?code)?\s*[:=]?\s*429\b|\btoo many (?:concurrent )?requests\b|\brate[ _-]?limit(?:ed\b|[ _-]exceeded\b|[ _-]reached\b)/i;
 
-/** #17670: cota esgotada com prazo de volta ("Your quota will reset after
- * 2h54m0s", `agy`). Vem com HTTP 429, mas repetir agora não muda o resultado. */
-export const QUOTA_RESET_RE = /\bquota will reset after\s+((?:\d+(?:\.\d+)?(?:ms|[dhms]))+)/i;
-
-/** Prazo de volta da cota citado no stderr, se houver. @pure */
-export function quotaResetIn(stderr: string): string | undefined {
-  return QUOTA_RESET_RE.exec(stderr)?.[1];
-}
+export { QUOTA_RESET_RE, quotaResetIn }; // #17893: a leitura do 429 mora em `lib/image-backends.ts`
 
 /**
  * Falha de cota esgotada que não vale repetir (#17670). Exceção: um job que

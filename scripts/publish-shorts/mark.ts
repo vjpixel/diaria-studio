@@ -22,7 +22,7 @@ import { clearShortSendingAll, readShortsSending } from "../lib/diaria/shorts-se
 import { carryOverCover } from "../lib/diaria/short-cover.ts";
 import { SHORTS_TIMER_LOCK_STALE_MS } from "../lib/diaria/vertical-download-guard.ts";
 import { ROOT } from "./_shared.ts";
-import { parseMarkArg, buildMarkEntry, parseThumbnailOffsetArg } from "./run-checks.ts";
+import { parseMarkArg, buildMarkEntry, coverSourceForMark, parseThumbnailOffsetArg } from "./run-checks.ts";
 import { type ReplacementStoreArg, bufferDeletedRefusal, bufferReplacementMarkRefusal, applyBufferReplacementMark } from "./buffer.ts";
 import { configuredThreadsViaTimer, configuredInstagramBackend } from "./cli.ts";
 import { syncCorteAgendamento, syncCorteAgendamentoFailSoft } from "./corte.ts";
@@ -121,7 +121,7 @@ export function runMark(input: {
     }
   };
   // #11547: a confirmação (`x=URL`) mantém o registro da capa do agendamento.
-  const markEntry = carryOverCover(built.entry, values["replaces"] !== undefined ? undefined : previous);
+  const markEntry = carryOverCover(built.entry, values["replaces"] !== undefined ? undefined : coverSourceForMark(previous, built.entry));
   const newEntry = videoSha ? { ...markEntry, video_sha256: videoSha } : markEntry;
   if (values["replaces"] !== undefined) {
     // #12279: o post novo da Buffer que troca o agendado antigo (criado pela skill depois da rodada de troca).
