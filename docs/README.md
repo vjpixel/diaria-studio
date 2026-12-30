@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (218 arquivos)
+## Índice (219 arquivos)
 
-### `docs/` (202)
+### `docs/` (203)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -84,6 +84,7 @@
 | [`convite-novos-seguidores-14707.md`](./convite-novos-seguidores-14707.md) | Convite a novos seguidores: viabilidade por rede (#14707) | Fase 0 da #14707: conferir, rede por rede, se a API oficial (1) avisa quando alguém passa a seguir a conta e (2) deixa a conta mandar uma mensagem privada a… |
 | [`coordenacao-merges.md`](./coordenacao-merges.md) | Coordenação única de merges entre sessões interativas | Decisão do editor em 09/09/2026 ("sim, coordenação única"; "acato o protocolo"). Registrada aqui porque instrução verbal não muda invariante escrito: duas… |
 | [`corpus-index-status-5125.md`](./corpus-index-status-5125.md) | Cobertura dos índices por mês e por tema (#5125) |  |
+| [`corrigir-edicao-agendada.md`](./corrigir-edicao-agendada.md) | Corrigir o texto de uma edição já agendada | Para depois da Etapa 6, antes do envio: corrige o e-mail no Kit e a página do site (#17950). Rodar do checkout principal, na máquina com `data/`. Reserve uns… |
 | [`coupon-kv-refresh.md`](./coupon-kv-refresh.md) | Refresh automático do KV de cupons (#2750) | O tab Cupons do dashboard (`clarice-dashboard.diaria.workers.dev`) lê o KV `coupons:usage`, que carrega, por assinatura com cupom NEWS50/NEWS25: o valor pago… |
 | [`cursos-worker-alarm-setup.md`](./cursos-worker-alarm-setup.md) | Worker `cursos`: sync do KV de assinantes | O worker `cursos` (hosting da página "Cursos sobre IA", `cursos.diar.ia.br`) loga todo caminho de degradação e tem `[observability] enabled = true` no… |
 | [`definicao-leitor.md`](./definicao-leitor.md) | Definição canônica de `leitor-v1` | Primeira metade da camada de dados de aquisição que destrava decisão de gasto em ads (#4466). A segunda é o mapa de origem recuperada… |

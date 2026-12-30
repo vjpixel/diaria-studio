@@ -24,6 +24,12 @@
  *
  * Envio já em processamento não aparece na listagem.
  *
+ * `--diff <AAMMDD|edition-dir>` (#17950, sozinho): antes de corrigir a diária já
+ * agendada, compara o broadcast do Kit com o re-render do disco (assunto,
+ * prévia, texto visível, alt e links; estilo, comentário e espaçamento não
+ * contam). Exit 0 = sem diferença; 2 = há diferença; 3 = não comparado (sem
+ * estado, envio já saiu ou em curso, GET sem conteúdo).
+ *
  * Exit: 0 = todos os agendados lidos conferem; 2 = divergência; 3 = NÃO
  * VERIFICADO (nenhum agendado, fonte com tudo fora do filtro, conteúdo
  * ausente, resposta incompleta, cota baixa, fonte ilegível ou sem
@@ -37,7 +43,10 @@
  * campanhas + 1 das suspensas, e só com folga na cota de 100 por hora.
  */
 
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
+import { tryResolveEditionDirArg } from "./lib/resolve-edition-dir-arg.ts";
 import { assertCampaignQuotaHeadroom, brevoGet, refreshCampaignQuotaStateFromKv } from "./lib/brevo-client.ts";
 import { getBroadcast, listAllBroadcasts } from "./lib/kit-client.ts";
 import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
@@ -235,6 +244,80 @@ export function parseArgs(argv: string[]): Args {
   return args;
 }
 
+/** O que o leitor recebe, uma linha por bloco, depois os `alt` e os links. */
+function emailLines(subject: string, preview: string, html: string): string[] {
+  const flat = html.replace(/<!--[\s\S]*?(-->|$)/g, "").replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, " ").replace(/\s+/g, " ");
+  const text = flat.replace(BLOCK_TAG, "\n").replace(/<[^>]*>/g, "").split("\n")
+    .map((l) => decodeEntities(l).replace(/\s+/g, " ").trim()).filter(Boolean);
+  const alts = [...flat.matchAll(/\salt\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map((m) => decodeEntities(m[1] ?? m[2]).trim()).filter(Boolean);
+  return [`assunto: ${subject}`, `prévia: ${preview}`, ...text, ...alts.map((a) => `alt: ${a}`), ...links(flat).map((u) => `link: ${u}`)];
+}
+
+/** Diff de linhas por LCS: `- ` só no agendado, `+ ` só no disco. Ordem trocada conta. */
+function diffLines(before: string[], after: string[]): string[] {
+  const lcs = Array.from({ length: before.length + 1 }, () => new Array<number>(after.length + 1).fill(0));
+  for (let i = before.length - 1; i >= 0; i--) {
+    for (let j = after.length - 1; j >= 0; j--) {
+      lcs[i][j] = before[i] === after[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    }
+  }
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < before.length || j < after.length) {
+    if (i < before.length && j < after.length && before[i] === after[j]) {
+      i++;
+      j++;
+    } else if (i < before.length && (j === after.length || lcs[i + 1][j] >= lcs[i][j + 1])) out.push(`- ${before[i++]}`);
+    else out.push(`+ ${after[j++]}`);
+  }
+  return out;
+}
+
+export interface DiffDeps {
+  /** `_internal/newsletter-kit-published.json`, ou `null`. */
+  state: { broadcast_id: number; status: string } | null;
+  getBroadcast: (id: number) => Promise<{ subject: string; preview_text?: string | null; content?: string | null; status?: string; send_at?: string | null }>;
+  /** O mesmo payload que `publish-newsletter-kit.ts` mandaria agora. */
+  render: () => { subject: string; previewText: string; html: string };
+}
+
+export async function diffScheduled(deps: DiffDeps): Promise<{ exitCode: 0 | 2 | 3; output: string }> {
+  const fail = (why: string) => ({ exitCode: 3 as const, output: `não comparado: ${why}` });
+  if (!deps.state) return fail("sem _internal/newsletter-kit-published.json (rodar o publisher criaria um 2º broadcast)");
+  const live = await deps.getBroadcast(deps.state.broadcast_id);
+  const head = `broadcast ${deps.state.broadcast_id}: status=${live.status ?? "?"} send_at=${live.send_at ?? "nenhum"} (estado local: ${deps.state.status})`;
+  if (live.status === "completed" || live.status === "sending") return fail(`${head}. O envio já saiu ou está saindo.`);
+  if (!live.content) return fail(`${head}. GET sem content.`);
+  const now = deps.render();
+  const diff = diffLines(emailLines(live.subject, live.preview_text ?? "", live.content), emailLines(now.subject, now.previewText, now.html));
+  const lines = [head];
+  if (deps.state.status !== "scheduled" || !live.send_at) lines.push("aviso: sem agendamento confirmado nos dois lados; o publisher não garante o horário");
+  if (diff.length === 0) return { exitCode: 0, output: [...lines, "sem diferença entre o agendado e o disco"].join("\n") };
+  return { exitCode: 2, output: [...lines, ...diff, `${diff.length} linha(s) diferente(s): - agendado, + disco`].join("\n") };
+}
+
+async function mainDiff(editionArg: string | undefined): Promise<void> {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const { readPublishedState, renderKitPayload, loadPlatformConfig } = await import("./publish-newsletter-kit.ts");
+  const resolved = tryResolveEditionDirArg(editionArg, { root });
+  if (!resolved.ok) {
+    console.error(`[verify-scheduled-email] ${resolved.error}`);
+    process.exitCode = 1;
+    return;
+  }
+  loadProjectEnv();
+  const apiKey = process.env[KIT_KEYS.diaria];
+  if (!apiKey) throw new Error(`${KIT_KEYS.diaria} ausente`);
+  const result = await diffScheduled({
+    state: readPublishedState(resolved.editionDir),
+    getBroadcast: (id) => getBroadcast(id, { apiKey }),
+    render: () => renderKitPayload(resolved.editionDir, loadPlatformConfig(root)),
+  });
+  console.log(result.output);
+  process.exitCode = result.exitCode;
+}
+
 export interface Deps {
   env: Record<string, string | undefined>;
   /** Lança quando a cota da Brevo está baixa demais para varrer. */
@@ -376,6 +459,8 @@ export function formatReport(r: VerifyReport): string {
 }
 
 async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  if (argv[0] === "--diff" && argv.length === 2) return mainDiff(argv[1]);
   let args: Args;
   try {
     args = parseArgs(process.argv.slice(2));

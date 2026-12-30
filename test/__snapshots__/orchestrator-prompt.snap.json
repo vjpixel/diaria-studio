@@ -27,7 +27,7 @@
 
   "orchestrator-stage-5.md": { "hash": "3161183d4b26f762", "lines": 550 },
 
-  "orchestrator-stage-6.md": { "hash": "be3dd986734cf18c", "lines": 598 },
+  "orchestrator-stage-6.md": { "hash": "1380445ed4b01e04", "lines": 600 },
 
   "_regenerar": "npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts"
 }

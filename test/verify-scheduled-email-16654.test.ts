@@ -7,7 +7,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { containsText, exitCodeFor, formatReport, parseArgs, run, type Deps } from "../scripts/verify-scheduled-email.ts";
+import { containsText, diffScheduled, exitCodeFor, formatReport, parseArgs, run, type Deps, type DiffDeps } from "../scripts/verify-scheduled-email.ts";
 
 const box = (title: string, url: string) =>
   `<table><tr><td><h3 style="margin:0">${title}</h3><a href="${url}?utm_source=brevo&amp;utm_medium=email">Ver</a></td></tr></table>`;
@@ -213,5 +213,56 @@ describe("verify-scheduled-email (#16654)", () => {
     );
     assert.equal(report.verdict, "nao_verificado");
     assert.match(report.notVerified.join(), /HTTP 500/);
+  });
+});
+
+describe("verify-scheduled-email --diff (#17950)", () => {
+  const scheduled =
+    '<p style="margin:0">A  OpenAI lan&ccedil;ou o <a class="dl" href="https://example.com/a">modelo</a> ontem.</p><!-- x --><p>Segundo parágrafo.</p>';
+  const deps = (html: string, extra: Partial<DiffDeps> = {}, live: Record<string, unknown> = {}): DiffDeps => ({
+    state: { broadcast_id: 7, status: "scheduled" },
+    getBroadcast: async () => ({
+      subject: "Assunto",
+      preview_text: "Prévia",
+      content: scheduled,
+      status: "scheduled",
+      send_at: "2026-12-30T09:00:00Z",
+      ...live,
+    }),
+    render: () => ({ subject: "Assunto", previewText: "Prévia", html }),
+    ...extra,
+  });
+
+  it("ignora estilo, comentário, entidade e espaçamento", async () => {
+    const same =
+      '<style>p{color:red}</style>\n<p class="x">A OpenAI lançou o\n<a href="https://example.com/a">modelo</a> ontem.</p>\n<p>Segundo parágrafo.</p>';
+    const r = await diffScheduled(deps(same));
+    assert.equal(r.exitCode, 0, r.output);
+  });
+
+  it("mostra só a frase corrigida", async () => {
+    const r = await diffScheduled(deps(scheduled.replace("ontem", "hoje")));
+    assert.equal(r.exitCode, 2);
+    assert.deepEqual(r.output.split("\n").filter((l) => /^[+-] /.test(l)), [
+      "- A OpenAI lançou o modelo ontem.",
+      "+ A OpenAI lançou o modelo hoje.",
+    ]);
+  });
+
+  it("acusa link trocado e blocos fora de ordem", async () => {
+    const link = await diffScheduled(deps(scheduled.replace("example.com/a", "example.com/b")));
+    assert.match(link.output, /- link: https:\/\/example\.com\/a\n\+ link: https:\/\/example\.com\/b/);
+    const [first, second] = scheduled.split("<!-- x -->");
+    assert.equal((await diffScheduled(deps(second + first))).exitCode, 2);
+  });
+
+  it("não compara sem estado, com envio já saído ou sem content", async () => {
+    for (const d of [
+      deps(scheduled, { state: null }),
+      deps(scheduled, {}, { status: "completed" }),
+      deps(scheduled, {}, { content: null }),
+    ]) {
+      assert.equal((await diffScheduled(d)).exitCode, 3);
+    }
   });
 });
