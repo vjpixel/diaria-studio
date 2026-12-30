@@ -14,6 +14,8 @@
  *
  * Saída: `0` nenhuma cópia tem algo a mais; `1` alguma tem (ou é ilegível);
  * `2` uso inválido ou plano vivo ausente/ilegível.
+ *
+ * @one-off-validity: permanente motivo="CLI citada pelo aviso do plan-safe-backup em toda rodada com cópia de conflito"
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
