@@ -550,3 +550,25 @@ describe("blog.google/company-news é link oficial (#15185)", () => {
     );
   });
 });
+
+describe("Ant Group / inclusionAI (ant-ling.com) no gate de LANÇAMENTOS", () => {
+  it("developer.ant-ling.com e ant-ling.com estão entre os domínios oficiais", () => {
+    assert.ok(lancamentoDomains().has("developer.ant-ling.com"));
+    assert.ok(lancamentoDomains().has("ant-ling.com"));
+  });
+
+  it("isOfficialLancamentoUrl aceita o blog oficial do Ling-3.3-flash", () => {
+    assert.equal(
+      isOfficialLancamentoUrl("https://developer.ant-ling.com/en/blogs/ling-3.3-flash"),
+      true,
+    );
+  });
+
+  it("cobertura de terceiro e domínio parecido seguem NÃO-oficiais", () => {
+    assert.equal(
+      isOfficialLancamentoUrl("https://tech-insider.org/ling-3-3-flash-560b-open-weights-25b-active-mit-license-ant-group"),
+      false,
+    );
+    assert.equal(isOfficialLancamentoUrl("https://not-ant-ling.com/en/blogs/ling-3.3-flash"), false);
+  });
+});
