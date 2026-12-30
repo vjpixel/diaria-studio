@@ -196,3 +196,93 @@ describe("#17957 — rodar o passo de novo não desfaz a edição do editor", ()
     assert.equal(res.draft, DRAFT); // "Claude Code" posto pelo editor fica
   });
 });
+
+describe("#17964 — Etapa 2 refeita e registro depois do humanizador/Clarice", () => {
+  function withDraft(fn: (ctx: {
+    read: () => string;
+    write: (d: string) => void;
+    run: (generator: string, extra?: { fresh?: boolean; record?: boolean }) => void;
+  }) => void): void {
+    const dir = mkdtempSync(join(tmpdir(), "img-tool-17964-"));
+    try {
+      const path = join(dir, "draft.md");
+      writeFileSync(path, DRAFT, "utf8");
+      fn({
+        read: () => readFileSync(path, "utf8"),
+        write: (d) => writeFileSync(path, d, "utf8"),
+        run: (generator, extra = {}) => {
+          const code = runImageToolCredit({
+            monthlyDir: dir,
+            config: { image_generator: generator },
+            dryRun: false,
+            env: { DIARIA_EDITION_BACKEND: "agy" },
+            log: () => {},
+            ...extra,
+          });
+          assert.equal(code, 0);
+        },
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("draft regravado do snippet + --fresh sai com os nomes reais", () => {
+    withDraft(({ read, write, run }) => {
+      run("codex", { fresh: true });
+      write(DRAFT);
+      run("codex", { fresh: true });
+      assert.match(read(), /usei Antigravity para automatizar/);
+      assert.match(read(), /resumos, ChatGPT para criar imagens/);
+      // o registro foi regravado: a troca de gerador ainda realinha
+      run("comfyui");
+      assert.match(read(), /resumos, ComfyUI para criar imagens/);
+    });
+  });
+
+  it("palavra anterior trocada depois do 2a-5: --record faz o 4a realinhar, sem tocar o draft", () => {
+    withDraft(({ read, write, run }) => {
+      run("codex", { fresh: true });
+      write(read().replace("resumos, ChatGPT", "resumos e ChatGPT"));
+      const humanized = read();
+      run("codex", { record: true });
+      assert.equal(read(), humanized);
+      run("comfyui");
+      assert.match(read(), /resumos e ComfyUI para criar imagens/);
+    });
+  });
+
+  it("nome trocado por outro não entra no registro e o 4a o preserva", () => {
+    withDraft(({ read, write, run }) => {
+      run("codex", { fresh: true });
+      write(read().replace("ChatGPT para criar", "Gemini para criar"));
+      run("codex", { record: true });
+      const edited = read();
+      run("comfyui");
+      assert.equal(read(), edited);
+    });
+  });
+
+  it("edição do editor depois do --record segue preservada no 4a", () => {
+    withDraft(({ read, write, run }) => {
+      run("codex", { fresh: true });
+      run("codex", { record: true });
+      write(read().replace("ChatGPT para criar", "Codex e ChatGPT para criar"));
+      const edited = read();
+      run("comfyui");
+      assert.equal(read(), edited);
+    });
+  });
+});
+
+describe("#17964 — a skill do mensal usa --fresh no 2a-5 e --record depois do 2d", () => {
+  const skill = readFileSync(join(import.meta.dirname, "..", ".claude", "skills", "diaria-mensal", "SKILL.md"), "utf8");
+  const CMD = "scripts/monthly-image-tool-credit.ts --cycle $CYCLE";
+  const section = (from: string, to: string) => skill.slice(skill.indexOf(from), skill.indexOf(to));
+
+  it("2a-5 com --fresh; 2d-2 com --record antes do push; 4a sem flag", () => {
+    assert.ok(section("### 2a-5.", "### 2b.").includes(`${CMD} --fresh\n`));
+    assert.ok(section("### 2d.", "### Checkpoint Etapa 2").includes(`${CMD} --record\n`));
+    assert.ok(section("### 4a.", "### 4b.").includes(`${CMD}\n`));
+  });
+});
