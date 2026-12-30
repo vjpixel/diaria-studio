@@ -41,6 +41,7 @@ function report(over: Partial<DmarcEnforcementReport> = {}): DmarcEnforcementRep
     currentPolicy: "none",
     currentPolicyRaw: "v=DMARC1; p=none;",
     signals: { totalConsidered: 200, bouncedCount: 1, complainedCount: 0, daysSinceFirstSend: 20 },
+    excludedBotSignups: { total: 0, bouncedCount: 0, complainedCount: 0 },
     decision: decision(),
     ...over,
   };
@@ -86,6 +87,18 @@ describe("toAlarmFindings — escalate gera 1 finding (#6442)", () => {
     )[0]!;
     assert.equal(escalateToQuarantine.fingerprint, escalateToReject.fingerprint);
     assert.notEqual(escalateToQuarantine.contentSignature, escalateToReject.contentSignature);
+  });
+});
+
+describe("toAlarmFindings — corpo declara a coorte excluída (#8096)", () => {
+  it("mostra quantos assinantes, bounced e complained ficaram fora", () => {
+    const [finding] = toAlarmFindings(
+      report({
+        excludedBotSignups: { total: 220, bouncedCount: 16, complainedCount: 10 },
+        decision: decision({ recommendation: "consider-rollback", level: "unhealthy" }),
+      }),
+    );
+    assert.match(finding!.body, /#16560\): 220 assinante\(s\), 16 bounced, 10 complained/);
   });
 });
 
