@@ -15,6 +15,9 @@
  * depois do pull do Drive (já com os sidecars). Miolo puro em
  * `lib/mensal/monthly-image-tool-draft.ts`.
  *
+ * #17928: o mesmo passo resolve `{{EDITION_TOOL}}` (ferramenta que gerou o
+ * mensal, por `DIARIA_EDITION_BACKEND`).
+ *
  * Uso:
  *   npx tsx scripts/monthly-image-tool-credit.ts --cycle 2611-12 [--dry-run]
  *     [--monthly-dir DIR] [--config PATH]
@@ -40,6 +43,8 @@ export interface RunImageToolCreditOptions {
   monthlyDir: string;
   config: unknown;
   dryRun: boolean;
+  /** Diz qual ferramenta conduz o ciclo (#17928). */
+  env?: NodeJS.ProcessEnv;
   log?: (m: string) => void;
 }
 
@@ -59,7 +64,7 @@ export function runImageToolCredit(o: RunImageToolCreditOptions): number {
     log("[image-tool-credit] draft.md ainda não existe — rodar de novo depois do writer-monthly");
     return 0;
   }
-  const res = applyImageToolToMonthlyDraft(readFileSync(draftPath, "utf8"), generator);
+  const res = applyImageToolToMonthlyDraft(readFileSync(draftPath, "utf8"), generator, o.env);
   if (!res.hasEncerramento) {
     log("[image-tool-credit] draft.md sem seção PARA ENCERRAR — nada a alinhar");
     return 0;
@@ -69,11 +74,11 @@ export function runImageToolCredit(o: RunImageToolCreditOptions): number {
     return 0;
   }
   if (o.dryRun) {
-    log(`[image-tool-credit] --dry-run: ${res.linesChanged} linha(s) do PARA ENCERRAR passariam a creditar ${name}`);
+    log(`[image-tool-credit] --dry-run: ${res.linesChanged} linha(s) do PARA ENCERRAR passariam a ter as ferramentas alinhadas (imagem: ${name})`);
     return 0;
   }
   writeFileSync(draftPath, res.draft, "utf8");
-  log(`[image-tool-credit] draft.md: ${res.linesChanged} linha(s) do PARA ENCERRAR agora creditam ${name} (gerador ${generator})`);
+  log(`[image-tool-credit] draft.md: ${res.linesChanged} linha(s) do PARA ENCERRAR alinhada(s) nas ferramentas (imagem: ${name}, gerador ${generator})`);
   return 0;
 }
 
