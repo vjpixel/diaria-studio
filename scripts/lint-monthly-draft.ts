@@ -36,6 +36,9 @@
  * #14709/#14710: o bloco ASSUNTO traz 1 assunto só, sem mês e ano e com até
  * 70 caracteres (`checkSubjectLine`); fora disso é falha crítica.
  *
+ * #17928: `{{...}}` que não é merge tag conhecida de ESP
+ * (`findUnknownTemplateMarkers`) também é falha crítica.
+ *
  * Exit codes:
  *   0  Draft íntegro (warnings de char-limit, se houver, são advisory)
  *   1  FALHA CRÍTICA de render (#2794): label(s) esperado(s) não reconhecido(s)
@@ -67,6 +70,7 @@ import { findSubjectMonthYear, MONTHLY_SUBJECT_MAX_CHARS } from "./lib/mensal/mo
 import { isMainModule } from "./lib/cli-args.ts";
 import { produtoBoxLinkProblems, PRODUTO_BOX_RECORD } from "./lib/mensal/monthly-produto-box.ts"; // #14703
 import { RESIDUO_BEEHIIV_RE, CREDITO_KIT_RE, CREDITO_BREVO_MENSAL } from "./lib/shared/sending-platform-credit.ts";
+import { findUnknownTemplateMarkers, type TemplateMarkerHit } from "./lib/lint-checks/reviewed-md-template-leaks.ts"; // #17928
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -429,6 +433,12 @@ export interface SubjectLineCheckResult {
   problems: string[];
 }
 
+/** #17928: `{{...}}` que não é merge tag de ESP chegaria cru ao leitor. */
+export function checkLeftoverTemplateMarkers(draft: string): { ok: boolean; hits: TemplateMarkerHit[] } {
+  const hits = findUnknownTemplateMarkers(draft);
+  return { ok: hits.length === 0, hits };
+}
+
 /**
  * Pure: o bloco ASSUNTO do draft traz UM assunto só (#14710: sem teste de
  * assunto, o writer gera 1 em vez de 3), sem mês e ano (#14709: o formato é
@@ -539,7 +549,18 @@ function main(): void {
   const sendingCreditCheck = checkMonthlySendingCredit(text);
   const produtoBoxCheck = checkProdutoBox(text);
   const subjectCheck = checkSubjectLine(text);
+  const leftoverCheck = checkLeftoverTemplateMarkers(text);
   let hasFatal = false;
+
+  if (!leftoverCheck.ok) {
+    hasFatal = true;
+    console.error(
+      `[lint-monthly] FATAL: marcador de template sem resolver no draft.md: ` +
+      `${leftoverCheck.hits.map((h) => `${h.marker} (linha ${h.line})`).join(", ")}. ` +
+      "Marcadores de ferramenta saem com `npx tsx scripts/monthly-image-tool-credit.ts --cycle " + cycle +
+      "`; os demais, trocar pelo texto final. Ver #17928.",
+    );
+  }
 
   if (!subjectCheck.ok) {
     hasFatal = true;

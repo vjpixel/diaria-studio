@@ -73,6 +73,13 @@ import { USE_MELHOR_POST_ID, describeUseMelhorPostStatus, loadUseMelhorPostConfi
 import { gatherUseMelhorStatusInput } from "../lib/use-melhor-status.ts"; // #9568
 import { readUseMelhorCarouselStamp } from "../lib/use-melhor-carousel.ts"; // #9568
 import {
+  CAROUSEL_SLIDE_SLOTS,
+  carouselCoverFilename,
+  carouselImageKeys,
+  carouselSlideFilename,
+} from "../lib/daily-carousel-card.ts"; // #17904
+import { carouselSwipeCoverFilename } from "../lib/social-card-4x5.ts"; // #17904
+import {
   countTitlesPerHighlight,
   checkWhyMattersFormat,
   checkEaiSection,
@@ -911,12 +918,12 @@ export function buildReviewPreviewHtml(
  * é cedo demais pra um preview local no Studio — em vez disso, aponta direto
  * pro arquivo já gerado em disco pela Etapa 3, servido pela MESMA rota local
  * de imagem que o preview de e-mail já usa (`GET /api/editions/:aammdd/image/:filename`,
- * `resolveReviewImagePath`). Preferência: `04-d{N}-2x1.jpg`; o `04-d{N}-1x1.jpg`
+ * `resolveReviewImagePath`). O card 4:5, quando existe, vence no preview (#17904); sem ele: `04-d{N}-2x1.jpg`; o `04-d{N}-1x1.jpg`
  * só como fallback de edição ANTIGA sem 2:1 (o 1:1 deixou de ser gerado no #12226). Destaque sem nenhum arquivo correspondente
  * simplesmente fica sem entry no mapa (`buildSocialHtml` já trata ausência
  * de imagem sem quebrar — mesmo fail-open do preview de e-mail).
  */
-function buildLocalSocialImageMap(editionDir: string, aammdd: string): ImageMap {
+export function buildLocalSocialImageMap(editionDir: string, aammdd: string): ImageMap {
   const filenames = listReviewImageFilenames(editionDir);
   const map: ImageMap = {};
   for (let n = 1; n <= 3; n++) {
@@ -928,6 +935,17 @@ function buildLocalSocialImageMap(editionDir: string, aammdd: string): ImageMap 
     const filename = filenames.find((f) => wideRe.test(f)) ?? filenames.find((f) => squareRe.test(f));
     if (filename) {
       map[key] = { url: `/api/editions/${aammdd}/image/${filename}`, filename };
+    }
+    // #17904: card 4:5 + slides do carrossel diário, sob as chaves que `buildCarouselImages` lê.
+    // O tudo-ou-nada fica lá; aqui só entra o que existe em disco.
+    const keys = carouselImageKeys(key);
+    const carouselFiles: [string, string][] = [
+      [keys.cover, carouselCoverFilename(key)],
+      [keys.swipeCover, carouselSwipeCoverFilename(key)],
+      ...CAROUSEL_SLIDE_SLOTS.map((slot): [string, string] => [keys.slides[slot], carouselSlideFilename(key, slot)]),
+    ];
+    for (const [imageKey, f] of carouselFiles) {
+      if (filenames.includes(f)) map[imageKey] = { url: `/api/editions/${aammdd}/image/${f}`, filename: f };
     }
   }
   // #9568: slides do carrossel tipográfico do 4º post (`04-um-carousel-{slot}-4x5.jpg`),
