@@ -81,6 +81,7 @@ run_pr() {
     register_pending_data_writes() { :; }
     set +e; try_merge_gate "$1"; rc=$?; set -e
     echo "RC=$rc MERGED=$MERGED BASE_REFRESHED=$BASE_REFRESHED" > "$WORKDIR/counters.txt"
+    echo "$INFRA_ERRORS" > "$WORKDIR/infra-errors.txt"
   )
 }
 reset() { : > "$EVENTS_LOG"; : > "$WORKDIR/infra.jsonl"; rm -f "$WORKDIR/compare-fail" "$WORKDIR/update-conflict" "$WORKDIR/guard-rc" "$WORKDIR/guard-out"; }
@@ -130,12 +131,14 @@ run_pr 12
 assert_eq "segura: sem update-branch" "$(grep -c '^update-branch:' "$EVENTS_LOG")" "0"
 assert_eq "segura: sem merge, tick segue" "$(cat "$WORKDIR/counters.txt")" "RC=0 MERGED=0 BASE_REFRESHED=0"
 assert_eq "segura: registrada no log" "$(grep -c 'base_refresh_held_rc=1' "$WORKDIR/infra.jsonl")" "1"
+assert_eq "segura: recusa de rotina fora de INFRA_ERRORS (#17988)" "$(cat "$WORKDIR/infra-errors.txt")" "0"
 
 # 7. #17974: consulta falhou (ou o checker quebrou): também não atualiza.
 for rc in 3 1; do
   reset; echo 2 > "$WORKDIR/behind"; echo "$rc" > "$WORKDIR/guard-rc"; echo "boom" > "$WORKDIR/guard-out"
   run_pr 13
   assert_eq "falha rc=$rc: sem update-branch" "$(grep -c '^update-branch:' "$EVENTS_LOG")" "0"
+  assert_eq "falha rc=$rc: entra em INFRA_ERRORS (#17988)" "$(cat "$WORKDIR/infra-errors.txt")" "1"
 done
 
 [ "$FAILED" -eq 0 ] || { echo FALHOU; exit 1; }

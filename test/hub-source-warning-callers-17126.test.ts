@@ -17,6 +17,7 @@ const args = process.argv.slice(2);
 const out = (v) => process.stdout.write(typeof v === "string" ? v : JSON.stringify(v));
 const url = args[1] || "";
 if (args[0] === "pr") out({
+  title: "t", headRefName: "b",
   isDraft: false, isCrossRepository: false, author: { login: "vjpixel", is_bot: false },
   headRefOid: "${SHA}", mergeable: "MERGEABLE", labels: [], body: "", additions: 1, deletions: 1,
   statusCheckRollup: [{ __typename: "CheckRun", name: "test", conclusion: "SUCCESS", status: "COMPLETED" }],
@@ -28,7 +29,7 @@ else if (url.endsWith("/files")) out("scripts/lib/hubs/zz-teste.ts\\n");
 else if (url.includes("/contents/")) out(url.endsWith("ref=abc") ? "novo" : "velho");
 else if (url.includes("/compare/")) out("fork\\n");
 else if (args.includes("--jq")) out({ head: "abc", base: "master" });
-else out({ author_association: "OWNER", user: { login: "vjpixel", type: "User" } });
+else out({ author_association: "OWNER", user: { login: "vjpixel", type: "User" }, base: { repo: { full_name: "vjpixel/diaria-studio" } } });
 `;
 
 function runGate(script: string) {

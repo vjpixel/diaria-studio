@@ -221,7 +221,7 @@ describe("#16481 comentários e marcadores", () => {
         startedAt: new Date(now).toISOString(), lastHeartbeat: new Date(now).toISOString(),
       }));
       const body = "Closes #11372\n<!-- continuo-owner-session: s1 -->";
-      const check = (trusted?: boolean) => checkContinuoPrSessionClaims(() => root, body, undefined, now, trusted).ok;
+      const check = (trusted?: boolean) => checkContinuoPrSessionClaims(() => root, { title: "t", body, headRefName: "b" }, undefined, now, trusted).ok;
       assert.equal(check(true), true);
       assert.equal(check(), false, "sem confiança, a claim de outra sessão segura o merge");
     } finally {

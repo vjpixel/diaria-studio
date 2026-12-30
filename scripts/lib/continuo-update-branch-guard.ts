@@ -18,12 +18,12 @@
  * incidente): ali só a claim (2) protege a PR.
  *
  * As issues vêm de `Closes`, `REFS`, título e branch: a PR do incidente dizia
- * `REFS #N, NÃO CLOSES`, por isso a conferência de claims do merge gate, que só
- * lê `Closes`, a deixou passar.
+ * `REFS #N, NÃO CLOSES`. O merge gate da contínua confere as mesmas issues
+ * (#17983, `checkContinuoPrSessionClaims`).
  */
 import { extractClosingIssueNumbers } from "./continuo-superseded-check.ts";
 import { extractLinkedIssues } from "./continuo-stuck-pr.ts";
-import { parseRefsIssues } from "./merge-train.ts";
+import { parseRefsIssues } from "./pr-body-refs.ts";
 import { prClaimIssues } from "./pr-create-claim-check.ts";
 import { assessGithubClaims, endedSessionsFromLifecycle } from "./github-claim-marker.ts";
 import { isIssueClaimedByOther, readSessionLifecycleEvents, sessionsRegistryUnverifiableReason } from "./session-registry.ts";
@@ -80,6 +80,14 @@ export function continuoOwnerSession(body: string): string | null {
   return owners.length === 1 ? owners[0] : null;
 }
 
+/** Pura: 1ª claim que não é da própria contínua nem da sessão dona da PR. */
+export function foreignClaim(
+  claims: readonly UpdateBranchClaim[],
+  ownerSessionId: string | null,
+): UpdateBranchClaim | undefined {
+  return claims.find((c) => c.kind !== OWN_KIND && c.sessionId !== ownerSessionId);
+}
+
 export interface UpdateBranchDecisionInput {
   prNumber: number;
   /** `null` = lista de PRs abertas ilegível. */
@@ -99,7 +107,7 @@ export type UpdateBranchDecision =
 export function decideContinuoUpdateBranch(input: UpdateBranchDecisionInput): UpdateBranchDecision {
   const train = input.trainMembers?.get(input.prNumber);
   if (train !== undefined) return { allow: false, cause: "train", reason: `PR #${input.prNumber} no trem aberto #${train}` };
-  const held = input.claims.find((c) => c.kind !== OWN_KIND && c.sessionId !== input.ownerSessionId);
+  const held = foreignClaim(input.claims, input.ownerSessionId);
   if (held) {
     return { allow: false, cause: "claim", reason: `#${held.issue} reivindicada pela sessão ${held.sessionId} (${held.kind})` };
   }
@@ -119,7 +127,7 @@ export interface UpdateBranchGuardDeps {
   endedSessions: () => ReadonlyMap<string, string>;
 }
 
-export function registryDeps(repoRoot: string): Omit<UpdateBranchGuardDeps, "ghList"> {
+export function registryDeps(repoRoot: string, now?: number): Omit<UpdateBranchGuardDeps, "ghList"> {
   return {
     registryClaims: (repo, issue) => {
       const unverifiable = sessionsRegistryUnverifiableReason(repoRoot);
@@ -128,7 +136,7 @@ export function registryDeps(repoRoot: string): Omit<UpdateBranchGuardDeps, "ghL
       const seen: string[] = [];
       // A primeira dona pode ser a própria contínua e esconder outra atrás.
       for (;;) {
-        const owner = isIssueClaimedByOther(repoRoot, { repo, number: issue }, seen);
+        const owner = isIssueClaimedByOther(repoRoot, { repo, number: issue }, seen, now);
         if (!owner) return out;
         seen.push(owner.sessionId);
         out.push({ issue, sessionId: owner.sessionId, kind: owner.kind });
@@ -140,6 +148,20 @@ export function registryDeps(repoRoot: string): Omit<UpdateBranchGuardDeps, "ghL
 
 const OPEN_PRS_JQ =
   '.[] | {number, title, headRefName: .head.ref, sameRepo: (.head.repo.full_name == .base.repo.full_name)} | @json';
+
+/**
+ * 404 nos comentários = o número não existe no repo da PR (PR do design citando
+ * issue do studio), logo não há marcador de claim. É permanente: tratado como
+ * falha, a branch nunca mais receberia a base (#17988). Outros erros sobem.
+ */
+function commentsOrNone(ghList: GhList, repo: string, issue: number): unknown[] {
+  try {
+    return ghList(`repos/${repo}/issues/${issue}/comments?per_page=100`, ".[] | @json");
+  } catch (e) {
+    if ((e as Error).message.includes("(HTTP 404)")) return [];
+    throw e;
+  }
+}
 
 /** I/O da consulta. Nunca lança: falha vira `errors` (não atualiza). */
 export function checkContinuoUpdateBranch(pr: UpdateBranchPr, repo: string, deps: UpdateBranchGuardDeps): UpdateBranchDecision {
@@ -165,7 +187,7 @@ export function checkContinuoUpdateBranch(pr: UpdateBranchPr, repo: string, deps
     const github = attempt(
       `comentários #${issue}`,
       () =>
-        assessGithubClaims(deps.ghList(`repos/${repo}/issues/${issue}/comments?per_page=100`, ".[] | @json"), {
+        assessGithubClaims(commentsOrNone(deps.ghList, repo, issue), {
           excludeSessionId: ownerSessionId ?? "",
           endedSessions: ended,
         })?.activeClaims ?? [],

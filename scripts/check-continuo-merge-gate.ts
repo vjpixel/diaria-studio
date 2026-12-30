@@ -97,6 +97,8 @@ refuseDryRunEntrypoint(import.meta.url, "check-continuo-merge-gate.ts"); // #178
 export const EFFORT_DIFF_LINE_THRESHOLD = 500;
 
 interface GhPrViewPayload {
+  title?: unknown;
+  headRefName?: unknown;
   isDraft?: unknown;
   isCrossRepository?: unknown;
   headRefOid?: unknown;
@@ -212,7 +214,7 @@ function run(): number {
 
   const cwd = process.cwd();
   const prView = ghJson<GhPrViewPayload>(
-    ["pr", "view", String(prNumber), "--json", "isDraft,isCrossRepository,headRefOid,mergeable,statusCheckRollup,comments,body,additions,deletions,labels"],
+    ["pr", "view", String(prNumber), "--json", "title,headRefName,isDraft,isCrossRepository,headRefOid,mergeable,statusCheckRollup,comments,body,additions,deletions,labels"],
     cwd,
   );
 
@@ -267,8 +269,11 @@ function run(): number {
   const diffLineCount = additions !== null && deletions !== null ? additions + deletions : null;
 
   // #16481: o marcador de sessão dona só vale em PR confiável do próprio repo.
+  // #17983: claims no repo DA PR (na vez do design os números são os de lá).
+  const baseRepo = (restPr.data as { base?: { repo?: { full_name?: unknown } } } | null)?.base?.repo?.full_name;
   const claims = checkContinuoPrSessionClaims(
-    resolveRepoRoot, payload.body, undefined, undefined, authorTrusted && isCrossRepository === false,
+    resolveRepoRoot, payload, typeof baseRepo === "string" ? baseRepo : null, undefined,
+    authorTrusted && isCrossRepository === false,
   );
   const isDraft = typeof payload.isDraft === "boolean" ? payload.isDraft : null;
   const bloqueioExecucao = Array.isArray(payload.labels) && payload.labels.every(
