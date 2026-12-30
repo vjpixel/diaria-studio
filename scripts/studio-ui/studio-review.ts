@@ -73,6 +73,12 @@ import { USE_MELHOR_POST_ID, describeUseMelhorPostStatus, loadUseMelhorPostConfi
 import { gatherUseMelhorStatusInput } from "../lib/use-melhor-status.ts"; // #9568
 import { readUseMelhorCarouselStamp } from "../lib/use-melhor-carousel.ts"; // #9568
 import {
+  CAROUSEL_SLIDE_SLOTS,
+  carouselCoverFilename,
+  carouselImageKeys,
+  carouselSlideFilename,
+} from "../lib/daily-carousel-card.ts"; // #17904
+import {
   countTitlesPerHighlight,
   checkWhyMattersFormat,
   checkEaiSection,
@@ -928,6 +934,17 @@ function buildLocalSocialImageMap(editionDir: string, aammdd: string): ImageMap 
     const filename = filenames.find((f) => wideRe.test(f)) ?? filenames.find((f) => squareRe.test(f));
     if (filename) {
       map[key] = { url: `/api/editions/${aammdd}/image/${filename}`, filename };
+    }
+    // #17904: card 4:5 + slides do carrossel diário, sob as chaves que `buildCarouselImages` lê.
+    // O tudo-ou-nada fica lá; aqui só entra o que existe em disco.
+    const keys = carouselImageKeys(key);
+    const carouselFiles: [string, string][] = [
+      [keys.cover, carouselCoverFilename(key)],
+      [keys.swipeCover, `04-${key}-carousel-cover-4x5.jpg`],
+      ...CAROUSEL_SLIDE_SLOTS.map((slot): [string, string] => [keys.slides[slot], carouselSlideFilename(key, slot)]),
+    ];
+    for (const [imageKey, f] of carouselFiles) {
+      if (filenames.includes(f)) map[imageKey] = { url: `/api/editions/${aammdd}/image/${f}`, filename: f };
     }
   }
   // #9568: slides do carrossel tipográfico do 4º post (`04-um-carousel-{slot}-4x5.jpg`),
