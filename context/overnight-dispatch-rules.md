@@ -195,8 +195,9 @@ diff muda QUEM ENTRA numa varredura (ex: converter um worker de assets
 estáticos pra scripted ganha `main=`/`src/index.ts` e passa a ser membro de
 `workers-observability-guard`/`worker-bundle-node-only-imports`, sem tocar
 nenhum `test/*.ts`; histórico: `docs/rodadas-autonomas-historico.md#dr-7056`). Antes do push, rodar `npx tsx
-scripts/which-set-guards.ts` (sem args — usa `git diff` contra
-`origin/master`/`master`; aceita `--files a,b` pra uma lista explícita) e
+scripts/which-set-guards.ts` (sem args — os commits contra
+`origin/master`/`master` mais o que está staged, não staged e não rastreado;
+aceita `--files a,b` pra uma lista explícita) e
 incluir o(s) `testFiles` que ele apontar na chamada de `npm run test:file`
 acima. Registro dos guards de conjunto conhecidos vive em
 `scripts/which-set-guards.ts` (`SET_GUARDS`), não repetido aqui — mesma

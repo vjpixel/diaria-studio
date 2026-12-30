@@ -45,6 +45,7 @@ case "$script" in
       merge-lock-acquire) echo acquire >> "$EVENTS_LOG" ;;
       merge-lock-release) echo release >> "$EVENTS_LOG" ;;
     esac; exit 0 ;;
+  scripts/check-continuo-update-branch.ts) exit 0 ;;
   scripts/gh-pr-update-branch.ts)
     echo "update-branch:$*" >> "$EVENTS_LOG"
     # #14808: o `npx` pode escrever `npm notice` no stderr, intermitente.

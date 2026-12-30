@@ -138,6 +138,9 @@ export function runImageToolCredit(o: RunImageToolCreditOptions): number {
       writeState(statePath, { ...previous, reviewed: true });
     }
     log("[image-tool-credit] draft.md sem seção PARA ENCERRAR — nada a alinhar");
+    if (o.fresh) {
+      log("[image-tool-credit] --fresh: corrigir o label do PARA ENCERRAR no 2b e repetir o 2a-5 (--fresh) antes do 2c e da revisão do editor");
+    }
     return 0;
   }
   for (const kept of res.preserved) {

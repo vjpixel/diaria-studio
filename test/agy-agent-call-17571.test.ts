@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agyModelsFor, AgyAgentError, parseAgentRun, buildAgyArgs, restrictReadTo, denyAllBut, callAgyAgent, matchOutputs, resolveReadable, type AgyAgentCall, type AgyExec } from "../scripts/lib/agy-agent-call.ts";
+import { agyModelsFor, buildAgentPrompt, AgyAgentError, parseAgentRun, buildAgyArgs, restrictReadTo, denyAllBut, callAgyAgent, matchOutputs, resolveReadable, type AgyAgentCall, type AgyExec } from "../scripts/lib/agy-agent-call.ts";
 
 const agentMd = "---\nname: writer-destaque\nmodel: claude-opus-5-6\neffort: low\n---\nCORPO DO AGENTE\n";
 const call = (root: string, exec: AgyExec, extra: Partial<AgyAgentCall> = {}) =>
@@ -135,4 +135,9 @@ test("aviso de AppArmor no stderr continua no resumo", async () => {
   const warning = "warning: --mode auto is not available: AppArmor restricts unprivileged user namespaces; continuing in the default mode.";
   const r = await call(fakeRoot(), async () => ({ ...ok([]), stderr: warning }));
   assert.ok(r.warnings.some((w) => w.includes(warning)));
+});
+
+test("#17979: o texto comum proíbe colher link da busca do Google", () => {
+  const prompt = buildAgentPrompt({ body: "corpo", input: "tarefa", files: [], outs: [], images: [] });
+  assert.match(prompt.split("# AGENTE")[0], /Nunca colha links da busca do Google/);
 });
