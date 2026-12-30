@@ -21,22 +21,30 @@
  *   o root deste checkout (os scripts resolvem path relativo por um ou outro).
  *   Cada entrada tem um teste de equivalência em
  *   `test/stage-run-inprocess-stage2-cli-14599.test.ts`.
+ * - CLIs locais da Etapa 1 (`STAGE1_LOCAL_CLIS`): mesma condição; testes em
+ *   `test/stage-run-inprocess-stage1-cli-14599.test.ts`.
+ * - `check-invariants --stage 1`: como o sentinel, import pesado só nas fases
+ *   que o chamam (`enableStage1InvariantsInProcess()`); as outras etapas seguem
+ *   por spawn.
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { runCliInProcess } from "./lib/cli-in-process.ts";
+import { asRunMain, fatalAsExit2, runCliInProcess } from "./lib/cli-in-process.ts";
 import { recordScriptUsage } from "./lib/script-usage.ts";
 import { registerInProcessHandler } from "./lib/stage-run-inprocess.ts";
+import { runApplySameFactRemovalCli } from "./apply-same-fact-removal.ts";
 import { main as applyStage2CapsMain } from "./apply-stage2-caps.ts";
 import { main as checkHumanizerSocialMain } from "./check-humanizer-social.ts";
 import { runFindLastEditionWithFbCli } from "./find-last-edition-with-fb.ts";
 import { runHaltBannerSync } from "./render-halt-banner.ts";
 import { runInsertTituloSubtituloCli } from "./insert-titulo-subtitulo.ts";
+import { runListActiveSourcesCli } from "./list-active-sources.ts";
 import { main as lintSocialMdMain } from "./lint-social-md.ts";
 import { main as lintSocialNumbersMain } from "./lint-social-numbers.ts";
 import { runMeasureHighlightsCli } from "./measure-highlights.ts";
 import { main as mergeSocialMdMain } from "./merge-social-md.ts";
 import { runNormalizeNewsletterCli } from "./normalize-newsletter.ts";
+import { main as renderCategorizedMdMain } from "./render-categorized-md.ts";
 import { runResolveClariceInputCli } from "./resolve-clarice-input.ts";
 import { runSingularizeMdSectionsCli } from "./singularize-md-sections.ts";
 import { runStripEmdashesReviewedCli } from "./strip-emdashes-reviewed.ts";
@@ -50,9 +58,11 @@ import { runValidateStage2OutputsCli } from "./validate-stage-2-outputs.ts";
 import { runVerifyAgentOutputsCli } from "./verify-agent-outputs.ts";
 import { runVerifyClariceCouponsCli } from "./verify-clarice-coupons.ts";
 import { runVerifyClariceUrlStabilityCli } from "./verify-clarice-url-stability.ts";
+import { main as verifySummaryIntegrityMain } from "./verify-summary-integrity.ts";
 
 export const HALT_BANNER_SCRIPT = "scripts/render-halt-banner.ts";
 export const SENTINEL_SCRIPT = "scripts/pipeline-sentinel.ts";
+export const INVARIANTS_SCRIPT = "scripts/check-invariants.ts";
 
 export type SentinelCli = (argv: string[], cwd: string) => void;
 
@@ -124,14 +134,51 @@ export const STAGE2_LOCAL_CLIS: Record<string, (argv: string[]) => void> = {
   "scripts/verify-clarice-url-stability.ts": runVerifyClariceUrlStabilityCli,
 };
 
+export const STAGE1_LOCAL_CLIS: Record<string, (argv: string[]) => unknown> = {
+  "scripts/apply-same-fact-removal.ts": asRunMain(runApplySameFactRemovalCli),
+  "scripts/list-active-sources.ts": asRunMain(runListActiveSourcesCli),
+  "scripts/render-categorized-md.ts": renderCategorizedMdMain,
+  "scripts/validate-lancamentos.ts": validateLancamentosMain,
+  "scripts/verify-summary-integrity.ts": verifySummaryIntegrityMain,
+};
+
 /** `record`: a execução in-process não passa por `isMainModule`, que é quem
  * anota o uso do script (#16535). */
+function localCliHandler(script: string, cli: (argv: string[]) => unknown, record: (moduleUrl: string) => void) {
+  return (argv: string[], rootDir: string) => {
+    if (resolve(rootDir) !== REPO_ROOT || resolve(process.cwd()) !== REPO_ROOT) return undefined;
+    record(pathToFileURL(resolve(REPO_ROOT, script)).href);
+    return runCliInProcess(() => cli(argv));
+  };
+}
+
 export function registerStage2LocalClisInProcess(record: (moduleUrl: string) => void = recordScriptUsage): void {
   for (const [script, cli] of Object.entries(STAGE2_LOCAL_CLIS)) {
-    registerInProcessHandler(script, (argv, rootDir) => {
-      if (resolve(rootDir) !== REPO_ROOT || resolve(process.cwd()) !== REPO_ROOT) return undefined;
-      record(pathToFileURL(resolve(REPO_ROOT, script)).href);
-      return runCliInProcess(() => cli(argv));
-    });
+    registerInProcessHandler(script, localCliHandler(script, cli, record));
   }
+}
+
+export function registerStage1LocalClisInProcess(record: (moduleUrl: string) => void = recordScriptUsage): void {
+  for (const [script, cli] of Object.entries(STAGE1_LOCAL_CLIS)) {
+    registerInProcessHandler(script, localCliHandler(script, cli, record));
+  }
+}
+
+/** Carrega `check-invariants.ts` (grafo pesado) e liga o handler, só para
+ * `--stage 1`. Falha de import deixa tudo no spawn, nunca derruba o runner. */
+export async function enableStage1InvariantsInProcess(record: (moduleUrl: string) => void = recordScriptUsage): Promise<void> {
+  try {
+    const mod = await import("./check-invariants.ts");
+    const handler = localCliHandler(INVARIANTS_SCRIPT, fatalAsExit2(mod.main), record);
+    registerInProcessHandler(INVARIANTS_SCRIPT, (argv, rootDir) =>
+      argv[0] === "--stage" && argv[1] === "1" ? handler(argv, rootDir) : undefined,
+    );
+  } catch {
+    registerInProcessHandler(INVARIANTS_SCRIPT, undefined);
+  }
+}
+
+/** Desliga o handler do check-invariants (testes). */
+export function disableStage1InvariantsInProcess(): void {
+  registerInProcessHandler(INVARIANTS_SCRIPT, undefined);
 }

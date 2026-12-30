@@ -81,7 +81,7 @@ interface SourceHealth {
 
 // ---------- CLI parsing --------------------------------------------------
 
-function parseArgs(): {
+function parseArgs(argv: string[]): {
   in: string;
   out: string;
   edition: string;
@@ -92,7 +92,7 @@ function parseArgs(): {
   // começar com "--") já é o comportamento canônico de parseArgs — a única
   // divergência do parser local era o fallback "true" (string) quando o valor
   // faltava, nunca exercitado na prática (todas as flags aqui esperam valor real).
-  const { values: flags } = parseArgsLib(process.argv.slice(2));
+  const { values: flags } = parseArgsLib(argv);
   if (!flags.in || !flags.out || !flags.edition) {
     console.error(
       "Uso: render-categorized-md.ts --in <json> --out <md> --edition <YYMMDD> [--source-health <json>] [--inbox-md <path>]"
@@ -813,8 +813,9 @@ export function extractEaiAnswer(eiaMd: string): { A: string; B: string } | null
 
 // ---------- Main ---------------------------------------------------------
 
-function main() {
-  const cli = parseArgs();
+/** `argv` explícito: o runner da Etapa 1 roda este CLI no mesmo processo (#14599). */
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const cli = parseArgs(argv);
   const data: CategorizedJson = JSON.parse(readFileSync(cli.in, "utf8"));
   mergeVerifiedFlags(cli.in, data);
   mergeScores(cli.in, data);

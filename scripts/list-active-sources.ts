@@ -109,8 +109,9 @@ export function parseSourcesMd(md: string): Source[] {
   return sources;
 }
 
-async function main(): Promise<void> {
-  const { flags, values } = parseArgs(process.argv.slice(2));
+/** Síncrono e com `argv` explícito para o runner da Etapa 1 rodar no mesmo processo (#14599). */
+export function runListActiveSourcesCli(argv: string[]): void {
+  const { flags, values } = parseArgs(argv);
   const format = values.format ?? "json";
   const rssOnly = flags.has("rss-only");
   const websearchOnly = flags.has("websearch-only"); // #1555 P0
@@ -174,5 +175,5 @@ async function main(): Promise<void> {
 }
 
 if (isMainModule(import.meta.url)) {
-  runMain(main);
+  runMain(async () => runListActiveSourcesCli(process.argv.slice(2)));
 }
