@@ -69,7 +69,7 @@ export interface Article {
    * itemizado (relevância + atualidade só). Sempre presente pós merge-scored-chunks.
    */
   score_base?: number;
-  /** #3920: bônus de cobertura aplicado (= +5 × cluster_sources.length, sem teto). */
+  /** #3920: bônus de cobertura aplicado (= +5 × `coverageSourceCount`, sem teto). */
   score_bonus_coverage?: number;
   /** #9365: bônus de menção em newsletter recebida (+5 por newsletter distinta, teto +15). */
   score_bonus_newsletter?: number;
