@@ -28,6 +28,7 @@
     "check-continuo-session-registration.ts",
     "check-continuo-stale-review-health.ts",
     "check-continuo-token-instrumentation.ts",
+    "check-continuo-update-branch.ts",
     "check-continuo-workdir.ts",
     "check-control-edition-noise.ts",
     "check-decision-label-drift.ts",
