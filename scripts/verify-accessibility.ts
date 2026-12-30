@@ -30,7 +30,7 @@ import {
 } from "./lib/safe-fetch.ts"; // #16379, #16380
 import { guardBrowserPage } from "./lib/safe-browser.ts"; // #16379
 import { chromeLaunchOptions } from "./lib/chrome-launch.ts"; // #16379
-import { matchElement, matchTagAttrEitherOrder, matchTextElement, stripTags } from "./lib/html-linear.ts"; // #16380
+import { matchElement, matchTagAttrEitherOrder, matchTextElement, stripTagsQuoted } from "./lib/html-linear.ts"; // #16380
 import { isVideoUrl } from "./lib/video-youtube-resolve.ts"; // #3288: fonte única — antes duplicada byte-a-byte aqui e em launch-heuristics.ts
 refuseDryRunEntrypoint(import.meta.url, "verify-accessibility.ts"); // #17821
 
@@ -528,7 +528,7 @@ export async function verify(
     const body = rawBody.slice(0, 50_000).toLowerCase();
     const paywallNote = detectPaywallPreview(rawBody);
     if (paywallNote) return { verdict: "paywall", finalUrl: effectiveUrl, note: paywallNote, ...(resolvedFrom ? { resolvedFrom } : {}) };
-    if (stripTags(body, " ").replace(/\s+/g, " ").length < 500) {
+    if (stripTagsQuoted(body, " ").replace(/\s+/g, " ").length < 500) {
       if (browser) return { ...(await verifyWithBrowser(url, browser, bodiesDir)), ...(resolvedFrom ? { resolvedFrom } : {}) };
       return { verdict: "uncertain", finalUrl: effectiveUrl, note: "body < 500 chars", ...(resolvedFrom ? { resolvedFrom } : {}) };
     }
