@@ -2103,7 +2103,7 @@ async function runOneMode(
   let skipThreads = false;
   // #10458: Facebook percorre as páginas HABILITADAS de
   // publishing.social.facebook.pages (só env var, como antes — sem o
-  // fallback legado data/.fb-credentials.json). Skip-existing é POR PÁGINA
+  // fallback legado .fb-credentials.json). Skip-existing é POR PÁGINA
   // (chave platform+page+destaque): a página já agendada é pulada, a outra
   // ainda tenta. `skipFacebook` = nenhuma página pendente.
   let fbPendingPages: ResolvedFacebookPage[] = enabledFacebookPages(

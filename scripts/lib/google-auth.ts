@@ -112,7 +112,7 @@ function loadCredentials(): GoogleCredentials {
 
 /**
  * #6799: escrita ATÔMICA (write-temp + fsync + rename, `writeFileAtomic`).
- * `data/.credentials.json` é reescrito a cada refresh de access_token e é
+ * `~/.config/diaria/.credentials.json` é reescrito quando o refresh token muda e é
  * lido por múltiplos scripts (Drive sync, inbox-drain, upload de imagens,
  * alarmes por Gmail) que podem rodar concorrentemente via Task Scheduler —
  * um `writeFileSync` plano (comportamento anterior) trunca o arquivo antes

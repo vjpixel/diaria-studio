@@ -1411,7 +1411,7 @@ async function main(): Promise<number | void> {
   const config = JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8"));
 
   // #10458: páginas do Facebook (lista em publishing.social.facebook.pages,
-  // helper único). Env vars com fallback data/.fb-credentials.json (legado,
+  // helper único). Env vars com fallback ~/.config/diaria/.fb-credentials.json (legado,
   // só pra página default). Config de páginas inválido lança (runCli → exit 1).
   const { pages: allPages, apiVersion: api_version } = loadResolvedFacebookPages(ROOT, config);
   const pagePlan = planFacebookPages(allPages);

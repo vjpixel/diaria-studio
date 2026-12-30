@@ -1247,7 +1247,7 @@ async function runContinue(deps: Stage0RunDeps, opts: Stage0RunOptions, report: 
   const prevDir = prevFbResult.code === 0 ? prevFbResult.stdout.trim() : "";
   if (prevDir) {
     // #10505: a credencial vem do helper central por página (env por página
-    // OU o legado `data/.fb-credentials.json` da `diaria`) — antes só o
+    // OU o legado `.fb-credentials.json` da `diaria`) — antes só o
     // arquivo legado destravava o passo, e credencial só no env pulava a
     // verificação em silêncio. Sem credencial nenhuma, o pulo vira nota.
     const fbGate = facebookVerifyGate(deps);
