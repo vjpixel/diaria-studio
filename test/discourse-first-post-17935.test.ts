@@ -39,6 +39,14 @@ describe("#17935: post original de tópico Discourse", () => {
     assert.equal(discourseFirstPost(PAGE.replace("id='post_1'", "id='post_21'")), null);
   });
 
+  it("post só de <img> ou só de <aside> devolve null", () => {
+    const page = (post: string) =>
+      `<meta name="generator" content="Discourse 3.0"><title>Topico</title><div id="post_1"><div itemprop="text">${post}</div></div>`;
+    assert.equal(discourseFirstPost(page(`<p><img src="a.png" alt="foto">&nbsp;</p>`)), null);
+    assert.equal(discourseFirstPost(page(`<aside class="onebox"><a href="https://x.test">Link embutido</a></aside>`)), null);
+    assert.ok(discourseFirstPost(page(`<p>texto <img src="a.png"></p>`)));
+  });
+
   it("div sem fechamento devolve null", () => {
     assert.equal(discourseFirstPost(PAGE.slice(0, PAGE.indexOf("<p>Enjoy"))), null);
   });
