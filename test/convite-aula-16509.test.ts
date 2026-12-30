@@ -293,6 +293,101 @@ describe("run (#16509)", () => {
   });
 });
 
+describe("onda anterior (#17288)", () => {
+  const root = () => mkdtempSync(join(tmpdir(), "convite-17288-"));
+  const rodar = async (dir: string, argv: string[], emails: string[]) => {
+    const saida: string[] = [];
+    let coletou = false;
+    const code = await run(argv, {
+      root: dir,
+      coletar: async () => ((coletou = true), fontes(emails)),
+      log: (s) => saida.push(s),
+    });
+    return { code, coletou, saida: saida.join("") };
+  };
+  const ler = (p: string) => JSON.parse(readFileSync(p, "utf8"));
+
+  it("quem recebeu na primeira onda, agora com turma nova, não entra na segunda", async () => {
+    const dir = root();
+    assert.equal((await rodar(dir, ["--out", "data/1712.json"], ["leitor.ficticio+x@gmail.com"])).code, 0);
+    // A saída da 1ª onda entra direto; o e-mail volta escrito de outro jeito.
+    const r = await rodar(
+      dir,
+      ["--turma", "2027-01-14", "--onda-anterior", "data/1712.json", "--out", "data/1401.json"],
+      ["Leitor.Ficticio@googlemail.com", "novo@example.com.br"],
+    );
+    assert.equal(r.code, 0);
+    const lista = ler(join(dir, "data/1401.json"));
+    assert.deepEqual(
+      lista.convidados.map((c: { email: string }) => c.email),
+      ["novo@example.com.br"],
+    );
+    assert.equal(lista.excluidos["ja-convidado"], 1);
+    assert.equal(JSON.parse(r.saida).excluidos["ja-convidado"], 1);
+    assert.equal(JSON.parse(r.saida).convidados, 1);
+    assert.ok(!/fictici|novo@/i.test(r.saida));
+  });
+
+  it("repetida, soma as listas", async () => {
+    const dir = root();
+    await rodar(dir, ["--out", "data/a.json"], ["a@example.com.br"]);
+    await rodar(dir, ["--out", "data/b.json"], ["b@example.com.br"]);
+    const r = await rodar(
+      dir,
+      ["--onda-anterior", "data/a.json", "--onda-anterior=data/b.json"],
+      ["a@example.com.br", "b@example.com.br", "c@example.com.br"],
+    );
+    assert.equal(JSON.parse(r.saida).excluidos["ja-convidado"], 2);
+    assert.equal(JSON.parse(r.saida).convidados, 1);
+  });
+
+  it("sem a opção, a saída não ganha o motivo", async () => {
+    const dir = root();
+    const r = await rodar(dir, ["--out", "data/l.json"], ["a@example.com.br"]);
+    assert.equal("ja-convidado" in JSON.parse(r.saida).excluidos, false);
+    assert.equal("ja-convidado" in ler(join(dir, "data/l.json")).excluidos, false);
+  });
+
+  it("lista anterior ausente, vazia ou ilegível: exit 1, sem lista", async (t) => {
+    const erros: string[] = [];
+    t.mock.method(process.stderr, "write", (s: string) => (erros.push(String(s)), true));
+    for (const conteudo of [
+      undefined,
+      "",
+      "segredo@example.com.br {",
+      "null",
+      "{}",
+      '{"convidados":[]}',
+      '{"convidados":[{"nome":"x"}]}',
+      '{"convidados":[null]}',
+    ]) {
+      const dir = root();
+      mkdirSync(join(dir, "data"));
+      if (conteudo !== undefined) writeFileSync(join(dir, "data/ant.json"), conteudo);
+      writeFileSync(join(dir, "data/l.json"), "velha");
+      const r = await rodar(dir, ["--onda-anterior", "data/ant.json", "--out", "data/l.json"], ["a@example.com.br"]);
+      assert.equal(r.code, 1, String(conteudo));
+      assert.equal(r.coletou, false);
+      assert.equal(existsSync(join(dir, "data/l.json")), false);
+    }
+    assert.equal(erros.length, 8);
+    assert.ok(!erros.join("").includes("segredo"));
+  });
+
+  it("recusa --out igual à lista anterior, sem apagá-la", async () => {
+    const dir = root();
+    await rodar(dir, ["--out", "data/1712.json"], ["a@example.com.br"]);
+    const antes = readFileSync(join(dir, "data/1712.json"), "utf8");
+    const r = await rodar(dir, ["--onda-anterior", "data/1712.json", "--out", "data/../data/1712.json"], ["b@example.com.br"]);
+    assert.equal(r.code, 2);
+    assert.equal(readFileSync(join(dir, "data/1712.json"), "utf8"), antes);
+  });
+
+  it("flag sem valor é erro de argumento", async () => {
+    assert.equal((await rodar(root(), ["--onda-anterior"], ["a@example.com.br"])).code, 2);
+  });
+});
+
 describe("linkAssinatura (#16509)", () => {
   it("o apex mantém a UTM do convite (não cai em diaria-apex)", () => {
     for (const [turma, campanha] of [
