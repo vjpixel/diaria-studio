@@ -97,6 +97,8 @@ export interface GraphPostResponse {
   unverifiable?: boolean;
   /** #17165: `publishing_phase.publish_status === "error"`, com o motivo da API. */
   publish_error?: string;
+  /** #17897: só vídeo — `status.publishing_phase.publish_time`, a hora da publicação. */
+  publish_time?: string;
 }
 
 export type FetchPostFn = (
@@ -193,8 +195,11 @@ export async function defaultFetchPost(
  * `video` informa `published` (o mesmo campo que `publish-shorts/facebook.ts`
  * relê antes de mexer num vídeo agendado) e `permalink_url` relativo.
  *
- * `created_time` e `permalink_url` vão um a um, só com o vídeo no ar: a Graph
- * recusa o request inteiro por um campo que o nó não tem (mesma classe do #920).
+ * `status` e `permalink_url` vão um a um: a Graph recusa o request inteiro por
+ * um campo que o nó não tem (mesma classe do #920).
+ *
+ * #17897: a hora da publicação é `publishing_phase.publish_time`. O
+ * `created_time` do nó de vídeo é a hora do ENVIO, por isso não é pedido.
  *
  * #17101: a referência do nó Video não garante `published`. Sem ele, o estado
  * sai de `status.publishing_phase.publish_status` (`draft`, `error`,
@@ -214,8 +219,9 @@ export async function fetchVideoState(videoId: string, pageToken: string, apiVer
   let published = typeof data.published === "boolean" ? data.published : undefined;
   let scheduled: unknown = data.scheduled_publish_time;
   let publishError: string | undefined;
+  let phase: Awaited<ReturnType<typeof fetchPublishingPhase>> = null;
   if (published === undefined) {
-    const phase = await fetchPublishingPhase(base, headers);
+    phase = await fetchPublishingPhase(base, headers);
     if (phase?.publish_status !== undefined) published = phase.publish_status === "published";
     if (phase?.publish_status === "scheduled") scheduled ??= phase.publish_time;
     if (phase?.publish_status === "error") publishError = phase.error_message ?? "a Graph não informou o motivo";
@@ -224,15 +230,21 @@ export async function fetchVideoState(videoId: string, pageToken: string, apiVer
       published = false;
     }
   }
+  let publishTime: string | undefined;
   if (published === true) {
-    for (const field of ["created_time", "permalink_url"] as const) {
-      try {
-        const extra = await fetch(`${base}?fields=${field}`, { headers });
-        const value = extra.ok ? ((await extra.json()) as Record<string, unknown>)[field] : undefined;
-        if (typeof value === "string") data[field] = value;
-      } catch {
-        // metadado opcional: o status já veio de `published`.
-      }
+    phase ??= await fetchPublishingPhase(base, headers);
+    const at = facebookScheduledMs(phase?.publish_time);
+    if (at !== null) {
+      publishTime = typeof phase?.publish_time === "string" && !/^\s*\d+\s*$/.test(phase.publish_time)
+        ? phase.publish_time
+        : new Date(at).toISOString();
+    }
+    try {
+      const extra = await fetch(`${base}?fields=permalink_url`, { headers });
+      const value = extra.ok ? ((await extra.json()) as Record<string, unknown>).permalink_url : undefined;
+      if (typeof value === "string") data.permalink_url = value;
+    } catch {
+      // metadado opcional: o status já veio de `published`.
     }
   }
   const ms = facebookScheduledMs(scheduled);
@@ -244,6 +256,7 @@ export async function fetchVideoState(videoId: string, pageToken: string, apiVer
     is_published: published,
     unverifiable: published === undefined ? true : undefined,
     publish_error: publishError,
+    publish_time: publishTime,
   };
 }
 
@@ -271,7 +284,7 @@ async function fetchPublishingPhase(
       .flatMap((p) => [p?.error, p?.errors].flat())
       .map((e) => (e as { message?: unknown } | null | undefined)?.message)
       .find((m): m is string => typeof m === "string" && m !== "");
-    if (status === undefined && message === undefined) return null;
+    if (status === undefined && message === undefined && phase?.publish_time === undefined) return null;
     return { publish_status: status, publish_time: phase?.publish_time, error_message: message };
   } catch {
     return null;
@@ -359,11 +372,16 @@ export function reconcilePost(
   }
 
   if (graph.is_published === true) {
+    // #17897: no vídeo, `created_time` é a hora do envio. Sem `publish_time`,
+    // `published_at` fica vazio e a nota diz por quê.
+    const isVideo = entry.media_format === "video";
+    const publishedAt = isVideo ? graph.publish_time : graph.created_time;
+    const missingNote = isVideo ? FB_VIDEO_NO_PUBLISH_TIME_NOTE : "inferred_from_expired_schedule_no_created_time";
     return {
       ...entry,
       status: "published",
       url: graph.permalink_url ?? entry.url,
-      published_at: graph.created_time ?? undefined,
+      published_at: publishedAt,
       // Limpa failure_reason de uma rodada "failed" anterior (#3816 fix c) —
       // não deve sobreviver a uma promoção pra published.
       failure_reason: undefined,
@@ -375,9 +393,7 @@ export function reconcilePost(
       // Atribuição explícita (não spread condicional, #3816): limpa também
       // uma verification_note "read_error_inconclusive_*" de uma rodada
       // anterior quando esta leitura É conclusiva (created_time presente).
-      verification_note: graph.created_time
-        ? undefined
-        : "inferred_from_expired_schedule_no_created_time",
+      verification_note: publishedAt ? undefined : missingNote,
     };
   }
 
@@ -403,6 +419,8 @@ export function reconcilePost(
   };
 }
 
+/** #17897 — vídeo publicado sem hora de publicação conhecida (`published_at` fica vazio). */
+export const FB_VIDEO_NO_PUBLISH_TIME_NOTE = "published_at_unavailable: a Graph não devolveu publishing_phase.publish_time";
 /** #13042 — prefixo do `failure_reason` de post vencido que a Graph não confirmou. */
 export const FB_NOT_CONFIRMED_PREFIX = "not_confirmed_by_graph:";
 /** #17165 — prefixo do `failure_reason` de vídeo que a Graph diz ter falhado na publicação. */
