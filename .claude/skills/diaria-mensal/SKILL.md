@@ -288,6 +288,8 @@ npx tsx scripts/monthly-image-tool-credit.ts --cycle $CYCLE --record
 
 Sempre antes do push ao Drive: o humanizador (2c) e a Clarice (2d) podem mudar o texto em volta do nome da ferramenta, e sem atualizar o registro o 4a trataria isso como edição do editor. `--record` só regrava `_internal/image-tool-credit.json`, nunca o `draft.md`.
 
+`--record` só vale na passagem que veio do 2a-5 (#17966). Na volta à Etapa 2 pelo 4c, sem o writer reescrever o draft, pular este passo: depois do 4a o script recusa, para não tratar a edição do editor como texto gerado.
+
 ### Checkpoint Etapa 2 (#5321 — deixou de ser gate interativo)
 
 Drive sync push: `npx tsx scripts/drive-sync.ts --mode push --edition-dir data/monthly/$CYCLE/ --stage 2 --files draft.md,_internal/02-d1-prompt.md,_internal/02-chosen-subject.txt` — **warning se falhar, nunca bloqueia**. (`02-chosen-subject.txt` só existe se um subject já foi escolhido; `02-d1-prompt.md` só existe se o writer tiver gerado o prompt de imagem.)
@@ -572,7 +574,7 @@ LIVROS_IN_DRAFT=$(grep -cE '^\**LIVROS\**\s*$' data/monthly/$CYCLE/draft.md)
 npx tsx scripts/lint-monthly-draft.ts --cycle $CYCLE
 ```
 
-Exit 1 = **guardrail crítico (#2794) disparou** (labels de seção não reconhecidos ou sonda de imagem < 3 `<img>`; desde o #14703 também box de produto ausente entre D2 e D3 ou com link sem destino, que se resolve rodando de novo o 2a-4) — NÃO prosseguir pro gate; voltar pra Etapa 2 e corrigar o draft (reforçar `**negrito**` nos labels), re-rodar 2b→2c→2d→4a→4b→4c→4c-3. Exit 0 = ok (warnings de char-limit, se houver, são advisory — incluir no resumo do gate).
+Exit 1 = **guardrail crítico (#2794) disparou** (labels de seção não reconhecidos ou sonda de imagem < 3 `<img>`; desde o #14703 também box de produto ausente entre D2 e D3 ou com link sem destino, que se resolve rodando de novo o 2a-4) — NÃO prosseguir pro gate; voltar pra Etapa 2 e corrigar o draft (reforçar `**negrito**` nos labels), re-rodar 2b→2c→2d→4a→4b→4c→4c-3 (sem o 2d-2: `--record` só vale na passagem que veio do 2a-5, #17966; se o `writer-monthly` reescrever o draft, aí é a passagem do 2a-5, com 2a-5 e 2d-2). Exit 0 = ok (warnings de char-limit, se houver, são advisory — incluir no resumo do gate).
 
 ### 4c-2. Lint de densidade de referência (#5926)
 

@@ -24,6 +24,11 @@
  * (fim da Etapa 2, depois do humanizador e da Clarice) só atualiza o registro,
  * sem tocar o draft.
  *
+ * #17966: a rodada sem flag (4a) grava `reviewed: true` no registro, e a partir
+ * daí `--record` recusa (adotaria o trecho do editor como nosso); só `--fresh`
+ * reabre. Registro sem o campo conta como revisado. `--fresh` num draft sem
+ * PARA ENCERRAR reconhecido apaga o registro antigo.
+ *
  * #17928: o mesmo passo resolve `{{EDITION_TOOL}}` (ferramenta que gerou o
  * mensal, por `DIARIA_EDITION_BACKEND`).
  *
@@ -32,12 +37,12 @@
  *     [--dry-run] [--monthly-dir DIR] [--config PATH]
  *
  * Exit codes:
- *   0  draft alinhado (alterado ou já correto), registro atualizado, ou draft
- *      ainda inexistente
+ *   0  draft alinhado (alterado ou já correto), registro atualizado ou
+ *      recusado pelo `--record`, ou draft ainda inexistente
  *   2  argumento inválido
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
@@ -64,22 +69,28 @@ export interface RunImageToolCreditOptions {
 
 const STATE_FILE = join("_internal", "image-tool-credit.json");
 
-/** `undefined` = nunca rodou; ilegível = `[]` (não troca nome nenhum). */
-function readGenerated(path: string, log: (m: string) => void): string[] | undefined {
+interface CreditState {
+  generated: string[];
+  /** A rodada sem flag (4a) já passou: `--record` não vale mais (#17966). */
+  reviewed: boolean;
+}
+
+/** `undefined` = nunca rodou; ilegível = `generated: []` (não troca nome nenhum). */
+function readState(path: string, log: (m: string) => void): CreditState | undefined {
   if (!existsSync(path)) return undefined;
   try {
-    const { generated } = JSON.parse(readFileSync(path, "utf8")) as { generated?: unknown };
-    if (Array.isArray(generated)) return generated.map(String);
+    const { generated, reviewed } = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    if (Array.isArray(generated)) return { generated: generated.map(String), reviewed: reviewed !== false };
   } catch {
     // cai no aviso abaixo
   }
   log(`[image-tool-credit] aviso: ${path} ilegível; só marcadores serão resolvidos`);
-  return [];
+  return { generated: [], reviewed: true };
 }
 
-function writeState(path: string, generated: string[]): void {
+function writeState(path: string, state: CreditState): void {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify({ generated }, null, 2) + "\n", "utf8");
+  writeFileSync(path, JSON.stringify(state, null, 2) + "\n", "utf8");
 }
 
 /** Roda o passo; devolve o exit code. */
@@ -100,26 +111,39 @@ export function runImageToolCredit(o: RunImageToolCreditOptions): number {
   }
   const statePath = join(o.monthlyDir, STATE_FILE);
   if (o.record) {
-    const previous = readGenerated(statePath, log);
-    if (!previous?.length) {
+    const previous = readState(statePath, log);
+    if (!previous?.generated.length) {
       log("[image-tool-credit] --record: sem registro anterior a atualizar");
       return 0;
     }
-    if (!o.dryRun) writeState(statePath, recordMonthlyImageCredits(readFileSync(draftPath, "utf8"), previous));
+    if (previous.reviewed) {
+      log("[image-tool-credit] aviso: --record recusado, o draft já passou da revisão (ou o registro não diz); registro mantido");
+      return 0;
+    }
+    if (!o.dryRun) {
+      const generated = recordMonthlyImageCredits(readFileSync(draftPath, "utf8"), previous.generated);
+      writeState(statePath, { generated, reviewed: false });
+    }
     log(`[image-tool-credit] --record: registro ${o.dryRun ? "seria atualizado" : "atualizado"}; draft.md não alterado`);
     return 0;
   }
-  const res = applyImageToolToMonthlyDraft(
-    readFileSync(draftPath, "utf8"), generator, o.env, o.fresh ? undefined : readGenerated(statePath, log),
-  );
+  const previous = o.fresh ? undefined : readState(statePath, log);
+  const res = applyImageToolToMonthlyDraft(readFileSync(draftPath, "utf8"), generator, o.env, previous?.generated);
   if (!res.hasEncerramento) {
+    if (o.fresh && existsSync(statePath)) {
+      // Apagar, não gravar `[]`: `[]` impediria o 4a de alinhar o nome do snippet.
+      if (!o.dryRun) rmSync(statePath);
+      log(`[image-tool-credit] --fresh: registro anterior ${o.dryRun ? "seria apagado" : "apagado"}`);
+    } else if (previous && !o.dryRun) {
+      writeState(statePath, { ...previous, reviewed: true });
+    }
     log("[image-tool-credit] draft.md sem seção PARA ENCERRAR — nada a alinhar");
     return 0;
   }
   for (const kept of res.preserved) {
     log(`[image-tool-credit] aviso: "${kept} para criar imagens" foi editado depois da geração e fica como está (gerador ${generator} = ${name})`);
   }
-  if (!o.dryRun) writeState(statePath, res.generated);
+  if (!o.dryRun) writeState(statePath, { generated: res.generated, reviewed: !o.fresh });
   if (!res.changed) {
     log(res.preserved.length > 0
       ? "[image-tool-credit] draft.md não alterado"
