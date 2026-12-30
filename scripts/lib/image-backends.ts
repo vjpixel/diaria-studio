@@ -324,3 +324,68 @@ export async function runWithImageFallback(opts: {
   }
   return { backend: opts.lastResort, fellBack: true, primaryError };
 }
+
+// ── #17893: leitura única da cota (429) e da causa da falha do `agy` ────────
+
+/** #17670: cota esgotada com prazo de volta ("Your quota will reset after
+ * 2h54m0s", `agy`). Vem com HTTP 429, mas repetir agora não muda o resultado. */
+export const QUOTA_RESET_RE = /\bquota will reset after\s+((?:\d+(?:\.\d+)?(?:ms|[dhms]))+)/i;
+
+/** Prazo de volta da cota citado no stderr, se houver. @pure */
+export function quotaResetIn(stderr: string): string | undefined {
+  return QUOTA_RESET_RE.exec(stderr)?.[1];
+}
+
+export type AgyFailureKind = "QUOTA" | "CAPACITY";
+
+/** `QUOTA` = cota de imagem esgotada; `CAPACITY` = servidor cheio na hora. @pure */
+export function classifyAgyFailure(text: string): AgyFailureKind | undefined {
+  if (/HTTP 429|RESOURCE_EXHAUSTED|quota (?:will reset|resets)/i.test(text)) return "QUOTA";
+  if (/HTTP 503|No capacity available/i.test(text)) return "CAPACITY";
+  return undefined;
+}
+
+// Marca que o `antigravity-image.js` põe no FIM do erro: o processo pai só
+// guarda o final do stderr. Não repete "quota will reset after" nem "HTTP 429"
+// de propósito, para não mudar o que `quotaResetIn`, `classifyAgyFailure` e o
+// detector de concorrência da Etapa 3 decidem.
+const AGY_TAG_RE = /\[agy-falha (cota=429|capacidade=503)(?: volta=([\dhms.]+))?\]/;
+// Aceita também "quota resets in ~4h7m51s", forma vista no agy 1.6.1 (22/12/2026).
+const AGY_RESET_RE = /\bquota (?:will reset|resets)\s+(?:after|in)\s+~?((?:\d+(?:\.\d+)?(?:ms|[dhms]))+)/i;
+
+/** Causa da falha do `agy`, lida da marca ou do texto original. @pure */
+export function readAgyFailure(text: string): { kind: AgyFailureKind; resetAfter?: string } | undefined {
+  const tag = AGY_TAG_RE.exec(text);
+  if (tag) return { kind: tag[1] === "cota=429" ? "QUOTA" : "CAPACITY", resetAfter: tag[2] };
+  const kind = classifyAgyFailure(text);
+  if (!kind) return undefined;
+  return { kind, resetAfter: kind === "QUOTA" ? AGY_RESET_RE.exec(text)?.[1] : undefined };
+}
+
+/** Marca curta da causa, ou `undefined` se o texto não é cota nem capacidade. @pure */
+export function agyCauseTag(text: string): string | undefined {
+  const f = readAgyFailure(text);
+  if (!f) return undefined;
+  if (f.kind === "CAPACITY") return "[agy-falha capacidade=503]";
+  return `[agy-falha cota=429${f.resetAfter ? ` volta=${f.resetAfter}` : ""}]`;
+}
+
+/**
+ * O que o evento de fallback do run-log leva sobre a falha do gerador (#17893):
+ * `note` entra na mensagem; `details` traz o fim do erro (nunca a saída inteira)
+ * e, no 429, o prazo informado. A leitura de cota só vale para o `agy`.
+ */
+export function generatorFailureLog(
+  generator: string,
+  error: unknown,
+): { note?: string; details: { causa: string; reset_after?: string } } {
+  const message = error instanceof Error ? error.message : String(error);
+  const causa = causeOf(error);
+  const f = generator === "antigravity" ? readAgyFailure(message) : undefined;
+  if (!f) return { details: { causa } };
+  if (f.kind === "CAPACITY") return { note: "503 sem capacidade", details: { causa } };
+  return {
+    note: f.resetAfter ? `429, reset after ${f.resetAfter}` : "429, prazo não informado",
+    details: { causa, ...(f.resetAfter ? { reset_after: f.resetAfter } : {}) },
+  };
+}

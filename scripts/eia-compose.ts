@@ -65,7 +65,7 @@ import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule, refu
 import { logEvent } from "./lib/run-log.ts"; // #4620
 import { knownAgyVersion } from "./lib/agy-version.ts";
 import { redactSecrets } from "./lib/redact-secrets.ts";
-import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, resolveImageLastResort, LAST_RESORT_SCRIPT, retryOnce, withoutLastResort, signalFromExit, type ImageFallback, type ImageLastResort, type ImageGeneratorName } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125, #17649
+import { generatorFailureLog, IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, resolveImageLastResort, LAST_RESORT_SCRIPT, retryOnce, withoutLastResort, signalFromExit, type ImageFallback, type ImageLastResort, type ImageGeneratorName } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125, #17649
 import { CODEX_SHORT_SLOT_WAIT_S, CODEX_SOLO_WAIT_S, RETRY_SOLO_MAX_FAILURE_MS, codexLockArgs } from "./lib/codex-solo-lock.ts";
 import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
 // @ts-expect-error — módulo JS sem tipos
@@ -1758,9 +1758,10 @@ async function main(): Promise<number | void> {
     fallback: resolveImageFallbackForUse(platformCfg, "eia"),
     onFallback: (fb, e) => {
       const agyVersion = effectiveImageBackend(imageGenerator) === "antigravity" ? knownAgyVersion() : undefined; // #17705
-      const failed = `${imageGenerator}${agyVersion ? ` (agy ${agyVersion})` : ""} falhou`;
+      const { note, details } = generatorFailureLog(effectiveImageBackend(imageGenerator), e); // #17893
+      const failed = `${imageGenerator}${agyVersion ? ` (agy ${agyVersion})` : ""} falhou${note ? ` (${note})` : ""}`;
       console.error(`eia-compose: ${failed} (${(e as Error).message}) — fallback: ${fb}`);
-      logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${failed}, fallback para ${fb}`, details: { causa: (e as Error).message } });
+      logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${failed}, fallback para ${fb}`, details });
     },
     ...eiaImageSteps(lastResort, effectiveImageBackend(imageGenerator), {
       primary: () => runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_", ...lockArgs(imageScriptName)]),

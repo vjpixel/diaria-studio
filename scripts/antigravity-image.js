@@ -10,6 +10,7 @@ import { buildResizeOptions } from './gemini-image.js';
 import { ALLOWED_ENV_VARS, DENY_RULES, createIsolatedHome, sanitizedEnv, trackTempDir } from './lib/antigravity-env.js';
 import { checkAspect, parseCliArgs, runWithTreeKill } from './codex-image.js';
 import { exitCodeFor } from './lib/exit-code.js';
+import { agyCauseTag, classifyAgyFailure } from './lib/image-backends.ts';
 import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 refuseDryRunEntrypoint(import.meta.url, "antigravity-image.js"); // #17821
 
@@ -268,10 +269,13 @@ export function excerpt(response, side = 140) {
  * do `excerpt`, que pode cortar o código do meio. Frases reais em
  * `test/carousel-generator-17645.test.ts`.
  */
-export function classifyAgyFailure(text) {
-  if (/HTTP 429|RESOURCE_EXHAUSTED|quota (?:will reset|resets)/i.test(text)) return 'QUOTA';
-  if (/HTTP 503|No capacity available/i.test(text)) return 'CAPACITY';
-  return undefined;
+export { classifyAgyFailure };
+
+/** #17893: põe no fim do erro a causa lida do texto inteiro, antes dos cortes. */
+function withAgyCause(error, text) {
+  const tag = agyCauseTag(String(text ?? ''));
+  if (tag) error.message += ` ${tag}`;
+  return error;
 }
 
 async function defaultRun(args, cwd, timeoutMs, env) {
@@ -301,8 +305,14 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
     if (r.error) throw new Error(`ANTIGRAVITY_SPAWN_FAILED: ${r.error.message}`);
     // Morto por sinal não é falha do gerador: o sinal segue no erro (#17649).
     if (r.signal) throw Object.assign(new Error(`ANTIGRAVITY_KILLED sinal=${r.signal}`), { signal: r.signal });
-    if (r.status !== 0) throw new Error(`ANTIGRAVITY_FAILED exit=${r.status}: ${String(r.stderr || r.stdout || '').trim().slice(0, 300)}`); // o começo tem a causa; depois vem a ajuda do CLI
-    const result = parseAntigravityResult(r.stdout);
+    if (r.status !== 0) {
+      // o começo tem a causa; depois vem a ajuda do CLI
+      const failure = new Error(`ANTIGRAVITY_FAILED exit=${r.status}: ${String(r.stderr || r.stdout || '').trim().slice(0, 300)}`);
+      throw withAgyCause(failure, `${r.stderr ?? ''}\n${r.stdout ?? ''}`);
+    }
+    let result;
+    try { result = parseAntigravityResult(r.stdout); }
+    catch (e) { throw withAgyCause(e, r.stdout); }
     // Não interpretar caminhos na prosa de response: só `image.png` do diretório
     // desta geração ou a imagem gravada pelo gerador no HOME descartável.
     const local = path.join(tmp, 'image.png');
@@ -312,10 +322,8 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
       // #16294: a causa pode vir no começo ou no fim da resposta; guardar os dois.
       // A lista vai antes e curta: o run-log guarda só os últimos 400 caracteres.
       const others = listBrainFiles(isolated.home).join(', ').slice(0, 60);
-      throw Object.assign(
-        new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar imagem${others ? ` [brain/: ${others}]` : ''}: ${excerpt(result.response)}`),
-        { agyFailure: classifyAgyFailure(String(result.response ?? '')) },
-      );
+      const failure = new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar imagem${others ? ` [brain/: ${others}]` : ''}: ${excerpt(result.response)}`);
+      throw Object.assign(withAgyCause(failure, result.response), { agyFailure: classifyAgyFailure(String(result.response ?? '')) });
     }
     assertImagePaths(isolated.home, tmp, staged);
     // Todas as candidatas passam pela checagem antes de qualquer escolha.

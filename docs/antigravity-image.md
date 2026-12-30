@@ -256,3 +256,24 @@ não aparece ali**. Em 22/12/2026, depois de umas 9 imagens na mesma janela de
 sai com exit 0 e `SUCCESS` nesse caso; o script falha por não achar o arquivo,
 mostra a causa e o fallback assume. O É IA? usa uma imagem por dia; destaques,
 regenerações e testes dividem a mesma janela.
+
+### Dois limites (#17893)
+
+A geração de imagem do `agy` tem, pelo que se observou, dois limites, e os dois
+respondem com o mesmo 429. O que os separa é o prazo que vem no "Your quota
+will reset after":
+
+- **Curto:** janela de cerca de 5 h (a descrita acima). Em 29/12/2026, 16:55 no
+  Zen, o prazo informado foi 3h46m33s.
+- **Longo:** em 29/12/2026, 20:45, já depois daquele prazo, as chamadas falharam
+  com 140h11m, com volta por volta de 04/01/2027 às 16:55 BRT. O `300` viu o
+  mesmo ponto de volta (140h8m às 20:47), então ele vale para as duas máquinas.
+
+Que o limite longo seja semanal é leitura provável, **não confirmada**, e o
+tamanho dele (quantas imagens cabem) ainda será medido (#17893). Teste e
+produção dividem a mesma cota.
+
+Quando o `agy` falha e a reserva assume (É IA?, `eia-compose.ts`; 2:1 e 4:5,
+`image-generate.ts`), o evento em `data/run-log.jsonl` traz o fim do erro em
+`details.causa` e, no 429 com prazo, `details.reset_after` (também na mensagem).
+O carrossel narrativo não grava esse evento.
