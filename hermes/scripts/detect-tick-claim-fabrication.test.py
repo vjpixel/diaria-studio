@@ -1326,6 +1326,14 @@ def test_regressao_17997_claims_de_outras_sessoes_e_claim_solta():
         ("#17977: claim de outra rodada herdada neste tick.", {17977}),
         ("Claim de outra sessão assumida: #17977.", {17977}),
         ("Há claims de outras sessões em #17977 que assumi.", {17977}),
+        ("Reivindiquei #17977 (havia claim de outra sessão em #17977, já solta).", {17977}),
+        ("Havia claim de outra sessão em #17977, já solta; reivindiquei.", {17977}),
+        ("Há claim de outra sessão em #17977; assumi.", {17977}),
+        ("Havia claim de outra sessão em #17977. Reivindiquei após expirar.", {17977}),
+        ("#17977: havia claim de outra sessão, assumida neste tick.", {17977}),
+        ("Há claims de outras sessões em #17977 e #17978, reivindiquei #17978", {17977, 17978}),
+        ("As demais são claims de outras sessões (#17977) e as assumi.", {17977}),
+        ("Cobertas em worktrees/claims de outras sessões (#17977), foram reivindicadas neste tick.", {17977}),
     ):
         refs = mod.extract_claimed_issue_refs(text)
         assert set(refs) == fabricadas, (text, refs)
@@ -1336,7 +1344,6 @@ def test_regressao_17997_claims_de_outras_sessoes_e_claim_solta():
     # Controle: sem tomada de posse própria, segue sem alarmar.
     for text in (
         "#17977: não assumi claims de outras sessões.",
-        "A sessão interativa assumiu claims de outras sessões (#17977).",
     ):
         assert mod.extract_claimed_issue_refs(text) == {}, text
 
@@ -1344,8 +1351,8 @@ def test_regressao_17997_claims_de_outras_sessoes_e_claim_solta():
     for text, fabricadas in (
         ("Reivindiquei #17977 e #17986 neste tick.", {17977, 17986}),
         ("#17977 e #17986 reivindicadas neste tick.", {17977, 17986}),
-        ("Reivindiquei #17986; as demais são claims de outras sessões (#17977–#17990).", {17986}),
-        ("Há claims de outras sessões (#17977) e reivindiquei #17986.", {17986}),
+        ("Reivindiquei #17986; as demais são claims de outras sessões (#17977–#17990).", {17977, 17986}),
+        ("Há claims de outras sessões (#17977) e reivindiquei #17986.", {17977, 17986}),
         ("Reivindiquei #17986 e soltei a claim.", {17986}),
         ("O worker soltou a claim de #17986.", {17986}),
         ("Soltei a claim da issue #17986.", {17986}),

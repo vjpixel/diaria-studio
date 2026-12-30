@@ -774,44 +774,13 @@ _OTHERS_CLAIM_NOUN = re.compile(
     re.IGNORECASE,
 )
 
-# A lista (ou intervalo) entre parênteses / após "em" é desses terceiros: sai
-# mesmo quando outro keyword próprio da cláusula ("e reivindiquei #N") a
-# alcançaria por proximidade.
-_OTHERS_CLAIM_NOUN_REFS = re.compile(
-    r"(?<![A-Za-zÀ-ÿ])" + _OTHERS_CLAIM_NOUN.pattern
-    + r"(?:\s+(?:ativ[oa]s?|concorrentes?|interativ[oa]s?))?\s*(?:\(|em\s+)\s*"
-    + r"(?P<refs>" + _REF_LIST.pattern + r"(?:\s*[–—-]\s*" + _OPT_REPO + r"#\d+)?)",
-    re.IGNORECASE,
+# Isenção só para a forma do incidente ("cobertas ... em worktrees/claims de
+# outras sessões"). Outras descrições de terceiro alarmam de propósito: cada
+# forma a mais calou fabricação em review. Ela só anula o keyword do
+# substantivo; outro keyword na cláusula ("foram reivindicadas") segue valendo.
+_COVERED_IN_WORKTREES = re.compile(
+    r"\bcobert[ao]s?\b[^.;]*\bem\s+worktrees\s*/\s*$", re.IGNORECASE,
 )
-
-# Isenção só quando o que vem ANTES do substantivo descreve claramente claim de
-# terceiro. Lista fechada de propósito: não enumerar verbos de posse própria
-# ("assumi", "peguei", "herdou"...), que são abertos; fora daqui, alarma.
-_THIRD_PARTY_CONTEXT = re.compile(
-    r"(?:\bcobert[ao]s?\b[^.;]*\bem\s+worktrees\s*/\s*"
-    r"|\b(?:h[áa]|havia|existem?|existiam?)\s+"
-    r"|\b(?:as|os)\s+(?:demais|outras|outros|restantes)\s+(?:issues\s+)?"
-    r"(?:s[ãa]o|est[ãa]o\s+(?:com|sob|em))\s+"
-    r"|(?:" + _ACTOR_NOUN_ADJ + r"|\boutra\s+sess[ãa]o|\bsess[ãa]o\s+(?:do\s+)?(?:overnight|develop))"
-    r"\s+(?:j[áa]\s+)?(?:assumiu|herdou|pegou|tem|tinha|mant[ée]m|det[ée]m)\s+(?:(?:a|o|as|os)\s+)?)$",
-    re.IGNORECASE,
-)
-
-
-def _is_others_claim_noun(segment: str, start: int) -> bool:
-    if not _OTHERS_CLAIM_NOUN.match(segment, start):
-        return False
-    before = segment[:start]
-    # "não há claims de outras sessões em #N" não atribui #N a ninguém.
-    window = before[-_NEGATION_WINDOW:]
-    if _NEGATION_MARKER.search(window) or re.search(r"\bsem\b", window, re.IGNORECASE):
-        return False
-    # "... claims de outras sessões (#N) que assumi": a relativa pode retomar a
-    # claim como própria; na dúvida, alarma.
-    tail = _OTHERS_CLAIM_NOUN_REFS.match(segment, start) or _OTHERS_CLAIM_NOUN.match(segment, start)
-    if re.compile(r"[)\s]*,?\s+que\b", re.IGNORECASE).match(segment, tail.end()):
-        return False
-    return bool(_THIRD_PARTY_CONTEXT.search(before))
 
 
 # #17997: "... na PR #17989/#17986 e soltou a claim" — a claim solta é a do
@@ -845,7 +814,9 @@ def _is_negated_claim_keyword(segment: str, keyword_start: int, keyword_text: st
     (nova) claim" (`_SEM_VAGA_CLAIM`, #15257): o cap barrou a claim."""
     if _NON_OWN_CLAIM.match(segment, keyword_start):
         return True
-    if _is_others_claim_noun(segment, keyword_start):
+    if _OTHERS_CLAIM_NOUN.match(segment, keyword_start) and _COVERED_IN_WORKTREES.search(
+        segment[:keyword_start]
+    ):
         return True
     if _ABSENT_CLAIM.match(segment, keyword_start):
         return True
@@ -1113,9 +1084,6 @@ def extract_claimed_issue_refs(report_text: str) -> dict[int | str, bool]:
                 others_n.update(_keys_in_span(segment, om.start("refs"), om.end("refs")))
             for om in _OTHERS_CLAIM_HELD.finditer(segment):
                 others_n.update(_keys_in_span(segment, om.start("refs"), om.end("refs")))
-            for om in _OTHERS_CLAIM_NOUN_REFS.finditer(segment):
-                if _is_others_claim_noun(segment, om.start()):
-                    others_n.update(_keys_in_span(segment, om.start("refs"), om.end("refs")))
             covered_n = {
                 _issue_key_at(segment, cm.start(1) - 1, int(cm.group(1)))
                 for cm in _COVERED_BY.finditer(segment)
