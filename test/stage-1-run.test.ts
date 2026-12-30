@@ -1542,6 +1542,18 @@ describe("runStage1 --phase post-gate", () => {
     });
   });
 
+  it("#18004 --auto: pares de repetição viram pendingAgentDispatch do dedup-judge", async () => {
+    return withTmpRoot("stage-1-repeat-judge-18004-", async (root, editionDir) => {
+      const { exec } = makeFakeExec(happyHandlers({
+        "stage1-repeat-judge.ts": () => ok(JSON.stringify({ needs_agent: true, pairs: 2, pairs_path: "p.json", out_path: "v.json" })),
+      }));
+      const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec }) } as Stage1RunDeps;
+      const result = await runStage1(["--phase", "post-gate", "--edition", "260423", "--auto"], deps);
+      assert.deepEqual(result.pendingAgentDispatch.map((d) => d.agent), ["dedup-judge"]);
+      assert.match(result.pendingAgentDispatch[0].detail, /stage1-repeat-judge\.ts apply .*pipeline-sentinel\.ts write/);
+    });
+  });
+
   it("--auto: aplica gate sem edição humana, pula re-render/validate-lancamentos", async () => {
     return withTmpRoot("stage-1-run-p5-auto-", (root, editionDir) => {
       writeFileSync(resolve(root, "data", "inbox.md"), "conteúdo do inbox", "utf8");

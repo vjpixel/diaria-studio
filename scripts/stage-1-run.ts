@@ -1887,6 +1887,20 @@ async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: 
     "--approved", approvedPath, "--current-edition", opts.edition,
     "--out-log", internalPath(editionDir, "01-same-fact-removed.json"),
   ]);
+  // #18004: sem gate 1, repetição que só julgamento separa vai ao dedup-judge.
+  const judgeDispatch: PendingAgentDispatch[] = [];
+  if (opts.auto) {
+    const judge = softStep(deps, report, "stage1-repeat-judge prepare (#18004)", "scripts/stage1-repeat-judge.ts", ["prepare", "--edition-dir", editionDir]);
+    const out = judge.json as { needs_agent?: boolean; pairs?: number; pairs_path?: string; out_path?: string } | undefined;
+    if (out?.needs_agent) {
+      judgeDispatch.push({
+        step: "1y repeat-judge (#18004)",
+        agent: "dedup-judge",
+        detail: `pairs_path=${out.pairs_path} out_path=${out.out_path} (${out.pairs} par(es)); antes do Stage 2, rodar em sequência: npx tsx scripts/stage1-repeat-judge.ts apply --edition-dir ${editionDir} ; depois npx tsx scripts/pipeline-sentinel.ts write --edition ${opts.edition} --step 1 --outputs 01-categorized.md,_internal/01-approved.json. Fail-soft: falhou, seguir sem remover.`,
+        manifestPath: out.pairs_path,
+      });
+    }
+  }
   const invariants = deps.exec("scripts/check-invariants.ts", ["--stage", "1", "--edition-dir", `${editionDir}/`]);
   if (invariants.code === 1) {
     report.note("⚠️  check-invariants --stage 1 (pós-gate) falhou — bug downstream, seguindo (sentinel ainda é escrito).");
@@ -1948,7 +1962,7 @@ async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: 
     logEvent(deps, opts.edition, "warn", "stage_usage_capture_unavailable", { details: { reason: usageJson.reason } });
   }
 
-  return baseResult("post-gate", 0, report, { editionDir, categorizedJsonPath, approvedPath, mdPath });
+  return baseResult("post-gate", 0, report, { editionDir, categorizedJsonPath, approvedPath, mdPath, pendingAgentDispatch: judgeDispatch });
 }
 
 // ---------------------------------------------------------------------------
