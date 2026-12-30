@@ -33,7 +33,8 @@ import {
 } from "./newsletter-parse.ts";
 import { EIA_ARCHIVE_UTM, WHATSAPP_SHARE_UTM, CONVITE_AMIGO_UTM } from "./shared/utm-registry.ts"; // #4041: registry único de UTM; WHATSAPP_SHARE_UTM #4486; CONVITE_AMIGO_UTM #5794
 import { isSocialInviteParagraph, parseSocialInviteIcons, renderSocialInviteIconsHtml, withRodapeLinkUtm } from "./shared/encerramento-snippet.ts"; // #4413: convite social fixo; #10781: detecção por prefixo estável (sobrevive a versões anteriores da constante); #11483: ícones das redes
-import { applyImageToolNameToCredits, GENERIC_IMAGE_TOOL, imageCreditCaption } from "./shared/image-tool-name.ts"; // #10783
+import { GENERIC_IMAGE_TOOL, imageCreditCaption, IMAGE_TOOL_PLACEHOLDER } from "./shared/image-tool-name.ts"; // #10783
+import { editionToolName, EDITION_TOOL_PLACEHOLDER } from "./shared/edition-tool-name.ts"; // #17949
 import { resolveImageGenerator } from "./image-backends.ts"; // #16125
 import { d1HeroAlt } from "./diaria/d1-video-hero.ts"; // #10784
 import { readSnippetFile, readSnippetFileRaw } from "./shared/snippet-loader.ts"; // #5794 (revisado 260821): "Convide um amigo" virou snippet de verdade, editável no painel Caixas do Studio, em vez de copy hardcoded; readSnippetFileRaw #5882 — header cru pra ler titulo:
@@ -3061,8 +3062,11 @@ function renderHTMLUnsanitized(content: NewsletterContent, opts: RenderOpts): st
   // pra nunca sumir em silêncio (mesma classe de `convite_amigo_snippet_missing`).
   if (content.encerrar) {
     const conviteAmigoHtml = renderConviteAmigo(opts.rootDir, content.eia.edition, true);
-    // #17907: texto salvo pode nomear um gerador que não fez as imagens.
-    const encerrar = applyImageToolNameToCredits(content.encerrar, GENERIC_IMAGE_TOOL);
+    // #17949: nome escrito no 02-reviewed.md é escolha do editor e sai igual;
+    // só o marcador cru é resolvido (o nome genérico é aplicado no stitch).
+    const encerrar = content.encerrar
+      .split(IMAGE_TOOL_PLACEHOLDER).join(GENERIC_IMAGE_TOOL)
+      .split(EDITION_TOOL_PLACEHOLDER).join(editionToolName());
     parts.push(renderEncerrar(encerrar, conviteAmigoHtml || null));
   } else {
     parts.push(renderConviteAmigo(opts.rootDir, content.eia.edition, false));
