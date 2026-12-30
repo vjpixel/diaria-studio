@@ -225,7 +225,7 @@ Põe o box `**DIVULGAÇÃO**` de produto nosso entre o D2 e o D3, com o texto do
 npx tsx scripts/monthly-image-tool-credit.ts --cycle $CYCLE
 ```
 
-O parágrafo de ferramentas vem do snippet `encerramento-social-apoio.md` com o nome da ferramenta de imagem fixo ("Gemini para criar imagens"). O passo troca esse nome (e o marcador `{{IMAGE_TOOL}}`) pelo gerador real, só dentro do `PARA ENCERRAR`: sidecars `_internal/04-d{N}-generator.json` quando existem, senão `platform.config.json` → `image_generator`, a mesma resolução do render (#10826). Assim o draft do gate diz o mesmo que o e-mail. Idempotente, sempre exit 0; roda de novo no 4a, já com os sidecars da Etapa 3.
+O parágrafo de ferramentas vem do snippet `encerramento-social-apoio.md` com o nome da ferramenta de imagem fixo ("Gemini para criar imagens"). O passo troca esse nome (e o marcador `{{IMAGE_TOOL}}`) pelo gerador real, só dentro do `PARA ENCERRAR`: sidecars `_internal/04-d{N}-generator.json` quando existem, senão `platform.config.json` → `image_generator`, a mesma resolução do render (#10826). Assim o draft do gate diz o mesmo que o e-mail. Idempotente, sempre exit 0; roda de novo no 4a, já com os sidecars da Etapa 3. O passo registra o que escreveu (`_internal/image-tool-credit.json`) e preserva o nome que o editor mudou (#17957).
 
 ### 2b. Lint de chars
 
@@ -671,6 +671,7 @@ Aprovar? sim / editar / retry
 
 - `editar` → editor edita `draft.md` local/Drive; re-rodar 4a→4b→4c→4c-3→4d após confirmação (4b já encerra o servidor de preview anterior e sobe um novo — sem teardown manual aqui).
 - `retry` → re-rodar 4b→4c→4c-3→4d (mesmo draft, novo preview/lint/fact-check — útil se só o preview falhou em 4b; mesmo stop-old→serve-new de 4b).
+- Imagem de destaque regerada a pedido do editor → rodar `npx tsx scripts/monthly-image-tool-credit.ts --cycle $CYCLE` antes de refazer o 4b (#17957: o render não corrige o crédito).
 
 Após aprovação (`sim`), encerrar o servidor de preview local (#3546 — Etapa 5 não precisa dele, publica direto no Brevo) E a aba do Chrome (#3700 — mesma causa raiz do diário: `--stop-pid` só mata o processo, nunca a aba que `navigate` abriu, e ela fica órfã apontando pro loopback morto até o Chrome a reabrir num "Continuar de onde parei"), e gravar o checkpoint (#2795):
 
