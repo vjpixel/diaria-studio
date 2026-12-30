@@ -38,7 +38,9 @@
  * - **`plan.json` presente + backups ao lado** → `status: "backup-alongside"`,
  *   só aviso: o backup pode carregar estado divergente que o plano vivo não
  *   tem, e escolher entre os dois sem saber qual é o mais completo é
- *   julgamento — fica para o coordenador (merge manual).
+ *   julgamento — fica para o coordenador (merge manual). O aviso já diz, por
+ *   cópia, se há algo além do vivo e em quais campos (`planCopyExtras`, #17931;
+ *   CLI `scripts/compare-plan-copies.ts`).
  * - **Exceção (#13687): cópia que está estritamente À FRENTE do plano vivo**
  *   → `status: "promoted"`. O plano é regravado várias vezes por minuto
  *   durante a rodada e o bisync pode deixar o lado errado com o nome
@@ -89,7 +91,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, utimesSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
-import { issueKeyOfPlanEntry } from "./issue-key.ts";
+import { issueKeyOfPlanEntry, studioNumberOfIssueKey } from "./issue-key.ts";
 import { normalizeIssues } from "./plan-issues-normalize.ts";
 import { reconcilePlanWithLocalShadow } from "./plan-local-shadow.ts";
 import { RCLONE_CONFLICT_SUFFIX_RE, rcloneConflictOriginalName } from "./sync-conflict-copy.ts";
@@ -353,6 +355,111 @@ export function planCopyIsAheadOf(live: Record<string, unknown>, copy: Record<st
   return false;
 }
 
+/** Algo que a cópia de conflito tem e o plano vivo não (#17931). */
+export interface PlanCopyExtra {
+  /** Ex.: `issues[#17930].timeline.merged`, `waves[1]`, `resume_state.phase`. */
+  path: string;
+  /** `ausente`: o vivo não tem o campo; `difere`: os dois têm, com valores diferentes. */
+  kind: "ausente" | "difere";
+  copy: unknown;
+  live: unknown;
+}
+
+function isBlank(v: unknown): boolean {
+  return v === null || v === undefined || v === "";
+}
+
+/** Diferenças da cópia para o vivo, recursivo. Objeto: chave a chave; array:
+ * posição a posição (o vivo pode ter itens a mais no fim). */
+function collectExtras(path: string, copy: unknown, live: unknown, out: PlanCopyExtra[]): void {
+  if (isBlank(copy) || Object.is(copy, live)) return;
+  if (isBlank(live)) {
+    out.push({ path, kind: "ausente", copy, live });
+    return;
+  }
+  if (Array.isArray(copy) && Array.isArray(live)) {
+    copy.forEach((v, i) => collectExtras(`${path}[${i}]`, v, live[i], out));
+    return;
+  }
+  if (isPlainObject(copy) && isPlainObject(live)) {
+    for (const [k, v] of Object.entries(copy)) collectExtras(`${path}.${k}`, v, live[k], out);
+    return;
+  }
+  out.push({ path, kind: "difere", copy, live });
+}
+
+/** `status` de fila (posto 0) que o vivo já trocou por outro fora da fila,
+ * inclusive os sem posto (`pulada`). Só para a comparação, nunca para promover. */
+function leftTheQueue(copy: unknown, live: unknown): boolean {
+  if (typeof copy !== "string" || typeof live !== "string" || live === "") return false;
+  return PLAN_ISSUE_STATUS_RANK.get(copy) === 0 && PLAN_ISSUE_STATUS_RANK.get(live) !== 0;
+}
+
+/**
+ * O que `copy` tem além de `live`, campo a campo (#17931). Lista vazia = tudo
+ * da cópia está no vivo, igual ou numa versão anterior pelos mesmos avanços
+ * conhecidos da promoção (#13717: `status` por posto, contadores, flag,
+ * `goal.last_convergence_scan`). Qualquer outro valor diferente é listado: não
+ * há como saber qual lado é o mais novo. Pura.
+ */
+export function planCopyExtras(live: Record<string, unknown>, copy: Record<string, unknown>): PlanCopyExtra[] {
+  const out: PlanCopyExtra[] = [];
+  for (const [k, v] of Object.entries(copy)) {
+    if (k === "issues" || planTopFieldContained(k, v, live[k])) continue;
+    collectExtras(k, v, live[k], out);
+  }
+  const liveByKey = new Map<string, Record<string, unknown>>();
+  for (const entry of normalizeIssues<Record<string, unknown>>(live)) {
+    const key = isPlainObject(entry) ? issueKeyOfPlanEntry(entry) : null;
+    if (key) liveByKey.set(key, entry);
+  }
+  normalizeIssues<Record<string, unknown>>(copy).forEach((entry, i) => {
+    if (!isPlainObject(entry)) return;
+    const key = issueKeyOfPlanEntry(entry);
+    const other = key ? liveByKey.get(key) : undefined;
+    const studio = key ? studioNumberOfIssueKey(key) : null;
+    const label = `issues[${studio !== null ? `#${studio}` : (key ?? `índice ${i}`)}]`;
+    if (!other) {
+      out.push({ path: label, kind: "ausente", copy: entry, live: undefined });
+      return;
+    }
+    for (const [field, v] of Object.entries(entry)) {
+      if (field === "number" || field === "ref") continue;
+      if (field === "status" && (planIssueStatusContainedIn(v, other.status) || leftTheQueue(v, other.status))) continue;
+      if (field === "pr" && String(v).replace(/^#/, "") === String(other.pr).replace(/^#/, "")) continue;
+      collectExtras(`${label}.${field}`, v, other[field], out);
+    }
+  });
+  return out;
+}
+
+export interface PlanCopyComparison {
+  path: string;
+  name: string;
+  /** `null` quando a cópia ou o vivo não foi lido como objeto JSON: nunca é redundante. */
+  extras: PlanCopyExtra[] | null;
+  /** Qual lado não foi lido; os dois podem ser `true`. */
+  liveUnreadable: boolean;
+  copyUnreadable: boolean;
+}
+
+/** `true` só quando a cópia foi lida e não tem nada além do vivo. */
+export function isRedundantPlanCopy(c: PlanCopyComparison): boolean {
+  return c.extras !== null && c.extras.length === 0;
+}
+
+/** Compara cada cópia com o plano vivo. Só leitura. */
+export function comparePlanCopies(planPath: string, copyPaths: readonly string[]): PlanCopyComparison[] {
+  const liveRaw = isValidPlanJson(planPath);
+  const live = liveRaw === null ? null : parsePlanObject(liveRaw);
+  return copyPaths.map((path) => {
+    const raw = isValidPlanJson(path);
+    const copy = raw === null ? null : parsePlanObject(raw);
+    const extras = live !== null && copy !== null ? planCopyExtras(live, copy) : null;
+    return { path, name: basename(path), extras, liveUnreadable: live === null, copyUnreadable: copy === null };
+  });
+}
+
 function parsePlanObject(raw: string): Record<string, unknown> | null {
   try {
     const parsed = JSON.parse(raw);
@@ -550,6 +657,31 @@ export function findLatestValidPlanSafeBackup(
   return null;
 }
 
+/** Aviso do `backup-alongside` já com a comparação feita (#17931). */
+function describeAlongside(planPath: string, backups: string[]): string {
+  const compared = comparePlanCopies(planPath, backups);
+  const extra = compared.filter((c) => !isRedundantPlanCopy(c));
+  const cmd = `npx tsx scripts/compare-plan-copies.ts --plan ${planPath}`;
+  const head = `[plan-safe-backup] cópia(s) de conflito de sync ao lado de ${planPath}: ${backups.join(", ")} — o plano vivo foi mantido; `;
+  if (compared.some((c) => c.liveUnreadable)) {
+    const bad = compared.filter((c) => c.copyUnreadable).map((c) => c.name);
+    return (
+      `${head}o plano vivo está ilegível (não é um objeto JSON): nada foi comparado e nenhuma cópia conta como redundante` +
+      `${bad.length > 0 ? ` (cópia(s) também ilegível(is): ${bad.join(", ")})` : ""}. ` +
+      `Recuperar o plano vivo antes de rodar ${cmd} (#10579, #17931).`
+    );
+  }
+  if (extra.length === 0) {
+    return `${head}nenhuma tem nada além dele (conferido campo a campo), nada a mesclar. Arquivar: ${cmd} --archive (#17931).`;
+  }
+  const detail = extra.map((c) =>
+    c.extras === null
+      ? `${c.name}: cópia ilegível`
+      : `${c.name}: ${c.extras.length} campo(s) (${c.extras.slice(0, 5).map((e) => e.path).join(", ")}${c.extras.length > 5 ? ", ..." : ""})`,
+  );
+  return `${head}com algo além dele: ${detail.join("; ")}. Conferir com ${cmd} antes de mesclar (#10579, #17931).`;
+}
+
 /** Mensagem humana (stderr) para os status que exigem atenção; `null` em `clean`. */
 export function describePlanSafeBackupRecovery(planPath: string, r: PlanSafeBackupRecovery): string | null {
   switch (r.status) {
@@ -566,10 +698,7 @@ export function describePlanSafeBackupRecovery(planPath: string, r: PlanSafeBack
         `(${r.backups.join(", ")}) — nada restaurado; recuperar à mão (#10579).`
       );
     case "backup-alongside":
-      return (
-        `[plan-safe-backup] cópia(s) de conflito de sync ao lado de ${planPath}: ${r.backups.join(", ")} — ` +
-        `o plano vivo foi mantido; compare e mescle à mão se o backup tiver estado mais novo (#10579).`
-      );
+      return describeAlongside(planPath, r.backups);
     case "promoted":
       return (
         `[plan-safe-backup] ${planPath} estava ATRÁS de uma cópia de conflito de sync (timeline/pr) — ` +
