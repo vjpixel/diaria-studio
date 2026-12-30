@@ -71,4 +71,4 @@ Verificar `scheduled_publish_time` (Unix seconds) está no futuro e a Page ID ba
 
 ## Migração credentials (#608)
 
-Histórico: até #608, credentials ficavam em `data/.fb-credentials.json` (gitignored). Migração mantém esse arquivo como fallback durante transição. Após N edições estáveis com env-only, deletar o arquivo.
+Histórico: até #608, credentials ficavam em `data/.fb-credentials.json` (gitignored). Migração mantém o JSON como fallback durante transição (hoje em `~/.config/diaria/.fb-credentials.json`, #16377). Após N edições estáveis com env-only, deletar o arquivo.

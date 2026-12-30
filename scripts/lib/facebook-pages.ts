@@ -25,7 +25,7 @@
  * Config sem a chave `pages` → fallback de compat: uma página `diaria`
  * habilitada lendo as env vars de sempre (comportamento pré-#10458).
  *
- * Fallback `data/.fb-credentials.json` (legado) vale SÓ pra página default
+ * Fallback `.fb-credentials.json` (legado; `~/.config/diaria/`, #16377) vale SÓ pra página default
  * (`diaria`) — é a credencial antiga dela, nunca de outra página.
  *
  * Entrada de `06-social-published.json` sem `page` é lida como `diaria`

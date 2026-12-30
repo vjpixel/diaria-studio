@@ -48,7 +48,7 @@ Todos decidem algo com o que leem. Mover a leitura para um processo à parte nã
 | `block-text-question-overnight-autonomous` (Stop) | fim de turno | os mesmos marcadores | nada | não devolve o turno |
 | `pr-create-review` (PostToolUse) | `gh pr create` | marcadores da rodada (effort do review) | `run-log` (no filho) | effort pelo tamanho do diff |
 | `block-pr-create-preflight` | `gh pr create` | pelo filho esperado `check-pr-create-preflight.ts`: `data/sessions/` | nada | avisa |
-| `notify-continuo-askuserquestion` | AskUserQuestion | registro `continuo`, `data/.credentials.json` | nada (manda e-mail) | não avisa |
+| `notify-continuo-askuserquestion` | AskUserQuestion | registro `continuo` (a credencial mora em `~/.config/diaria/.credentials.json`; `data/` só por compatibilidade, #16377) | nada (manda e-mail) | não avisa |
 | `require-writer-context-reads` (PreToolUse Write) | subagente writer | existência dos arquivos de contexto em `data/` | `run-log` (no filho) | não exige |
 | `subagent-review-registry-start`/`-stop` | subagente revisor | `data/sessions/subagent-reviews/` | o registro do revisor | não registra |
 | `block-dispatch-dictated-attribution` | dispatch de subagente (`Agent`/`Task`) | `data/sessions/` e marcadores de `data/overnight/` (há rodada desta sessão?) | `run-log` do bloqueio (no filho) | ver `hasOwnActiveRound` em `scripts/lib/dispatch-round-tmp.mjs` |

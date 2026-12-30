@@ -94,7 +94,7 @@ const SCOPES = [
   // `.readonly` recusa. O scope SEM sufixo é superset do `.readonly`, então
   // substitui em vez de somar — manter os dois só duplicaria o consentimento.
   // Trocar isto EXIGE re-rodar `oauth-setup.ts` e reaprovar no browser: o
-  // token existente em `data/.credentials.json` foi emitido com o scope antigo
+  // token já gravado em `~/.config/diaria/.credentials.json` foi emitido com o scope antigo
   // e não ganha escrita sozinho (falha só na hora do PUT, com 403).
   "https://www.googleapis.com/auth/webmasters",
   // #4063/#4154: Gmail Postmaster Tools. A Brevo só enxerga reclamações de
@@ -119,7 +119,7 @@ const SCOPES = [
   // spamRate que alimenta o breaker da Rampa.
   //
   // Mesma armadilha do #4546 anotada no bloco `webmasters`: o token já emitido
-  // em `data/.credentials.json` NÃO ganha este scope sozinho — sem re-rodar
+  // em `~/.config/diaria/.credentials.json` NÃO ganha este scope sozinho — sem re-rodar
   // este script e reaprovar no browser, a falha só aparece no POST, com 403.
   "https://www.googleapis.com/auth/postmaster.domain",
   // #4704: ler `trafficStats` pela API **v2** (`domainStats:query`), que a v1
@@ -138,7 +138,7 @@ const SCOPES = [
   // Mesma armadilha dos blocos acima, confirmada AO VIVO em 260806: com o token
   // atual, `GET /v2/domains` responde 200 mas `POST /v2/{d}/domainStats:query`
   // devolve 403 `ACCESS_TOKEN_SCOPE_INSUFFICIENT`. O token já emitido em
-  // `data/.credentials.json` NÃO ganha este scope sozinho — exige re-rodar
+  // `~/.config/diaria/.credentials.json` NÃO ganha este scope sozinho — exige re-rodar
   // este script e reaprovar no browser.
   "https://www.googleapis.com/auth/postmaster.traffic.readonly",
   // #4064: enviar o e-mail de alarme de guardrail furado do ramp Clarice
