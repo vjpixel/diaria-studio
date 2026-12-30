@@ -47,13 +47,11 @@ export interface RegressionCheckResult {
   tests: { ran: boolean; passed: boolean | null; summary: string };
   reader_signal: ReaderSignalDelta | null;
   /**
-   * `null` = "não avaliado" (sem dado de CTR suficiente), nunca confundido
-   * com `false` ("avaliado, sem regressão") — achado de review do #7978
-   * (alta confiança): a versão anterior forçava `false` quando
-   * `reader_signal` era `null`, e o texto impresso em `main()` dizia
-   * literalmente "não detectada" nesse caso, indistinguível de um sinal
-   * real que passou. Ausência de dado nunca é evidência de ausência de
-   * regressão.
+   * `null` = "não avaliado", nunca confundido com `false` ("avaliado, sem
+   * regressão"): ausência de dado não é evidência de ausência de regressão.
+   * Vale para tabela vazia (`reader_signal` `null`, #7978) e para
+   * `delta_pp` `null`, quando uma das janelas não tem linha ou aberturas
+   * (#17954).
    */
   reader_regression: boolean | null;
 }
@@ -92,8 +90,13 @@ export function evaluateCalibrationRegression(ctrRows: CtrRow[], appliedAtIso: s
   return {
     tests: testsResult,
     reader_signal: readerSignal,
-    reader_regression: readerSignal !== null ? isReaderRegression(readerSignal) : null,
+    reader_regression: readerSignal !== null && readerSignal.delta_pp !== null ? isReaderRegression(readerSignal) : null,
   };
+}
+
+export function readerRegressionLabel(readerRegression: boolean | null): string {
+  if (readerRegression === null) return "NÃO AVALIADA (sem dado de CTR suficiente — ausência de dado não é evidência de ausência de regressão)";
+  return readerRegression ? "SIM (≥1pp de queda) — revisar manualmente antes de considerar revert-calibration.ts" : "não detectada";
 }
 
 if (isMainModule(import.meta.url)) {
@@ -121,8 +124,7 @@ if (isMainModule(import.meta.url)) {
   } else {
     console.log("  CTR: sem dado suficiente em data/link-ctr-table.csv pra calcular o sinal");
   }
-  const regressionLabel = result.reader_regression === null ? "NÃO AVALIADA (sem dado de CTR suficiente — ausência de dado não é evidência de ausência de regressão)" : result.reader_regression ? "SIM (≥1pp de queda) — revisar manualmente antes de considerar revert-calibration.ts" : "não detectada";
-  console.log(`  regressão de leitor: ${regressionLabel}`);
+  console.log(`  regressão de leitor: ${readerRegressionLabel(result.reader_regression)}`);
   console.log("  Ver docstring deste script — o gatilho de auto-revert por '3 edições sem reconhecimento' é pendência nomeada, não implementada.");
 
   process.exit(exitCodeFor(result, flags.has("skip-tests")));
