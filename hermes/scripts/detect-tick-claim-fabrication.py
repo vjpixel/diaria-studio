@@ -765,6 +765,33 @@ _NON_OWN_CLAIM = re.compile(
 )
 
 
+# #17997: "worktrees/claims de outras sessões (#17977–#17990)" — o claim é de
+# terceiro pelo próprio substantivo, sem "reivindicad* por" nem "tinha claims".
+# Ancorado no keyword, para um claim próprio na mesma cláusula seguir valendo.
+_OTHERS_CLAIM_NOUN = re.compile(
+    r"(?:claims?|reivindica[çc](?:[ãa]o|[õo]es))\s+(?:d[eao]s?\s+)outr[oa]s?\s+"
+    r"(?:sess\w+|rodadas?|coordenador\w*|ticks?|inst[âa]ncias?|agentes?|workers?)\b",
+    re.IGNORECASE,
+)
+
+# Isenção só para a forma do incidente ("cobertas ... em worktrees/claims de
+# outras sessões"). Outras descrições de terceiro alarmam de propósito: cada
+# forma a mais calou fabricação em review. Ela só anula o keyword do
+# substantivo; outro keyword na cláusula ("foram reivindicadas") segue valendo.
+_COVERED_IN_WORKTREES = re.compile(
+    r"\bcobert[ao]s?\b[^.;]*\bem\s+worktrees\s*/\s*$", re.IGNORECASE,
+)
+
+
+# #17997: "... na PR #17989/#17986 e soltou a claim" — a claim solta é a do
+# assunto do parágrafo (#17991), não a da lista de PR logo atrás. Só descarta
+# lista À ESQUERDA introduzida por "PR"; as demais continuam valendo.
+_DROPPED_CLAIM_BEFORE = re.compile(
+    r"\bsolt(?:ou|ei|amos|aram)\s+(?:(?:a|o|as|os|sua|seu)\s+)?$", re.IGNORECASE,
+)
+_PR_LIST_INTRO = re.compile(r"\bPRs?\s+" + _OPT_REPO + r"$", re.IGNORECASE)
+
+
 def _is_negated_claim_keyword(segment: str, keyword_start: int, keyword_text: str) -> bool:
     """True quando um marcador de negação ('não'/'nunca'/'nenhum(a)') aparece
     dentro de `_NEGATION_WINDOW` caracteres imediatamente ANTES do keyword de
@@ -786,6 +813,10 @@ def _is_negated_claim_keyword(segment: str, keyword_start: int, keyword_text: st
     é ausência de claim (#10563). Idem para "sem vaga/espaço/slot para
     (nova) claim" (`_SEM_VAGA_CLAIM`, #15257): o cap barrou a claim."""
     if _NON_OWN_CLAIM.match(segment, keyword_start):
+        return True
+    if _OTHERS_CLAIM_NOUN.match(segment, keyword_start) and _COVERED_IN_WORKTREES.search(
+        segment[:keyword_start]
+    ):
         return True
     if _ABSENT_CLAIM.match(segment, keyword_start):
         return True
@@ -1010,6 +1041,12 @@ def extract_claimed_issue_refs(report_text: str) -> dict[int | str, bool]:
                         kw.start() - lists[0].end() <= _LEADING_MAX_GAP
                     ) and (not before or before[-1] is lists[0]):
                         attached.append(lists[0])
+                    if (
+                        before
+                        and _DROPPED_CLAIM_BEFORE.search(segment[: kw.start()])
+                        and _PR_LIST_INTRO.search(segment[: before[-1].start()])
+                    ):
+                        before = []
                     cand = []
                     db = kw.start() - before[-1].end() if before else None
                     da = after[0].start() - kw.end() if after else None
