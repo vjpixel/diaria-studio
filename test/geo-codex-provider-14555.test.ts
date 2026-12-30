@@ -228,6 +228,8 @@ describe("#14555 — registros do provider codex", () => {
 });
 
 describe("#17991 — model_not_found não sai como falha de autenticação", () => {
+  // `message` é a forma reduzida do erro real gravado no corpo da #17973 (model_not_found). O envelope
+  // `{type, message}` não vem de captura: é o que `parseCodexExecJsonl` lê.
   const modelError = { type: "error", message: '{"error":{"code":"model_not_found","message":"model not supported"}}' };
   const ask = async (events: object[], stderr: string, status: number) => {
     const [rec] = await runCodexGeoCitations(["q1"], "geral", CFG, fakeRunner({ events, stderr, status }));
