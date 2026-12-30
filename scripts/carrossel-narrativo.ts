@@ -47,6 +47,7 @@ import { generateWithGemini } from "./gemini-image.js";
 import { withCodexSlot, withCodexSlotIfAvailable, withCodexSolo, type CodexLockOptions } from "./lib/codex-solo-lock.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { classifyAgyFailure, generateWithAntigravity } from "./antigravity-image.js";
+import { agyBlockReason, agyQuotaBlockPath, recordAgyFailure } from "./lib/agy-quota-block.ts";
 import { LAST_RESORT_GENERATOR, blocksLastResort, resolveImageFallbackForUse, resolveImageGenerator, resolveImageLastResort, runWithImageFallback, type CarouselImageUse, type ImageGeneratorConfig } from "./lib/image-backends.ts";
 import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./lib/paid-image-usage.ts";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
@@ -270,6 +271,8 @@ export interface CarouselImageDeps {
   use?: CarouselImageUse;
   agy?: (sd: object, out: string, cfg: object) => Promise<unknown>;
   agyState?: { exhausted: boolean };
+  /** #15124: arquivo do bloqueio de cota longa. Com `agy` injetado, só vale se vier aqui. */
+  agyQuotaFile?: string;
   codex?: (sd: object, out: string, cfg: object) => Promise<unknown>;
   gemini?: (sd: object, out: string, opts: object) => Promise<unknown>;
   lock?: CodexLockOptions;
@@ -321,7 +324,10 @@ export async function generateCarouselImage(
       }
     };
     const quota = deps.agyState ?? agyState;
+    const quotaFile = deps.agyQuotaFile ?? (deps.agy ? undefined : agyQuotaBlockPath());
     const runAgy = async () => {
+      const blocked = quotaFile ? agyBlockReason(quotaFile) : undefined;
+      if (blocked) throw new Error(blocked);
       if (quota.exhausted) throw new Error("ANTIGRAVITY_QUOTA: cota de imagem do agy esgotada nesta rodada");
       try {
         // O agy não faz 4:5: na pintura única, 1.08 aceita o 3:4 (razão 1,067) e recusa 1:1 e 9:16. A folha
@@ -337,6 +343,7 @@ export async function generateCarouselImage(
         });
       } catch (e) {
         if (agyFailure(e) === "QUOTA") quota.exhausted = true;
+        if (quotaFile) recordAgyFailure((e as Error).message, quotaFile); // #15124
         throw e;
       }
     };

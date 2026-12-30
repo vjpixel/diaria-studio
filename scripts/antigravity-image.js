@@ -11,6 +11,7 @@ import { ALLOWED_ENV_VARS, DENY_RULES, createIsolatedHome, sanitizedEnv, trackTe
 import { checkAspect, parseCliArgs, runWithTreeKill } from './codex-image.js';
 import { exitCodeFor } from './lib/exit-code.js';
 import { agyCauseTag, classifyAgyFailure } from './lib/image-backends.ts';
+import { agyBlockReason, recordAgyFailure } from './lib/agy-quota-block.ts';
 import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 refuseDryRunEntrypoint(import.meta.url, "antigravity-image.js"); // #17821
 
@@ -372,9 +373,12 @@ if (mainPath && fs.realpathSync(mainPath) === fileURLToPath(import.meta.url)) {
     const cfg = JSON.parse(fs.readFileSync('platform.config.json', 'utf8'));
     const sd = JSON.parse(fs.readFileSync(promptPath, 'utf8'));
     if (refs.length) sd.reference_images = [...(sd.reference_images ?? []), ...refs];
+    const blocked = agyBlockReason(); // #15124: 429 longo anterior, direto para a reserva
+    if (blocked) throw new Error(blocked);
     await generateWithAntigravity(sd, outPath, cfg.antigravity ?? {});
     console.log(outPath);
   } catch (error) {
+    recordAgyFailure(error.message);
     console.error(error.message);
     process.exitCode = exitCodeFor(error);
   }
