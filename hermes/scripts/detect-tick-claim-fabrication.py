@@ -784,6 +784,24 @@ _OTHERS_CLAIM_NOUN_REFS = re.compile(
     re.IGNORECASE,
 )
 
+# Tomar posse do claim alheio é claim PRÓPRIO: "assumi/herdei/tomei claims de
+# outras sessões em #N" segue verificado. 3ª pessoa só quando o sujeito é o
+# worker do tick ("a sessão X assumiu" descreve terceiro).
+_OWN_TAKEOVER_BEFORE = re.compile(
+    r"(?:\b(?:assumi|assumimos|herdei|herdamos|tomei|tomamos)"
+    r"|\bworker\s+(?:j[áa]\s+)?(?:assumiu|herdou|tomou))\s+"
+    r"(?:tamb[ée]m\s+)?(?:posse\s+(?:d[eao]s?\s+)?|(?:a|o|as|os)\s+)?(?:\d+\s+)?$",
+    re.IGNORECASE,
+)
+
+
+def _is_others_claim_noun(segment: str, start: int) -> bool:
+    return bool(
+        _OTHERS_CLAIM_NOUN.match(segment, start)
+        and not _OWN_TAKEOVER_BEFORE.search(segment[:start])
+    )
+
+
 # #17997: "... na PR #17989/#17986 e soltou a claim" — a claim solta é a do
 # assunto do parágrafo (#17991), não a da lista mais próxima. Vale só para a
 # associação por proximidade e só quando nenhuma ref vem logo depois do
@@ -828,7 +846,7 @@ def _is_negated_claim_keyword(segment: str, keyword_start: int, keyword_text: st
     (nova) claim" (`_SEM_VAGA_CLAIM`, #15257): o cap barrou a claim."""
     if _NON_OWN_CLAIM.match(segment, keyword_start):
         return True
-    if _OTHERS_CLAIM_NOUN.match(segment, keyword_start):
+    if _is_others_claim_noun(segment, keyword_start):
         return True
     if _ABSENT_CLAIM.match(segment, keyword_start):
         return True
@@ -1093,7 +1111,8 @@ def extract_claimed_issue_refs(report_text: str) -> dict[int | str, bool]:
             for om in _OTHERS_CLAIM_HELD.finditer(segment):
                 others_n.update(_keys_in_span(segment, om.start("refs"), om.end("refs")))
             for om in _OTHERS_CLAIM_NOUN_REFS.finditer(segment):
-                others_n.update(_keys_in_span(segment, om.start("refs"), om.end("refs")))
+                if _is_others_claim_noun(segment, om.start()):
+                    others_n.update(_keys_in_span(segment, om.start("refs"), om.end("refs")))
             covered_n = {
                 _issue_key_at(segment, cm.start(1) - 1, int(cm.group(1)))
                 for cm in _COVERED_BY.finditer(segment)

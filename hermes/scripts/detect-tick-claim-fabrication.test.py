@@ -1300,6 +1300,13 @@ def test_regressao_17997_claims_de_outras_sessoes_e_claim_solta():
         report, set(), True, True, True, set(),
     )["status"] == "not_applicable"
 
+    # Controle: sem tomada de posse própria, segue sem alarmar.
+    for text in (
+        "#17977: não assumi claims de outras sessões.",
+        "A sessão interativa assumiu claims de outras sessões (#17977).",
+    ):
+        assert mod.extract_claimed_issue_refs(text) == {}, text
+
     # Fabricação continua detectada, inclusive em cláusula mista.
     for text, fabricadas in (
         ("Reivindiquei #17977 e #17986 neste tick.", {17977, 17986}),
@@ -1311,6 +1318,11 @@ def test_regressao_17997_claims_de_outras_sessoes_e_claim_solta():
         ("Soltei a claim da issue #17986.", {17986}),
         ("- #17986: implementei e soltei a claim.", {17986}),
         ("#17977: claim registrada, sem conflito com claims de outras sessões.", {17977}),
+        # Tomada de posse de claim alheio é claim próprio.
+        ("Assumi claims de outras sessões em #17977.", {17977}),
+        ("#17977: assumi os claims de outra sessão.", {17977}),
+        ("Herdei a reivindicação de outra rodada (#17977).", {17977}),
+        ("O worker tomou posse dos claims de outras sessões em #17977 e #17986.", {17977, 17986}),
     ):
         refs = mod.extract_claimed_issue_refs(text)
         assert set(refs) == fabricadas, (text, refs)
