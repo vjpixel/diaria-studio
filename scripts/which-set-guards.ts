@@ -41,8 +41,9 @@
  * o motor de glob (`matchesGlob`) em vez de duplicá-lo.
  *
  * Uso:
- *   npx tsx scripts/which-set-guards.ts                    # git diff contra origin/master (fallback master)
- *   npx tsx scripts/which-set-guards.ts --base master
+ *   npx tsx scripts/which-set-guards.ts                    # commits contra origin/master (fallback master)
+ *                                                          # + staged, não staged e não rastreados
+ *   npx tsx scripts/which-set-guards.ts --base master      # só o que está commitado
  *   npx tsx scripts/which-set-guards.ts --files a.ts,b.ts
  *   npx tsx scripts/which-set-guards.ts --json
  *
@@ -434,9 +435,25 @@ export function formatReport(report: SetGuardReport): string {
   );
 }
 
+function gitPaths(args: readonly string[], cwd?: string): string[] {
+  // `-z`: sem ele o git põe aspas e escapes em nome com acento.
+  const out = execFileSync("git", [...args, "-z"], { encoding: "utf8", cwd, maxBuffer: 32 * 1024 * 1024 });
+  return out.split("\0").filter(Boolean);
+}
+
 function changedPathsFromGit(base: string): string[] {
-  const out = execFileSync("git", ["diff", "--name-only", `${base}...HEAD`], { encoding: "utf8" });
-  return out.split("\n");
+  return gitPaths(["diff", "--name-only", `${base}...HEAD`]);
+}
+
+/** Staged, não staged e não rastreados (sem os ignorados), relativos à raiz do repo. */
+function workingTreePaths(): string[] {
+  // `ls-files` só enxerga abaixo do cwd: roda na raiz.
+  const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  return [
+    ...gitPaths(["diff", "--name-only", "--cached"], root),
+    ...gitPaths(["diff", "--name-only"], root),
+    ...gitPaths(["ls-files", "--others", "--exclude-standard"], root),
+  ];
 }
 
 /** `origin/master` preferido, `master` como fallback — mesmo padrão de `resolveBaseRef` em
@@ -474,8 +491,10 @@ function main(): void {
         );
       }
       paths = values.files.split(",");
+    } else if (values.base !== undefined) {
+      paths = changedPathsFromGit(values.base);
     } else {
-      paths = changedPathsFromGit(values.base ?? resolveDefaultBase());
+      paths = [...new Set([...changedPathsFromGit(resolveDefaultBase()), ...workingTreePaths()])];
     }
     const report = matchingSetGuards(paths);
     if (flags.has("json")) {

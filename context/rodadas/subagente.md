@@ -55,7 +55,7 @@ aplicar em escala e sem PR, e devolva o diff e o teste. Depois disso você para.
 ## Testes, sempre em primeiro plano
 
 1. `npx tsc --noEmit` e `npx tsx scripts/typecheck-ratchet.ts` (cobre `test/`).
-2. `npx tsx scripts/which-set-guards.ts`: aponta guards que varrem conjuntos e podem mudar de veredito sem aparecer no diff. Ele compara commits: rodar **depois do commit e antes do push**, ou antes do commit com `--files a.ts,b.ts`.
+2. `npx tsx scripts/which-set-guards.ts`: aponta guards que varrem conjuntos e podem mudar de veredito sem aparecer no diff. Sem argumentos, vale antes ou depois do commit (inclui o que ainda não foi commitado).
 3. `npm run test:file -- test/a.test.ts test/b.test.ts`, com os testes que você tocou, os do código que mudou e os do passo 2.
 
 Nunca `npm test` nem a suíte completa: a CI faz isso.
