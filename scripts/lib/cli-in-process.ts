@@ -138,3 +138,21 @@ export function fatalAsExit2<A extends unknown[]>(fn: (...args: A) => unknown): 
     }
   };
 }
+
+/**
+ * Contrato de crash do `runMain` (`exit-handler.ts`: `[error] msg` + stack no
+ * stderr, `exitCode` 1), para o `main` síncrono de um CLI que o usa, rodado
+ * in-process (#14599). O `CliExitSignal` passa intacto.
+ */
+export function asRunMain<A extends unknown[]>(fn: (...args: A) => unknown): (...args: A) => unknown {
+  return (...args: A) => {
+    try {
+      return fn(...args);
+    } catch (e) {
+      if (e instanceof CliExitSignal) throw e;
+      console.error("[error]", e instanceof Error ? e.message : String(e));
+      if (e instanceof Error && e.stack) console.error(e.stack);
+      process.exitCode = 1;
+    }
+  };
+}

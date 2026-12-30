@@ -80,10 +80,13 @@ export interface Convidado {
   nome: string | null;
 }
 
+/** `ja-convidado` só existe quando há lista de onda anterior (#17288). */
+export type Excluidos = Record<Motivo, number> & { "ja-convidado"?: number };
+
 export interface Resultado {
   inscritos: number;
   convidados: Convidado[];
-  excluidos: Record<Motivo, number>;
+  excluidos: Excluidos;
   checagens: Pick<Fontes, "lgpd" | "kitDiariaTotalConferido"> & { beehiiv_snapshot: string };
 }
 
@@ -198,6 +201,35 @@ export function montarConvite(f: Fontes): Resultado {
   };
 }
 
+/**
+ * E-mails da lista que `list-convite-aula.ts --out` gravou numa onda anterior.
+ * Arquivo ausente, vazio ou fora do formato lança: nunca vale como "ninguém
+ * para excluir". A mensagem não repete o conteúdo (dado pessoal).
+ */
+export function lerOndaAnterior(caminho: string): string[] {
+  let lista: { convidados?: unknown } | null;
+  try {
+    lista = JSON.parse(readFileSync(caminho, "utf8"));
+  } catch (e) {
+    // A mensagem do JSON.parse cita trechos do arquivo: só o código do fs sai.
+    const codigo = (e as NodeJS.ErrnoException).code ?? "JSON inválido";
+    throw new Error(`lista da onda anterior ilegível (${codigo}): ${caminho}; nenhuma lista gerada`);
+  }
+  const convidados = lista?.convidados;
+  exigir(Array.isArray(convidados) && convidados.length > 0, `lista da onda anterior sem convidados: ${caminho}`);
+  return (convidados as Partial<Convidado>[]).map((c) => {
+    exigir(typeof c?.email === "string" && c.email.includes("@"), `lista da onda anterior com convidado sem e-mail: ${caminho}`);
+    return c!.email!;
+  });
+}
+
+/** Tira dos convidados quem já está numa onda anterior. @pure */
+export function excluirJaConvidados(r: Resultado, emails: string[]): Resultado {
+  const ja = chaves(emails);
+  const convidados = r.convidados.filter((c) => !ja.has(chaveEmail(c.email)));
+  return { ...r, convidados, excluidos: { ...r.excluidos, "ja-convidado": r.convidados.length - convidados.length } };
+}
+
 /** `sem-campo` é a aula de 17/12; a onda seguinte usa a data da turma. @pure */
 export function slugTurma(turma: string): string {
   return turma === TURMA_SEM_CAMPO ? "1712" : `${turma.slice(8, 10)}${turma.slice(5, 7)}`;
@@ -227,7 +259,7 @@ const PROVEDOR_MICROSOFT = /@(hotmail|outlook|live|msn)\./i;
 export function resumo(r: Resultado): {
   inscritos: number;
   convidados: number;
-  excluidos: Record<Motivo, number>;
+  excluidos: Excluidos;
   checagens: Resultado["checagens"];
   hotmail_outlook: number;
 } {

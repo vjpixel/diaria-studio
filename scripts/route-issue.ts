@@ -47,7 +47,8 @@
  * `--reason` é **obrigatório** pra `--track bloqueada` e `--track agendada`
  * (#7270/#7288 — bloqueio/agendamento sem motivo registrado é o padrão que
  * as duas issues corrigiram); opcional pros demais tracks. `--until` só é
- * aceito (e exigido) com `--track agendada`.
+ * aceito (e exigido) com `--track agendada`, e opcional com `fora-de-rodada`
+ * que aplica `on-hold` (#17903).
  *
  * `--until AAAA-MM-DD` é um dia do calendário de Brasília (America/Sao_Paulo,
  * #10947): a issue volta à fila à meia-noite BRT desse dia. Às 22:30 BRT de
@@ -95,6 +96,13 @@
  * `--track agendada --until {data do próximo evento}`: o resíduo espera um
  * evento, não uma sessão (`detectLiveExecutionResidue`). `--force` bypassa,
  * para o resíduo que exige de fato o editor presente numa sessão.
+ *
+ * ## `fora-de-rodada` com `on-hold` grava `Vencimento:` (#17903)
+ *
+ * Quando o roteamento aplica `on-hold`, o corpo ganha a linha que o
+ * `on-hold-vencimento-alarm.ts` lê: `Vencimento: AAAA-MM-DD` com `--until`,
+ * senão `Vencimento: sem data` (linha já existente fica como está). Falha ao
+ * gravar não desfaz o roteamento: sai `warning`.
  *
  * ## `--motivo` (#6197 item 2 — label específica vs genérica)
  *
@@ -275,6 +283,7 @@ import {
 import {
   clearWaitUntilMarkerOnIssue,
   computeWaitUntilMarkerDate,
+  editIssueBody,
   removeWaitUntilMarker,
   syncWaitUntilMarkerOnIssue,
   upsertWaitUntilMarker,
@@ -282,6 +291,7 @@ import {
 import { formatExecutionBlockMarker, latestDecisionFor, type SessionKind } from "./lib/issue-decisions.ts";
 import { isTrustedCommentAuthor } from "./lib/trusted-comment-author.ts";
 import { parseDependsOn } from "./lib/issue-depends-on.ts";
+import { upsertVencimentoLine } from "./lib/on-hold-vencimento-alarm.ts";
 import {
   detectAlarmShelving,
   detectIgnoredDecision,
@@ -589,8 +599,10 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
   if (track === "agendada" && !until) {
     return failResult(`--track agendada exige --until AAAA-MM-DD (sem data não há como produzir esse vereditado).`);
   }
-  if (track !== "agendada" && until) {
-    return failResult(`--until só é aceito com --track agendada (recebido --track ${track}).`);
+  if (track !== "agendada" && track !== "fora-de-rodada" && until) {
+    return failResult(
+      `--until só é aceito com --track agendada ou fora-de-rodada com on-hold (recebido --track ${track}).`,
+    );
   }
   if (options.dependsOn !== undefined && track !== "bloqueada") {
     return failResult(`--depends-on só é aceito com --track bloqueada (recebido --track ${track}).`);
@@ -798,6 +810,20 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
     ? { add: basePlan.add, remove: [...basePlan.remove, DECISION_PROVENIENCE_LABEL] }
     : basePlan;
 
+  // #17903 — só quem aplica `on-hold` grava `Vencimento:`.
+  const onHold = plan.add.includes("on-hold");
+  let vencimento: string | undefined;
+  if (track === "fora-de-rodada" && until) {
+    if (!onHold) {
+      return failResult(
+        `--until com --track fora-de-rodada só vale quando o roteamento aplica on-hold (--motivo ${motivo} não aplica).`,
+      );
+    }
+    const error = vencimentoUntilError(until, now);
+    if (error) return failResult(error);
+    vencimento = computeWaitUntilMarkerDate(until);
+  }
+
   // Passo 0 (#8230) — dry-run: projeta o estado PÓS-escrita (labels + corpo
   // com o marcador `aguardando-ate:` já aplicado/removido) e roda
   // `classifyExecTrack` sobre a projeção ANTES de escrever qualquer coisa.
@@ -919,6 +945,26 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
     markerAction = clearResult.action;
   }
 
+  // #17903 — relê o corpo (o passo 2 pode tê-lo editado). Falha aqui vira
+  // aviso: labels já valem, e o alarme semanal cobra a linha que faltar.
+  let vencimentoWarning: string | null = null;
+  if (onHold) {
+    const current = fetchIssueState(issue, cwd, ghRun);
+    let failure = current.ok ? null : current.error;
+    if (current.ok) {
+      const nextBody = upsertVencimentoLine(current.data.body, vencimento);
+      if (nextBody !== current.data.body) {
+        const edited = editIssueBody(issue, nextBody, cwd, ghRun);
+        if (!edited.ok) failure = edited.error;
+      }
+    }
+    if (failure !== null) {
+      vencimentoWarning =
+        `linha "Vencimento: ${vencimento ?? "sem data"}" não confirmada no corpo da issue ${issueLabel}: ${failure}. ` +
+        "O roteamento segue; confira o corpo (#17903).";
+    }
+  }
+
   // Passo 3 — comentário com dedup.
   // Mesma data que o marcador recebeu (dia BRT arredondado pra cima, #10947)
   // — o `slice` do ISO UTC podia citar no comentário um dia diferente.
@@ -986,6 +1032,7 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
         markerAction,
         commentAction: "failed",
         validated: false,
+        ...(vencimentoWarning ? { warning: vencimentoWarning } : {}),
         error: `falha ao comentar na issue ${issueLabel}: ${res.stderr.trim() || "gh issue comment falhou"}`,
       };
     }
@@ -1002,6 +1049,7 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
       markerAction,
       commentAction,
       validated: false,
+      ...(vencimentoWarning ? { warning: vencimentoWarning } : {}),
       error: `falha ao reler estado da issue ${issueLabel} pra validação: ${fetchedAfter.error}`,
     };
   }
@@ -1031,6 +1079,7 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
       commentAction,
       validated: false,
       resolvedTrack,
+      ...(vencimentoWarning ? { warning: vencimentoWarning } : {}),
       error:
         `validação pós-escrita falhou na issue ${issueLabel}: pedido --track ${track}` +
         (vagueDeferralUntilIso ? ` (esperado "${expectedTrack}" por #6272, deferimento vago com marcador)` : "") +
@@ -1062,7 +1111,7 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
   const warning =
     track === "bloqueada" && options.dependsOn === undefined && (!options.motivo || options.motivo === "execucao")
       ? detectOtherMachineOnlyBlock(reasonTrimmed)
-      : null;
+      : vencimentoWarning;
 
   return {
     ok: true,
@@ -1172,6 +1221,19 @@ export function validateUntilForAgendada(until: string, now: Date): string | nul
   return null;
 }
 
+/** #17903 — `--until` de `fora-de-rodada` vira `Vencimento:`; data de hoje ou
+ * passada já nasceria vencida no alarme. */
+function vencimentoUntilError(until: string, now: Date): string | null {
+  let ymd: string;
+  try {
+    ymd = computeWaitUntilMarkerDate(until);
+  } catch (err) {
+    return `--until inválido: ${(err as Error).message}`;
+  }
+  const dueMs = waitUntilDayStartMs(ymd);
+  return dueMs !== null && dueMs > now.getTime() ? null : `--until ${until} recusado: use uma data futura.`;
+}
+
 /** `matched` de `classifyExecTrackWithRule` em texto pra mensagem de recusa
  * (#10947: a recusa não dizia qual label venceu). */
 function describeMatchedRule(matched: string): string {
@@ -1198,7 +1260,7 @@ function failResult(error: string): RouteIssueResult {
 export interface ForCreateOptions {
   track: RouteTrack;
   motivo?: RouteMotivo;
-  /** Só válido (e obrigatório) com `track === "agendada"` — mesmo contrato
+  /** Obrigatório com `track === "agendada"`, opcional com `fora-de-rodada` — mesmo contrato
    * de `RouteIssueOptions.until`. */
   until?: string;
   /** Corpo pretendido da issue nova — só usado (e só relevante) quando
@@ -1239,12 +1301,21 @@ export function routeIssueForCreate(options: ForCreateOptions): ForCreateResult 
   if (options.track === "agendada" && !options.until) {
     return { ok: false, labels: [], body: options.body ?? "", error: `--track agendada exige --until AAAA-MM-DD.` };
   }
-  if (options.track !== "agendada" && options.until) {
-    return { ok: false, labels: [], body: options.body ?? "", error: `--until só é aceito com --track agendada (recebido --track ${options.track}).` };
+  if (options.track !== "agendada" && options.track !== "fora-de-rodada" && options.until) {
+    return { ok: false, labels: [], body: options.body ?? "", error: `--until só é aceito com --track agendada ou fora-de-rodada com on-hold (recebido --track ${options.track}).` };
   }
   const labels = labelsForNewIssue(options.track, options.motivo);
   if (options.track !== "agendada") {
-    return { ok: true, labels, body: options.body ?? "" };
+    const body = options.body ?? "";
+    if (!labels.includes("on-hold")) {
+      return options.until
+        ? { ok: false, labels: [], body, error: `--until com --track fora-de-rodada só vale quando o roteamento aplica on-hold.` }
+        : { ok: true, labels, body };
+    }
+    if (!options.until) return { ok: true, labels, body: upsertVencimentoLine(body) };
+    const error = vencimentoUntilError(options.until, new Date());
+    if (error) return { ok: false, labels: [], body, error };
+    return { ok: true, labels, body: upsertVencimentoLine(body, computeWaitUntilMarkerDate(options.until)) };
   }
   const ymd = computeWaitUntilMarkerDate(options.until as string);
   return { ok: true, labels, body: upsertWaitUntilMarker(options.body, ymd) };
@@ -1414,6 +1485,7 @@ export const CLI_SPEC: CliSpec = {
     "  [--until AAAA-MM-DD] [--depends-on N] [--sessao continuo|overnight|develop] [--triaged-at <iso>]",
     "  [--override-newer <motivo>] [--override-decision <motivo>] [--override-unblock <motivo>]",
     "  [--origem desbloqueia] [--override-reroute <motivo>] [--force] [--keep-claim] [--clear-decision-label] [--session-id ID] [--help | -h]",
+    "  --until: com --track agendada (obrigatório) ou fora-de-rodada com on-hold (vira `Vencimento:`, #17903)",
     "  --clear-decision-label: só com --track overnight|develop; remove decisao-registrada (decisão parcial, #14557)",
     "uso: npx tsx scripts/route-issue.ts --for-create --track {track} [--motivo <m>] [--until AAAA-MM-DD] [--body <texto>]",
     "",

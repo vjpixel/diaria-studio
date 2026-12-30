@@ -37,7 +37,7 @@
  * suficiente para alterar a decisão — `ensureAlarmIssue` comenta com o corpo
  * atualizado em vez de reusar em silêncio.
  */
-import type { DmarcEnforcementReport } from "../dmarc-enforcement-engine.ts";
+import { formatExcludedCohort, type DmarcEnforcementReport } from "../dmarc-enforcement-engine.ts";
 import type { AlarmFinding } from "./alarm-issues.ts";
 
 export const DMARC_ENFORCEMENT_CHECK = "dmarc-enforcement";
@@ -91,6 +91,8 @@ export function toAlarmFindings(report: DmarcEnforcementReport): AlarmFinding[] 
     `| bounce cumulativo | ${fmtPct(decision.bounceRatePct)} (${report.signals.bouncedCount}/${report.signals.totalConsidered}) |`,
     `| complaint cumulativo | ${fmtPct(decision.complaintRatePct)} (${report.signals.complainedCount}/${report.signals.totalConsidered}) |`,
     `| maturidade do domínio | ${report.signals.daysSinceFirstSend ?? "sem broadcast completado"} dia(s) |`,
+    "",
+    `Nas taxas acima, ${formatExcludedCohort(report.excludedBotSignups)}.`,
     "",
     "Motivos do motor:",
     ...decision.reasons.map((r) => `- ${r}`),

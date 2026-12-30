@@ -273,6 +273,13 @@ Que o limite longo seja semanal é leitura provável, **não confirmada**, e o
 tamanho dele (quantas imagens cabem) ainda será medido (#17893). Teste e
 produção dividem a mesma cota.
 
+No 429 com prazo acima de 6 h, a máquina anota o prazo em
+`~/.cache/diaria-agy-quota.json` (#15124, `scripts/lib/agy-quota-block.ts`) e,
+até lá, o É IA?, o 2:1, o 4:5 e o carrossel nem chamam o `agy`: vão direto para
+a reserva, com `ANTIGRAVITY_QUOTA_BLOCKED` em `details.causa`. Prazo curto ou
+ilegível não bloqueia. O arquivo é por máquina e expira sozinho; se a cota
+voltar antes (mudança de plano), apagar o arquivo.
+
 Quando o `agy` falha e a reserva assume (É IA?, `eia-compose.ts`; 2:1 e 4:5,
 `image-generate.ts`), o evento em `data/run-log.jsonl` traz o fim do erro em
 `details.causa` e, no 429 com prazo, `details.reset_after` (também na mensagem).

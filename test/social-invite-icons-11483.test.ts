@@ -53,7 +53,7 @@ describe("#11483 — SOCIAL_INVITE no formato de ícones", () => {
   });
 
   it("o stitch costura o convite novo como último parágrafo do PARA ENCERRAR", () => {
-    const out = buildParaEncerrar({ slotA: "Texto de apoio qualquer." }, null, undefined, "codex");
+    const out = buildParaEncerrar({ slotA: "Texto de apoio qualquer." }, null, undefined, {});
     assert.ok(out.trimEnd().endsWith(SOCIAL_INVITE));
   });
 });

@@ -153,7 +153,7 @@ function fetchIssueBody(
   return { ok: true, body: stripGhJqTrailingNewline(res.stdout) };
 }
 
-function editIssueBody(
+export function editIssueBody(
   issueNumber: number,
   body: string,
   cwd: string,

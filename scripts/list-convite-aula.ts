@@ -8,10 +8,15 @@
  * Uso:
  *   npx tsx scripts/list-convite-aula.ts                       # só contagens (ensaio)
  *   npx tsx scripts/list-convite-aula.ts --out data/convite-aula/1712.json
+ *   npx tsx scripts/list-convite-aula.ts --turma 2027-01-14 \
+ *     --onda-anterior data/convite-aula/1712.json --out data/convite-aula/1401.json
  *
  *   --help      mostra o uso e sai 0.
  *   --turma T   `sem-campo` (default, aula de 17/12) ou AAAA-MM-DD.
  *   --out PATH  grava a lista (dado pessoal): `data/` ou fora do repo.
+ *   --onda-anterior PATH  lista gravada por `--out` numa onda já enviada; quem
+ *               está nela sai, contado em `excluidos["ja-convidado"]` (#17288).
+ *               Repetível. Não pode ser o mesmo arquivo do `--out`.
  *
  * A tela mostra só contagens. Precisa de `KIT_API_KEY`, `KIT_CURSOS_API_KEY`,
  * `BREVO_DIARIA_API_KEY` e de `data/` (registro de pedidos de exclusão e
@@ -21,7 +26,7 @@
  */
 
 import "dotenv/config";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,8 +34,10 @@ import { brevoGet } from "./lib/brevo-client.ts";
 import { findUnknownFlags, isMainModule } from "./lib/cli-args.ts";
 import { parseApoioGateEditorEmails } from "./lib/apoio-gate-editor-emails.ts";
 import {
+  excluirJaConvidados,
   lerContatosBrevo,
   lerKitDiaria,
+  lerOndaAnterior,
   lerSnapshotBeehiiv,
   linkAssinatura,
   montarConvite,
@@ -51,19 +58,21 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export interface Args {
   turma: string;
   out?: string;
+  ondasAnteriores?: string[];
 }
 
 /** @pure */
 export function parseArgsConvite(argv: string[]): Args {
-  const unknown = findUnknownFlags(argv, ["turma", "out"]);
+  const unknown = findUnknownFlags(argv, ["turma", "out", "onda-anterior"]);
   if (unknown.length > 0) throw new Error(`flag desconhecida: ${unknown.join(", ")}`);
   const out: Args = { turma: TURMA_SEM_CAMPO };
   for (let i = 0; i < argv.length; i++) {
     const [flag, inline] = argv[i].split(/=(.*)/s);
-    if (flag !== "--turma" && flag !== "--out") throw new Error(`argumento inesperado na posição ${i + 1}`);
+    if (flag !== "--turma" && flag !== "--out" && flag !== "--onda-anterior") throw new Error(`argumento inesperado na posição ${i + 1}`);
     const v = inline ?? argv[++i];
     if (!v || v.startsWith("--")) throw new Error(`${flag} exige um valor`);
     if (flag === "--out") out.out = v;
+    else if (flag === "--onda-anterior") (out.ondasAnteriores ??= []).push(v);
     else if (ehTurmaValida(v)) out.turma = v;
     else throw new Error(`--turma deve ser AAAA-MM-DD ou ${TURMA_SEM_CAMPO}`);
   }
@@ -115,6 +124,9 @@ export async function coletarFontes(turma: string): Promise<Fontes> {
   };
 }
 
+/** Caminho real quando o arquivo existe (`data/` é symlink). */
+const real = (p: string): string => (existsSync(p) ? realpathSync(p) : p);
+
 export async function run(
   argv: string[],
   deps: {
@@ -126,14 +138,20 @@ export async function run(
 ): Promise<number> {
   const log = deps.log ?? ((s: string) => process.stdout.write(`${s}\n`));
   if (argv.includes("--help")) {
-    log("Uso: npx tsx scripts/list-convite-aula.ts [--turma T] [--out data/caminho.json]");
+    log("Uso: npx tsx scripts/list-convite-aula.ts [--turma T] [--out data/caminho.json] [--onda-anterior data/anterior.json]");
     return 0;
   }
   let args: Args;
   let outPath: string | null;
+  let anteriores: string[];
   try {
     args = parseArgsConvite(argv);
     outPath = args.out !== undefined ? resolveInscritosOutPath(args.out, deps.root ?? ROOT) : null;
+    anteriores = (args.ondasAnteriores ?? []).map((p) => resolve(deps.root ?? ROOT, p));
+    // O --out é apagado antes da leitura: nunca pode ser a lista já enviada.
+    if (outPath && anteriores.some((p) => real(p) === real(outPath!))) {
+      throw new Error("--out não pode ser o mesmo arquivo de --onda-anterior");
+    }
   } catch (e) {
     process.stderr.write(`[list-convite-aula] ${(e as Error).message}\n`);
     return 2;
@@ -141,7 +159,10 @@ export async function run(
   try {
     // Lista de uma execução anterior não pode sobreviver a uma checagem que falhou.
     if (outPath) rmSync(outPath, { force: true });
-    const r = montarConvite(await (deps.coletar ?? coletarFontes)(args.turma));
+    // Antes das APIs: lista anterior ruim falha sem gastar leitura nenhuma.
+    const jaConvidados = anteriores.flatMap(lerOndaAnterior);
+    const todos = montarConvite(await (deps.coletar ?? coletarFontes)(args.turma));
+    const r = anteriores.length > 0 ? excluirJaConvidados(todos, jaConvidados) : todos;
     const link = linkAssinatura(args.turma);
     const gerado_em = (deps.now ?? (() => new Date().toISOString()))();
     if (outPath) {

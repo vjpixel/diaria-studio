@@ -349,6 +349,45 @@ export interface DesbloqueioCandidate {
    * ler antes de pular; não muda o status nem vira pergunta.
    */
   comentariosPosteriores: number;
+  /**
+   * #17902 — épicos citados no corpo ("Parte do épico #N") de uma issue que
+   * só está parada por `depends-on` aberto: o playbook lê o épico antes de
+   * concluir "segue esperando". `[]` nos demais casos. Números do mesmo repo
+   * da candidata; não muda o status.
+   */
+  epicosAConferir: number[];
+}
+
+const EPICO_CITADO_RE =
+  /\bparte\s+d[oe]s?\s+[*_]*(?:é|e)picos?[\s*_:]*(\[?#\d+(?:\]\([^)]*\))?(?:[*_]*(?:\s*,\s*|\s+e\s+)[*_]*\[?#\d+(?:\]\([^)]*\))?)*)/gi;
+
+/** #17902 — números dos épicos citados como "Parte do épico #N" (ou "dos
+ * épicos #1 e #2"), sem repetição. */
+export function parseEpicosCitados(body: string | null | undefined, excluir?: number): number[] {
+  const nums = [...(body ?? "").matchAll(EPICO_CITADO_RE)].flatMap((m) =>
+    // O `(...)` de um link sai antes: a URL pode ter âncora `#123`.
+    [...m[1].replace(/\]\([^)]*\)/g, "").matchAll(/#(\d+)/g)].map((n) => Number(n[1])),
+  );
+  return [...new Set(nums)].filter((n) => n > 0 && n !== excluir);
+}
+
+/** Label de bloqueio ou adiamento que não é a da própria dependência. */
+function temBloqueioIndependente(labels: readonly string[]): boolean {
+  return labels.some(
+    (label) =>
+      label !== "dependencia-aberta" &&
+      (BLOCKED_LABELS_SET.has(label) || label === "not-this-week" || label === "next-month"),
+  );
+}
+
+/** #17902 — ver `DesbloqueioCandidate.epicosAConferir`. Só dependência
+ * confirmada aberta: estado não lido (`missing`) não é "esperando". */
+function epicosAConferirDe(input: DesbloqueioIssueInput, executionBlock: ExecutionBlock | null): number[] {
+  const aberta =
+    parseDependsOn(input.body, input.number).some((n) => input.bodyDependencyStates?.get(n) === "open") ||
+    (executionBlock?.condicao.tipo === "depends_on" && input.dependencyState === "open");
+  if (!aberta || temBloqueioIndependente(input.labels)) return [];
+  return parseEpicosCitados(input.body, input.number);
 }
 
 /** #12546 — o último comentário da thread, como o CLI o lê do `gh`. */
@@ -559,6 +598,7 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
       semMudancaDesdeUltimaRevisao: false,
       jaRoteadaDesdeDecisao: false,
       comentariosPosteriores: 0,
+      epicosAConferir: [],
     };
   }
 
@@ -668,6 +708,7 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
     jaRoteadaDesdeDecisao,
     comentariosPosteriores:
       status === "ja-destravada" || status === "acao-adiada" ? contarComentariosPosteriores(input.comments) : 0,
+    epicosAConferir: status === "reivindicada" ? [] : epicosAConferirDe(input, executionBlock),
   };
 }
 
@@ -799,10 +840,7 @@ function decideStatus(args: {
 
   // #16350 — o corpo só explica a label dedicada de dependência.
   // Outros bloqueios e adiamentos precisam de avaliação independente.
-  const bloqueioIndependente = input.labels.some((label) =>
-    label !== "dependencia-aberta" &&
-    (BLOCKED_LABELS_SET.has(label) || label === "not-this-week" || label === "next-month")
-  );
+  const bloqueioIndependente = temBloqueioIndependente(input.labels);
   // Sem marcador de bloqueio, o corpo também documenta a condição.
   // Só todas fechadas tornam o bloqueio obsoleto; estado não lido nunca libera.
   const bodyDeps = escopo === "bloqueada" ? parseDependsOn(input.body, input.number) : [];
