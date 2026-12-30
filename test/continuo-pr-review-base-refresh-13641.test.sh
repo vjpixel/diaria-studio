@@ -35,6 +35,11 @@ case "$script" in
       merge-lock-acquire) echo acquire >> "$EVENTS_LOG" ;;
       merge-lock-release) echo release >> "$EVENTS_LOG" ;;
     esac; exit 0 ;;
+  scripts/check-continuo-update-branch.ts)
+    if [ -f "$WORKDIR_FAKE/guard-rc" ]; then
+      cat "$WORKDIR_FAKE/guard-out"; exit "$(cat "$WORKDIR_FAKE/guard-rc")"
+    fi
+    echo '{"allow":true}'; exit 0 ;;
   scripts/gh-pr-update-branch.ts)
     echo "update-branch:$*" >> "$EVENTS_LOG"
     if [ -f "$WORKDIR_FAKE/update-conflict" ]; then
@@ -78,7 +83,7 @@ run_pr() {
     echo "RC=$rc MERGED=$MERGED BASE_REFRESHED=$BASE_REFRESHED" > "$WORKDIR/counters.txt"
   )
 }
-reset() { : > "$EVENTS_LOG"; : > "$WORKDIR/infra.jsonl"; rm -f "$WORKDIR/compare-fail" "$WORKDIR/update-conflict"; }
+reset() { : > "$EVENTS_LOG"; : > "$WORKDIR/infra.jsonl"; rm -f "$WORKDIR/compare-fail" "$WORKDIR/update-conflict" "$WORKDIR/guard-rc" "$WORKDIR/guard-out"; }
 EVENTS_LOG="$WORKDIR/events.log"
 
 # 1. Base andou: sem merge, update-branch na hora, preso ao HEAD revisado,
@@ -117,6 +122,21 @@ reset; echo 1 > "$WORKDIR/behind"
 run_pr 11 vjpixel/diaria-design
 assert_eq "design: update-branch com --repo do design" \
   "$(grep -c '^update-branch:--pr 11 --expected-head head-of-11 --no-wait --repo vjpixel/diaria-design$' "$EVENTS_LOG")" "1"
+
+# 6. #17974: PR em trem aberto / issue de outra sessão: nenhum commit na branch.
+reset; echo 2 > "$WORKDIR/behind"; echo 1 > "$WORKDIR/guard-rc"
+echo '{"allow":false,"cause":"claim","reason":"x"}' > "$WORKDIR/guard-out"
+run_pr 12
+assert_eq "segura: sem update-branch" "$(grep -c '^update-branch:' "$EVENTS_LOG")" "0"
+assert_eq "segura: sem merge, tick segue" "$(cat "$WORKDIR/counters.txt")" "RC=0 MERGED=0 BASE_REFRESHED=0"
+assert_eq "segura: registrada no log" "$(grep -c 'base_refresh_held_rc=1' "$WORKDIR/infra.jsonl")" "1"
+
+# 7. #17974: consulta falhou (ou o checker quebrou): também não atualiza.
+for rc in 3 1; do
+  reset; echo 2 > "$WORKDIR/behind"; echo "$rc" > "$WORKDIR/guard-rc"; echo "boom" > "$WORKDIR/guard-out"
+  run_pr 13
+  assert_eq "falha rc=$rc: sem update-branch" "$(grep -c '^update-branch:' "$EVENTS_LOG")" "0"
+done
 
 [ "$FAILED" -eq 0 ] || { echo FALHOU; exit 1; }
 echo "TODOS OS TESTES PASSARAM"

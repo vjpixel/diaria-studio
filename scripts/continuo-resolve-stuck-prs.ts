@@ -19,6 +19,8 @@
  * master, que recebeu o master antes de conflitar (`update-branch` com
  * `expected_head_sha`: se a branch mudou depois da leitura, o GitHub recusa).
  *
+ * Nenhum dos dois age se `guardUpdateBranch` recusar (#17974).
+ *
  * Toda leitura que falha vira "desconhecido" (`null`), e a lógica pura trata
  * desconhecido como "não age" — nunca fecha PR por falha de rede.
  */
@@ -52,6 +54,7 @@ import { addPrLabelsRest } from "./lib/gh-pr-safe-edit.ts";
 import { evaluatePrRetido } from "./lib/pr-retido-para-editor.ts";
 import { classifyChangedPaths } from "./lib/sensitive-path-guard.ts";
 import { classifyUpdateBranchResponse, updateBranchApiArgs } from "./gh-pr-update-branch.ts";
+import { guardUpdateBranch } from "./check-continuo-update-branch.ts";
 import { CI_FIX_ATTEMPTED_LABEL } from "./lib/continuo-ci-fixer-eligibility.ts";
 import { labelSince } from "./list-continuo-escalation-queue.ts";
 import { prClaimIssues } from "./lib/pr-create-claim-check.ts";
@@ -325,6 +328,14 @@ function main(): void {
       if (action.kind === "skip") {
         console.error(`${LOG} PR #${raw.number}: skip (${action.reason})`);
         continue;
+      }
+      // #17974: trem aberto ou issue de outra sessão → nenhum commit nesta branch.
+      if (action.kind === "update_branch" || action.kind === "refresh_branch") {
+        const guard = guardUpdateBranch(input);
+        if (!guard.allow) {
+          console.error(`${LOG} PR #${raw.number}: skip ${action.kind} (#17974, ${guard.cause}): ${guard.reason}`);
+          continue;
+        }
       }
       console.error(`${LOG} PR #${raw.number}: ${action.kind}${dryRun ? " (dry-run)" : ""}`);
       actions.push({ pr: raw.number, kind: action.kind, ok: dryRun ? true : apply(input, action) });

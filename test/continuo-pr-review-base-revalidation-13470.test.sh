@@ -35,6 +35,7 @@ case "$script" in
       merge-lock-release) echo release >> "$EVENTS_LOG" ;;
     esac; exit 0 ;;
   # #13641: a recusa por base velha agora traz a base pra branch.
+  scripts/check-continuo-update-branch.ts) exit 0 ;;
   scripts/gh-pr-update-branch.ts)
     echo "update-branch:$*" >> "$EVENTS_LOG"; echo '{"outcome":"accepted"}'; exit 0 ;;
 esac
