@@ -37,7 +37,7 @@ import {
   type CodexRunner,
 } from "../scripts/lib/geo-codex-provider.ts";
 import { GEO_PROVIDERS, type GeoCitationRecord } from "../scripts/lib/geo-citation-monitor.ts";
-import { main, setCodexRunnerForTest, CLI_SPEC } from "../scripts/geo-citation-monitor.ts";
+import { effectiveCodexErrorKind, main, setCodexRunnerForTest, CLI_SPEC } from "../scripts/geo-citation-monitor.ts";
 import { getScheduledTaskByName } from "../scripts/lib/scheduled-tasks.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -225,6 +225,32 @@ describe("#14555 — registros do provider codex", () => {
     assert.equal(recs[2].errorKind, "quota");
     assert.ok(recs[2].error);
   });
+});
+
+describe("#17991 — model_not_found não sai como falha de autenticação", () => {
+  const modelError = { type: "error", message: '{"error":{"code":"model_not_found","message":"model not supported"}}' };
+  const ask = async (events: object[], stderr: string, status: number) => {
+    const [rec] = await runCodexGeoCitations(["q1"], "geral", CFG, fakeRunner({ events, stderr, status }));
+    return rec;
+  };
+
+  for (const status of [1, 0]) {
+    it(`exit ${status}: com 401 de plugin no stderr sai provider, inclusive na releitura do histórico`, async () => {
+      const rec = await ask([modelError], "ERROR rmcp: 401 Unauthorized", status);
+      assert.equal(rec.errorKind, "provider");
+      assert.equal(effectiveCodexErrorKind(rec), "provider");
+      assert.match(rec.error ?? "", /model_not_found/);
+    });
+
+    it(`exit ${status}: sem 401 no stderr sai provider`, async () => {
+      assert.equal((await ask([modelError], "", status)).errorKind, "provider");
+    });
+
+    it(`exit ${status}: recusa de login em outro evento continua auth`, async () => {
+      const refusal = { type: "turn.failed", error: { message: "unexpected status 401 Unauthorized" } };
+      assert.equal((await ask([modelError, refusal], "", status)).errorKind, "auth");
+    });
+  }
 });
 
 describe("#14555 — comparação openai × codex por pergunta", () => {
