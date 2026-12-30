@@ -177,7 +177,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tryStageRunInProcess } from "./lib/stage-run-inprocess.ts";
-import { enableSentinelInProcess, registerHaltBannerInProcess } from "./stage-run-inprocess-handlers.ts";
+import {
+  enableSentinelInProcess,
+  enableStage1InvariantsInProcess,
+  registerHaltBannerInProcess,
+  registerStage1LocalClisInProcess,
+} from "./stage-run-inprocess-handlers.ts";
 import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { CAPTURE_EMPTY_MESSAGE, evaluateCaptureYield } from "./lib/newsletter-capture-yield.ts";
@@ -213,6 +218,7 @@ export interface StepResult {
 export type ExecFn = (scriptRelPath: string, args: string[], label?: string) => StepResult;
 
 registerHaltBannerInProcess(); // #14599: banner sem e-mail no mesmo processo
+registerStage1LocalClisInProcess(); // #14599
 export function realExec(rootDir: string): ExecFn {
   return (scriptRelPath, args) => {
     const inProcess = tryStageRunInProcess(scriptRelPath, args, rootDir); // #14525/#14599
@@ -1997,6 +2003,8 @@ else if (isMainModule(import.meta.url)) {
   let phase: string | undefined;
   try { phase = getStringArg(argv, "phase"); } catch { /* argv inválido: o runner responde com o erro de sempre */ }
   (phase === "post-research-pre-score" || phase === "post-gate" ? enableSentinelInProcess() : Promise.resolve())
+    // check-invariants --stage 1 só roda nestas duas fases.
+    .then(() => (phase === "post-select-render" || phase === "post-gate" ? enableStage1InvariantsInProcess() : undefined))
     .then(() => runStage1(argv, deps))
     .then((r) => {
       console.log(JSON.stringify(r, null, 2));

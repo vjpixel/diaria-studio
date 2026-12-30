@@ -67,8 +67,9 @@ export function removeCurrentHighlightRepeats(approved: Record<string, unknown>,
   return { approved: out, removed };
 }
 
-async function main(): Promise<void> {
-  const args = parseCliArgs(process.argv.slice(2)).values;
+/** Síncrono e com `argv` explícito para o runner da Etapa 1 rodar no mesmo processo (#14599). */
+export function runApplySameFactRemovalCli(argv: string[]): void {
+  const args = parseCliArgs(argv).values;
   const approvedPath = args["approved"];
   const themeCheckPath = args["theme-check"];
   const outLog = args["out-log"];
@@ -110,5 +111,5 @@ async function main(): Promise<void> {
 }
 
 if (isMainModule(import.meta.url)) {
-  runMain(main);
+  runMain(async () => runApplySameFactRemovalCli(process.argv.slice(2)));
 }
