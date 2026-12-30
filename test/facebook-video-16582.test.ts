@@ -248,14 +248,14 @@ describe("#16582 vídeo único no Facebook", () => {
     const { calls } = mockGraph(t, (c) => {
       const fields = new URL(c.url).searchParams.get("fields");
       if (fields === "published,scheduled_publish_time") return json({ published: true });
-      if (fields === "created_time") return json({ created_time: "2026-12-20T13:00:00+0000" });
+      if (fields === "permalink_url") return json({ permalink_url: "/reel/1" });
       return json({ error: { code: 100, message: "nonexisting field" } }, 400);
     });
     const state = await fetchVideoState("v1", "tok", "v25.0");
     assert.equal(state.error, undefined);
     assert.equal(state.is_published, true);
-    assert.equal(state.created_time, "2026-12-20T13:00:00+0000");
-    assert.equal(state.permalink_url, undefined);
+    assert.equal(state.publish_time, undefined); // #17897: `status` recusado
+    assert.equal(state.permalink_url, "https://www.facebook.com/reel/1");
     assert.equal(new URL(calls[0].url).searchParams.get("fields"), "published,scheduled_publish_time");
   });
 

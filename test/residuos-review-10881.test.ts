@@ -26,7 +26,6 @@ import { YOUTUBE_PUBLISHED_FILE } from "../scripts/lib/diaria/youtube-upload.ts"
 import { D1_VIDEO_URL_FILE } from "../scripts/lib/diaria/d1-video-link.ts";
 import { writeD1VideoUrlAfterUpload } from "../scripts/publish-youtube.ts";
 import { isPlaceholderHighlightTitle, isRedirectStubTitle } from "../scripts/lib/placeholder-title-guard.ts";
-import { buildParaEncerrar } from "../scripts/stitch-newsletter.ts";
 import { extractContent } from "../scripts/lib/newsletter-parse.ts";
 import { renderHTML } from "../scripts/lib/newsletter-render-html.ts";
 import { writeImageGeneratorSidecar } from "../scripts/lib/shared/image-generator-sidecar.ts";
@@ -194,8 +193,8 @@ describe("#10881 item 4: título de stub de redirect", () => {
 const TOOLS =
   "Nesta edição da **diar.ia.br**, usei Claude Code para automatizar parte da pesquisa e criar resumos, Gemini para criar imagens e Wispr Flow para ganhar velocidade com comandos de voz.";
 
-describe("#10881 item 5: o HTML ao leitor cita a ferramenta do sidecar, não a do 02-reviewed.md", () => {
-  it("stitch gravou ChatGPT (config codex); fallback Gemini nos 3 destaques → HTML diz Gemini", () => {
+describe("#17907: o HTML ao leitor não nomeia gerador no rodapé, nem o salvo no 02-reviewed.md", () => {
+  it("reviewed.md com ChatGPT e fallback Gemini nos 3 destaques → HTML diz IA", () => {
     const d = tmp("tool-10881-");
     try {
       const destaques = [1, 2, 3]
@@ -212,16 +211,15 @@ describe("#10881 item 5: o HTML ao leitor cita a ferramenta do sidecar, não a d
           "",
         ])
         .join("\n");
-      const encerrar = buildParaEncerrar({ slotA: TOOLS }, null, undefined, "codex");
-      assert.match(encerrar, /ChatGPT para criar imagens/);
+      const encerrar = `**🙋🏼‍♀️ PARA ENCERRAR**\n\n${TOOLS.replace("Gemini", "ChatGPT")}`;
       writeFileSync(join(d, "02-reviewed.md"), `${destaques}${encerrar}\n`, "utf8");
       writeFileSync(join(d, "01-eia.md"), "É IA?\n\nCrédito [link](https://x.com).\n", "utf8");
       for (const k of ["d1", "d2", "d3"]) writeImageGeneratorSidecar(d, k, { generator: "gemini", configured: "codex", fallback: true });
       const content = extractContent(d);
-      assert.match(content.encerrar ?? "", /ChatGPT para criar imagens/, "o markdown guarda o nome do config");
+      assert.match(content.encerrar ?? "", /ChatGPT para criar imagens/);
       const html = renderHTML(content);
-      assert.match(html, /Gemini para criar imagens/);
-      assert.doesNotMatch(html, /ChatGPT para criar imagens/);
+      assert.match(html, /IA para criar imagens/);
+      assert.doesNotMatch(html, /(ChatGPT|Gemini) para criar imagens/);
     } finally {
       rmSync(d, { recursive: true, force: true });
     }
