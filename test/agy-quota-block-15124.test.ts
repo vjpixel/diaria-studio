@@ -6,7 +6,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { agyBlockReason, recordAgyFailure, resetAfterMs } from "../scripts/lib/agy-quota-block.ts";
@@ -44,6 +44,9 @@ describe("#15124 bloqueio do agy por cota longa", () => {
     assert.match(log.note!, /429/);
     assert.match(reason, /ANTIGRAVITY_QUOTA_BLOCKED/);
     assert.equal(quotaResetIn(reason), undefined, "não pode impedir a repetição em série da reserva");
+    const saved = readFileSync(file, "utf8");
+    recordAgyFailure(reason, file, NOW + 3_600_001);
+    assert.equal(readFileSync(file, "utf8"), saved, "o motivo do bloqueio não vale como 429 novo");
     assert.equal(agyBlockReason(file, NOW + resetAfterMs("140h11m")!), undefined);
   }));
 
@@ -83,6 +86,7 @@ describe("#15124 bloqueio do agy por cota longa", () => {
 
   it("CLI: grava no 429 longo e não chama o agy na imagem seguinte", { skip: process.platform === "win32" }, () => withDir((dir) => {
     const calls = join(dir, "chamadas");
+    const stateFile = join(dir, ".cache", "diaria-agy-quota.json");
     const response = JSON.stringify({ status: "SUCCESS", response: quota("140h11m").replaceAll("`", "") });
     writeFileSync(join(dir, "resposta.json"), response);
     writeFileSync(join(dir, "agy"), `#!/bin/sh\necho x >> '${calls}'\ncat '${join(dir, "resposta.json")}'\n`);
@@ -95,9 +99,11 @@ describe("#15124 bloqueio do agy por cota longa", () => {
     const first = run();
     assert.notEqual(first.status, 0);
     assert.match(first.stderr, /NO_IMAGE_FILE/);
+    const saved = readFileSync(stateFile, "utf8");
     const second = run();
     assert.notEqual(second.status, 0);
     assert.match(second.stderr, /ANTIGRAVITY_QUOTA_BLOCKED/);
+    assert.equal(readFileSync(stateFile, "utf8"), saved, "imagem pulada não regrava o prazo");
     assert.equal(spawnSync("wc", ["-l", calls], { encoding: "utf8" }).stdout.trim().split(" ")[0], "1");
   }));
 });

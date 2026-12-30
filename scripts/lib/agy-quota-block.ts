@@ -16,6 +16,8 @@ export const LONG_QUOTA_MIN_MS = 6 * 3_600_000;
 
 export const agyQuotaBlockPath = (): string => join(homedir(), ".cache", "diaria-agy-quota.json");
 
+const BLOCKED = "ANTIGRAVITY_QUOTA_BLOCKED";
+
 const UNIT_MS: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1_000, ms: 1 };
 
 /** "140h11m" → milissegundos; `undefined` se não for legível por inteiro. @pure */
@@ -28,6 +30,8 @@ export function resetAfterMs(text: string): number | undefined {
 
 /** Grava o bloqueio se a falha for um 429 de prazo longo. Nunca lança. */
 export function recordAgyFailure(message: string, path: string = agyQuotaBlockPath(), now: number = Date.now()): void {
+  // O próprio bloqueio traz a marca de 429: regravar adiaria o prazo a cada imagem pulada.
+  if (message.includes(BLOCKED)) return;
   const failure = readAgyFailure(message);
   const ms = failure?.kind === "QUOTA" && failure.resetAfter ? resetAfterMs(failure.resetAfter) : undefined;
   if (ms === undefined || ms <= LONG_QUOTA_MIN_MS) return;
@@ -56,6 +60,6 @@ export function agyBlockReason(path: string = agyQuotaBlockPath(), now: number =
   }
   if (!(until > now)) return undefined;
   const minutes = Math.ceil((until - now) / 60_000);
-  return `ANTIGRAVITY_QUOTA_BLOCKED: agy pulado, cota de imagem esgotada até ${new Date(until).toISOString()} (${path}) `
+  return `${BLOCKED}: agy pulado, cota de imagem esgotada até ${new Date(until).toISOString()} (${path}) `
     + `[agy-falha cota=429 volta=${Math.floor(minutes / 60)}h${minutes % 60}m]`;
 }
