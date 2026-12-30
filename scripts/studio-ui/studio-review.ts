@@ -78,6 +78,7 @@ import {
   carouselImageKeys,
   carouselSlideFilename,
 } from "../lib/daily-carousel-card.ts"; // #17904
+import { carouselSwipeCoverFilename } from "../lib/social-card-4x5.ts"; // #17904
 import {
   countTitlesPerHighlight,
   checkWhyMattersFormat,
@@ -917,12 +918,12 @@ export function buildReviewPreviewHtml(
  * é cedo demais pra um preview local no Studio — em vez disso, aponta direto
  * pro arquivo já gerado em disco pela Etapa 3, servido pela MESMA rota local
  * de imagem que o preview de e-mail já usa (`GET /api/editions/:aammdd/image/:filename`,
- * `resolveReviewImagePath`). Preferência: `04-d{N}-2x1.jpg`; o `04-d{N}-1x1.jpg`
+ * `resolveReviewImagePath`). O card 4:5, quando existe, vence no preview (#17904); sem ele: `04-d{N}-2x1.jpg`; o `04-d{N}-1x1.jpg`
  * só como fallback de edição ANTIGA sem 2:1 (o 1:1 deixou de ser gerado no #12226). Destaque sem nenhum arquivo correspondente
  * simplesmente fica sem entry no mapa (`buildSocialHtml` já trata ausência
  * de imagem sem quebrar — mesmo fail-open do preview de e-mail).
  */
-function buildLocalSocialImageMap(editionDir: string, aammdd: string): ImageMap {
+export function buildLocalSocialImageMap(editionDir: string, aammdd: string): ImageMap {
   const filenames = listReviewImageFilenames(editionDir);
   const map: ImageMap = {};
   for (let n = 1; n <= 3; n++) {
@@ -940,7 +941,7 @@ function buildLocalSocialImageMap(editionDir: string, aammdd: string): ImageMap 
     const keys = carouselImageKeys(key);
     const carouselFiles: [string, string][] = [
       [keys.cover, carouselCoverFilename(key)],
-      [keys.swipeCover, `04-${key}-carousel-cover-4x5.jpg`],
+      [keys.swipeCover, carouselSwipeCoverFilename(key)],
       ...CAROUSEL_SLIDE_SLOTS.map((slot): [string, string] => [keys.slides[slot], carouselSlideFilename(key, slot)]),
     ];
     for (const [imageKey, f] of carouselFiles) {

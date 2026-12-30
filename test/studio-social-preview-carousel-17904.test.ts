@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildSocialPreviewHtml } from "../scripts/studio-ui/studio-review.ts";
+import { buildLocalSocialImageMap, buildSocialPreviewHtml } from "../scripts/studio-ui/studio-review.ts";
 
 const SLOTS = ["p1", "p2", "p3", "cta"];
 
@@ -37,6 +37,20 @@ describe("#17904 — preview social do Studio mostra o carrossel de D1/D2/D3", (
         for (const s of SLOTS) assert.ok(html.includes(src(`04-d${n}-carousel-${s}-4x5.jpg`)), `d${n} ${s}`);
       }
     });
+  });
+
+  it("mapeia a capa com seta (o flag fica desligado sob node:test)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "preview-17904-"));
+    try {
+      writeFileSync(join(dir, "04-d1-carousel-cover-4x5.jpg"), "x");
+      const map = buildLocalSocialImageMap(dir, "261230");
+      assert.deepEqual(map.d1_carousel_cover, {
+        url: src("04-d1-carousel-cover-4x5.jpg"),
+        filename: "04-d1-carousel-cover-4x5.jpg",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("slide faltando derruba só o carrossel daquele destaque", () => {
