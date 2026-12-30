@@ -39,7 +39,8 @@
  *      assinantes já acumularam esse estado desde sempre".
  *   2. **Denominador é outro.** A Clarice divide por `sent` da janela. Aqui
  *      não há `sent` por janela — o denominador é `totalConsidered`
- *      (assinantes em qualquer estado terminal observável, ver
+ *      (assinantes em qualquer estado terminal observável, menos a
+ *      coorte automática do #16560 que não está `active`, ver
  *      `DmarcSignals`), uma aproximação documentada, não uma paridade exata.
  *   3. **A decisão é OUTRA CLASSE.** A Clarice decide VOLUME diário (frear/
  *      acelerar um número que muda todo dia). Este motor decide uma
@@ -128,12 +129,13 @@ export const MIN_MATURITY_DAYS = 14;
 export interface DmarcSignals {
   /**
    * Total de assinantes em estado TERMINAL observável (`active` +
-   * `cancelled` + `bounced` + `complained` + `inactive` — todo o universo
-   * que `GET /v4/subscribers?status=all` devolve). Denominador de
-   * `bounceRatePct`/`complaintRatePct`. **Aproximação documentada**: não é
-   * "quantos e-mails foram efetivamente ENVIADOS" (o Kit não expõe isso por
-   * assinante) — é "quantos assinantes já passaram por pelo menos 1 ciclo de
-   * estado", o melhor proxy disponível hoje.
+   * `cancelled` + `bounced` + `complained` + `inactive`, lidos de
+   * `GET /v4/subscribers?status=all`), MENOS a coorte de cadastros
+   * automáticos (#16560, `isBotWindowSignup`) que não está `active`.
+   * Denominador de `bounceRatePct`/`complaintRatePct`. **Aproximação
+   * documentada**: não é "quantos e-mails foram efetivamente ENVIADOS" (o Kit
+   * não expõe isso por assinante) — é "quantos assinantes já passaram por
+   * pelo menos 1 ciclo de estado", o melhor proxy disponível hoje.
    */
   readonly totalConsidered: number;
   /** Assinantes com `state === "bounced"` (cumulativo, nunca por janela — ver

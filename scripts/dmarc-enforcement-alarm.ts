@@ -48,7 +48,11 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
-import { buildDmarcEnforcementReport, DMARC_TARGET_DOMAIN } from "./dmarc-enforcement-engine.ts";
+import {
+  buildDmarcEnforcementReport,
+  DMARC_TARGET_DOMAIN,
+  formatExcludedCohort,
+} from "./dmarc-enforcement-engine.ts";
 import { resolveDmarcEnforcementReport, toAlarmFindings } from "./lib/dmarc-enforcement-alarm.ts";
 import {
   applyAlarmReconciliation,
@@ -103,7 +107,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   console.log(
     `${LOG_PREFIX} ${report.domain}: política=${report.currentPolicy ?? "none"} nível=${report.decision.level} ` +
       `recomendação=${report.decision.recommendation}${report.decision.nextPolicy ? ` (${report.decision.nextPolicy})` : ""} ` +
-      `bounce=${report.decision.bounceRatePct.toFixed(2)}% complaint=${report.decision.complaintRatePct.toFixed(2)}%`,
+      `bounce=${report.decision.bounceRatePct.toFixed(2)}% complaint=${report.decision.complaintRatePct.toFixed(2)}% ` +
+      `(${formatExcludedCohort(report.excludedBotSignups)})`,
   );
 
   const findings = toAlarmFindings(report);
