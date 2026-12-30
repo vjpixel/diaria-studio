@@ -6,7 +6,7 @@
  * (Track B, `scripts/calibration-power-report.ts`), porque o escopo da
  * #7980 é mais estreito: só os bônus determinísticos que decidem quem
  * chega perto da lista de finalistas (`coverage-bonus.ts` via
- * `cluster_sources_count`, e os bônus booleanos `hands_on`/`primary_source`
+ * `coverage_source_count`, e os bônus booleanos `hands_on`/`primary_source`
  * já existentes no rubrico do scorer) — nunca o julgamento holístico de
  * `scorer-select.md`, nunca os backstops determinísticos
  * (`ensureNegativeImpactHighlight`, exclusão categórica de bucket
@@ -62,14 +62,22 @@
  *    do rubrico.
  *
  * `coverage_bonus_present` é uma feature SINTÉTICA (não existe como campo
- * de `ScoringFeatureRow`) — deriva de `cluster_sources_count > 0`, que É
- * um campo real (`scripts/lib/scoring-features.ts`). `coverage-bonus.ts`
- * aplica `+5` por fonte extra num cluster same-story
- * (`COVERAGE_BONUS_PER_SOURCE`), então "o bônus de cobertura se aplicou"
- * é exatamente "há pelo menos 1 fonte extra no cluster" — `trackAFeatureValue`
- * abaixo é o único lugar que sabe resolver essa feature sintética; nenhum
- * outro código deve tentar ler `row.coverage_bonus_present` diretamente
- * (o campo não existe em `ScoringFeatureRow`).
+ * de `ScoringFeatureRow`) — deriva de `coverage_source_count > 0`
+ * (`coverageSourceCount` de `coverage-bonus.ts`, #17896/#17940): o bônus
+ * soma `+5` por fonte extra de OUTRO domínio, sem espelhos, então um grupo
+ * só do mesmo veículo não tem bônus.
+ *
+ * Linha gravada antes do #17940 não tem `coverage_source_count`: cai em
+ * `cluster_sources_count > 0`, que era a regra do bônus aplicado antes do
+ * #17896 (PR #17917) — ausência do campo NÃO significa "sem bônus". Limite
+ * aceito: linha gravada entre a PR #17917 e o #17940 pode marcar presente
+ * um grupo só do mesmo veículo. `backfill-scoring-features.ts --force`
+ * grava o campo pela regra ATUAL, inclusive em edição antiga cujo bônus foi
+ * aplicado pela regra anterior.
+ *
+ * `trackAFeatureValue` abaixo é o único lugar que sabe resolver essa feature
+ * sintética; nenhum outro código deve tentar ler `row.coverage_bonus_present`
+ * diretamente (o campo não existe em `ScoringFeatureRow`).
  */
 
 import type { ScoringFeatureRow } from "./scoring-features.ts";
@@ -90,13 +98,14 @@ export function isTrackACandidateFeature(feature: string): feature is TrackACand
 /**
  * Resolve o valor booleano de uma feature candidata do Track A pra 1 linha
  * do feature store. `coverage_bonus_present` é a única feature sintética
- * (derivada de `cluster_sources_count`); as demais são campos booleanos
+ * (derivada de `coverage_source_count`, com fallback em
+ * `cluster_sources_count` pra linha antiga); as demais são campos booleanos
  * reais de `ScoringFeatureRow`, lidos diretamente (sem cast pra
  * `Record<string, unknown>`) — `TrackACandidateFeature` garante em
  * compilação que todo nome aqui, exceto o sintético, é uma chave real.
  */
 export function trackAFeatureValue(row: ScoringFeatureRow, feature: TrackACandidateFeature): boolean {
-  if (feature === "coverage_bonus_present") return row.cluster_sources_count > 0;
+  if (feature === "coverage_bonus_present") return (row.coverage_source_count ?? row.cluster_sources_count) > 0;
   return row[feature] === true;
 }
 

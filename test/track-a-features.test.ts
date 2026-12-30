@@ -67,7 +67,13 @@ describe("trackAFeatureValue (#7980)", () => {
     assert.equal(trackAFeatureValue(row({ hands_on: false }), "hands_on"), false);
   });
 
-  it("coverage_bonus_present é sintética: deriva de cluster_sources_count > 0", () => {
+  it("coverage_bonus_present deriva de coverage_source_count, não do tamanho do grupo (#17940)", () => {
+    assert.equal(trackAFeatureValue(row({ cluster_sources_count: 2, coverage_source_count: 0 }), "coverage_bonus_present"), false);
+    assert.equal(trackAFeatureValue(row({ cluster_sources_count: 2, coverage_source_count: 1 }), "coverage_bonus_present"), true);
+  });
+
+  it("linha antiga, sem coverage_source_count, cai em cluster_sources_count > 0 (#17940)", () => {
+    assert.equal(row().coverage_source_count, undefined);
     assert.equal(trackAFeatureValue(row({ cluster_sources_count: 0 }), "coverage_bonus_present"), false);
     assert.equal(trackAFeatureValue(row({ cluster_sources_count: 1 }), "coverage_bonus_present"), true);
     assert.equal(trackAFeatureValue(row({ cluster_sources_count: 5 }), "coverage_bonus_present"), true);
