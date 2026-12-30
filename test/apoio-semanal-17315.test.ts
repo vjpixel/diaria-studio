@@ -30,7 +30,7 @@ import { runKitFrioSync, type KitFrioDeps } from "../scripts/sync-kit-frio.ts";
 import { handlePreferenciasPost } from "../workers/artigos/src/preferencias.ts";
 import { computePrefToken, prefTokenKvKey } from "../scripts/lib/shared/apoio-preferencias.ts";
 import { apoioSemanalWindow, renderApoioSemanalEmail, selectApoioSemanal } from "../scripts/lib/apoio-semanal.ts";
-import { avisarPendente, defaultSaturday, main, pularSemana, runApoioSemanal, type ApoioSemanalDeps } from "../scripts/publish-apoio-semanal-kit.ts";
+import { avisarPendente, defaultSaturday, main, pularSemana, reabrirSemana, runApoioSemanal, type ApoioSemanalDeps } from "../scripts/publish-apoio-semanal-kit.ts";
 import { handleGet, handlePost, type Env } from "../workers/apoiador/src/index.ts";
 import { apoiadorTokenKvKey, type ApoiadorToken } from "../scripts/lib/shared/apoiador-token.ts";
 import { apoioLevelKvKey } from "../scripts/lib/shared/apoio-level-verify.ts";
@@ -531,6 +531,23 @@ describe("#17315 — envio", () => {
     const { root, run } = setup(ON);
     await run(true);
     assert.throws(() => pularSemana(root, "270102"), /cancele o broadcast/);
+  });
+
+  it("#17872 semana pulada: --send recusa sem tocar o Kit, a prévia avisa e --reabrir libera", async () => {
+    const { root, semRascunho, created, kit, record } = setup(ON);
+    const previa = await semRascunho(false);
+    assert.ok(previa.kind === "dry-run");
+    pularSemana(root, "270102");
+    const logs: string[] = [];
+    const send = () => semRascunho(true, NOW, false, previa.sha);
+    await assert.rejects(send, /deixou a semana 270102 de fora.*--send recusado/);
+    assert.equal(created.length, 0);
+    assert.deepEqual(kit.calls.added, []);
+    assert.equal(existsSync(record()), false);
+    await runApoioSemanal({ rootDir: root, saturday: "270102", send: false, log: (m) => logs.push(m), now: () => NOW });
+    assert.match(logs.join("\n"), /--send vai recusar/);
+    reabrirSemana(root, "270102");
+    assert.equal((await send()).kind, "agendado");
   });
 
   it("a prévia informa o horário real, também no domingo atrasado", async () => {

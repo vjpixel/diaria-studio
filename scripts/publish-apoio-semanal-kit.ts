@@ -19,7 +19,8 @@
  *   npx tsx scripts/publish-apoio-semanal-kit.ts [--saturday AAMMDD] [--rebuild]   # rascunho + prévia, sem Kit
  *   npx tsx scripts/publish-apoio-semanal-kit.ts --send --sha {sha da prévia}   # sync da tag + broadcast
  *   npx tsx scripts/publish-apoio-semanal-kit.ts --avisar-pendente     # e-mail ao editor se a semana não foi aprovada
- *   npx tsx scripts/publish-apoio-semanal-kit.ts --pular               # o editor deixou a semana de fora: sem aviso
+ *   npx tsx scripts/publish-apoio-semanal-kit.ts --pular               # o editor deixou a semana de fora: sem aviso, --send recusa
+ *   npx tsx scripts/publish-apoio-semanal-kit.ts --reabrir             # desfaz --pular, só a pedido do editor
  *
  * `--saturday` default = o sábado mais recente (hoje, se for sábado). Com
  * `apoio_preferencias.semanal.enabled = false`, `--send` sai 0 sem nenhuma
@@ -242,6 +243,9 @@ export async function runApoioSemanal(opts: ApoioSemanalRunOptions): Promise<Apo
       draft = null;
     }
     mkdirSync(dir, { recursive: true });
+    if (semanaPulada(opts.rootDir, saturday)) {
+      log(`AVISO: a semana ${saturday} está fora por decisão do editor (pulada.json): --send vai recusar.`);
+    }
     if (draft) {
       log("rascunho existente mantido (use --rebuild para montar outro).");
       const pares = loadWindowIntentionalErrors(join(opts.rootDir, "data/editions"), apoioSemanalWindow(saturday));
@@ -284,6 +288,11 @@ export async function runApoioSemanal(opts: ApoioSemanalRunOptions): Promise<Apo
       }
       throw new ApoioSemanalGuardError(
         `${recordPath} não confirma o envio (status ${String(prior.status)}): confira Broadcasts no Kit e só então apague o arquivo.`,
+      );
+    }
+    if (semanaPulada(opts.rootDir, saturday)) {
+      throw new ApoioSemanalGuardError(
+        `o editor deixou a semana ${saturday} de fora (pulada.json): --send recusado. Só a pedido dele, rode --reabrir --saturday ${saturday}.`,
       );
     }
     const email = readDraft(dir);
@@ -391,14 +400,23 @@ function assertSaturday(saturday: string): void {
   if (parseAAMMDD(saturday)?.getDay() !== 6) throw new ApoioSemanalGuardError(`--saturday "${saturday}" não é um sábado (AAMMDD).`);
 }
 
-/** O editor deixou o resumo fora da semana: silencia o aviso, sem impedir um envio posterior. */
+const puladaPath = (rootDir: string, saturday: string) => join(weekDir(rootDir, saturday), "pulada.json");
+const semanaPulada = (rootDir: string, saturday: string): boolean => existsSync(puladaPath(rootDir, saturday));
+
+/** O editor deixou o resumo fora da semana: silencia o aviso e faz `--send` recusar até `reabrirSemana`. */
 export function pularSemana(rootDir: string, saturday: string): void {
   assertSaturday(saturday);
   if (existsSync(join(weekDir(rootDir, saturday), "published.json"))) {
     throw new ApoioSemanalGuardError(`a semana ${saturday} já tem registro de envio: para não sair, cancele o broadcast no Kit.`);
   }
   mkdirSync(weekDir(rootDir, saturday), { recursive: true });
-  writeFileAtomic(join(weekDir(rootDir, saturday), "pulada.json"), JSON.stringify({ at: new Date().toISOString() }) + "\n");
+  writeFileAtomic(puladaPath(rootDir, saturday), JSON.stringify({ at: new Date().toISOString() }) + "\n");
+}
+
+/** Desfaz `pularSemana`; não envia nada. */
+export function reabrirSemana(rootDir: string, saturday: string): void {
+  assertSaturday(saturday);
+  rmSync(puladaPath(rootDir, saturday), { force: true });
 }
 
 type SendPush = typeof sendPushNotification;
@@ -450,10 +468,10 @@ export async function avisarPendente(
 
 export const CLI_SPEC: CliSpec = {
   script: "scripts/publish-apoio-semanal-kit.ts",
-  booleans: ["send", "rebuild", "avisar-pendente", "pular", "dry-run"],
+  booleans: ["send", "rebuild", "avisar-pendente", "pular", "reabrir", "dry-run"],
   values: ["saturday", "sha"],
   usage: [
-    "uso: npx tsx scripts/publish-apoio-semanal-kit.ts [--saturday AAMMDD] [--rebuild | --send --sha SHA | --avisar-pendente | --pular] [--help | -h]",
+    "uso: npx tsx scripts/publish-apoio-semanal-kit.ts [--saturday AAMMDD] [--rebuild | --send --sha SHA | --avisar-pendente | --pular | --reabrir] [--help | -h]",
     "",
     "Sem --send só grava o rascunho e a prévia, sem tocar o Kit. Flag desconhecida sai 2 sem rodar nada.",
   ].join("\n"),
@@ -465,7 +483,7 @@ export async function main(rootDir: string = ROOT, argv: string[] = process.argv
   loadProjectEnv(rootDir);
   const log = (msg: string) => process.stderr.write(`${LOG_PREFIX} ${msg}\n`);
   const { values } = parseArgs(argv);
-  const modos = ["send", "rebuild", "avisar-pendente", "pular"].filter((f) => hasFlag(argv, f));
+  const modos = ["send", "rebuild", "avisar-pendente", "pular", "reabrir"].filter((f) => hasFlag(argv, f));
   if (modos.length > 1) {
     log(`ERRO: use uma flag por vez (${modos.map((m) => `--${m}`).join(", ")}).`);
     return 2;
@@ -479,6 +497,11 @@ export async function main(rootDir: string = ROOT, argv: string[] = process.argv
     if (modos[0] === "pular") {
       pularSemana(rootDir, saturday);
       console.log(JSON.stringify({ kind: "pulada", saturday }));
+      return 0;
+    }
+    if (modos[0] === "reabrir") {
+      reabrirSemana(rootDir, saturday);
+      console.log(JSON.stringify({ kind: "reaberta", saturday }));
       return 0;
     }
     const result = await runApoioSemanal({
@@ -498,6 +521,6 @@ export async function main(rootDir: string = ROOT, argv: string[] = process.argv
 }
 
 if (isMainModule(import.meta.url)) {
-  if (refuseDryRun(process.argv.slice(2), "publish-apoio-semanal-kit", ["send", "avisar-pendente", "pular"])) process.exit(2);
+  if (refuseDryRun(process.argv.slice(2), "publish-apoio-semanal-kit", ["send", "avisar-pendente", "pular", "reabrir"])) process.exit(2);
   main().then((code) => process.exit(code));
 }
