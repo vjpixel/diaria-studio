@@ -13,10 +13,11 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { execFileSync, spawnSync } from "node:child_process";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { SET_GUARDS, matchingSetGuards, formatReport } from "../scripts/which-set-guards.ts";
 import { matchesGlob } from "../scripts/lib/sensitive-path-guard.ts";
 import { ORCHESTRATOR_FILES, orchestratorFileRepoPath } from "../scripts/lib/orchestrator-files.ts";
@@ -449,5 +450,75 @@ describe("CLI", () => {
     const r = runCli(["--files", "CLAUDE.md", "--base", "origin/master"]);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /mutuamente exclusivos/);
+  });
+});
+
+describe("#17984 — sem --files/--base o CLI vê o que ainda não foi commitado", () => {
+  const script = resolve(ROOT, "scripts/which-set-guards.ts");
+  const loader = pathToFileURL(resolve(ROOT, "node_modules/tsx/dist/loader.mjs")).href;
+  // GIT_DIR e afins herdados apontariam o git para o repo real.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+
+  function withRepo(fn: (dir: string, git: (...a: string[]) => void, matched: (...a: string[]) => string[]) => void) {
+    const dir = mkdtempSync(join(tmpdir(), "which-set-guards-17984-"));
+    const git = (...a: string[]) =>
+      void execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...a], {
+        cwd: dir,
+        env,
+        stdio: "pipe",
+      });
+    const matched = (...args: string[]): string[] => {
+      const r = spawnSync(process.execPath, ["--import", loader, script, "--json", ...args], {
+        cwd: join(dir, "test"),
+        env,
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 0, r.stderr);
+      const hits = JSON.parse(r.stdout).hits as { matchedPaths: string[] }[];
+      return [...new Set(hits.flatMap((h) => h.matchedPaths))].sort();
+    };
+    try {
+      git("init", "-q", "-b", "master");
+      mkdirSync(join(dir, "scripts"));
+      mkdirSync(join(dir, "test"));
+      writeFileSync(join(dir, ".gitignore"), "scripts/ignorado.ts\n");
+      writeFileSync(join(dir, "scripts/editado.ts"), "// 1\n");
+      writeFileSync(join(dir, "scripts/preparado.ts"), "// 1\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "base");
+      git("checkout", "-q", "-b", "trabalho");
+      fn(dir, git, matched);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("CLI novo não rastreado dispara os guards de scripts/", () => {
+    withRepo((dir, _git, matched) => {
+      writeFileSync(join(dir, "scripts/novo-cli.ts"), "// novo\n");
+      assert.deepEqual(matched(), ["scripts/novo-cli.ts"]);
+    });
+  });
+
+  it("junta commitado, staged, não staged e não rastreado, sem os ignorados", () => {
+    withRepo((dir, git, matched) => {
+      writeFileSync(join(dir, "scripts/commitado.ts"), "// c\n");
+      git("add", "scripts/commitado.ts");
+      git("commit", "-q", "-m", "c");
+      writeFileSync(join(dir, "scripts/preparado.ts"), "// 2\n");
+      git("add", "scripts/preparado.ts");
+      writeFileSync(join(dir, "scripts/editado.ts"), "// 2\n");
+      writeFileSync(join(dir, "scripts/ação.ts"), "// novo\n");
+      writeFileSync(join(dir, "scripts/ignorado.ts"), "// ignorado\n");
+      assert.deepEqual(matched(), [
+        "scripts/ação.ts",
+        "scripts/commitado.ts",
+        "scripts/editado.ts",
+        "scripts/preparado.ts",
+      ]);
+      // --base e --files explícitos seguem como antes.
+      assert.deepEqual(matched("--base", "master"), ["scripts/commitado.ts"]);
+      assert.deepEqual(matched("--files", "scripts/x.ts"), ["scripts/x.ts"]);
+    });
   });
 });

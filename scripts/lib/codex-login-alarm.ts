@@ -60,7 +60,15 @@ const DEFINITIVE_REFUSAL_RE =
 const NETWORK_RE =
   /error sending request|stream disconnected|timed? ?out|connection (?:refused|reset|closed|error)|dns|network|ENOTFOUND|ECONN|EAI_AGAIN|\b50[234]\b/i;
 
-/** Pure: veredito de uma chamada mínima do `codex exec --json`. */
+const MODEL_UNAVAILABLE_RE = /model_not_found/i;
+
+/**
+ * Pure: veredito de uma chamada mínima do `codex exec --json`.
+ *
+ * Um `model_not_found` nos eventos diz que o servidor aceitou o login e
+ * recusou o modelo: o stderr vira ruído, e só outro evento de erro com recusa
+ * de login conta como `refused` (#17986).
+ */
 export function classifyLoginProbe(r: CodexRunResult): LoginProbe {
   if (r.error) {
     const why = r.error.code === "ETIMEDOUT" ? "timeout" : `falha ao iniciar o codex (${r.error.code ?? "?"})`;
@@ -68,7 +76,12 @@ export function classifyLoginProbe(r: CodexRunResult): LoginProbe {
   }
   const events = parseCodexExecJsonl(r.stdout);
   if (r.status === 0 && events.agentMessages.length > 0) return { status: "ok", detail: "" };
-  const failure = [...events.errors, String(r.stderr || "")].join("\n");
+  const modelErrors = events.errors.filter((e) => MODEL_UNAVAILABLE_RE.test(e));
+  const failure = (
+    modelErrors.length
+      ? events.errors.filter((e) => !MODEL_UNAVAILABLE_RE.test(e))
+      : [...events.errors, String(r.stderr || "")]
+  ).join("\n");
   const detail = redactFailureDetail(events.errors.join(" | ") || String(r.stderr || "")) || `exit ${r.status}, sem resposta`;
   // Saída 0 sem resposta não é recusa nem prova de login.
   if (r.status === 0) return { status: "unverified", detail };
