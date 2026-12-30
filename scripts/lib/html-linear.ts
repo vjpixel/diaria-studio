@@ -28,13 +28,81 @@ function lowerBound(sorted: number[], x: number): number {
   return lo;
 }
 
-/** Equivale a `s.replace(/<[^>]+>/g, repl)`. */
+/**
+ * Equivale a `s.replace(/<[^>]+>/g, repl)`: a tag fecha no primeiro `>`, mesmo
+ * dentro de atributo. Para extrair texto de página, ver `stripTagsQuoted`.
+ */
 export function stripTags(s: string, repl: string): string {
   let out = "";
   let copied = 0;
   let i = s.indexOf("<");
   while (i !== -1) {
     const g = s.indexOf(">", i + 1);
+    if (g === -1) break;
+    if (g === i + 1) {
+      i = s.indexOf("<", g);
+      continue;
+    }
+    out += s.slice(copied, i) + repl;
+    copied = g + 1;
+    i = s.indexOf("<", copied);
+  }
+  return out + s.slice(copied);
+}
+
+const isSpace = (c: string | undefined): boolean => c !== undefined && " \t\r\n\f".includes(c);
+
+/**
+ * Localizador do `>` que fecha a tag aberta em `lt`, pulando valor de atributo
+ * entre aspas (#17945). Devolve o primeiro `>` (ou -1, se não há) quando `<` não
+ * é seguido de letra ou a aspa não fecha de forma plausível, para uma aspa solta
+ * não engolir a página.
+ */
+function quotedTagEnd(s: string): (lt: number) => number {
+  // Varredura descartada pode ser refeita pela tag seguinte; o teto mantém o
+  // custo linear (#16380).
+  let budget = 4 * s.length;
+  return (lt) => {
+    const first = s.indexOf(">", lt + 1);
+    if (first === -1 || budget <= 0 || !/[a-z]/i.test(s[lt + 1])) return first;
+    let i = lt + 1;
+    while (i < s.length) {
+      if (s[i] === ">") return i;
+      if (s[i++] !== "=") continue;
+      while (isSpace(s[i])) i++;
+      const quote = s[i];
+      if (quote !== '"' && quote !== "'") continue;
+      const close = s.indexOf(quote, i + 1);
+      if (close === -1) {
+        i = s.length;
+        break;
+      }
+      const after = s[close + 1];
+      const delimited = isSpace(after) || after === ">" || (after === "/" && s[close + 2] === ">");
+      // Valor com marcação que "fecha" logo após um `=` é, na prática, a aspa de
+      // abertura de outro atributo, mais adiante na página.
+      let before = close - 1;
+      while (isSpace(s[before])) before--;
+      const swallows = s[before] === "=" && s.slice(i + 1, close).includes("<");
+      i = close + 1;
+      if (!delimited || swallows) break;
+    }
+    budget -= i - lt;
+    return first;
+  };
+}
+
+/**
+ * Como `stripTags`, mas o `>` dentro de atributo entre aspas não fecha a tag:
+ * `<link media="(width >= 40rem)">` sai inteiro.
+ */
+export function stripTagsQuoted(s: string, repl: string): string {
+  const tagEnd = quotedTagEnd(s);
+  let out = "";
+  let copied = 0;
+  let i = s.indexOf("<");
+  while (i !== -1) {
+    const g = tagEnd(i);
     if (g === -1) break;
     if (g === i + 1) {
       i = s.indexOf("<", g);
@@ -87,17 +155,21 @@ export function stripElements(s: string, names: readonly string[], repl: string)
   return out + s.slice(copied);
 }
 
-/** Equivale a `s.replace(/<(\/?)(nomes)\b([^>]*)>/gi, fn)`. */
+/**
+ * Como `s.replace(/<(\/?)(nomes)\b([^>]*)>/gi, fn)`, mas a tag fecha onde
+ * `stripTagsQuoted` a fecha: o que `fn` acrescenta não cai dentro de atributo.
+ */
 export function replaceTags(
   s: string,
   names: readonly string[],
   fn: (match: string, close: string, tag: string, attrs: string) => string,
 ): string {
+  const tagEnd = quotedTagEnd(s);
   let out = "";
   let copied = 0;
   for (const m of s.matchAll(new RegExp(`<(/?)(${names.join("|")})\\b`, "gi"))) {
     if (m.index < copied) continue;
-    const g = s.indexOf(">", m.index + m[0].length);
+    const g = tagEnd(m.index);
     if (g === -1) break;
     out += s.slice(copied, m.index) + fn(s.slice(m.index, g + 1), m[1], m[2], s.slice(m.index + m[0].length, g));
     copied = g + 1;
