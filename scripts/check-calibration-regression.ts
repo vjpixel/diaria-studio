@@ -6,7 +6,8 @@
  * Roda DEPOIS que uma calibração de verdade foi mergeada — nunca antes.
  * Dois sinais independentes, nenhum decide sozinho:
  *
- * 1. **Suíte de testes completa** (`npx tsx scripts/run-tests.ts`) — não
+ * 1. **Suíte de testes completa** (CI do GitHub ou, na falta dela,
+ *    `npx tsx scripts/run-tests.ts`) — não
  *    só o teste da feature que disparou a calibração; uma calibração de
  *    peso pode ter efeito colateral em qualquer teste que dependa do
  *    rubrico do scorer (ex: fixtures de `test/calibration-power-report.test.ts`
@@ -28,7 +29,13 @@
  * real (#7990 em diante) chegar a este ponto.
  *
  * Uso:
- *   npx tsx scripts/check-calibration-regression.ts --applied-at 2026-09-11 [--editions-dir DIR] [--skip-tests]
+ *   npx tsx scripts/check-calibration-regression.ts --applied-at 2026-09-11 [--pr N | --commit SHA | --skip-tests] [--editions-dir DIR]
+ *
+ * `--pr`/`--commit` (#17975): consulta a CI do squash em `master` (qual commit
+ * e qual run: `lib/calibration-ci-evidence.ts`). Verde dispensa a suíte local;
+ * vermelha conta como regressão de teste; sem CI, pendente ou erro do `gh`
+ * roda a suíte local, com o motivo no output. `--skip-tests` não consulta nada
+ * e não combina com os dois.
  *
  * Exit: 0 sem regressão; 1 regressão (teste ou leitor); 2 uso inválido;
  * 3 a suíte não rodou (não vale como verde).
@@ -38,6 +45,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import Papa from "papaparse";
 import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+import { checkCiEvidence, defaultGhRunner, type CalibrationTarget, type GhRunner } from "./lib/calibration-ci-evidence.ts";
 import { computeReaderSignalDelta, isReaderRegression, type CtrRow, type ReaderSignalDelta } from "./lib/calibration-reader-signal.ts";
 refuseDryRunEntrypoint(import.meta.url, "check-calibration-regression.ts"); // #17821
 
@@ -79,6 +87,36 @@ export function runFullTestSuite(cwd: string, spawnFn: typeof spawnSync = spawnS
   return { ran: true, passed: r.status === 0, summary: r.status === 0 ? "suíte completa verde" : `suíte completa com falha(s), exit ${r.status}` };
 }
 
+/** #17975: a suíte local só é pulada quando a CI do commit deu veredito (verde ou vermelha). */
+export function resolveTestsResult(
+  target: CalibrationTarget | null,
+  gh: GhRunner,
+  runSuite: () => RegressionCheckResult["tests"],
+  log: (line: string) => void = console.log,
+): RegressionCheckResult["tests"] {
+  if (!target) {
+    log("  CI não consultada (sem --pr/--commit): rodando a suíte local");
+    return runSuite();
+  }
+  const ci = checkCiEvidence(target, gh);
+  if (ci.state === "unavailable") {
+    log(`  CI não vale como evidência (${ci.reason}): rodando a suíte local`);
+    return runSuite();
+  }
+  return { ran: true, passed: ci.state === "green", summary: `${ci.reason}; suíte local não repetida` };
+}
+
+/** `null` = nenhum alvo; `{ error }` = uso inválido (exit 2). */
+export function parseCiTarget(values: Record<string, string>, flags: Set<string>): CalibrationTarget | null | { error: string } {
+  if (flags.has("pr") || flags.has("commit")) return { error: "--pr e --commit exigem valor" };
+  const { pr, commit } = values;
+  if (pr === undefined && commit === undefined) return null;
+  if (pr !== undefined && commit !== undefined) return { error: "use --pr OU --commit" };
+  if (flags.has("skip-tests")) return { error: "--skip-tests não combina com --pr/--commit" };
+  if (pr !== undefined) return /^[1-9]\d*$/.test(pr) ? { pr: Number(pr) } : { error: `--pr inválido: ${pr}` };
+  return /^[0-9a-f]{7,40}$/i.test(commit) ? { commit } : { error: `--commit inválido: ${commit}` };
+}
+
 /** `skippedTests`: `--skip-tests` é escolha de quem chama; suíte que não rodou sem ele é falha. */
 export function exitCodeFor(result: RegressionCheckResult, skippedTests: boolean): 0 | 1 | 3 {
   if (result.tests.passed === false || result.reader_regression === true) return 1;
@@ -103,13 +141,18 @@ if (isMainModule(import.meta.url)) {
   const { values, flags } = parseArgs(process.argv.slice(2));
   const appliedAt = values["applied-at"];
   if (!appliedAt) {
-    console.error("Uso: check-calibration-regression.ts --applied-at YYYY-MM-DD [--editions-dir DIR] [--skip-tests]");
+    console.error("Uso: check-calibration-regression.ts --applied-at YYYY-MM-DD [--pr N | --commit SHA | --skip-tests] [--editions-dir DIR]");
+    process.exit(2);
+  }
+  const target = parseCiTarget(values, flags);
+  if (target && "error" in target) {
+    console.error(`[check-calibration-regression] ${target.error}`);
     process.exit(2);
   }
 
   const testsResult = flags.has("skip-tests")
     ? { ran: false, passed: null, summary: "pulado via --skip-tests (uso: iteração local rápida, nunca em monitoramento real)" }
-    : runFullTestSuite(ROOT);
+    : resolveTestsResult(target, defaultGhRunner(ROOT), () => runFullTestSuite(ROOT));
 
   const ctrRows = loadCtrRows(resolve(ROOT, "data", "link-ctr-table.csv"));
   const result = evaluateCalibrationRegression(ctrRows, appliedAt, testsResult);

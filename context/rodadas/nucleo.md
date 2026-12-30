@@ -262,7 +262,7 @@ sempre com `--pr`. Nunca mandar alguém se registrar como coordenadora.
 2. `gh issue view N --json state` de cada issue com `Closes`. `REFS` mergeada não é issue fechada: rotear o que sobrou e comentar. O que dá para fazer agora volta à fila.
 3. Escrita em `data/` declarada no corpo: seção 6.
 4. Soltar a claim e apagar a branch remota (`git push origin --delete {branch}`).
-5. PR com `editorial-signoff:approved`: `npx tsx scripts/check-calibration-regression.ts --applied-at AAAA-MM-DD --skip-tests`. 1: issue `P1`.
+5. PR com `editorial-signoff:approved`: `npx tsx scripts/check-calibration-regression.ts --applied-at AAAA-MM-DD --pr N`. 1: issue `P1`.
 
 ## 6. Casos específicos
 
