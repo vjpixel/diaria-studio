@@ -12,8 +12,15 @@
  * (`applyImageToolToCredits`, `shared/image-tool-name.ts`), restrito à seção
  * `PARA ENCERRAR`/`ENCERRAMENTO`: uma notícia de destaque que cite "Gemini
  * para criar imagens" como fato nunca é tocada. Idempotente.
+ *
+ * #17928: o mesmo snippet pode trazer `{{EDITION_TOOL}}`. O mensal sabe quem o
+ * gerou pelo mesmo sinal da diária (`DIARIA_EDITION_BACKEND` no processo deste
+ * passo). O nome por extenso ("Claude Code para automatizar") só é trocado
+ * quando o sinal diz agy: sem sinal, a rodada da Etapa 4 não apaga o
+ * "Antigravity" que a Etapa 2 tenha gravado.
  */
 
+import { applyEditionToolToCredits, editionToolName, EDITION_TOOL_PLACEHOLDER } from "../shared/edition-tool-name.ts";
 import { applyImageToolToCredits } from "../shared/image-tool-name.ts";
 import { classifySection, isSectionLabel, normalizeLabel } from "./monthly-render.ts";
 
@@ -28,14 +35,21 @@ export interface ImageToolDraftResult {
 
 /**
  * Troca o nome da ferramenta antes de " para criar imagens" (e o marcador
- * `{{IMAGE_TOOL}}`) pelo nome do `generator`, só dentro da seção de
- * encerramento. Preserva quebras de linha (inclusive `\r\n`) e o resto do
+ * `{{IMAGE_TOOL}}`) pelo nome do `generator` e resolve `{{EDITION_TOOL}}`
+ * pelo `env`, só dentro da seção de encerramento. Preserva quebras de linha (inclusive `\r\n`) e o resto do
  * draft byte a byte.
  */
 export function applyImageToolToMonthlyDraft(
   draft: string,
   generator: string | null | undefined,
+  env: NodeJS.ProcessEnv = process.env,
 ): ImageToolDraftResult {
+  const tool = editionToolName(env);
+  // `editionToolName({})` é o default (sem sinal): só o marcador é resolvido.
+  const applyEditionTool = (text: string) =>
+    tool === editionToolName({})
+      ? text.split(EDITION_TOOL_PLACEHOLDER).join(tool)
+      : applyEditionToolToCredits(text, tool);
   const lines = draft.split("\n");
   let inEncerramento = false;
   let hasEncerramento = false;
@@ -50,7 +64,7 @@ export function applyImageToolToMonthlyDraft(
       return line;
     }
     if (!inEncerramento) return line;
-    const next = applyImageToolToCredits(line, generator);
+    const next = applyEditionTool(applyImageToolToCredits(line, generator));
     if (next !== line) linesChanged++;
     return next;
   });

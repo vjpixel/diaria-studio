@@ -14,6 +14,7 @@ import {
   launchHeuristicsSha,
   NON_CALIBRATABLE_FEATURES,
 } from "../scripts/lib/scoring-features.ts";
+import { trackAFeatureValue } from "../scripts/lib/track-a-features.ts";
 
 describe("editionDateFromAammdd (#7975)", () => {
   it("converte AAMMDD válido pro meio-dia UTC daquele dia", () => {
@@ -106,6 +107,39 @@ describe("extractScoringFeatures (#7975)", () => {
     });
     const [row] = await extractScoringFeatures(json, editionDate);
     assert.equal(row.cluster_sources_count, 2);
+  });
+
+  it("grupo só do mesmo veículo: coverage_source_count 0 e bônus ausente (#17940)", async () => {
+    const json = categorized({
+      radar: [
+        {
+          url: "https://example.com/c",
+          title: "Modelo novo sai hoje",
+          cluster_sources: [{ url: "https://example.com/c-outra", title: "Empresa detalha o lançamento" }],
+        },
+      ],
+    });
+    const [row] = await extractScoringFeatures(json, editionDate);
+    assert.equal(row.cluster_sources_count, 1);
+    assert.equal(row.coverage_source_count, 0);
+    assert.equal(trackAFeatureValue(row, "coverage_bonus_present"), false);
+  });
+
+  it("veículo independente: coverage_source_count 1 e bônus presente, inclusive via highlights.article (#17940)", async () => {
+    const json = categorized({
+      highlights: [
+        {
+          article: {
+            url: "https://example.com/d1",
+            title: "Modelo novo sai hoje",
+            cluster_sources: [{ url: "https://outro-veiculo.org/x", title: "Empresa detalha o lançamento" }],
+          },
+        },
+      ],
+    });
+    const [row] = await extractScoringFeatures(json, editionDate);
+    assert.equal(row.coverage_source_count, 1);
+    assert.equal(trackAFeatureValue(row, "coverage_bonus_present"), true);
   });
 
   it("negative_impact vem direto do campo top-level", async () => {

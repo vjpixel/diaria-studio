@@ -88,7 +88,7 @@ export interface LockCheckResult {
  *                       Útil para exercer o ramo "expired" sem precisar de
  *                       ~/.config/diaria/.credentials.json no disco (#633).
  * @param credentialsPath Injetável para testes — substitui o path de
- *                       `data/.credentials.json` real. Default preserva o
+ *                       `.credentials.json` real da máquina. Default preserva o
  *                       comportamento de produção (#2846: torna o teste
  *                       "OAuth ausente" hermético em máquinas com a junction
  *                       `data/` do Google Drive, onde o arquivo real existe).

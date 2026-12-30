@@ -409,6 +409,9 @@ orçamento.
 
 ### G11. Credenciais em `data/`
 
+> Desde o #16377 as credenciais moram em `~/.config/diaria/`, uma por máquina;
+> `data/` só é lida por compatibilidade. O texto abaixo é o levantamento anterior.
+
 - **Caminhos:** `data/.credentials.json` (`scripts/google-auth.ts:31`,
   reescrito a cada refresh de access token na linha 85),
   `data/.fb-credentials.json` (`scripts/stage-0-run.ts:502`).

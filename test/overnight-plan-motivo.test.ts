@@ -17,6 +17,7 @@ import {
   checkOvernightPlanMotivosFromIssues,
   type OvernightPlanIssueLike,
 } from "../scripts/lib/overnight-plan-motivo.ts";
+import { DEVELOP_ROUTED_MOTIVOS } from "../scripts/lib/skipped-develop-track.ts";
 
 describe("OVERNIGHT_PULADA_MOTIVOS", () => {
   it("inclui os 3 motivos novos fechados pelo #6438", () => {
@@ -41,6 +42,12 @@ describe("OVERNIGHT_PULADA_MOTIVOS", () => {
       "claimed-por-outra-sessao",
     ]) {
       assert.ok(isOvernightPuladaMotivo(legacy), `motivo legado "${legacy}" deveria estar no vocabulário`);
+    }
+  });
+
+  it("#17930: todo motivo de DEVELOP_ROUTED_MOTIVOS está no vocabulário", () => {
+    for (const motivo of DEVELOP_ROUTED_MOTIVOS) {
+      assert.ok(isOvernightPuladaMotivo(motivo), `"${motivo}" fora de OVERNIGHT_PULADA_MOTIVOS`);
     }
   });
 

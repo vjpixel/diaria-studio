@@ -34,6 +34,7 @@ import {
   MAX_HTML_BYTES,
 } from "./lib/safe-fetch.ts";
 import { replaceTags, stripComments, stripElements, stripTags } from "./lib/html-linear.ts";
+import { discourseFirstPost } from "./lib/discourse-post.ts";
 refuseDryRunEntrypoint(import.meta.url, "fetch-source-text.ts"); // #17821
 
 export { validateUrl, isForbiddenHost };
@@ -162,7 +163,8 @@ export async function fetchSourceText(
       body = new TextDecoder("utf-8").decode(slice);
     }
     const isMarkup = /html|xml/i.test(ct) || /^\s*</.test(body);
-    let text = isMarkup ? htmlToText(body) : body.trim();
+    // #17935: tópico Discourse entrega só o post original.
+    let text = isMarkup ? htmlToText(discourseFirstPost(body) ?? body) : body.trim();
     if (text.length > MAX_TEXT_CHARS) {
       text = text.slice(0, MAX_TEXT_CHARS);
       truncated = true;
