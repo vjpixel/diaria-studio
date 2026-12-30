@@ -75,6 +75,9 @@
  * nela. Se há repositório git dentro, sai tudo menos o que tem trabalho só ali
  * (#17453, `repoHasLocalWork`); com worktree, submódulo ou bare, fica inteira. Sem conseguir ler `/proc`, nenhuma delas sai.
  *
+ * Com arquivo de sessão ilegível, ou o registro inteiro (#17900), não saem pasta
+ * de sessão, `.output` nem pasta `s/`; o resto segue e o exit code não muda.
+ *
  * ## Uso
  *
  *   npx tsx scripts/cleanup-tmp-300.ts               # aplica de verdade
@@ -94,7 +97,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, type Dirent } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
 import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
-import { resolveRepoRoot, listActiveSessions } from "./lib/session-registry.ts";
+import { resolveRepoRoot, listActiveSessions, sessionsRegistryUnverifiableReason } from "./lib/session-registry.ts";
+import { skippedSessionFilesReason } from "./lib/shared-session-guard.ts";
 import { applyCliAction } from "./lib/cli-args.ts";
 import {
   planTmpCleanup,
@@ -618,6 +622,20 @@ async function main(): Promise<void> {
   const claudeDir = getArg(argv, "claude-dir") || defaultClaudeDir();
   const repoRoot = resolveRepoRoot();
 
+  // #17900: sem o registro inteiro, "sessão ativa" é desconhecido. Depois de
+  // bloqueado, fica bloqueado até o fim da execução.
+  let blocked = false;
+  const sessionsBlocked = (): boolean => {
+    if (!blocked) {
+      const reason = sessionsRegistryUnverifiableReason(repoRoot) ?? skippedSessionFilesReason(repoRoot);
+      if (reason) {
+        blocked = true;
+        console.log(`${LOG_PREFIX} preservando pastas de sessão, .output e pastas s/ nesta execução: ${reason}`);
+      }
+    }
+    return blocked;
+  };
+
   const now = Date.now();
   const sessionDirs = collectSessionDirs(claudeDir, now);
   const outputFiles = collectOutputFiles(sessionDirs);
@@ -627,21 +645,29 @@ async function main(): Promise<void> {
   const realClaudeDir = existsSync(claudeDir) ? realpathSync(claudeDir) : claudeDir;
   const activeNames = new Set([...activeSessionIds].map(shortSessionDirName));
   const shortPlan = planShortDirs(listShortDirs(realClaudeDir), activeNames, readPathsInUse(realClaudeDir), now);
-  const freedBytes = planFreedOutputBytes(plan);
+  if (sessionsBlocked()) {
+    plan.sessionDirsToRemove = [];
+    plan.outputFilesToRemove = [];
+    shortPlan.remove = [];
+    shortPlan.git = [];
+  }
+  let freedBytes = planFreedOutputBytes(plan);
 
   const tmpRoot = resolve(getArg(argv, "tmp-root") || "/tmp");
   const testDirs = collectStaleTestDirs(tmpRoot, collectTestPrefixes(join(repoRoot, "test")), pathsInUse(tmpRoot), now);
   const tsxFiles = collectStaleTsxCache(join(tmpRoot, `tsx-${process.getuid?.() ?? 1000}`), now);
   console.log(`${LOG_PREFIX} tmpRoot=${tmpRoot} diretórios de teste parados: ${testDirs.length}; arquivos do cache tsx: ${tsxFiles.length}.`);
 
-  console.log(
-    `${LOG_PREFIX} claudeDir=${claudeDir} sessões: ${plan.sessionDirsToRemove.length} candidatas a remoção, ` +
-      `${plan.sessionDirsSkippedActive.length} ativas (protegidas), ${plan.sessionDirsSkippedYoung.length} recentes (protegidas). ` +
-      `.output: ${plan.outputFilesToRemove.length} candidatos (${Math.round(freedBytes / 1024 / 1024)} MB), ` +
-      `${plan.outputFilesSkipped.length} abaixo do limiar.`,
-  );
-
-  for (const line of describeShortDirPlan(shortPlan)) console.log(line);
+  // Bloqueado, as contagens sairiam zeradas e enganariam.
+  if (!blocked) {
+    console.log(
+      `${LOG_PREFIX} claudeDir=${claudeDir} sessões: ${plan.sessionDirsToRemove.length} candidatas a remoção, ` +
+        `${plan.sessionDirsSkippedActive.length} ativas (protegidas), ${plan.sessionDirsSkippedYoung.length} recentes (protegidas). ` +
+        `.output: ${plan.outputFilesToRemove.length} candidatos (${Math.round(freedBytes / 1024 / 1024)} MB), ` +
+        `${plan.outputFilesSkipped.length} abaixo do limiar.`,
+    );
+    for (const line of describeShortDirPlan(shortPlan)) console.log(line);
+  }
 
   // Caminho de teste na linha de comando não alcança a reserva real.
   const isolated = Boolean(getArg(argv, "claude-dir") || getArg(argv, "tmp-root"));
@@ -659,13 +685,15 @@ async function main(): Promise<void> {
     return;
   }
 
-  let removedDirs = removeDirs(plan.sessionDirsToRemove.map((d) => d.path));
+  let removedDirs = sessionsBlocked() ? 0 : removeDirs(plan.sessionDirsToRemove.map((d) => d.path));
   // A varredura leva tempo: cada pasta é reconferida logo antes de sair, para
   // ver a sessão retomada no meio dela.
   for (const { path } of [...shortPlan.remove, ...shortPlan.git.filter((d) => !d.keep.includes(d.path))]) {
     try {
       const names = new Set(listActiveSessions(repoRoot).map((s) => shortSessionDirName(s.sessionId)));
       const now2 = planShortDirs([path], names, readPathsInUse(realClaudeDir));
+      // Depois do replanejamento, que roda git e demora.
+      if (sessionsBlocked()) break;
       removedDirs += removeDirs([...now2.remove.map((d) => d.path), ...now2.git.flatMap((d) => pathsExcept(d.path, d.keep))]);
     } catch (err) {
       console.error(`${LOG_PREFIX} falha ao limpar ${path}:`, err);
@@ -673,7 +701,8 @@ async function main(): Promise<void> {
   }
   removeDirs(staleFallback());
   let removedFiles = 0;
-  for (const f of plan.outputFilesToRemove) {
+  if (sessionsBlocked()) freedBytes = 0;
+  for (const f of blocked ? [] : plan.outputFilesToRemove) {
     try {
       rmSync(f.path, { force: true });
       removedFiles += 1;
