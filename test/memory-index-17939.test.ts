@@ -73,6 +73,19 @@ describe("regenerate reabsorve o que foi editado no MEMORY.md", () => {
     });
   });
 
+  it("--out com prévia antiga lê a curadoria do MEMORY.md, não da prévia", () => {
+    const edited = STALE.replace("texto antigo", "texto novo");
+    setup(edited, [], (dir) => {
+      const preview = join(dir, "previa.txt");
+      writeFileSync(preview, STALE);
+      const manifest = read(dir, "_index.json");
+      assert.equal(regenerate(dir, "--out", preview), 0);
+      assert.match(read(dir, "previa.txt"), /texto novo/);
+      assert.equal(read(dir, "MEMORY.md"), edited);
+      assert.equal(read(dir, "_index.json"), manifest);
+    });
+  });
+
   it("rodar de novo não muda nada", () => {
     setup(STALE.replace("antigo", "novo"), ["nova"], (dir) => {
       assert.equal(regenerate(dir), 0);

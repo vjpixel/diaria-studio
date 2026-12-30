@@ -17,7 +17,8 @@
  *     [--manifest <path>] [--out <path>] [--discarded <arquivo1,arquivo2>] [--allow-dead-links]
  *
  * Defaults: --manifest = <memory-dir>/_index.json, --out = <memory-dir>/MEMORY.md.
- * Com --out em outro caminho, o manifesto não é regravado.
+ * Com --out em outro caminho, é uma prévia: a curadoria segue vindo do
+ * MEMORY.md, o arquivo de saída é regravado e o manifesto não muda.
  * --dry-run mostra o diff do índice e do manifesto sem escrever.
  * --discarded lista arquivos a NUNCA colocar em "Recentes" mesmo quando não
  * classificados (memória descartada de propósito — sem essa lista, remoção não
@@ -81,14 +82,13 @@ export function runRegenerate(argv: string[]): number {
 
   const indexPath = resolve(join(memoryDir, "MEMORY.md"));
   const outPath = resolve(values.out ?? indexPath);
-  const sourcePath = existsSync(outPath) ? outPath : indexPath;
-  const current = existsSync(sourcePath) ? readFileSync(sourcePath, "utf-8") : "";
+  const current = existsSync(indexPath) ? readFileSync(indexPath, "utf-8") : "";
   let manifest = saved;
   if (current.trim()) {
     try {
       manifest = parseCuration(current);
     } catch (e) {
-      console.error(`Recusado: não consigo reler ${sourcePath} como curadoria. ${(e as Error).message}`);
+      console.error(`Recusado: não consigo reler ${indexPath} como curadoria. ${(e as Error).message}`);
       printLost(findLostLines(current, buildMemoryMd(saved, files, { discardedFilenames })));
       return 1;
     }
@@ -96,7 +96,7 @@ export function runRegenerate(argv: string[]): number {
 
   const dead = findDeadRefs(manifest, (file) => existsSync(join(memoryDir, file)));
   if (dead.length > 0) {
-    console.error(`O índice (${current.trim() ? sourcePath : manifestPath}) aponta para ${dead.length} arquivo(s) que não existem:`);
+    console.error(`O índice (${current.trim() ? indexPath : manifestPath}) aponta para ${dead.length} arquivo(s) que não existem:`);
     for (const file of dead) console.error(`  ${file}`);
     if (!flags.has("allow-dead-links")) {
       console.error("Nada foi escrito. Corrija o índice, ou passe --allow-dead-links (#16525).");
