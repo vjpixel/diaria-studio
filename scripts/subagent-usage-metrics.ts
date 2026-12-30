@@ -234,6 +234,7 @@ export interface TranscriptSummary {
    */
   finalTurnTokens?: number | null;
   toolUses: number;
+  /** 1ª linha `user`/`assistant` (#17969): base da duração, da ordem dos reviews e do `--since`. */
   firstTimestamp: string | null;
   lastTimestamp: string | null;
   /**
@@ -308,7 +309,10 @@ export function summarizeTranscript(content: string): TranscriptSummary {
     if (typeof obj !== "object" || obj === null) continue;
     const ts = typeof obj.timestamp === "string" ? obj.timestamp : null;
     if (ts && Number.isFinite(Date.parse(ts))) {
-      if (first === null || ts < first) first = ts;
+      // #17969: `attachment` herdado da sessão traz horário anterior ao despacho;
+      // o início é a 1ª linha `user`/`assistant`.
+      const isTurn = obj.type === "user" || obj.type === "assistant";
+      if (isTurn && (first === null || ts < first)) first = ts;
       if (last === null || ts > last) last = ts;
     }
     if (obj.type === "user") {
