@@ -53,7 +53,7 @@ import {
   parseDestaqueChunk,
   parseDivulgacaoChunk,
   parseEncerramento,
-  applyMonthlyImageToolToCredits,
+  resolveMonthlyCreditMarkers,
   parseLinkListChunk,
   pillPosicao,
   renderInline,
@@ -365,7 +365,7 @@ export function draftToWebArticle(input: MonthlyWebRenderInput): { subject: stri
           );
           break;
         case "encerramento": {
-          const body = applyMonthlyImageToolToCredits(chunkBody(chunk), input.destaqueImageCaption); // #10826
+          const body = resolveMonthlyCreditMarkers(chunkBody(chunk), input.destaqueImageCaption); // #17957
           if (body) parts.push(renderEncerramentoWeb(body));
           break;
         }

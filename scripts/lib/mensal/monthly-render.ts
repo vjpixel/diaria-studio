@@ -24,7 +24,8 @@ import { decideBoldLinkFusion, scanBalancedParenClose } from "../shared/markdown
 import { parseSocialInviteIcons, renderSocialInviteIconsHtml } from "../shared/encerramento-snippet.ts"; // #11483 — convite social com ícones, mesmo render da diária
 import { buildMensalStyleBlock } from "../shared/newsletter-styles.ts"; // #2635 — CSS base compartilhado
 import { EMAIL_DARK_MODE_ENABLED, emailColorSchemeMetaTags, emailDarkModeRules, emailLightOnlyRootRule, markEmailDarkMode } from "../shared/email-dark-mode.ts"; // #13525 modo escuro; desligado no #14834
-import { imageCreditCaption, imageToolNameFromCaption, applyImageToolNameToCredits } from "../shared/image-tool-name.ts"; // #10826 — mesmo mapa slug → ferramenta da diária
+import { imageCreditCaption, imageToolNameFromCaption, GENERIC_IMAGE_TOOL, IMAGE_TOOL_PLACEHOLDER } from "../shared/image-tool-name.ts"; // #10826 — mesmo mapa slug → ferramenta da diária
+import { editionToolName, EDITION_TOOL_PLACEHOLDER } from "../shared/edition-tool-name.ts"; // #17957
 import type { Brand } from "../shared/poll-core.ts"; // #7633 — fonte única do vocabulário de brand (só o TIPO, sem runtime do worker)
 // #4040/#4041: fonte única dos valores de UTM + composição do sufixo de posição.
 import {
@@ -619,16 +620,17 @@ export function captionForGenerator(imageGenerator: string): string {
 }
 
 /**
- * #10826: alinha o parágrafo de ferramentas do PARA ENCERRAR do mensal
- * ("…, Gemini para criar imagens…", escrito pelo writer-monthly a partir do
- * snippet de encerramento) com o gerador real das imagens, derivado da MESMA
- * legenda que vai sob as imagens dos destaques. Sem legenda (caller que não
- * resolve gerador, fixture de teste) o texto sai intacto. Compartilhado pelo
- * e-mail (`draftToEmail`) e pela página web (`monthly-web-render.ts`).
+ * #17957: o render NÃO troca o nome de ferramenta escrito no `draft.md` do
+ * mensal; só resolve marcador cru (`{{IMAGE_TOOL}}` pelo gerador da legenda,
+ * "IA" sem legenda; `{{EDITION_TOOL}}` pelo ambiente). O alinhamento do texto
+ * gerado ao gerador real (#10826) é do `monthly-image-tool-credit.ts`, que
+ * grava no draft antes do gate. Compartilhado pelo e-mail (`draftToEmail`) e
+ * pela página web (`monthly-web-render.ts`).
  */
-export function applyMonthlyImageToolToCredits(body: string, imageCaption: string | undefined): string {
-  const name = imageToolNameFromCaption(imageCaption);
-  return name ? applyImageToolNameToCredits(body, name) : body;
+export function resolveMonthlyCreditMarkers(body: string, imageCaption: string | undefined): string {
+  return body
+    .split(IMAGE_TOOL_PLACEHOLDER).join(imageToolNameFromCaption(imageCaption) ?? GENERIC_IMAGE_TOOL)
+    .split(EDITION_TOOL_PLACEHOLDER).join(editionToolName());
 }
 
 /**
@@ -1918,7 +1920,7 @@ export function draftToEmail(
         bodyParts.push(renderEia(chunk, yymm, eiaImageUrlA, eiaImageUrlB, eiaCredit, eiaPrevResultLine, utmProfile));
         break;
       case "encerramento": {
-        const body = applyMonthlyImageToolToCredits(chunkBody(chunk), destaqueImageCaption);
+        const body = resolveMonthlyCreditMarkers(chunkBody(chunk), destaqueImageCaption);
         if (body) bodyParts.push(renderEncerramento(body));
         break;
       }
