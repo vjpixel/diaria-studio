@@ -70,6 +70,10 @@
  * `Agent()` nesta janela", não mais "harness nunca registra" (era o caso até
  * o #5413).
  *
+ * #17936: em sessão `agy` (`DIARIA_EDITION_BACKEND=agy`) o uso sai do
+ * transcript do Antigravity (`scripts/lib/agy-transcript.ts`), sem varrer os do
+ * Claude Code. `--transcripts-dir` ou `--all-sessions` voltam ao caminho do Claude.
+ *
  * Output: JSON em stdout — `{ source: "session_transcript", ... }` em
  * sucesso, `{ source: "unavailable", reason, ... }` quando não há dado real
  * a capturar.
@@ -92,6 +96,7 @@ import {
 import { editionDateMs, estimateCallCostUsd, shortModelName } from "./lib/pricing.ts";
 import { PUBLICA_PHASES_FILE, parsePhaseEvents, videoPartMainThreadIntervals } from "./lib/diaria/publica-phases.ts";
 import { modelUsageFromEntries, summarizeTurnStats, type ModelUsageMap, type TurnStats } from "./lib/usage-breakdown.ts";
+import { isAgySession, readAgyUsage } from "./lib/agy-transcript.ts";
 import {
   deriveAdjustTimings,
   dropAlreadyLogged,
@@ -104,7 +109,7 @@ import { readRunLogLines, runLogExists } from "./lib/run-log-segments.ts";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 export interface CaptureResult {
-  source: "session_transcript" | "unavailable";
+  source: "session_transcript" | "agy_transcript" | "unavailable";
   reason?: string;
   path?: string;
   stage?: number;
@@ -320,6 +325,65 @@ export function captureUsageForWindow(
 }
 
 /**
+ * #17936: mesma janela, lida da conversa do `agy`. Sem `cost_usd`: a assinatura
+ * não cobra por chamada e o Gemini não tem preço na tabela.
+ *
+ * `subagent_tokens_*: null` aqui quer dizer NÃO MEDIDO (`agy-agent.ts` não
+ * deixa transcript), e não "sem dispatch".
+ */
+export function captureAgyUsageForWindow(
+  conversationId: string | null,
+  start: string | undefined,
+  end: string | undefined,
+  opts: { excludeIntervals?: ReadonlyArray<{ start: number; end: number; label?: string }>; home?: string } = {},
+): CaptureResult {
+  if (!start || !end) return { source: "unavailable", reason: "missing_stage_timestamps" };
+  const read = readAgyUsage(conversationId, opts.home);
+  if (!read.ok) return { source: "unavailable", reason: read.reason };
+
+  const startMs = Date.parse(start);
+  const endMs = Date.parse(end);
+  const entries: typeof read.entries = [];
+  const excluded = { entries: 0, tokens_in: 0, tokens_out: 0 };
+  const labels = new Set<string>();
+  for (const e of read.entries) {
+    const ts = Date.parse(e.timestamp);
+    if (!(ts >= startMs && ts <= endMs)) continue;
+    const other = opts.excludeIntervals?.find((i) => ts >= i.start && ts <= i.end);
+    if (!other) {
+      entries.push(e);
+      continue;
+    }
+    excluded.entries++;
+    excluded.tokens_in += e.inputTokens + e.cacheReadInputTokens;
+    excluded.tokens_out += e.outputTokens;
+    if (other.label) labels.add(other.label);
+  }
+  const common: Partial<CaptureResult> = {
+    session_filter: "current_session",
+    parse_errors: read.parseErrors,
+    ...(excluded.entries ? { excluded_other_parts: { ...excluded, labels: [...labels].sort() } } : {}),
+  };
+  if (entries.length === 0) return { source: "unavailable", reason: "no_usage_records_in_window", ...common };
+
+  return {
+    source: "agy_transcript",
+    tokens_in: entries.reduce((n, e) => n + e.inputTokens + e.cacheReadInputTokens, 0),
+    tokens_out: entries.reduce((n, e) => n + e.outputTokens, 0),
+    cost_partial: true,
+    models: [...new Set(entries.map((e) => shortModelName(e.model)))].sort(),
+    sessions_scanned: 1,
+    entries_matched: entries.length,
+    sessions_excluded: 0,
+    subagent_tokens_in: null,
+    subagent_tokens_out: null,
+    ...common,
+    model_usage: modelUsageFromEntries(entries, () => null),
+    turn_stats: summarizeTurnStats(entries),
+  };
+}
+
+/**
  * #9594: a row já tem custo/tokens gravados? Mesmo critério do invariante
  * `stage-usage-captured` (#5475) — basta um dos dois.
  *
@@ -488,11 +552,14 @@ async function main(): Promise<void> {
     : (values["session-id"] ?? currentSessionId());
 
   const videoParts = stage === 5 || stage === 6 ? publicaVideoIntervals(editionDir, sessionId, end) : undefined;
-  const result = captureUsageForWindow(transcriptsDir, start, end, editionId, {
-    sessionId,
-    explicitAllSessions: flags.has("all-sessions"),
-    excludeIntervals: videoParts?.intervals,
-  });
+  const agy = isAgySession() && !flags.has("all-sessions") && !values["transcripts-dir"];
+  const result = agy
+    ? captureAgyUsageForWindow(sessionId, start, end, { excludeIntervals: videoParts?.intervals })
+    : captureUsageForWindow(transcriptsDir, start, end, editionId, {
+        sessionId,
+        explicitAllSessions: flags.has("all-sessions"),
+        excludeIntervals: videoParts?.intervals,
+      });
   result.stage = stage;
   if (videoParts?.problems.length) {
     result.excluded_other_parts = {
@@ -542,7 +609,7 @@ async function main(): Promise<void> {
 
   // #14115 item 3: o playbook já roda este script ao fechar a Etapa 4; é
   // daqui que a medição do loop "ajustar" sai, sem depender do orchestrator.
-  if (stage === 4 && sessionId && result.session_filter === "current_session") {
+  if (!agy && stage === 4 && sessionId && result.session_filter === "current_session") {
     result.stage4_adjusts = deriveStage4Adjusts({
       transcriptsDir,
       sessionId,

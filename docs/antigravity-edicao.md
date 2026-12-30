@@ -18,6 +18,12 @@ sandbox do terminal: lá não há rede e o Git Bash nem inicia (código
 -1073741502). Fora do sandbox, quem protege credenciais e aplica os hooks do
 projeto é o guard, então confira com `/hooks` que `diaria-guard` está ativo.
 
+**No `300` o sandbox do terminal não existe** (medido em 30/12/2026, agy 1.6.5,
+#17937): o AppArmor barra user namespaces e o `--sandbox` é ignorado. Com o
+comando liberado por `allow`, ele leu e gravou fora da pasta de trabalho e
+acessou a rede, igual a sem a flag. O que protege as chamadas do `agy` ali são
+as regras `deny`.
+
 ## Passos do editor
 
 - **Buffer (X e TikTok, Etapa 5):** `agy mcp add buffer https://mcp.buffer.com/mcp`
