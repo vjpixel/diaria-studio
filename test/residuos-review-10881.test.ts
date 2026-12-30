@@ -11,8 +11,9 @@
  * Item 3 — hotmart sync: em `hotmart-sync-ltv-10876-10881-10734.test.ts`.
  * Item 4 — título de stub de redirect: palavra solta sem código HTTP não é
  *   placeholder; variantes em português são.
- * Item 5 — o `02-reviewed.md` cita a ferramenta do config; o HTML que chega ao
- *   leitor reaplica a do sidecar (fallback).
+ * Item 5 — o rodapé não pode afirmar um gerador de imagem que o fallback
+ *   trocou: o stitch escreve "IA" (#17907). O render não reescreve o
+ *   `02-reviewed.md`, então nome ajustado pelo editor sai igual (#17949).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -29,6 +30,7 @@ import { isPlaceholderHighlightTitle, isRedirectStubTitle } from "../scripts/lib
 import { extractContent } from "../scripts/lib/newsletter-parse.ts";
 import { renderHTML } from "../scripts/lib/newsletter-render-html.ts";
 import { writeImageGeneratorSidecar } from "../scripts/lib/shared/image-generator-sidecar.ts";
+import { buildParaEncerrar } from "../scripts/stitch-newsletter.ts";
 
 function tmp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -193,8 +195,9 @@ describe("#10881 item 4: título de stub de redirect", () => {
 const TOOLS =
   "Nesta edição da **diar.ia.br**, usei Claude Code para automatizar parte da pesquisa e criar resumos, Gemini para criar imagens e Wispr Flow para ganhar velocidade com comandos de voz.";
 
-describe("#17907: o HTML ao leitor não nomeia gerador no rodapé, nem o salvo no 02-reviewed.md", () => {
-  it("reviewed.md com ChatGPT e fallback Gemini nos 3 destaques → HTML diz IA", () => {
+describe("#17907/#17949: crédito de imagem no rodapé, do stitch ao HTML", () => {
+  /** HTML de uma edição cujo PARA ENCERRAR é `encerrar`, com fallback Gemini nos 3 destaques. */
+  function htmlDaEdicao(encerrar: string): string {
     const d = tmp("tool-10881-");
     try {
       const destaques = [1, 2, 3]
@@ -211,17 +214,23 @@ describe("#17907: o HTML ao leitor não nomeia gerador no rodapé, nem o salvo n
           "",
         ])
         .join("\n");
-      const encerrar = `**🙋🏼‍♀️ PARA ENCERRAR**\n\n${TOOLS.replace("Gemini", "ChatGPT")}`;
       writeFileSync(join(d, "02-reviewed.md"), `${destaques}${encerrar}\n`, "utf8");
       writeFileSync(join(d, "01-eia.md"), "É IA?\n\nCrédito [link](https://x.com).\n", "utf8");
       for (const k of ["d1", "d2", "d3"]) writeImageGeneratorSidecar(d, k, { generator: "gemini", configured: "codex", fallback: true });
-      const content = extractContent(d);
-      assert.match(content.encerrar ?? "", /ChatGPT para criar imagens/);
-      const html = renderHTML(content);
-      assert.match(html, /IA para criar imagens/);
-      assert.doesNotMatch(html, /(ChatGPT|Gemini) para criar imagens/);
+      return renderHTML(extractContent(d));
     } finally {
       rmSync(d, { recursive: true, force: true });
     }
+  }
+
+  it("texto gerado pelo stitch a partir de snippet com ChatGPT → HTML diz IA", () => {
+    const html = htmlDaEdicao(buildParaEncerrar({ slotA: TOOLS.replace("Gemini", "ChatGPT") }, null, undefined, {}));
+    assert.match(html, /IA para criar imagens/);
+    assert.doesNotMatch(html, /(ChatGPT|Gemini) para criar imagens/);
+  });
+
+  it("nome escrito no 02-reviewed.md sai igual, mesmo com sidecar de outro gerador", () => {
+    const html = htmlDaEdicao(`**🙋🏼‍♀️ PARA ENCERRAR**\n\n${TOOLS.replace("Gemini", "Codex e Gemini")}`);
+    assert.match(html, /Codex e Gemini para criar imagens/);
   });
 });
