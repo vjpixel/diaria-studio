@@ -389,6 +389,22 @@ describe("#17966 — --record depois da revisão e --fresh sem PARA ENCERRAR", (
     });
   });
 
+  it("#17968: label corrigido no 2b repete --fresh e protege a edição posterior", () => {
+    withCycle(({ read, write, run, state }) => {
+      write(MALFORMED);
+      const logs = run("codex", { fresh: true });
+      assert.match(logs, /corrigir o label.*2b.*repetir o 2a-5.*--fresh.*antes do 2c/);
+      assert.equal(existsSync(state), false);
+      write(DRAFT);
+      run("codex", { fresh: true });
+      run("codex", { record: true });
+      write(read().replace("ChatGPT para criar", "Codex e Gemini para criar"));
+      const edited = read();
+      assert.match(run("comfyui"), /aviso:.*editado depois da geração/);
+      assert.equal(read(), edited);
+    });
+  });
+
   it("--dry-run não grava nem apaga o registro, em nenhum modo", () => {
     withCycle(({ write, run, state }) => {
       run("codex", { fresh: true });
@@ -408,6 +424,19 @@ describe("#17964 — a skill do mensal usa --fresh no 2a-5 e --record depois do 
   const skill = readFileSync(join(import.meta.dirname, "..", ".claude", "skills", "diaria-mensal", "SKILL.md"), "utf8");
   const CMD = "scripts/monthly-image-tool-credit.ts --cycle $CYCLE";
   const section = (from: string, to: string) => skill.slice(skill.indexOf(from), skill.indexOf(to));
+
+  it("#17968: 2b repete 2a-5 para o PARA ENCERRAR antes do 2c", () => {
+    const lint = section("### 2b.", "### 2b-2.");
+    assert.match(lint, /label corrigido.*PARA ENCERRAR.*repetir o 2a-5/);
+    assert.ok(lint.includes(`${CMD} --fresh`));
+    assert.match(lint, /antes do 2c/);
+    assert.match(lint, /volta pelo 4c.*não usar `--fresh`/);
+  });
+
+  it("#17968: avisos do crédito chegam ao resumo do gate", () => {
+    assert.match(section("### 4a.", "### 4b."), /avisos.*image-tool-credit.*4e.*IMAGE_TOOL_CREDIT_WARNINGS/s);
+    assert.match(section("### 4e.", "### Checkpoint Etapa 4"), /se IMAGE_TOOL_CREDIT_WARNINGS.*Crédito das ferramentas.*decidir o crédito/s);
+  });
 
   it("2a-5 com --fresh; 2d-2 com --record antes do push; 4a sem flag", () => {
     assert.ok(section("### 2a-5.", "### 2b.").includes(`${CMD} --fresh\n`));
