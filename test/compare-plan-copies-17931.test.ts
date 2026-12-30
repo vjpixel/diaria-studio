@@ -8,9 +8,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { main } from "../scripts/compare-plan-copies.ts";
+import { main, renderComparison } from "../scripts/compare-plan-copies.ts";
 import {
+  comparePlanCopies,
   describePlanSafeBackupRecovery,
+  isRedundantPlanCopy,
   planCopyExtras,
   recoverPlanFromSafeBackup,
 } from "../scripts/lib/plan-safe-backup.ts";
@@ -121,6 +123,38 @@ describe("compare-plan-copies (#17931)", () => {
     assert.equal(run(["--plan", plan, "--archive"]).code, 1);
     assert.ok(existsSync(copyPath));
     assert.equal(run(["--plan", join(dir, "outro", "plan.json")]).code, 2);
+  });
+
+  it("plano vivo ilegível: o aviso culpa o vivo, não a cópia, e nada é redundante", (t) => {
+    const { plan, copyPath } = setup(t, oldCopy());
+    writeFileSync(plan, "{truncado");
+    const [c] = comparePlanCopies(plan, [copyPath]);
+    assert.equal(c.liveUnreadable, true);
+    assert.equal(c.copyUnreadable, false);
+    assert.equal(isRedundantPlanCopy(c), false);
+    const msg = describePlanSafeBackupRecovery(plan, recoverPlanFromSafeBackup(plan)) ?? "";
+    assert.match(msg, /o plano vivo está ilegível/);
+    assert.match(msg, /nenhuma cópia conta como redundante/);
+    assert.doesNotMatch(msg, /cópia ilegível|também ilegível/);
+    assert.match(renderComparison([c]), /não comparada \(plano vivo ilegível\)/);
+    const r = run(["--plan", plan, "--archive"]);
+    assert.equal(r.code, 2);
+    assert.ok(existsSync(copyPath));
+    // Os dois lados ilegíveis: o aviso diz os dois.
+    writeFileSync(copyPath, "{truncado");
+    const both = describePlanSafeBackupRecovery(plan, recoverPlanFromSafeBackup(plan)) ?? "";
+    assert.match(both, /também ilegível\(is\): plan\.json\.conflict1/);
+  });
+
+  it("cópia ilegível com o vivo bom: o aviso culpa a cópia", (t) => {
+    const { plan, copyPath } = setup(t, "{truncado");
+    const [c] = comparePlanCopies(plan, [copyPath]);
+    assert.equal(c.liveUnreadable, false);
+    assert.equal(c.copyUnreadable, true);
+    assert.equal(isRedundantPlanCopy(c), false);
+    const msg = describePlanSafeBackupRecovery(plan, recoverPlanFromSafeBackup(plan)) ?? "";
+    assert.match(msg, /plan\.json\.conflict1: cópia ilegível/);
+    assert.doesNotMatch(msg, /plano vivo está ilegível/);
   });
 
   it("o aviso do plan-safe-backup já diz se há algo além do vivo", (t) => {

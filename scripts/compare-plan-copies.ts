@@ -36,7 +36,8 @@ export function renderComparison(compared: readonly PlanCopyComparison[]): strin
   if (compared.length === 0) return "nenhuma cópia de conflito ao lado do plano";
   const lines: string[] = [];
   for (const c of compared) {
-    if (c.extras === null) lines.push(`${c.name}: ilegível (não é um objeto JSON)`);
+    if (c.liveUnreadable) lines.push(`${c.name}: não comparada (plano vivo ilegível)`);
+    else if (c.extras === null) lines.push(`${c.name}: cópia ilegível (não é um objeto JSON)`);
     else if (c.extras.length === 0) lines.push(`${c.name}: nada além do plano vivo`);
     else {
       lines.push(`${c.name}: ${c.extras.length} campo(s) além do plano vivo`);

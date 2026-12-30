@@ -436,8 +436,11 @@ export function planCopyExtras(live: Record<string, unknown>, copy: Record<strin
 export interface PlanCopyComparison {
   path: string;
   name: string;
-  /** `null` quando a cópia (ou o vivo) não é um objeto JSON: nunca é redundante. */
+  /** `null` quando a cópia ou o vivo não foi lido como objeto JSON: nunca é redundante. */
   extras: PlanCopyExtra[] | null;
+  /** Qual lado não foi lido; os dois podem ser `true`. */
+  liveUnreadable: boolean;
+  copyUnreadable: boolean;
 }
 
 /** `true` só quando a cópia foi lida e não tem nada além do vivo. */
@@ -453,7 +456,7 @@ export function comparePlanCopies(planPath: string, copyPaths: readonly string[]
     const raw = isValidPlanJson(path);
     const copy = raw === null ? null : parsePlanObject(raw);
     const extras = live !== null && copy !== null ? planCopyExtras(live, copy) : null;
-    return { path, name: basename(path), extras };
+    return { path, name: basename(path), extras, liveUnreadable: live === null, copyUnreadable: copy === null };
   });
 }
 
@@ -660,12 +663,20 @@ function describeAlongside(planPath: string, backups: string[]): string {
   const extra = compared.filter((c) => !isRedundantPlanCopy(c));
   const cmd = `npx tsx scripts/compare-plan-copies.ts --plan ${planPath}`;
   const head = `[plan-safe-backup] cópia(s) de conflito de sync ao lado de ${planPath}: ${backups.join(", ")} — o plano vivo foi mantido; `;
+  if (compared.some((c) => c.liveUnreadable)) {
+    const bad = compared.filter((c) => c.copyUnreadable).map((c) => c.name);
+    return (
+      `${head}o plano vivo está ilegível (não é um objeto JSON): nada foi comparado e nenhuma cópia conta como redundante` +
+      `${bad.length > 0 ? ` (cópia(s) também ilegível(is): ${bad.join(", ")})` : ""}. ` +
+      `Recuperar o plano vivo antes de rodar ${cmd} (#10579, #17931).`
+    );
+  }
   if (extra.length === 0) {
     return `${head}nenhuma tem nada além dele (conferido campo a campo), nada a mesclar. Arquivar: ${cmd} --archive (#17931).`;
   }
   const detail = extra.map((c) =>
     c.extras === null
-      ? `${c.name}: ilegível`
+      ? `${c.name}: cópia ilegível`
       : `${c.name}: ${c.extras.length} campo(s) (${c.extras.slice(0, 5).map((e) => e.path).join(", ")}${c.extras.length > 5 ? ", ..." : ""})`,
   );
   return `${head}com algo além dele: ${detail.join("; ")}. Conferir com ${cmd} antes de mesclar (#10579, #17931).`;
