@@ -871,6 +871,25 @@ try_merge_gate() {
         # base não há o que trazer. Falha (conflito, head-mismatch, erro) não
         # aborta o tick: vira log append-only + linha no stderr, e o
         # resolvedor de travadas cuida do conflito parado como sempre.
+        # #17974: PR em trem aberto ou com issue de outra sessão não ganha commit
+        # da contínua. Qualquer saída que não seja 0 pula o update.
+        if [ "$FRESH_BEHIND" -eq 1 ]; then
+          local guard_out guard_rc
+          set +e
+          guard_out=$(npx tsx scripts/check-continuo-update-branch.ts --pr "$pr" ${TARGET_REPO:+--repo "$TARGET_REPO"} 2>&1)
+          guard_rc=$?
+          set -e
+          if [ "$guard_rc" -ne 0 ]; then
+            echo "[continuo-pr-review] PR #$pr: update-branch NÃO feito (rc=$guard_rc, #17974): $guard_out" >&2
+            # rc 1 também é o exit de exceção não tratada do Node (#17210): só é
+            # recusa de rotina com a linha de decisão impressa.
+            local guard_so_log=""
+            [ "$guard_rc" -eq 1 ] && [[ "$guard_out" == *'"allow":false'* ]] && guard_so_log="so-log"
+            [ -n "$guard_so_log" ] || INFRA_ERRORS=$((INFRA_ERRORS + 1))
+            log_infra_error "$pr" "base_refresh_held_rc=$guard_rc" "${guard_out:0:300}" "$guard_so_log"
+            FRESH_BEHIND=0
+          fi
+        fi
         if [ "$FRESH_BEHIND" -eq 1 ]; then
           # #14773: com a volta no mesmo tick disponível (ver
           # `retry_merge_after_base_refresh`), o update-branch ESPERA o HEAD
