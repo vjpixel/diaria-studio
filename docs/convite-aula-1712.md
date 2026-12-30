@@ -33,7 +33,9 @@ npx tsx scripts/list-convite-aula.ts                                  # só cont
 npx tsx scripts/list-convite-aula.ts --out data/convite-aula/1712.json
 ```
 
-O script só lê. Se o Kit ou a Brevo falhar ou responder pela metade, não grava lista (e apaga a do mesmo `--out`). ### Segunda onda (aula de 14/01)
+O script só lê. Se o Kit ou a Brevo falhar ou responder pela metade, não grava lista (e apaga a do mesmo `--out`).
+
+### Segunda onda (aula de 14/01)
 
 Sempre com `--onda-anterior`, apontando para a lista gravada no envio de 05/01:
 
