@@ -65,13 +65,13 @@ export type QuizNivelRequestCheck =
  * - `Content-Type: application/json`, que faz um POST cross-origin exigir
  *   preflight (o Worker não responde CORS, então o navegador barra) em vez
  *   de passar como `text/plain` "simples";
- * - `Content-Length`, quando presente, dentro de `QUIZ_NIVEL_BODY_MAX_BYTES`
+ * - `Content-Length`, quando presente, dentro de `maxBytes` (cada rota passa o seu)
  *   (recusa sem ler o corpo; o teto real continua conferido depois da leitura).
  *
  * Não é autenticação: um script fora do navegador forja os três cabeçalhos.
  * Contra ele valem o rate limit por IP e a chave determinística por sessão.
  */
-export function checkQuizNivelRequest(headers: Headers): QuizNivelRequestCheck {
+export function checkQuizNivelRequest(headers: Headers, maxBytes = QUIZ_NIVEL_BODY_MAX_BYTES): QuizNivelRequestCheck {
   if (headers.get("Origin") !== QUIZ_NIVEL_ALLOWED_ORIGIN) {
     return { ok: false, status: 403, reason: "forbidden_origin" };
   }
@@ -80,7 +80,7 @@ export function checkQuizNivelRequest(headers: Headers): QuizNivelRequestCheck {
   const len = headers.get("Content-Length");
   if (len !== null) {
     const n = Number(len);
-    if (!Number.isFinite(n) || n < 0 || n > QUIZ_NIVEL_BODY_MAX_BYTES) {
+    if (!Number.isFinite(n) || n < 0 || n > maxBytes) {
       return { ok: false, status: 400, reason: "invalid_body" };
     }
   }
@@ -402,4 +402,150 @@ export async function contarRespostasQuizNivel(
     resultados[k] = (resultados[k] ?? 0) + 1;
   }
   return { contagem, acertos, resultados };
+}
+
+// ── Comentário no fim do quiz (#17995) ────────────────────────────────────
+//
+// Texto livre, opcional e privado (só o editor lê). Registro à parte do
+// resultado, com a mesma retenção. Pode trazer dado pessoal: nunca vai para
+// log, metadata de chave nem lugar público.
+
+export const QUIZ_NIVEL_COMENTARIO_PATH = "/quiz/nivel-ia/comentario";
+/** Chave completa: `quiz:nivel-ia-comentario:{sessao}`. Uma por sessão: o
+ * reenvio substitui o anterior (vale o último). Não começa por
+ * `QUIZ_NIVEL_KV_PREFIX`, então a leitura dos resultados não a lista. */
+export const QUIZ_NIVEL_COMENTARIO_KV_PREFIX = "quiz:nivel-ia-comentario:";
+/** Em unidades UTF-16, a mesma conta do `maxlength` do textarea. */
+export const QUIZ_NIVEL_COMENTARIO_MAX_CHARS = 1000;
+/** Cabe o comentário no teto em UTF-8 (3 bytes por unidade) e os demais campos. */
+export const QUIZ_NIVEL_COMENTARIO_BODY_MAX_BYTES = 4096;
+/** Contador próprio: comentar não consome o teto do resultado. */
+export const QUIZ_NIVEL_COMENTARIO_RATE_LIMIT = 10;
+
+export function quizNivelComentarioRateLimitKey(ip: string): string {
+  return ip ? `rl:quiz-nivel-coment:${ip}` : "";
+}
+
+export function quizNivelComentarioKvKey(sessao: string): string {
+  return `${QUIZ_NIVEL_COMENTARIO_KV_PREFIX}${sessao}`;
+}
+
+export interface QuizNivelComentario {
+  v: number;
+  /** ISO 8601 (UTC), hora do servidor. */
+  criado_em: string;
+  dia: string;
+  hora: string;
+  sessao: string;
+  nivel: 1 | 2 | 3;
+  rodada: number;
+  dono: boolean;
+  comentario: string;
+  /** Id da visita, o mesmo do resultado: localiza no pedido de exclusão. */
+  vid?: string;
+}
+
+/** Tira os caracteres de controle (menos quebra de linha e tabulação) e as
+ * bordas. `\r\n` vira `\n`. */
+function limparComentario(v: string): string {
+  return v.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, "").trim();
+}
+
+export type QuizNivelComentarioBuild =
+  | { ok: true; record: QuizNivelComentario }
+  | { ok: false; reason: "invalid_body" | "empty_comment" | "comment_too_long" };
+
+/** Valida o corpo do POST do comentário e monta o registro por allowlist. */
+export function buildQuizNivelComentario(body: unknown, nowMs: number): QuizNivelComentarioBuild {
+  const o = obj(body);
+  const invalid = { ok: false, reason: "invalid_body" } as const;
+  if (!o) return invalid;
+  const { sessao, nivel, rodada, dono, comentario, vid } = o;
+  if (typeof sessao !== "string" || !SESSAO_RE.test(sessao)) return invalid;
+  if (!isAuto(nivel)) return invalid;
+  if (!isInt(rodada) || rodada < 1 || rodada > 20) return invalid;
+  if (typeof dono !== "boolean" || typeof comentario !== "string") return invalid;
+  if (vid !== undefined && (typeof vid !== "string" || !VID_RE.test(vid))) return invalid;
+  const texto = limparComentario(comentario);
+  if (!texto) return { ok: false, reason: "empty_comment" };
+  if (texto.length > QUIZ_NIVEL_COMENTARIO_MAX_CHARS) return { ok: false, reason: "comment_too_long" };
+  return {
+    ok: true,
+    record: {
+      v: QUIZ_NIVEL_RECORD_VERSION,
+      criado_em: new Date(nowMs).toISOString(),
+      dia: brtDay(nowMs),
+      hora: brtHora(nowMs),
+      sessao,
+      nivel,
+      rodada,
+      dono,
+      comentario: texto,
+      ...(typeof vid === "string" ? { vid } : {}),
+    },
+  };
+}
+
+export function parseQuizNivelComentario(x: unknown): QuizNivelComentario | null {
+  const o = obj(x);
+  if (!o) return null;
+  if (typeof o.criado_em !== "string" || !Number.isFinite(Date.parse(o.criado_em))) return null;
+  if (typeof o.dia !== "string" || !DAY_RE.test(o.dia)) return null;
+  if (typeof o.hora !== "string" || !HORA_RE.test(o.hora)) return null;
+  if (!isAuto(o.nivel) || !isInt(o.rodada)) return null;
+  if (typeof o.sessao !== "string" || typeof o.dono !== "boolean" || typeof o.comentario !== "string") return null;
+  return {
+    v: QUIZ_NIVEL_RECORD_VERSION,
+    criado_em: o.criado_em,
+    dia: o.dia,
+    hora: o.hora,
+    sessao: o.sessao,
+    nivel: o.nivel,
+    rodada: o.rodada,
+    dono: o.dono,
+    comentario: o.comentario,
+    ...(typeof o.vid === "string" && VID_RE.test(o.vid) ? { vid: o.vid } : {}),
+  };
+}
+
+export interface QuizNivelComentariosLidos {
+  comentarios: QuizNivelComentario[];
+  comentarios_do_dono: QuizNivelComentario[];
+  /** Chaves cujo conteúdo não tem a forma de um comentário. */
+  ignorados: string[];
+}
+
+/** Lê os comentários dos dias pedidos, separando os testes do editor. A chave
+ * não tem a data: o `dia` vai na metadata, para só ler o valor do período
+ * (a metadata do KV tem teto de 1024 bytes e nunca leva o texto). */
+export async function lerQuizNivelComentarios(kv: AbandonoKvReader, dias: string[]): Promise<QuizNivelComentariosLidos> {
+  const periodo = new Set(dias);
+  const todos: QuizNivelComentario[] = [];
+  const ignorados: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await kv.list({ prefix: QUIZ_NIVEL_COMENTARIO_KV_PREFIX, cursor });
+    for (const k of page.keys) {
+      const dia = obj(k.metadata)?.dia;
+      if (typeof dia === "string" && !periodo.has(dia)) continue;
+      const raw = await kv.get(k.name);
+      if (raw === null) continue;
+      let value: unknown;
+      try {
+        value = JSON.parse(raw);
+      } catch {
+        value = null;
+      }
+      const rec = parseQuizNivelComentario(value);
+      if (!rec) ignorados.push(k.name);
+      else if (periodo.has(rec.dia)) todos.push(rec);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  todos.sort((a, b) => a.criado_em.localeCompare(b.criado_em));
+  return {
+    comentarios: todos.filter((r) => !r.dono),
+    comentarios_do_dono: todos.filter((r) => r.dono),
+    ignorados,
+  };
 }

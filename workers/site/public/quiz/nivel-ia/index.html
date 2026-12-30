@@ -80,6 +80,13 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
 .campo input{flex:1 1 220px;font:inherit;font-size:16px;padding:12px 18px;min-height:50px;border:1.5px solid var(--line);border-radius:999px;background:var(--bg);color:var(--ink)}
 .campo input:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
 .card h2+p{margin-top:10px}
+.coment{margin-top:36px;border-top:1px solid var(--line);padding-top:20px}
+.coment label{display:block;font-weight:600}
+.coment textarea{width:100%;margin-top:8px;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:12px 14px;resize:vertical}
+.coment textarea:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+.coment .row{margin-top:12px}
+.res .coment .nota{font-size:14px;margin-top:8px}
+.coment-status{margin:10px 0 0;font-size:15px}.res .coment-status{font-size:15px;margin-top:10px}.coment-status.erro{color:var(--err)}
 [hidden]{display:none}
 @media (prefers-reduced-motion:no-preference){.card{animation:sobe .35s ease}@keyframes sobe{from{opacity:0;transform:translateY(8px)}}}
 @media(max-width:600px){body{font-size:16px}.op{font-size:16px;padding:12px 14px}.btn{width:100%}}
@@ -285,6 +292,32 @@ function montarRodada(usadas = [], nivel = auto){
 }
 
 let historico = [], rodada = [], i = 0, acertos = [];
+// Comentário ainda não enviado (ou o último enviado): sobrevive às rodadas extras da mesma sessão.
+let rascunho = "";
+// Comentário privado do fim do quiz (#17995). O texto só entra na página por textarea.value.
+function ligarComentario(nivel){
+  const campo = $("#coment"), botao = $("#coment-enviar"), status = $("#coment-status");
+  const avisar = (texto, erro) => { status.textContent = texto; status.classList.toggle("erro", !!erro); };
+  campo.value = rascunho;
+  campo.addEventListener("input", () => { rascunho = campo.value; avisar(""); });
+  botao.addEventListener("click", async () => {
+    const comentario = campo.value.trim();
+    if (!comentario){ avisar("Escreva o comentário antes de enviar.", true); campo.focus(); return; }
+    botao.disabled = true; avisar("Enviando...");
+    const corta = new AbortController(), prazo = setTimeout(() => corta.abort(), 15000);
+    try {
+      const resp = await fetch("/quiz/nivel-ia/comentario", {method:"POST", headers:{"Content-Type":"application/json"}, signal: corta.signal,
+        body: JSON.stringify({sessao, nivel, rodada: rodadaN, dono: DONO, comentario, ...(VID ? {vid: VID} : {})})});
+      if (resp.status === 429) avisar("Muitos envios em pouco tempo. O seu texto continua aqui; tente de novo mais tarde.", true);
+      else if (!resp.ok) throw new Error(resp.status);
+      else avisar("Comentário recebido. Obrigado! Se enviar outro, ele substitui este.");
+    } catch (e) {
+      avisar("Não deu para enviar agora. O seu texto continua aqui; tente de novo.", true);
+    } finally {
+      clearTimeout(prazo); botao.disabled = false;
+    }
+  });
+}
 // Resultados das outras pessoas (chave acertos/total/rodadas, valor quantas pessoas), lidos do site ao abrir a página
 // (vjpixel/fluxo-criativo#34). Serve só para "Você foi melhor que XX%": a posição no ranking nunca aparece.
 let distribuicao = null;
@@ -325,7 +358,7 @@ function abrirRodada(){
   $("#inicio").hidden = true; $("#resultado").hidden = true; $("#quiz").hidden = false;
   mostrar();
 }
-function iniciar(){ historico = []; sessao = novaSessao(); rodadaN = 1; rodada = montarRodada(); abrirRodada(); }
+function iniciar(){ historico = []; rascunho = ""; sessao = novaSessao(); rodadaN = 1; rodada = montarRodada(); abrirRodada(); }
 function maisPerguntas(){ rodada = montarRodada(historico.map(h => h.p.n)); if (rodada.length){ rodadaN++; abrirRodada(); } }
 
 function barra(){
@@ -455,10 +488,18 @@ function resultado(){
       ${oferta}
       ${mais}
       <div class="row centro"><button class="btn sec" id="refazer">Recomeçar do zero</button></div>
+      <div class="coment">
+        <label for="coment">O que você achou do quiz?</label>
+        <textarea id="coment" rows="3" maxlength="1000" aria-describedby="coment-nota"></textarea>
+        <p class="nota" id="coment-nota">Opcional. Só a diar.ia.br lê, e nada é publicado. Evite escrever dados pessoais.</p>
+        <div class="row"><button class="btn sec" id="coment-enviar" type="button">Enviar comentário</button></div>
+        <p class="coment-status" id="coment-status" role="status" aria-live="polite"></p>
+      </div>
       <p class="nota">Guardamos a sua autoavaliação, as respostas, o resultado, a data e a hora, o link ou site por onde você chegou e um código da visita. Se você se inscrever, este resultado pode ser ligado à sua inscrição. Veja a <a href="https://arquivo.diar.ia.br/privacidade" target="_blank" rel="noopener">política de privacidade</a>.${DONO ? " Este navegador está marcado como teste do editor." : ""}</p>
     </div>`;
   $("#refazer").addEventListener("click", iniciar);
   $("#mais")?.addEventListener("click", maisPerguntas);
+  ligarComentario(nivel);
   r.scrollIntoView({block:"start"});
 }
 

@@ -23,7 +23,15 @@ import {
   QUIZ_NIVEL_BODY_MAX_BYTES,
   checkQuizNivelRequest,
   quizNivelRateLimitKey,
+  QUIZ_NIVEL_COMENTARIO_PATH,
+  QUIZ_NIVEL_COMENTARIO_KV_PREFIX,
+  QUIZ_NIVEL_COMENTARIO_MAX_CHARS,
+  QUIZ_NIVEL_COMENTARIO_BODY_MAX_BYTES,
+  QUIZ_NIVEL_COMENTARIO_RATE_LIMIT,
+  QUIZ_NIVEL_TTL_SECONDS,
+  buildQuizNivelComentario,
 } from "../scripts/lib/shared/quiz-nivel.ts";
+import { readFileSync } from "node:fs";
 import worker from "../workers/site/src/index.ts";
 import type { Env } from "../workers/site/src/index.ts";
 import { makeTrackedKv, type TrackedKv } from "./_helpers/make-tracked-kv.ts";
@@ -339,4 +347,154 @@ test("#26: a rota de contagem é pública, só agregada e com cache", async () =
   assert.equal(res.status, 200);
   assert.match(res.headers.get("Cache-Control") ?? "", /max-age=600/);
   assert.deepEqual(await res.json(), { ok: true, contagem: {}, acertos: {}, resultados: {} });
+});
+
+describe("quiz nível: comentário (#17995)", () => {
+  const coment = (over: Record<string, unknown> = {}) => ({
+    sessao: "a1b2c3d4e5f60718",
+    nivel: 2,
+    rodada: 1,
+    dono: false,
+    comentario: "Gostei das situações.",
+    ...over,
+  });
+  const postComent = (body: unknown, headers: Record<string, string> = {}) =>
+    new Request(`https://diar.ia.br${QUIZ_NIVEL_COMENTARIO_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: QUIZ_NIVEL_ALLOWED_ORIGIN, ...headers },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+  const chaves = (kv: TrackedKv) => [...kv._map.keys()].filter((k) => k.startsWith(QUIZ_NIVEL_COMENTARIO_KV_PREFIX));
+  const gravado = (kv: TrackedKv) => JSON.parse(kv._map.get(chaves(kv)[0])!) as Record<string, unknown>;
+  const hoje = () => new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  it("monta por allowlist, com hora do servidor, limpando controle e bordas", () => {
+    const r = buildQuizNivelComentario(coment({ comentario: "  um\r\ndois\u0007  ", email: "x@example.com" }), NOW);
+    assert.ok(r.ok);
+    if (!r.ok) return;
+    assert.equal(r.record.comentario, "um\ndois");
+    assert.equal(r.record.dia, "2026-12-04");
+    assert.ok(!("email" in r.record));
+  });
+
+  it("recusa vazio, grande demais e campos inválidos", () => {
+    const motivo = (over: Record<string, unknown>) => {
+      const r = buildQuizNivelComentario(coment(over), NOW);
+      return r.ok ? "ok" : r.reason;
+    };
+    assert.equal(motivo({ comentario: " \n\t " }), "empty_comment");
+    assert.equal(motivo({ comentario: "a".repeat(QUIZ_NIVEL_COMENTARIO_MAX_CHARS) }), "ok");
+    assert.equal(motivo({ comentario: "a".repeat(QUIZ_NIVEL_COMENTARIO_MAX_CHARS + 1) }), "comment_too_long");
+    for (const over of [{ sessao: "x" }, { nivel: 4 }, { rodada: 0 }, { dono: "sim" }, { comentario: 3 }, { vid: "curto" }]) {
+      assert.equal(motivo(over), "invalid_body", JSON.stringify(over));
+    }
+  });
+
+  it("grava com a retenção do resultado, sem o texto na metadata, e o reenvio substitui", async () => {
+    const kv = makeTrackedKv();
+    const puts: { key: string; opts: unknown }[] = [];
+    const put = kv.put.bind(kv);
+    kv.put = (async (key: string, value: string, opts?: unknown) => {
+      puts.push({ key, opts });
+      return put(key, value, opts as never);
+    }) as typeof kv.put;
+    const env = envWith(kv);
+    assert.equal((await worker.fetch(postComent(coment()), env)).status, 204);
+    assert.equal((await worker.fetch(postComent(coment({ comentario: "mudei", rodada: 2 })), env)).status, 204);
+    assert.equal(chaves(kv).length, 1);
+    assert.equal(gravado(kv).comentario, "mudei");
+    const opts = puts.find((p) => p.key.startsWith(QUIZ_NIVEL_COMENTARIO_KV_PREFIX))!.opts as {
+      expirationTtl: number;
+      metadata: Record<string, unknown>;
+    };
+    assert.equal(opts.expirationTtl, QUIZ_NIVEL_TTL_SECONDS);
+    assert.deepEqual(Object.keys(opts.metadata), ["dia"]);
+  });
+
+  it("aceita o texto no teto com 3 bytes por caractere", async () => {
+    const kv = makeTrackedKv();
+    const texto = "€".repeat(QUIZ_NIVEL_COMENTARIO_MAX_CHARS);
+    assert.equal((await worker.fetch(postComent(coment({ comentario: texto })), envWith(kv))).status, 204);
+  });
+
+  it("recusa outra origem, outro tipo, corpo grande, vazio e longo, sem gravar", async () => {
+    const kv = makeTrackedKv();
+    const env = envWith(kv);
+    const status = async (req: Request) => (await worker.fetch(req, env)).status;
+    assert.equal(await status(postComent(coment(), { Origin: "https://evil.example" })), 403);
+    assert.equal(await status(postComent(coment(), { "Content-Type": "text/plain" })), 415);
+    assert.equal(await status(postComent("x".repeat(QUIZ_NIVEL_COMENTARIO_BODY_MAX_BYTES + 1))), 400);
+    assert.equal(await status(postComent("não é json")), 400);
+    assert.equal(await status(postComent(coment({ comentario: "  " }))), 400);
+    assert.equal(await status(postComent(coment({ comentario: "a".repeat(1001) }))), 400);
+    assert.equal(kv._map.size, 0);
+  });
+
+  it("o teto do resultado continua em 1024 bytes", async () => {
+    const res = await worker.fetch(post({ ...corpo(), extra: "x".repeat(1500) }), envWith(makeTrackedKv()));
+    assert.equal(res.status, 400);
+  });
+
+  it("limite por IP em contador próprio, sem consumir o do resultado", async () => {
+    const kv = makeTrackedKv();
+    const env = envWith(kv);
+    const ip = { "CF-Connecting-IP": "203.0.113.9" };
+    for (let i = 0; i < QUIZ_NIVEL_COMENTARIO_RATE_LIMIT; i++) {
+      assert.equal((await worker.fetch(postComent(coment(), ip), env)).status, 204);
+    }
+    assert.equal((await worker.fetch(postComent(coment({ sessao: "outrasessao1" }), ip), env)).status, 429);
+    assert.equal(chaves(kv).length, 1);
+    assert.equal((await worker.fetch(post(corpo(), ip), env)).status, 204);
+  });
+
+  it("a leitura autenticada traz data, nível, sessão e texto, com os testes do editor à parte", async () => {
+    const kv = makeTrackedKv({}, { listPageSize: 1 });
+    const env = envWith(kv);
+    await worker.fetch(post(corpo()), env);
+    await worker.fetch(postComent(coment()), env);
+    await worker.fetch(postComent(coment({ sessao: "d0n0d0n0d0n0", dono: true, comentario: "teste" })), env);
+
+    assert.equal((await worker.fetch(get("", "errado"), env)).status, 401);
+    type Item = { sessao: string; nivel: number; comentario: string; dia: string; hora: string };
+    const body = (await (await worker.fetch(get(`?de=${hoje()}&ate=${hoje()}`), env)).json()) as {
+      total: number;
+      comentarios: Item[];
+      comentarios_do_dono: Item[];
+    };
+    assert.equal(body.total, 1, "comentário não entra nos resultados");
+    assert.deepEqual(body.comentarios.map((c) => [c.sessao, c.nivel, c.comentario]), [["a1b2c3d4e5f60718", 2, "Gostei das situações."]]);
+    assert.ok(body.comentarios[0].dia && body.comentarios[0].hora);
+    assert.deepEqual(body.comentarios_do_dono.map((c) => c.comentario), ["teste"]);
+
+    const antes = (await (await worker.fetch(get("?de=2026-01-01&ate=2026-01-01"), env)).json()) as { comentarios: Item[] };
+    assert.deepEqual(antes.comentarios, []);
+  });
+
+  it("falha só na leitura dos comentários não derruba os resultados nem passa por vazio", async () => {
+    const kv = makeTrackedKv();
+    const env = envWith(kv);
+    await worker.fetch(post(corpo()), env);
+    const list = kv.list.bind(kv);
+    kv.list = (async (o: { prefix: string }) => {
+      if (o.prefix === QUIZ_NIVEL_COMENTARIO_KV_PREFIX) throw new Error("boom");
+      return list(o as never);
+    }) as typeof kv.list;
+    const res = await worker.fetch(get(`?de=${hoje()}&ate=${hoje()}`), env);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { total: number; comentarios: unknown; comentarios_erro: boolean };
+    assert.equal(body.total, 1);
+    assert.equal(body.comentarios, null);
+    assert.equal(body.comentarios_erro, true);
+  });
+
+  it("a página tem o campo rotulado, com o mesmo teto, e não injeta o texto como HTML", () => {
+    const html = readFileSync(new URL("../workers/site/public/quiz/nivel-ia/index.html", import.meta.url), "utf8");
+    assert.match(html, /<label for="coment">O que você achou do quiz\?<\/label>/);
+    assert.ok(html.includes(`maxlength="${QUIZ_NIVEL_COMENTARIO_MAX_CHARS}"`));
+    assert.match(html, /role="status" aria-live="polite"/);
+    assert.ok(html.includes(`"${QUIZ_NIVEL_COMENTARIO_PATH}"`));
+    assert.ok(html.indexOf('class="coment"') > html.indexOf("${oferta}"), "vem depois do convite");
+    const funcao = html.slice(html.indexOf("function ligarComentario"), html.indexOf("const restantes"));
+    assert.ok(!funcao.includes("innerHTML"));
+  });
 });

@@ -45,7 +45,8 @@ export const LGPD_STORES: readonly StoreSpec[] = [
   { id: "kv-formulario", action: "apagar", data: "email", where: "KV do formulário de onboarding", env: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], kv: ["ONBOARDING_FORM"], reason: "respostas, histórico e rascunho" },
   { id: "kv-kit-events", action: "apagar", data: "email", where: "KV de webhooks do Kit", env: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], kv: ["KIT_EVENTS"], reason: "eventos trazem o e-mail no valor" },
   // #17250: a chave não tem e-mail; acha-se pela sessão (na chave) ou pelo `vid` (no valor) gravados no Kit.
-  { id: "quiz-nivel", action: "apagar", data: "identificador", where: "resultado do quiz de nível de IA no KV", env: ["KIT_API_KEY", "KIT_CURSOS_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], kv: ["CURSOS_SUBSCRIBERS"], reason: "apaga os resultados da sessão ou do código de visita gravados no Kit; sem nenhum dos dois não há como localizar, e o registro expira sozinho" },
+  // #17995: o comentário é texto livre; acha-se pelos mesmos elos ou pelo endereço escrito nele.
+  { id: "quiz-nivel", action: "apagar", data: "identificador", where: "resultado e comentário do quiz de nível de IA no KV", env: ["KIT_API_KEY", "KIT_CURSOS_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], kv: ["CURSOS_SUBSCRIBERS"], reason: "apaga resultados e comentários da sessão ou do código de visita gravados no Kit, e comentários que citam o endereço; o que não dá para localizar expira sozinho" },
   { id: "meta-publicos", action: "apagar", data: "hash", where: "Meta, públicos de lista da conta de anúncios, e o registro local das remoções", paths: ["meta-publicos"], env: ["FB_ACCESS_TOKEN_PERMANENTE", "META_ADS_ACCESS_TOKEN"], reason: "remove o hash do e-mail pela Marketing API; sem escrita, passo manual no relatório" },
 
   // ── locais ─────────────────────────────────────────────────────────────
