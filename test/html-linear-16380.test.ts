@@ -33,7 +33,7 @@ const MALFORMED = [
   "<", "<meta ", "<!--", "<script>", "<li ", "<title", "<title>", "<p>", "<time ", "<article>",
   '<meta property="og:title" ', '<meta content="a" ', '<x class="byline">', "<link ",
   '<meta itemprop="isAccessibleForFree" ', '<script type="application/ld+json">',
-  'class="a" ', '>class="publish" ', "<script ", '<a href=x><time datetime="a">',
+  'class="a" ', '>class="publish" ', "<script ", '<a href=x><time datetime="a">', '<a x=">" ', "<li x='>' ", '<a x=">', '<a x="',
 ];
 
 const EXTRACTORS: Record<string, (s: string) => unknown> = {

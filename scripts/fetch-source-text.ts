@@ -33,7 +33,7 @@ import {
   RedirectLimitError,
   MAX_HTML_BYTES,
 } from "./lib/safe-fetch.ts";
-import { replaceTags, stripComments, stripElements, stripTags } from "./lib/html-linear.ts";
+import { replaceTags, stripComments, stripElements, stripTagsQuoted } from "./lib/html-linear.ts";
 import { discourseFirstPost } from "./lib/discourse-post.ts";
 refuseDryRunEntrypoint(import.meta.url, "fetch-source-text.ts"); // #17821
 
@@ -88,7 +88,7 @@ export function htmlToText(html: string): string {
   s = stripElements(s, ["script", "style", "noscript", "svg", "template", "nav", "footer", "aside", "form"], " ");
   s = s.replace(/\r?\n/g, " ");
   s = s.replace(/<\/(p|div|li|h[1-6]|tr|section|article|blockquote)\s*>|<br\s*\/?>/gi, "\n");
-  s = stripTags(s, " ");
+  s = stripTagsQuoted(s, " ");
   s = s.replace(/&#(\d+);/g, (_, n) => safeCodePoint(Number(n)));
   s = s.replace(/&#x([0-9a-f]+);/gi, (_, n) => safeCodePoint(parseInt(n, 16)));
   s = s.replace(/&([a-z]+);/gi, (m, n) => ENTITIES[n.toLowerCase()] ?? m);
