@@ -13,7 +13,6 @@ import {
   IMAGE_TOOL_NAMES,
 } from "../scripts/lib/shared/image-tool-name.ts";
 import {
-  editionImageGenerator,
   imageGeneratorCredit,
   renderEncerrar,
 } from "../scripts/lib/newsletter-render-html.ts";
@@ -65,14 +64,9 @@ describe("#10783 — ferramenta de imagem do rodapé = da legenda", () => {
     assert.equal(applyImageToolToCredits(once, "codex"), once);
   });
 
-  it("editionImageGenerator: sidecars concordantes → esse; divergentes → mixed", () => {
-    assert.equal(editionImageGenerator([{ imageGenerator: "gemini" }, { imageGenerator: "gemini" }, {}]), "gemini");
-    assert.equal(editionImageGenerator([{ imageGenerator: "gemini" }, { imageGenerator: "codex" }]), "mixed");
-  });
-
-  it("stitch: buildParaEncerrar aplica o gerador ao slot A (override com texto legado)", () => {
-    const out = buildParaEncerrar({ slotA: TOOLS_PARAGRAPH }, null, undefined, "codex");
-    assert.match(out, /resumos, ChatGPT para criar imagens/);
+  it("#17907 stitch: a diária credita imagens de forma genérica, sobre texto legado", () => {
+    const out = buildParaEncerrar({ slotA: TOOLS_PARAGRAPH }, null, undefined, {});
+    assert.match(out, /resumos, IA para criar imagens/);
     assert.doesNotMatch(out, /Gemini para criar imagens/);
   });
 });
