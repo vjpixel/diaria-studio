@@ -54,6 +54,22 @@ describe("stage1-repeat-judge (#18004)", () => {
     assert.deepEqual(pairs.map((p) => [p.a.url, p.b.label]), [[N, "261228"], [T, "261230"], [G, "D1"]]);
   });
 
+  it("destaque presente no radar não vira par, nem contra si mesmo", () => {
+    const h = { url: "https://openai.com/index/x", title: "An update on security", summary: "OpenAI says." };
+    const warn = { full_body_warnings: [{ candidate_url: h.url, matched_edition: "261230", matched_title: "y" }] };
+    assert.deepEqual(buildRepeatPairs({ highlights: [{ article: h }], radar: [h] }, warn), []);
+  });
+
+  it("mesmo aviso nas duas listas gera um par só, com url e texto do passado", () => {
+    const w = { matched_edition: "261230", matched_title: "y" };
+    const pairs = buildRepeatPairs(
+      { radar: [{ url: O, title: "t" }] },
+      { full_body_warnings: [{ candidate_url: O, ...w }], secondary_warnings: [{ item_url: O, possible_repeat: true, ...w }] },
+      () => ({ url: "https://example.com/antes", title: "y", summary: "resumo" }),
+    );
+    assert.deepEqual(pairs.map((p) => [p.b.url, p.b.text]), [["https://example.com/antes", "resumo"]]);
+  });
+
   it("remove só repeticao e registra o item para restauração", () => {
     withEdition((dir) => {
       const list = read(dir, "01-repeat-pairs.json");

@@ -164,6 +164,9 @@
  *   npx tsx scripts/stage-1-run.ts --phase post-score --edition AAMMDD --chunk-count N
  *   npx tsx scripts/stage-1-run.ts --phase post-select-render --edition AAMMDD [--selection-json <path> | --fallback-scored-json <path>]
  *   npx tsx scripts/stage-1-run.ts --phase post-gate --edition AAMMDD [--md <path> | --auto]
+ *   npx tsx scripts/stage-1-run.ts --phase post-judge --edition AAMMDD
+ *     (#18004: só quando o post-gate --auto devolve o dispatch do dedup-judge;
+ *     aplica os vereditos e grava o sentinel)
  *
  * @see .claude/agents/orchestrator-stage-1-research.md (playbook em prosa —
  *      este script cobre o glue determinístico; NÃO editado nesta unidade —
@@ -762,7 +765,7 @@ function logEvent(deps: Stage1RunDeps, edition: string, level: "info" | "warn" |
 // Tipos de resultado comuns.
 // ---------------------------------------------------------------------------
 
-export type Phase = "pre-research" | "post-research-pre-score" | "post-score" | "post-select-render" | "post-gate";
+export type Phase = "pre-research" | "post-research-pre-score" | "post-score" | "post-select-render" | "post-gate" | "post-judge";
 
 export interface PendingAgentDispatch {
   step: string;
@@ -830,7 +833,7 @@ export interface Stage1RunOptions {
   startedAtIso?: string;
 }
 
-const VALID_PHASES: Phase[] = ["pre-research", "post-research-pre-score", "post-score", "post-select-render", "post-gate"];
+const VALID_PHASES: Phase[] = ["pre-research", "post-research-pre-score", "post-score", "post-select-render", "post-gate", "post-judge"];
 
 export function parseStage1RunArgs(argv: string[]): Stage1RunOptions {
   const phaseRaw = getStringArg(argv, "phase", { example: "pre-research" });
@@ -1888,19 +1891,37 @@ async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: 
     "--out-log", internalPath(editionDir, "01-same-fact-removed.json"),
   ]);
   // #18004: sem gate 1, repetição que só julgamento separa vai ao dedup-judge.
-  const judgeDispatch: PendingAgentDispatch[] = [];
+  // Sentinel, snapshot do gate e inbox ficam para o `post-judge`, para
+  // congelarem o approved já sem as repetições.
   if (opts.auto) {
     const judge = softStep(deps, report, "stage1-repeat-judge prepare (#18004)", "scripts/stage1-repeat-judge.ts", ["prepare", "--edition-dir", editionDir]);
     const out = judge.json as { needs_agent?: boolean; pairs?: number; pairs_path?: string; out_path?: string } | undefined;
     if (out?.needs_agent) {
-      judgeDispatch.push({
-        step: "1y repeat-judge (#18004)",
-        agent: "dedup-judge",
-        detail: `pairs_path=${out.pairs_path} out_path=${out.out_path} (${out.pairs} par(es)); antes do Stage 2, rodar em sequência: npx tsx scripts/stage1-repeat-judge.ts apply --edition-dir ${editionDir} ; depois npx tsx scripts/pipeline-sentinel.ts write --edition ${opts.edition} --step 1 --outputs 01-categorized.md,_internal/01-approved.json. Fail-soft: falhou, seguir sem remover.`,
-        manifestPath: out.pairs_path,
+      return baseResult("post-gate", 0, report, {
+        editionDir, categorizedJsonPath, approvedPath, mdPath,
+        pendingAgentDispatch: [{
+          step: "1y repeat-judge (#18004)",
+          agent: "dedup-judge",
+          detail: `pairs_path=${out.pairs_path} out_path=${out.out_path} (${out.pairs} par(es)). O Stage 1 NÃO terminou: depois do agente (mesmo se falhar), rodar npx tsx scripts/stage-1-run.ts --phase post-judge --edition ${opts.edition}.`,
+          manifestPath: out.pairs_path,
+        }],
       });
     }
   }
+  return finishPostGate(deps, opts, report, "post-gate", editionDir);
+}
+
+/** #18004: aplica os vereditos (fail-soft) e conclui o Stage 1. */
+async function runPostJudge(deps: Stage1RunDeps, opts: Stage1RunOptions, report: ReportBuilder): Promise<Stage1RunResult> {
+  const editionDir = resolveEditionDir(deps, opts.edition);
+  softStep(deps, report, "stage1-repeat-judge apply (#18004)", "scripts/stage1-repeat-judge.ts", ["apply", "--edition-dir", editionDir]);
+  return finishPostGate(deps, opts, report, "post-judge", editionDir);
+}
+
+async function finishPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: ReportBuilder, phase: Phase, editionDir: string): Promise<Stage1RunResult> {
+  const categorizedJsonPath = internalPath(editionDir, "01-categorized.json");
+  const approvedPath = internalPath(editionDir, "01-approved.json");
+  const mdPath = `${editionDir}/01-categorized.md`;
   const invariants = deps.exec("scripts/check-invariants.ts", ["--stage", "1", "--edition-dir", `${editionDir}/`]);
   if (invariants.code === 1) {
     report.note("⚠️  check-invariants --stage 1 (pós-gate) falhou — bug downstream, seguindo (sentinel ainda é escrito).");
@@ -1962,7 +1983,7 @@ async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: 
     logEvent(deps, opts.edition, "warn", "stage_usage_capture_unavailable", { details: { reason: usageJson.reason } });
   }
 
-  return baseResult("post-gate", 0, report, { editionDir, categorizedJsonPath, approvedPath, mdPath, pendingAgentDispatch: judgeDispatch });
+  return baseResult(phase, 0, report, { editionDir, categorizedJsonPath, approvedPath, mdPath });
 }
 
 // ---------------------------------------------------------------------------
@@ -1989,6 +2010,8 @@ export async function runStage1(argv: string[], deps: Stage1RunDeps): Promise<St
           return await runPostSelectRender(timedDeps, opts, report);
         case "post-gate":
           return await runPostGate(timedDeps, opts, report);
+        case "post-judge":
+          return await runPostJudge(timedDeps, opts, report);
         default:
           throw new Stage1Abort(`fase desconhecida: ${opts.phase}`);
       }
@@ -2016,9 +2039,9 @@ else if (isMainModule(import.meta.url)) {
   // não compensa.
   let phase: string | undefined;
   try { phase = getStringArg(argv, "phase"); } catch { /* argv inválido: o runner responde com o erro de sempre */ }
-  (phase === "post-research-pre-score" || phase === "post-gate" ? enableSentinelInProcess() : Promise.resolve())
+  (phase === "post-research-pre-score" || phase === "post-gate" || phase === "post-judge" ? enableSentinelInProcess() : Promise.resolve())
     // check-invariants --stage 1 só roda nestas duas fases.
-    .then(() => (phase === "post-select-render" || phase === "post-gate" ? enableStage1InvariantsInProcess() : undefined))
+    .then(() => (phase === "post-select-render" || phase === "post-gate" || phase === "post-judge" ? enableStage1InvariantsInProcess() : undefined))
     .then(() => runStage1(argv, deps))
     .then((r) => {
       console.log(JSON.stringify(r, null, 2));

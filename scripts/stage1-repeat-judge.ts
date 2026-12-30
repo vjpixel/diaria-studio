@@ -19,7 +19,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { extractCompanyMentionsFromUrl } from "./dedup-intra-edition.ts";
 import { applyCliAction, isMainModule, parseArgs, refuseDryRunEntrypoint, type CliSpec } from "./lib/cli-args.ts";
 import { isOfficialLancamentoUrl } from "./lib/launch-heuristics.ts";
@@ -42,12 +42,21 @@ function side(label: string, i: Item): DedupSide {
   return { label, title: String(a.title ?? ""), url: String(a.url ?? i.url ?? ""), text: oneLine(String(a.summary ?? ""), 1500) };
 }
 
-export function buildRepeatPairs(approved: Item, themeCheck: Item | null): DedupPair[] {
+const hasWord = (text: string, w: string) => new RegExp(`(?<![\\p{L}\\p{N}])${w}(?![\\p{L}\\p{N}])`, "u").test(text);
+
+/** Item de edição passada (url e resumo); null = o juiz fica só com o título. */
+export type PastLookup = (edition: string, title: string) => Item | null;
+
+export function buildRepeatPairs(approved: Item, themeCheck: Item | null, past: PastLookup = () => null): DedupPair[] {
+  // Os destaques também aparecem nos buckets; não são item do pool.
+  const highlightUrls = new Set(
+    ((approved.highlights ?? []) as Item[]).map((h) => canonicalize(String(art(h).url ?? h.url ?? ""))),
+  );
   const pool = new Map<string, { bucket: string; item: Item }>();
   for (const bucket of SAME_FACT_REMOVABLE_KINDS) {
     for (const item of (approved[bucket] ?? []) as Item[]) {
       const url = art(item).url;
-      if (url) pool.set(canonicalize(url), { bucket, item });
+      if (url && !highlightUrls.has(canonicalize(url))) pool.set(canonicalize(url), { bucket, item });
     }
   }
   const pairs: DedupPair[] = [];
@@ -57,12 +66,19 @@ export function buildRepeatPairs(approved: Item, themeCheck: Item | null): Dedup
     ...((themeCheck?.full_body_warnings ?? []) as Item[]).map((w) => ({ ...w, url: w.candidate_url })),
     ...((themeCheck?.secondary_warnings ?? []) as Item[]).filter((w) => w.possible_repeat).map((w) => ({ ...w, url: w.item_url })),
   ] as Item[];
+  const seen = new Set<string>();
   for (const w of warnings) {
+    const key = `${w.url}|${w.matched_edition}|${w.matched_title}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     const hit = w.url ? pool.get(canonicalize(w.url)) : undefined;
     if (!hit) continue;
     add({
       scope: "past", shared: [], a: side(hit.bucket, hit.item),
-      b: { label: w.matched_edition, edition: w.matched_edition, title: w.matched_title, url: "", text: "" },
+      b: {
+        ...side(w.matched_edition, past(w.matched_edition, w.matched_title) ?? {}),
+        edition: w.matched_edition, title: w.matched_title,
+      },
     });
   }
 
@@ -72,20 +88,28 @@ export function buildRepeatPairs(approved: Item, themeCheck: Item | null): Dedup
     const url = String(art(h).url ?? h.url ?? "");
     if (!url || !isOfficialLancamentoUrl(url)) continue;
     const title = String(art(h).title ?? "").toLowerCase();
-    const brands = [...extractCompanyMentionsFromUrl(url)].filter((b) => !title.includes(b));
+    const brands = [...extractCompanyMentionsFromUrl(url)].filter((b) => !hasWord(title, b));
     for (const { bucket, item } of pool.values()) {
       const text = `${art(item).title ?? ""} ${art(item).summary ?? ""}`.toLowerCase();
-      const shared = brands.filter((b) => new RegExp(`(?<![\\p{L}\\p{N}])${b}(?![\\p{L}\\p{N}])`, "u").test(text));
+      const shared = brands.filter((b) => hasWord(text, b));
       if (shared.length) add({ scope: "edition", shared, a: side(bucket, item), b: side(`D${n + 1}`, h) });
     }
   }
   return pairs;
 }
 
+function pastLookup(editionDir: string): PastLookup {
+  return (edition, title) => {
+    const data = readJsonOrNull<Item>(resolve(editionDir, "../..", edition.slice(0, 4), edition, "_internal/01-approved.json"));
+    const items = ["highlights", "radar", "lancamento", "use_melhor", "video"].flatMap((k) => (data?.[k] ?? []) as Item[]);
+    return items.find((i) => art(i).title === title) ?? null;
+  };
+}
+
 export function prepare(editionDir: string) {
   const approved = JSON.parse(readFileSync(resolve(editionDir, "_internal/01-approved.json"), "utf8")) as Item;
   const themeCheck = readJsonOrNull<Item>(resolve(editionDir, "_internal/01-highlight-theme-check.json"));
-  const pairs = buildRepeatPairs(approved, themeCheck);
+  const pairs = buildRepeatPairs(approved, themeCheck, pastLookup(editionDir));
   const pairs_id = createHash("sha256").update(JSON.stringify(pairs)).digest("hex").slice(0, 16);
   const pairs_path = resolve(editionDir, PAIRS_REL);
   writeFileSync(pairs_path, JSON.stringify({ pairs_id, pairs }, null, 2), "utf8");
@@ -99,6 +123,7 @@ export function apply(editionDir: string): { ok: boolean; removed: number; reaso
   if (!check.ok) return { ok: false, removed: 0, reason: check.reason };
 
   const hits = new Map<string, { pair: DedupPair; repeats: string }>();
+  // Item com vários pares: basta um `repeticao` (um fato já publicado basta).
   for (const f of check.findings) {
     if (f.class !== "repeticao") continue;
     const pair = list.pairs.find((p) => p.id === f.id)!;
@@ -113,10 +138,11 @@ export function apply(editionDir: string): { ok: boolean; removed: number; reaso
       const a = art(item);
       const hit = a.url ? hits.get(canonicalize(a.url)) : undefined;
       if (!hit || isEditorPinned(item) || isEditorPinned(a)) return true;
-      if (item.flag === "editor_submitted" || item.same_fact_demoted || a.same_fact_demoted) return true;
+      if (item.same_fact_demoted || a.same_fact_demoted) return true;
       const b = hit.pair.b;
       removed.push({
-        bucket, title: a.title, url: a.url, item, matched_edition: b.edition ?? b.label,
+        bucket, title: a.title, url: a.url, item, matched_edition: b.edition ?? basename(resolve(editionDir)),
+        ...(b.edition ? {} : { scope: "current-edition" }),
         matched_title: b.title, matched_url: b.url, matched_bucket: b.edition ? "past" : "highlight",
         shared_products: [], evidence: "judge", repeats: hit.repeats,
       });
