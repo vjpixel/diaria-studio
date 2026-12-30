@@ -333,7 +333,7 @@ async function quizKeysByValue(
 }
 
 /** O comentário cita um dos endereços da pessoa (#17995). Endereço inteiro,
- * para `ana@example.com` não casar com `mariana@example.com`. */
+ * para um endereço contido em outro, mais longo, não casar. */
 function citaEndereco(texto: unknown, emails: Set<string>): boolean {
   if (typeof texto !== "string") return false;
   const achados = texto.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? [];
