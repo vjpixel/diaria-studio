@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evaluateCalibrationRegression, exitCodeFor, loadCtrRows, runFullTestSuite } from "../scripts/check-calibration-regression.ts";
+import { evaluateCalibrationRegression, exitCodeFor, loadCtrRows, readerRegressionLabel, runFullTestSuite } from "../scripts/check-calibration-regression.ts";
 
 describe("suíte que não rodou não vale como verde (#16527)", () => {
   const exit = (tests: ReturnType<typeof runFullTestSuite>, skipped = false) =>
@@ -69,6 +69,31 @@ describe("evaluateCalibrationRegression (#7978)", () => {
     const result = evaluateCalibrationRegression([], "2026-09-05", { ran: true, passed: true, summary: "ok" });
     assert.equal(result.reader_signal, null);
     assert.equal(result.reader_regression, null);
+  });
+});
+
+describe("janela sem dado de CTR (#17954)", () => {
+  const tests = { ran: true, passed: true, summary: "ok" };
+  const row = (date: string) => ({ date, unique_opens: 100, unique_verified_clicks: 5 });
+  const cases = [
+    { nome: "dos dois lados", rows: [row("2026-01-01")], antes: 0, depois: 0 },
+    { nome: "só antes", rows: [row("2026-09-10")], antes: 0, depois: 1 },
+    { nome: "só depois", rows: [row("2026-09-01")], antes: 1, depois: 0 },
+  ];
+
+  for (const c of cases) {
+    it(`tabela preenchida, sem linhas ${c.nome}: NÃO AVALIADA, exit 0`, () => {
+      const result = evaluateCalibrationRegression(c.rows, "2026-09-05", tests);
+      assert.equal(result.reader_signal?.before.row_count, c.antes);
+      assert.equal(result.reader_signal?.after.row_count, c.depois);
+      assert.equal(result.reader_regression, null);
+      assert.match(readerRegressionLabel(result.reader_regression), /^NÃO AVALIADA/);
+      assert.equal(exitCodeFor(result, false), 0);
+    });
+  }
+
+  it("'não detectada' só para sinal avaliado", () => {
+    assert.equal(readerRegressionLabel(false), "não detectada");
   });
 });
 
