@@ -274,6 +274,30 @@ por completo.** Se `erroLeitura` não estiver vazio, rodar o scan de novo
 pras issues afetadas (`--issues`) antes de seguir — não é seguro perguntar
 sobre elas até a leitura funcionar.
 
+## Passo 1b — ler o épico antes de "segue esperando" (#17902)
+
+Candidata com `epicosAConferir` não vazio está parada só por `depends-on`
+aberto e o corpo cita um épico ("Parte do épico #N"). A decisão do editor que
+dispensa a dependência pode estar só lá. Vale para qualquer grupo que
+terminaria em "segue esperando", inclusive `revisadasSemMudanca` e
+`semMudancaDesdeUltimaRevisao: true` (o épico muda sem a filha mudar).
+
+1. Ler corpo e TODOS os comentários de cada épico distinto, **uma vez por
+   rodada**: `npx tsx scripts/read-issue-thread.ts --issue E` (com
+   `--repo owner/name` quando o `ref` da candidata é de outro repo). Falha de
+   leitura não é "sem decisão": não afirmar que a dependência segue valendo.
+2. Sem decisão do editor que dispense a dependência: seguir o fluxo normal do
+   grupo. Só conta decisão do editor registrada (autor confiável), não
+   proposta nem pendência anotada por agente.
+3. Com decisão: tirar do corpo da issue só a dependência dispensada no
+   marcador `depends-on` (`gh issue view {N} -R {owner/repo} --json body`,
+   editar com Write no scratchpad, `gh issue edit {N} -R {owner/repo}
+   --body-file {arquivo}`), rodar `npx tsx scripts/reconcile-issue-dependencies.ts
+   --issue {ref} --apply` e comentar citando a decisão do épico e a data. Só
+   rotear com `route-issue.ts` (`develop` ou `overnight`) se não sobrar outra
+   dependência aberta no marcador. Sobrando, não rotear: a issue segue
+   bloqueada pelas que ficaram, e o comentário diz quais.
+
 ## Passo 2 — resolver `jaDestravadas` e `bloqueioConfirmado` sem perguntar
 
 > **Ler comentário posterior antes de pular (#17828).** Candidata de
