@@ -4,7 +4,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "nod
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { captureUsageForWindow, hasCapturedUsage } from "../scripts/capture-stage-usage.ts";
+import { captureAgyUsageForWindow, captureUsageForWindow, hasCapturedUsage } from "../scripts/capture-stage-usage.ts";
+import { agyTranscriptPath } from "../scripts/lib/agy-transcript.ts";
+import { dirname } from "node:path";
 import { makeInitialDoc, applyUpdate, saveDoc, loadDoc } from "../scripts/update-stage-status.ts";
 
 function usageLine(overrides: Record<string, unknown> = {}): string {
@@ -734,5 +736,71 @@ describe("hasCapturedUsage (#9594)", () => {
     assert.equal(hasCapturedUsage({}), false);
     assert.equal(hasCapturedUsage({ cost_usd: 0.9 }), true);
     assert.equal(hasCapturedUsage({ tokens_in: 10 }), true);
+  });
+});
+
+describe("uso de sessão agy (#17936)", () => {
+  const START = "2026-12-29T19:00:00.000Z";
+  const END = "2026-12-29T20:00:00.000Z";
+  const line = (at: string, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ type: "PLANNER_RESPONSE", created_at: at, model: "gemini-4-neon-medium", input_tokens: 100, cache_read_tokens: 40, output_tokens: 10, ...extra });
+  const withHome = (lines: string[], run: (home: string) => void) => {
+    const home = mkdtempSync(join(tmpdir(), "capture-agy-"));
+    try {
+      const path = agyTranscriptPath("conv-1", home);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, lines.join("\n"), "utf8");
+      run(home);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  };
+
+  it("soma os turnos da janela, sem custo", () => {
+    withHome(
+      [line("2026-12-29T19:10:00Z"), line("2026-12-29T19:20:00Z"), line("2026-12-29T21:00:00Z"), '{"type":"USER_INPUT"}'],
+      (home) => {
+        const r = captureAgyUsageForWindow("conv-1", START, END, { home });
+        assert.equal(r.source, "agy_transcript");
+        assert.equal(r.tokens_in, 280);
+        assert.equal(r.tokens_out, 20);
+        assert.equal(r.cost_usd, undefined);
+        assert.deepEqual(r.models, ["gemini-4-neon-medium"]);
+        assert.equal(r.entries_matched, 2);
+      },
+    );
+  });
+
+  it("tira os intervalos de outra parte", () => {
+    withHome([line("2026-12-29T19:10:00Z"), line("2026-12-29T19:20:00Z")], (home) => {
+      const interval = { start: Date.parse("2026-12-29T19:15:00Z"), end: Date.parse("2026-12-29T19:25:00Z"), label: "video" };
+      const r = captureAgyUsageForWindow("conv-1", START, END, { home, excludeIntervals: [interval] });
+      assert.equal(r.tokens_in, 140);
+      assert.deepEqual(r.excluded_other_parts, { entries: 1, tokens_in: 140, tokens_out: 10, labels: ["video"] });
+    });
+  });
+
+  it("ausência tem motivo próprio", () => {
+    withHome(['{"type":"USER_INPUT"}'], (home) => {
+      assert.equal(captureAgyUsageForWindow("conv-1", START, END, { home }).reason, "agy_transcript_without_token_fields");
+      assert.equal(captureAgyUsageForWindow("outra", START, END, { home }).reason, "agy_transcript_not_found");
+      assert.equal(captureAgyUsageForWindow("../x", START, END, { home }).reason, "agy_session_id_missing");
+    });
+  });
+
+  it("CLI em sessão agy grava os tokens na row, lendo do transcript do agy", () => {
+    withHome([line("2026-12-29T19:10:00Z")], (home) => {
+      const editionDir = join(home, "261229");
+      const doc = applyUpdate(makeInitialDoc("261229"), { stage: 5, status: "done", start: START, end: END }, END);
+      saveDoc(editionDir, doc);
+      const script = join(process.cwd(), "scripts", "capture-stage-usage.ts");
+      const r = spawnSync(process.execPath, ["--import", "tsx", script, "--edition-dir", editionDir, "--stage", "5"], {
+        encoding: "utf8",
+        env: { ...process.env, HOME: home, USERPROFILE: home, DIARIA_EDITION_BACKEND: "agy", CLAUDE_CODE_SESSION_ID: "conv-1" },
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(JSON.parse(r.stdout).source, "agy_transcript", r.stdout);
+      assert.equal(loadDoc(editionDir, "261229").rows.find((x) => x.stage === 5)?.tokens_in, 140);
+    });
   });
 });

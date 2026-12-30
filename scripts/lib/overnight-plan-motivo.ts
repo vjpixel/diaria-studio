@@ -73,6 +73,9 @@ export const OVERNIGHT_PULADA_MOTIVOS = [
   // `fechada_evidencia`); aqui sem campo obrigatório, como os demais motivos
   // do overnight. Isento do comentário de cobertura (#5777).
   "fechada-durante-a-sessao",
+  // #17930 — guard de arquivo sensível negou a edição (#9463); também em
+  // `DEVELOP_ROUTED_MOTIVOS` (skipped-develop-track.ts).
+  "guard-de-execucao",
 ] as const;
 
 export type OvernightPuladaMotivo = (typeof OVERNIGHT_PULADA_MOTIVOS)[number];
