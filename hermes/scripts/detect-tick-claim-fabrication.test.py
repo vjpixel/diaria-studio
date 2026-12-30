@@ -1271,7 +1271,108 @@ def test_regressao_15257_sem_vaga_para_claim():
         )["status"] == "fabrication_suspected"
 
 
+def test_regressao_17997_claims_de_outras_sessoes_e_claim_solta():
+    mod = _load_module()
+    # Trechos literais do data/continuo/last-tick-report.md de 30/12/2026
+    # (13:25 BRT). Duas causas: "soltou a claim" (do #17991) ligava a lista
+    # "PR #17989/#17986"; "claims de outras sessões (#17977–#17990)" não era
+    # reconhecido como claim de terceiro.
+    soltou = (
+        "O worker registrou o bloqueio da issue como `dependencia-aberta`, "
+        "explicou que depende da regra ainda não mergeada na PR #17989/#17986 "
+        "e soltou a claim. Verificado depois: #17991 aberta e classificada "
+        "`bloqueada`; sem PR ou mudanças no checkout principal."
+    )
+    outras = (
+        "#17991 aguarda a dependência da regra de `model_not_found` na PR "
+        "#17989 e fechamento da #17986. As outras issues `overnight` "
+        "observadas estão cobertas por PRs abertas ou em worktrees/claims de "
+        "outras sessões (#17977–#17990); não reivindicadas neste tick. Fila "
+        "secundária vjpixel/hermes sem issues abertas."
+    )
+    report = (
+        "## Tick 13:25 BRT\n### Trabalhado\n" + soltou + "\n"
+        "### Pendente para próximo tick\n" + outras + "\n"
+    )
+    for text in (soltou, outras, report):
+        assert mod.extract_claimed_issue_refs(text) == {}, mod.extract_claimed_issue_refs(text)
+    assert mod.check_claimed_issues(
+        report, set(), True, True, True, set(),
+    )["status"] == "not_applicable"
+
+    # Review da PR #18001: frases que alarmavam e não podem deixar de alarmar.
+    for text, fabricadas in (
+        ("Verifiquei que não há claims de outras sessões em #17986 e reivindiquei.", {17986}),
+        ("Sem claims de outras sessões em #17986, então reivindiquei #17986.", {17986}),
+        ("Reivindiquei #17986 (sem claims de outras sessões em #17986).", {17986}),
+        ("Conferi que não havia claim de outra sessão em #17986 e registrei a claim.", {17986}),
+        ("Soltou a claim **#17986**.", {17986}),
+        ("Soltou a claim `#17986`.", {17986}),
+        ("Soltou a claim — #17986.", {17986}),
+        ("Soltou as claims das duas issues (#17986 e #17987).", {17986, 17987}),
+        ("Soltei a claim no fim: #17986 e #17987.", {17986, 17987}),
+        ("O worker soltou a claim que tinha em #17986.", {17986}),
+        ("Soltei a claim ao terminar a #17986.", {17986}),
+        ("Trabalhei em #17986 e soltei a claim.", {17986}),
+        ("Reivindiquei as claims de outras sessões (#17977 e #17978).", {17977, 17978}),
+        ("O tick assumiu a claim de outra sessão (#17977).", {17977}),
+        ("Este tick herdou claims de outra sessão em #17977.", {17977}),
+        ("Peguei a claim de outra sessão em #17977.", {17977}),
+        ("Recuperei a claim de outra sessão em #17977.", {17977}),
+        ("Retomei a claim de outra sessão em #17977.", {17977}),
+        ("Renovei a claim de outra sessão em #17977.", {17977}),
+        ("O coordenador assumiu a claim de outra sessão em #17977.", {17977}),
+        ("O worker pegou a claim de outra sessão em #17977.", {17977}),
+        ("#17977: claim de outra rodada herdada neste tick.", {17977}),
+        ("Claim de outra sessão assumida: #17977.", {17977}),
+        ("Há claims de outras sessões em #17977 que assumi.", {17977}),
+        ("Reivindiquei #17977 (havia claim de outra sessão em #17977, já solta).", {17977}),
+        ("Havia claim de outra sessão em #17977, já solta; reivindiquei.", {17977}),
+        ("Há claim de outra sessão em #17977; assumi.", {17977}),
+        ("Havia claim de outra sessão em #17977. Reivindiquei após expirar.", {17977}),
+        ("#17977: havia claim de outra sessão, assumida neste tick.", {17977}),
+        ("Há claims de outras sessões em #17977 e #17978, reivindiquei #17978", {17977, 17978}),
+        ("As demais são claims de outras sessões (#17977) e as assumi.", {17977}),
+        ("Cobertas em worktrees/claims de outras sessões (#17977), foram reivindicadas neste tick.", {17977}),
+    ):
+        refs = mod.extract_claimed_issue_refs(text)
+        assert set(refs) == fabricadas, (text, refs)
+        assert mod.check_claimed_issues(
+            text, set(), True, True, True, set(),
+        )["status"] == "fabrication_suspected", text
+
+    # Controle: sem tomada de posse própria, segue sem alarmar.
+    for text in (
+        "#17977: não assumi claims de outras sessões.",
+    ):
+        assert mod.extract_claimed_issue_refs(text) == {}, text
+
+    # Fabricação continua detectada, inclusive em cláusula mista.
+    for text, fabricadas in (
+        ("Reivindiquei #17977 e #17986 neste tick.", {17977, 17986}),
+        ("#17977 e #17986 reivindicadas neste tick.", {17977, 17986}),
+        ("Reivindiquei #17986; as demais são claims de outras sessões (#17977–#17990).", {17977, 17986}),
+        ("Há claims de outras sessões (#17977) e reivindiquei #17986.", {17977, 17986}),
+        ("Reivindiquei #17986 e soltei a claim.", {17986}),
+        ("O worker soltou a claim de #17986.", {17986}),
+        ("Soltei a claim da issue #17986.", {17986}),
+        ("- #17986: implementei e soltei a claim.", {17986}),
+        ("#17977: claim registrada, sem conflito com claims de outras sessões.", {17977}),
+        # Tomada de posse de claim alheio é claim próprio.
+        ("Assumi claims de outras sessões em #17977.", {17977}),
+        ("#17977: assumi os claims de outra sessão.", {17977}),
+        ("Herdei a reivindicação de outra rodada (#17977).", {17977}),
+        ("O worker tomou posse dos claims de outras sessões em #17977 e #17986.", {17977, 17986}),
+    ):
+        refs = mod.extract_claimed_issue_refs(text)
+        assert set(refs) == fabricadas, (text, refs)
+        assert mod.check_claimed_issues(
+            text, set(), True, True, True, set(),
+        )["status"] == "fabrication_suspected", text
+
+
 def main() -> int:
+    test_regressao_17997_claims_de_outras_sessoes_e_claim_solta()
     test_regressao_12340_sem_comentario_ou_claim()
     test_regressao_15257_sem_vaga_para_claim()
     mod = _load_module()
