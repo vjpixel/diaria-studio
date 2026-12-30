@@ -62,7 +62,7 @@ it("#11372: fixer e implementador exigem o guard antes de cada re-push", () => {
 
 it("#11372: gates serial e contínuo consultam claims com identidade da sessão", () => {
   const gate = readFileSync("scripts/check-continuo-merge-gate.ts", "utf8");
-  assert.match(gate, /checkContinuoPrSessionClaims\(\s*resolveRepoRoot, payload\.body, undefined, undefined, authorTrusted && isCrossRepository === false,/);
+  assert.match(gate, /checkContinuoPrSessionClaims\(\s*resolveRepoRoot, payload, typeof baseRepo === "string" \? baseRepo : null, undefined,\s*authorTrusted && isCrossRepository === false,/);
   assert.match(gate, /gateResult.action === "merge" && !claims.ok/);
   const review = readFileSync("hermes/scripts/continuo-pr-review.sh", "utf8");
   assert.match(review, /check-continuo-merge-gate.ts --pr "\$pr" 2>/);
@@ -85,14 +85,15 @@ it("#11372: review independente usa a dona persistida, sem liberar claims de out
     }
     const body = "Closes #11372\n<!-- continuo-owner-session: tick-owner -->";
     assert.equal(checkPrSessionClaims(root, body, "continuo-review-new", undefined, now).ok, false);
-    const check = (text: string) => checkContinuoPrSessionClaims(() => root, text, undefined, now, true);
+    const pr = (text: string) => ({ title: "t", body: text, headRefName: "b" });
+    const check = (text: string) => checkContinuoPrSessionClaims(() => root, pr(text), undefined, now, true);
     assert.equal(check(body).ok, true);
     assert.match(check(body + "\nCloses #11373").reason, /tick-other/);
     assert.equal(check("Closes #11372").ok, false);
     assert.equal(check("Closes #11372\n<!-- continuo-owner-session:  -->").ok, false);
     assert.equal(check(body + "\n<!-- continuo-owner-session: tick-other -->").ok, false);
     assert.equal(check("Closes #99999").ok, true);
-    const failed = checkContinuoPrSessionClaims(() => { throw new Error("registry indisponível"); }, body);
+    const failed = checkContinuoPrSessionClaims(() => { throw new Error("registry indisponível"); }, pr(body));
     assert.equal(failed.ok, false);
     assert.match(failed.reason, /registry indisponível/);
   } finally { rmSync(root, { recursive: true, force: true }); }

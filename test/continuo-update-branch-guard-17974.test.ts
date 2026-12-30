@@ -1,10 +1,14 @@
 /** #17974: a contínua não cria commit em PR de rodada ativa nem em PR no trem. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkContinuoPrSessionClaims, checkPrSessionClaims } from "../scripts/lib/pr-session-claim-gate.ts";
 import {
   checkContinuoUpdateBranch,
   openTrainMembers,
+  registryDeps,
   updateBranchIssues,
   type UpdateBranchGuardDeps,
   type UpdateBranchPr,
@@ -67,6 +71,26 @@ describe("checkContinuoUpdateBranch (#17974)", () => {
     assert.equal(cause(deps({ fail: "/comments" })), "query-error");
     assert.equal(cause({ ...deps(), registryClaims: () => { throw new Error("ilegível"); } }), "query-error");
   });
+  it("404 nos comentários é issue inexistente no repo, sem claim; 502 não atualiza (#17988)", () => {
+    const failing = (status: string): UpdateBranchGuardDeps => ({
+      ...deps(),
+      ghList: (path) => {
+        if (path.includes("/comments")) throw new Error(`gh api falhou: gh: ${status}`);
+        return [];
+      },
+    });
+    assert.equal(cause(failing("Not Found (HTTP 404)")), "allow");
+    assert.equal(cause(failing("Bad Gateway (HTTP 502)")), "query-error");
+  });
+  it("404 na lista de PRs abertas continua sendo falha", () => {
+    const d: UpdateBranchGuardDeps = {
+      ...deps(),
+      ghList: () => {
+        throw new Error("gh api falhou: gh: Not Found (HTTP 404)");
+      },
+    };
+    assert.equal(cause(d), "query-error");
+  });
   it("sem claim nem trem, atualiza", () => {
     assert.equal(cause(deps()), "allow");
   });
@@ -79,5 +103,78 @@ describe("chamadores de update-branch da contínua consultam o guard (#17974)", 
     const guard = main.indexOf("guardUpdateBranch(input)");
     assert.ok(guard > 0 && guard < main.indexOf("apply(input, action)"));
     assert.match(main, /"update_branch" \|\| action\.kind === "refresh_branch"/);
+  });
+});
+
+/** `data/sessions/` temporário com uma claim por sessão. */
+function withSessions(sessions: [kind: string, id: string, issues: unknown[]][], fn: (root: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), "claims-17983-"));
+  try {
+    mkdirSync(join(root, "data/sessions"), { recursive: true });
+    const at = new Date().toISOString();
+    for (const [kind, sessionId, claimed_issues] of sessions) {
+      writeFileSync(
+        join(root, `data/sessions/${kind}-Neo-${sessionId}.json`),
+        JSON.stringify({ kind, sessionId, machineTag: "Neo", startedAt: at, lastHeartbeat: at, claimed_issues }),
+      );
+    }
+    fn(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+describe("registryDeps com data/sessions/ real (#17988)", () => {
+  it("devolve a claim da rodada que está atrás da claim da contínua", () => {
+    withSessions([["continuo", "t1", [17939]], ["overnight", "s1", [17939]]], (root) => {
+      const real = registryDeps(root);
+      const claims = real.registryClaims(REPO, 17939);
+      assert.deepEqual(claims.map((c) => c.sessionId), ["t1", "s1"]);
+      assert.equal(cause({ ...deps(), registryClaims: real.registryClaims }), "claim");
+    });
+  });
+});
+
+describe("merge gate da contínua confere REFS, título e branch (#17983)", () => {
+  const gate = (root: string, over: Partial<UpdateBranchPr> = {}, repo?: string) =>
+    checkContinuoPrSessionClaims(() => root, { ...PR, ...over }, repo, undefined, true);
+  const bare = { title: "t", body: "", headRefName: "b" };
+
+  it("claim de rodada segura por REFS, título ou branch, sem Closes", () => {
+    withSessions([["overnight", "s1", [17939]]], (root) => {
+      for (const over of [
+        {},
+        { ...bare, body: "REFS #17939, NÃO CLOSES" },
+        { ...bare, title: "fix(#17939): x" },
+        { ...bare, headRefName: "overnight/fix-17939-x" },
+      ]) {
+        assert.match(gate(root, over).reason, /#17939 reivindicada pela sessão s1 \(overnight\)/);
+      }
+      assert.equal(gate(root, bare).ok, true);
+    });
+  });
+  it("contínua e sessão dona da PR não seguram; rodada atrás da contínua segura", () => {
+    withSessions([["continuo", "t1", [17939]]], (root) => assert.equal(gate(root).ok, true));
+    withSessions([["interactive", "t9", [17939]]], (root) => {
+      assert.equal(gate(root).ok, false);
+      assert.equal(gate(root, { body: `${PR.body}\n<!-- continuo-owner-session: t9 -->` }).ok, true);
+    });
+    withSessions([["continuo", "t1", [17939]], ["overnight", "s1", [17939]]], (root) =>
+      assert.equal(gate(root).ok, false),
+    );
+  });
+  it("claim vale no repo da PR; repo, título ou branch ilegíveis seguram", () => {
+    withSessions([["overnight", "s1", [17939]]], (root) => {
+      assert.equal(gate(root, {}, "vjpixel/diaria-design").ok, true);
+      assert.equal(checkContinuoPrSessionClaims(() => root, PR, null, undefined, true).ok, false);
+      for (const over of [{ title: undefined }, { headRefName: undefined }]) {
+        assert.equal(checkContinuoPrSessionClaims(() => root, { ...bare, ...over }).ok, false);
+      }
+    });
+  });
+  it("coordenadora de rodada e trem seguem só com Closes: REFS de contexto não trava", () => {
+    withSessions([["overnight", "s1", [17939]]], (root) => {
+      assert.equal(checkPrSessionClaims(root, PR.body, "outra").ok, true);
+    });
   });
 });
