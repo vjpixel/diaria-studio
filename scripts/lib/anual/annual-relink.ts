@@ -23,7 +23,7 @@
 import { buildUrlToEdition, buildRelink, type BuildRelinkOptions, type DestaqueRef, type RelinkResult } from "../../monthly-relink-to-diaria.ts";
 import { editorialDate, type UnifiedCachedPost } from "../shared/edition-cache-reader.ts";
 import { unixToEdition } from "./annual-collect.ts";
-import { LEGACY_SLUG_CORRECTIONS } from "../site-archive-pages.ts";
+import { LEGACY_SLUG_CORRECTIONS } from "../shared/legacy-slug-corrections.ts";
 
 /**
  * URL pública do post no nosso domínio (#18127). No Kit o `web_url` é
