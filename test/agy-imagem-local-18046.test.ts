@@ -4,9 +4,10 @@ import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agyExecWith, AgyAgentError, callAgyAgent } from "../scripts/lib/agy-agent-call.ts";
+import { AgyAgentError, callAgyAgent, realExec, type AgyExecDeps } from "../scripts/lib/agy-agent-call.ts";
+import { createIsolatedHome } from "../scripts/lib/antigravity-env.js";
 
-type Run = Parameters<typeof agyExecWith>[0] & {};
+type Run = NonNullable<AgyExecDeps["run"]>;
 type Line = Record<string, unknown>;
 
 const ID_MAIN = "cc0d043f-5bdf-4728-a665-7b6efc29aff8";
@@ -35,7 +36,11 @@ async function call(agy: (home: string, cwd: string) => void, stdout = OK) {
   };
   const out = join(root, "data", "out.md");
   try {
-    const r = await callAgyAgent({ root, agent: "writer-pool", agentMd: "---\neffort: low\n---\nCORPO\n", input: "x", outs: ["data/out.md"] }, agyExecWith(run));
+    const r = await callAgyAgent({ root, agent: "writer-pool", agentMd: "---\neffort: low\n---\nCORPO\n", input: "x", outs: ["data/out.md"] }, (args, input, opts) => realExec(args, input, opts, {
+      run,
+      // HOME real trocado por um vazio: o teste não encosta na credencial da máquina.
+      isolate: (env) => createIsolatedHome({ ...env, HOME: root, USERPROFILE: root }),
+    }));
     return { out, warnings: r.warnings, error: undefined };
   } catch (error) {
     return { out, warnings: [] as string[], error: error as AgyAgentError };

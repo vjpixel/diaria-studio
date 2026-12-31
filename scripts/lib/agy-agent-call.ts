@@ -7,11 +7,12 @@
  * e perderíamos modelo e effort por agente. Embutir também garante a leitura do
  * contexto obrigatório, que no Claude Code depende de um hook.
  */
+import { execFileSync } from "node:child_process";
 import { redactDenialSecrets } from "./redact-secrets.ts";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./antigravity-env.js";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { agyImageCwdBase, createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./antigravity-env.js";
 import { checkGeneratorCalls, denyImageGenerator, type GeneratorCheck } from "./agy-generator-guard.ts";
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
 import { runForwardingSignals } from "./tree-kill-signals.ts";
@@ -197,22 +198,56 @@ const imageName = (p: string, n: number) => `img${n + 1}-${basename(p)}`;
 
 const settingsJson = (deny: readonly string[]) => JSON.stringify({ permissions: { allow: [], deny }, useG1Credits: false });
 
+/** Caminho sem resolução possível (EPERM em pasta de outro usuário) fica como está: a regra sai assim mesmo. */
+export const realOrSelf = (p: string, realpath: (p: string) => string = realpathSync): string => {
+  try { return realpath(p); } catch { return p; }
+};
+
 /**
  * Regras que negam ler (e gravar) tudo fora de `dir`: o `agy` não tem "só esta
- * pasta", então nega cada irmão de cada ancestral. Medido no Linux, agy 1.6.4.
+ * pasta", então nega cada irmão de cada ancestral. Medido no Linux (agy 1.6.4)
+ * e no Windows (agy 1.6.7, #18006).
+ *
+ * Irmão que é link para um ancestral fica de fora: o `agy` resolve o link da
+ * regra, que passaria a negar a própria `dir` (no Windows, a junction
+ * `C:\\Documents and Settings` aponta para `C:\\Users`). A leitura através do
+ * link continua barrada, porque o caminho pedido também é resolvido.
  */
-export function denyAllBut(dir: string, list: (d: string) => string[] = readdirSync): string[] {
+export function denyAllBut(dir: string, list: (d: string) => string[] = readdirSync, real: (p: string) => string = realOrSelf): string[] {
   const rules: string[] = [];
   for (let cur = dir, up = dirname(cur); up !== cur; cur = up, up = dirname(cur)) {
-    for (const name of list(up)) if (join(up, name) !== cur) rules.push(`read_file(${join(up, name)})`);
+    for (const name of list(up)) {
+      const sibling = join(up, name);
+      if (sibling === cur) continue;
+      const rel = relative(real(sibling), dir);
+      if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) continue;
+      rules.push(`read_file(${sibling})`);
+    }
   }
   return rules;
 }
 
-/** Com imagem o agente precisa de `read_file`, restrito à pasta `dir` que só tem as cópias. */
-export function restrictReadTo(args: readonly string[], dir: string): string[] {
+/**
+ * No Windows os ancestrais de `dir` só cobrem a unidade dela. Nega todas as
+ * outras letras, existam ou não (uma pode ser montada durante a chamada).
+ * Fora do Windows não há letras; no Windows, pasta sem letra (UNC) é erro, e não
+ * lista vazia: ela deixaria as unidades locais legíveis.
+ */
+export function otherDriveRules(dir: string, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform !== "win32") return [];
+  const own = /^([a-z]):[\\/]/i.exec(dir)?.[1]?.toUpperCase();
+  if (!own) throw new AgyAgentError(`pasta das imagens sem letra de unidade: ${dir} (confira a variável PUBLIC)`, false, true);
+  return [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].filter((l) => l !== own).map((l) => `read_file(${l}:\\)`);
+}
+
+/**
+ * Com imagem o agente precisa de `read_file`, restrito à pasta `dir` que só tem
+ * as cópias. Gravar é negado por inteiro (a resposta volta em JSON): as regras
+ * de leitura só cobrem o que já existe, e arquivo novo passava (#18006).
+ */
+export function restrictReadTo(args: readonly string[], dir: string, platform: NodeJS.Platform = process.platform): string[] {
   const out = [...args];
-  out[out.indexOf("--settings") + 1] = settingsJson([...denyAllBut(dir), ...DENY_RULES.filter((r: string) => r !== "read_file(*)")]);
+  out[out.indexOf("--settings") + 1] = settingsJson([...denyAllBut(dir), ...otherDriveRules(dir, platform), "write_file(*)", ...DENY_RULES.filter((r: string) => r !== "read_file(*)")]);
   return out;
 }
 
@@ -297,20 +332,78 @@ export function matchOutputs(files: { path: string; content: string }[], outs: r
   return matched;
 }
 
-/** `run` injetado só em teste; o resto (HOME isolado, hook e conferência) é o de produção. */
-export const agyExecWith = (run: typeof runForwardingSignals = runForwardingSignals): AgyExec => async (args, input, opts) => {
-  if (run === runForwardingSignals && isTestSuite()) throw new Error(testSuiteRefusalMessage("agy (agente)"));
+/**
+ * Uma linha `tipo|nome` por compartilhamento, uma `WSL|nome` por distribuição WSL
+ * do usuário e `FIM` no final. Sem o `FIM`, a consulta não terminou; a classe WMI
+ * e o `Type` não mudam com o idioma. Só a chave `Lxss` ausente passa em branco.
+ */
+export const SHARES_QUERY = "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Share | ForEach-Object { '{0}|{1}' -f $_.Type, $_.Name }; try { Get-ChildItem -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss' | ForEach-Object { 'WSL|{0}' -f $_.GetValue('DistributionName') } } catch [System.Management.Automation.ItemNotFoundException] { }; 'FIM'";
+/** Bit `STYPE_SPECIAL` do `Type` (C$, D$, ADMIN$, IPC$). A recusa do próprio `agy` foi medida só com `C$`. */
+const SPECIAL_SHARE = 0x80000000;
+
+function queryShares(): string {
+  const powershell = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  return execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", SHARES_QUERY], { encoding: "utf8", timeout: 20_000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+}
+
+/**
+ * Windows: `\\\\localhost\\<compartilhamento>\\...` e `\\\\wsl.localhost\\<distro>\\mnt\\c\\...`
+ * alcançam o mesmo disco por caminhos que as regras de `C:\\` não casam, e isso
+ * não foi medido. Com compartilhamento comum, distribuição WSL, ou sem conseguir
+ * consultar, o agente com imagem não roda.
+ */
+export function assertNoCommonShares(query: () => string = queryShares): void {
+  const refuse = (why: string) => new AgyAgentError(`agente com imagem no agy recusado: ${why}`, false, true);
+  let lines: string[];
+  try {
+    lines = query().split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  } catch (e) {
+    throw refuse(`não deu para listar os compartilhamentos de rede e as distribuições WSL desta máquina (${(e as Error).message.slice(0, 200)})`);
+  }
+  if (lines.pop() !== "FIM") throw refuse("a lista de compartilhamentos de rede desta máquina veio incompleta");
+  const common: string[] = [];
+  const distros: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith("WSL|")) {
+      distros.push(line.slice(4) || "sem nome");
+      continue;
+    }
+    const m = /^(\d+)\|(.+)$/.exec(line);
+    if (!m) throw refuse(`linha ilegível na lista de compartilhamentos de rede: ${line.slice(0, 100)}`);
+    if ((Number(m[1]) & SPECIAL_SHARE) === 0) common.push(m[2]);
+  }
+  if (common.length) throw refuse(`esta máquina tem compartilhamento de rede (${common.join(", ")}), e a leitura por ele não é barrada. Remova o compartilhamento ou rode o agente no Claude Code`);
+  if (distros.length) throw refuse(`esta máquina tem distribuição WSL registrada (${distros.join(", ")}), e a leitura por \\\\wsl.localhost não foi medida. Rode o agente no Claude Code`);
+}
+
+/** O que os testes trocam em `realExec`; na suíte, sem `run`, `isolate` e `shares` (quando usado) a chamada é recusada. */
+export interface AgyExecDeps {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  shares?: () => string;
+  isolate?: typeof createIsolatedHome;
+  run?: typeof runForwardingSignals;
+}
+
+export async function realExec(args: string[], input: string, opts: { timeoutMs: number; images: readonly string[] }, deps: AgyExecDeps = {}): Promise<AgyRun> {
+  const platform = deps.platform ?? process.platform;
+  const env = deps.env ?? process.env;
   const hasImages = opts.images.length > 0;
-  if (hasImages && process.platform !== "linux") throw new AgyAgentError("agente com imagem no agy só roda no Linux: a restrição de leitura não foi medida aqui", false, true);
-  // /dev/shm: poucos irmãos em cada nível, e a lista de `denyAllBut` cabe num argumento.
-  const cwd = mkdtempSync(join(hasImages ? "/dev/shm" : tmpdir(), "agy-agent-"));
+  const faked = deps.run && deps.isolate && (deps.shares || !(hasImages && platform === "win32"));
+  if (!faked && isTestSuite()) throw new Error(testSuiteRefusalMessage("agy (agente)"));
+  const imageBase = hasImages ? agyImageCwdBase(platform, env) : undefined;
+  if (hasImages && !imageBase) throw new AgyAgentError("agente com imagem no agy só roda no Linux e no Windows: a restrição de leitura não foi medida aqui", false, true);
+  if (hasImages && platform === "win32") assertNoCommonShares(deps.shares);
+  if (imageBase) mkdirSync(imageBase, { recursive: true });
+  const cwd = mkdtempSync(join(imageBase ?? tmpdir(), "agy-agent-"));
   const cleanupCwd = trackTempDir(cwd);
   let isolated: ReturnType<typeof createIsolatedHome> | undefined;
   try {
     opts.images.forEach((p, n) => copyFileSync(p, join(cwd, imageName(p, n))));
-    isolated = createIsolatedHome(sanitizedEnv(process.env));
+    isolated = (deps.isolate ?? createIsolatedHome)(sanitizedEnv(env));
     denyImageGenerator(isolated.home);
-    const result = await run("agy", hasImages ? restrictReadTo(args, cwd) : args, {
+    const runAgy = deps.run ?? runForwardingSignals;
+    const result = await runAgy("agy", hasImages ? restrictReadTo(args, cwd, platform) : args, {
       cwd, input, timeoutMs: opts.timeoutMs + 10_000, env: isolated.env,
       isDone: (out: string) => findAgyResult(out) !== undefined,
     });
@@ -320,7 +413,7 @@ export const agyExecWith = (run: typeof runForwardingSignals = runForwardingSign
     isolated?.cleanup();
     cleanupCwd();
   }
-};
+}
 
 /** Tudo o que acontece antes de chamar o `agy`; falha aqui não gasta cota. */
 function prepareCall(c: AgyAgentCall, warn: (m: string) => void) {
@@ -352,7 +445,7 @@ function prepareCall(c: AgyAgentCall, warn: (m: string) => void) {
 
 const asPrep = (e: unknown) => (e instanceof AgyAgentError ? e : new AgyAgentError((e as Error).message, false, true));
 
-export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = agyExecWith()): Promise<AgyAgentResult> {
+export async function callAgyAgent(c: AgyAgentCall, runAgent: AgyExec = realExec): Promise<AgyAgentResult> {
   const warnings: string[] = [];
   // Sai na hora, e não só no resultado: vale também quando a chamada falha depois.
   const warn = (m: string) => { warnings.push(m); console.error(`[aviso] ${m}`); };
@@ -363,7 +456,7 @@ export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = agyExecWith(
   let last: unknown;
   for (const [i, model] of models.entries()) {
     try {
-      const run = await exec(buildAgyArgs(model, timeoutMs), input, { timeoutMs, images }).catch((e) => { throw asPrep(e); });
+      const run = await runAgent(buildAgyArgs(model, timeoutMs), input, { timeoutMs, images }).catch((e) => { throw asPrep(e); });
       const { foreign = [], unverified } = run.generator ?? {};
       if (unverified) warn(`ImagePaths do gerador não conferido por inteiro (${model}): ${unverified} (#18046)`);
       // Antes do parse: a recusa vale também para resposta inválida e nunca vira troca de modelo.

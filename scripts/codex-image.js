@@ -169,6 +169,18 @@ async function defaultRun(args, prompt, cwd, timeoutMs) {
 // do diretório da sessão retornada pelo CLI, nunca de "o PNG mais recente".
 const defaultGeneratedImagesDir = () => path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'generated_images');
 
+/** Última fala do agente no `--json`: fora da mensagem do erro, que é classificada por texto. */
+function lastAgentMessage(stdout) {
+  let text = '';
+  for (const line of String(stdout || '').split('\n')) {
+    try {
+      const event = JSON.parse(line);
+      if (event?.item?.type === 'agent_message') text = String(event.item.text ?? '');
+    } catch { /* linha que não é evento */ }
+  }
+  return text.slice(-500);
+}
+
 /** Pasta das imagens geradas NESTA sessão do Codex, pelo ID que ele imprime. */
 function sessionImagesDir(stdout, generatedImagesDir) {
   const sessions = [];
@@ -225,7 +237,7 @@ export async function generateWithCodex(sd, outPath, userCfg = {}, run = default
     // Morto por sinal não é falha do gerador: o sinal segue no erro (#17649).
     if (r.signal && !rescued) throw Object.assign(new Error(`CODEX_KILLED sinal=${r.signal}`), { signal: r.signal });
     if (r.status !== 0 && !rescued) throw new Error(`CODEX_FAILED exit=${r.status}: ${String(r.stderr || r.stdout).slice(-500)}`);
-    if (!fs.existsSync(pngPath) && !recoverSessionImage(pngPath, r.stdout, generatedImagesDir)) throw new Error(`NO_IMAGE_FILE: Codex terminou sem gravar ${OUT_NAME}`);
+    if (!fs.existsSync(pngPath) && !recoverSessionImage(pngPath, r.stdout, generatedImagesDir)) throw Object.assign(new Error(`NO_IMAGE_FILE: Codex terminou sem gravar ${OUT_NAME}`), { detail: lastAgentMessage(r.stdout) });
     verifySessionImage(pngPath, r.stdout, generatedImagesDir);
     const meta = await sharp(pngPath).metadata();
     const bad = checkAspect(meta.width, meta.height, sd.final_width, sd.final_height, undefined, sd.max_aspect_mismatch);

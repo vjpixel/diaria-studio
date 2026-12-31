@@ -34,7 +34,7 @@ const KNOWN_IMAGE_ARGS = ["AspectRatio", "ImageName", "ImagePaths", "Prompt"];
 
 /**
  * Argumentos de cada `generate_image` em todas as conversas, subagentes inclusive.
- * Mesma leitura de `readGeneratorImagePaths` (`antigravity-image.js`, que `lib/` não
+ * Mesma leitura de `scanGeneratorCalls` (`antigravity-image.js`, que `lib/` não
  * pode importar, #14001), mas aqui o normal é não haver chamada nenhuma.
  */
 function scanLogs(brain: string): { problem?: string; args: unknown[] } {
