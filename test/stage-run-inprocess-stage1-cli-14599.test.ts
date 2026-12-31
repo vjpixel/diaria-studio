@@ -282,13 +282,15 @@ test("apply-gate-edits: in-process == spawn (--auto, --md, --origem inválido, r
   assert.match(edited.result.stderr, /não encontrada/);
   assert.equal(equivalent(script, [...base, "--md", md, "--origem", "outro"], dir, files).result.code, 1);
   // #16602: único destaque já publicado e sem substituto = exit 2, `.stale` e nada gravado.
-  const published = article(urls[1], { dedup_note: "url-match em edição passada", already_published: true });
+  const published = article(urls[1], { dedup_destaque_only: "url-match em edição passada" });
   const repeated = JSON.stringify({ highlights: [{ rank: 1, url: urls[1], article: published }], radar: [published] });
-  equivalent(script, ["--auto", ...base], dir, {
+  const blocked = equivalent(script, ["--auto", ...base], dir, {
     "inbox.md": "",
     "_internal/01-categorized.json": repeated,
     "_internal/01-approved.json": "{}",
   });
+  assert.equal(blocked.result.code, 2, "a fixture precisa exercitar o exit 2");
+  assert.ok(blocked.files["_internal/01-approved.json.stale"]);
   assert.equal(equivalentCrash(script, ["--auto", ...base], dir, { "_internal/01-categorized.json": "{" }, /SyntaxError/).code, 1);
   assert.equal(equivalent(script, [], dir, {}).result.code, 1);
 });
