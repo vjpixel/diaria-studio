@@ -73,7 +73,7 @@ describe("#18023 saída 0 sem sentinela", () => {
         assertSentinelFn: () =>
           reason === "outputs_missing"
             ? { ok: false, reason, missingOutputs: ["02-reviewed.md"] }
-            : { ok: false, reason, detail: "json inválido" },
+            : { ok: false, reason, path: join(editionDir, "_internal", ".step-2-done.json"), detail: "json inválido" },
         onProgress: () => {},
       });
       assert.equal(calls, 1);
