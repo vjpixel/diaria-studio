@@ -214,7 +214,8 @@ function causeKind(e: unknown): CauseKind {
   const msg = e instanceof Error ? e.message : String(e);
   // Cota esgotada: o gerador nem avaliou o pedido.
   if (/ANTIGRAVITY_QUOTA|RESOURCE_EXHAUSTED|HTTP 429|usage limit|quota (will reset|resets|exceeded)|cota=429/i.test(msg)) return "nao_rodou";
-  if (/TIMEOUT|ETIMEDOUT|ECONN\w*|ENOTFOUND|EAI_AGAIN|connection (refused|reset|closed)|fetch failed|socket hang up|HTTP 5\d\d|capacidade=503|_KILLED|SPAWN_FAILED/i.test(msg)) return "falha";
+  // REFERENCE_FAILED: o `agy` não leu a foto (#18072); chega dentro de um NO_IMAGE_FILE.
+  if (/TIMEOUT|ETIMEDOUT|ECONN\w*|ENOTFOUND|EAI_AGAIN|connection (refused|reset|closed)|fetch failed|socket hang up|HTTP 5\d\d|capacidade=503|_KILLED|SPAWN_FAILED|REFERENCE_FAILED/i.test(msg)) return "falha";
   if (/IMAGE_SAFETY|PROHIBITED|"(finishReason|blockReason)":\s*"SAFETY|content[ _-]?polic|polic(y|ies) violation|safety (system|polic|filter|guidelines)|moderation[ _](blocked|system|policy)|\brefused to (generate|create|produce|make|draw|paint|depict)\b/i.test(msg)) return "recusa";
   return /NO_IMAGE_FILE|NO_IMAGE_IN_RESPONSE/.test(msg) ? "sem_imagem" : "falha";
 }

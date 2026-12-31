@@ -12,6 +12,7 @@ import { checkAspect, parseCliArgs, runWithTreeKill } from './codex-image.js';
 import { exitCodeFor } from './lib/exit-code.js';
 import { agyCauseTag, classifyAgyFailure } from './lib/image-backends.ts';
 import { agyBlockReason, recordAgyFailure } from './lib/agy-quota-block.ts';
+import { agyBrainDir, isWithinDirs, KNOWN_IMAGE_ARGS, localPath, pathForms, scanGeneratorLog } from './lib/agy-generator-log.js';
 import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 refuseDryRunEntrypoint(import.meta.url, "antigravity-image.js"); // #17821
 
@@ -125,7 +126,7 @@ export function buildAntigravityPrompt(sd, refPaths = []) {
  * só existe imagem desta execução. Nunca usar caminho citado na resposta.
  */
 export function findBrainImages(home) {
-  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  const brain = agyBrainDir(home);
   if (!fs.existsSync(brain)) return [];
   return fs.readdirSync(brain, { withFileTypes: true })
     .filter((dir) => dir.isDirectory())
@@ -133,10 +134,6 @@ export function findBrainImages(home) {
       .filter((name) => /\.(png|jpe?g)$/i.test(name))
       .map((name) => path.join(brain, dir.name, name)));
 }
-
-/** Pasta de conversa no `brain/`; toda conversa vista tinha registro próprio. */
-const CONVERSATION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const KNOWN_IMAGE_ARGS = ['AspectRatio', 'ImageName', 'ImagePaths', 'Prompt'];
 
 /**
  * #16501: arquivos que o gerador recebeu em `ImagePaths`, lidos do registro que o
@@ -163,30 +160,9 @@ export function readGeneratorImagePaths(home) {
 
 /** Argumentos de cada `generate_image` no registro; `logsComplete: false` = pode haver chamada que não se vê. */
 function scanGeneratorCalls(home) {
-  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
-  const args = [];
-  let logsComplete = true;
-  let dirs = [];
-  try { dirs = fs.readdirSync(brain); } catch { logsComplete = false; }
-  for (const dir of dirs) {
-    const logs = path.join(brain, dir, '.system_generated', 'logs');
-    if (!fs.existsSync(logs)) {
-      if (CONVERSATION_ID.test(dir)) logsComplete = false;
-      continue;
-    }
-    let text;
-    try { text = fs.readFileSync(path.join(logs, 'transcript_full.jsonl'), 'utf8'); } catch { logsComplete = false; continue; }
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue;
-      let entry;
-      try { entry = JSON.parse(line); } catch { logsComplete = false; continue; }
-      if (!Array.isArray(entry?.tool_calls)) continue;
-      for (const call of entry.tool_calls) {
-        if (call?.name === 'generate_image') args.push(call.args);
-      }
-    }
-  }
-  return { args, logsComplete };
+  const { args, problems } = scanGeneratorLog(home);
+  // Registro vazio não conta como parcial aqui: sem chamada visível, `complete` já sai falso.
+  return { args, logsComplete: [...problems].every((p) => p === 'empty') };
 }
 
 export const IMAGE_CALLS_LEDGER = '_internal/agy-image-calls.jsonl';
@@ -228,28 +204,12 @@ function recordGeneratorCalls(home, outPath, { interrupted, ok }) {
   }
 }
 
-/** Forma literal e forma resolvida: `/var` é link no macOS, e `TEMP` pode vir em nome 8.3 no Windows. */
-function pathForms(file) {
-  const forms = [path.resolve(file)];
-  try { forms.push(fs.realpathSync.native(file)); } catch { /* arquivo já não existe */ }
-  return forms;
-}
-
-function localPath(file) {
-  if (typeof file !== 'string' || !/^file:/i.test(file)) return file;
-  try { return fileURLToPath(file); } catch { return undefined; }
-}
-
 function isInside(file, dirs) {
   const abs = localPath(file);
   // `~`, `%USERPROFILE%` e relativo: o prompt só entrega caminho absoluto.
   if (typeof abs !== 'string' || !path.isAbsolute(abs)) return false;
-  const roots = dirs.flatMap(pathForms);
-  // Toda forma tem de cair dentro: um link que aponta para fora não passa.
-  return pathForms(abs).every((form) => roots.some((root) => {
-    const rel = path.relative(root, form);
-    return rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel);
-  }));
+  // Arquivo que não existe passa: a forma literal já caiu dentro.
+  return isWithinDirs(abs, dirs, { missingOk: true });
 }
 
 /**
@@ -259,7 +219,7 @@ function isInside(file, dirs) {
  */
 function assertImagePaths(home, tmp, refPaths) {
   const { used, calls, complete } = readGeneratorImagePaths(home);
-  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  const brain = agyBrainDir(home);
   const dirs = [tmp, brain];
   const foreign = used.filter((file) => !isInside(file, dirs));
   if (foreign.length) {

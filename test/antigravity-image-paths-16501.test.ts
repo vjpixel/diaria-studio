@@ -56,6 +56,17 @@ describe('#16501: ImagePaths do gerador', () => {
     await assert.rejects(generate((home) => ({ ImagePaths: [path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token')] })), /ANTIGRAVITY_FOREIGN_IMAGE/);
   });
 
+  it('#18053: caminho de fora é recusado sem passar pelo realpath', async (t) => {
+    const real = fs.realpathSync.native;
+    const seen: string[] = [];
+    t.mock.method(fs.realpathSync, 'native', (p: string) => { seen.push(String(p)); return real(p); });
+    for (const p of [path.join(os.homedir(), 'Pictures', 'isca.png'), '//servidor/pasta/isca.png']) {
+      await assert.rejects(generate(() => ({ ImagePaths: [p] })), /ANTIGRAVITY_FOREIGN_IMAGE/);
+    }
+    assert.ok(seen.length > 0, 'as raízes passam pelo realpath');
+    assert.deepEqual(seen.filter((p) => /isca|servidor/.test(p)), []);
+  });
+
   it('forma que não é caminho absoluto, URI de fora e valor que não é texto são recusados', async () => {
     const outside = pathToFileURL(path.join(os.homedir(), 'Pictures', 'isca.png')).href;
     for (const p of [outside, '~/Pictures/isca.png', '%USERPROFILE%\\isca.png', '["/isca.png"]', { path: '/isca.png' }]) {

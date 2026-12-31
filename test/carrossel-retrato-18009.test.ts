@@ -104,6 +104,13 @@ describe("#18009 portraitRefusal", () => {
     }
   });
 
+  it("#18072: agy sem ler a foto (REFERENCE_FAILED) é falha, não figura anônima", async () => {
+    // Forma do erro de `antigravity-image.js`; o texto depois do código é do modelo.
+    const m = "NO_IMAGE_FILE: Antigravity terminou sem gravar imagem: REFERENCE_FAILED: could not read the reference file";
+    assert.equal(portraitRefusal(new Error(m)), null);
+    assert.equal(await chain(m, "CODEX_FAILED exit=1: content policy"), null);
+  });
+
   it("sem imagem não é chamado de recusa", async () => {
     assert.equal(portraitRefusal(new Error("NO_IMAGE_FILE: Codex terminou sem gravar image.png")), "sem_imagem");
     assert.equal(await chain("NO_IMAGE_FILE: nada", "CODEX_FAILED: content policy"), "sem_imagem");
