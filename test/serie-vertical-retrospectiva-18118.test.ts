@@ -166,14 +166,69 @@ if (process.env.FAKE_CONFIG) { const ler = fs.readFileSync; fs.readFileSync = (p
 
   const ATRASO = "2027-01-11T13:00:00Z"; // 10:00 BRT, um dia depois do episódio 1
 
-  it("episódio atrasado pula o horário autorizado e as datas prometidas (fila e plano)", () => {
+  /** Plano e fila do episódio `n`, que têm de concordar (#18170). */
+  const planoEFila = (c: ReturnType<typeof cenario>, now: string, n = 1, ...extra: string[]) => [
+    c.cli(now, ...extra).itens.find((i: { episodio: number }) => i.episodio === n),
+    c.cli(now, "--serie", SLUG, "--episodio", String(n), ...extra),
+  ];
+
+  it("#18170: episódio 1 vencido, 2 a 8 sem corte: sai no mesmo dia do 2, na grade geral (fila e plano)", () => {
+    const c = cenario();
+    c.episodio(SLUG, "Agentes");
+    for (const out of planoEFila(c, ATRASO)) {
+      assert.deepEqual([out.date, out.at], ["270111", "12:00"]);
+      assert.match(out.avisos.join(), /episódio #1 atrasado: data prometida 270110 já passou/);
+      assert.doesNotMatch(out.avisos.join(), /depois do|já tem/);
+    }
+  });
+
+  it("#18170: horário ocupado fica fora, e o aviso diz depois de qual episódio ele sai", () => {
     const c = cenario();
     c.episodio(SLUG, "Agentes");
     c.corte("retrospectiva-2026-2", "270111", "15:00");
-    for (const out of [c.cli(ATRASO).itens[0], c.cli(ATRASO, "--serie", SLUG, "--episodio", "1")]) {
-      assert.deepEqual([out.date, out.at], ["270118", "15:00"]);
-      assert.doesNotMatch(out.avisos.join(), /já tem/);
+    c.corte("outro-270111", "270111", "12:00");
+    c.corte("mais-270111", "270111", "17:30");
+    for (const out of planoEFila(c, ATRASO)) {
+      // 15:00 dos dias 12 a 17 é prometido; o 1º livre é o 12:00 do dia 12.
+      assert.deepEqual([out.date, out.at], ["270112", "12:00"]);
+      assert.match(out.avisos.join(), /vai sair depois do\(s\) episódio\(s\) #2/);
     }
+  });
+
+  it("#18170: nunca propõe horário passado; vertical de outro fluxo lá na frente não empurra", () => {
+    const c = cenario();
+    c.episodio(SLUG, "Agentes");
+    c.corte("outro-270120", "270120", "12:00");
+    for (const out of planoEFila(c, "2027-01-11T17:00:00Z")) {
+      // 14:00 BRT: 12:00 passou, 15:00 é do episódio 2.
+      assert.deepEqual([out.date, out.at], ["270111", "17:30"]);
+    }
+  });
+
+  it("#18170: dois atrasados saem em ordem, mesmo com o 15:00 livre", () => {
+    const c = cenario();
+    c.episodio(SLUG, "Agentes", 1);
+    c.episodio(SLUG, "Robos", 2);
+    const depois = "2027-01-20T13:00:00Z"; // série inteira vencida, 10:00 BRT
+    const um = planoEFila(c, depois, 1);
+    const dois = planoEFila(c, depois, 2);
+    for (const out of um) assert.deepEqual([out.date, out.at], ["270120", "15:00"]);
+    for (const out of dois) assert.deepEqual([out.date, out.at], ["270120", "17:30"]);
+  });
+
+  it("#18170: --at vale para o atrasado: primeiro dia livre naquele horário (fila e plano)", () => {
+    const c = cenario();
+    c.episodio(SLUG, "Agentes");
+    for (const out of planoEFila(c, ATRASO, 1, "--at", "15:00")) assert.deepEqual([out.date, out.at], ["270118", "15:00"]);
+  });
+
+  it("#18170: os args da fila reproduzem o horário e o aviso no plano", () => {
+    const c = cenario();
+    c.episodio(SLUG, "Agentes");
+    const item = c.cli(ATRASO).itens[0];
+    const plano = c.cli(ATRASO, ...item.args);
+    assert.deepEqual([plano.date, plano.at], [item.date, item.at]);
+    assert.match(plano.avisos.join(), /episódio #1 atrasado/);
   });
 
   it("horário reagendado continua ocupado; --at pula o dia; --date explícito só avisa", () => {
