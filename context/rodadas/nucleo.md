@@ -1,7 +1,7 @@
 # Núcleo das rodadas v2 (coordenador)
 
-Lido inteiro, no início, por quem coordena `/diaria-overnight-v2` ou
-`/diaria-develop-v2` (piloto da #16653). Aqui, o que vale para as duas. Subagente: `context/rodadas/subagente.md`.
+Lido inteiro no início por quem coordena `/diaria-overnight-v2` ou
+`/diaria-develop-v2` (piloto da #16653). Aqui, o comum às duas. Subagente: `context/rodadas/subagente.md`.
 
 **Objetivo:** issues aprovadas até o merge, uma PR revisada e verde por unidade,
 sem publicar nada nem perder trabalho de outra sessão.
@@ -20,7 +20,7 @@ hoje em Brasília, salvo data dada na invocação.
 - **Merge é só do coordenador**, um por vez em cada repo, sempre com `--match-head-commit`. PR `retido-para-editor` nunca é mergeada, e só o editor tira a label.
 - **Achado vira issue** com prioridade (`P0` a `P3`, uma linha de motivo), tipo e label `session-finding`, sem perguntar. Ver duplicata antes. Não implementar achado fora da fila.
 - **Apagar arquivo protegido** (`.claude/`) é do editor: passar a ele o alvo completo. Montar o caminho para o guard não ver é contornar.
-- **Nunca perguntar se continua.** Informar "Sigo para X" e seguir. Responder ao editor não encerra o turno: retomar na mesma volta, salvo redirecionamento explícito.
+- **Nunca perguntar se continua.** Informar "Sigo para X" e seguir. Responder ao editor não encerra o turno: retomar na mesma volta, salvo redirecionamento explícito do editor.
 - **Fato sobre estado externo** (PR mergeada, issue fechada, conta ativa) se confere por comando antes de relatar.
 - **Falha que impede seguir** (registro indisponível, MCP necessário fora, erro de autenticação): `npx tsx scripts/render-halt-banner.ts` com `--stage`, `--reason` e `--action`. A skill diz se a rodada espera ou não.
 
@@ -31,9 +31,9 @@ falha real: refazer sozinho, pela ferramenta Bash.
 
 ## 1. Início
 
-1. `npx tsx scripts/lib/exec-mode.ts --require-shared-issue-registry`. Exit diferente de 0: mostrar o motivo e encerrar sem criar nada.
+1. `npx tsx scripts/lib/exec-mode.ts --require-shared-issue-registry`. Exit ≠ 0: mostrar o motivo e encerrar sem criar nada.
 2. `gh auth status` e `npx tsx scripts/check-git-identity.ts`. Falhou: halt.
-3. `git checkout master`, depois `npx tsx scripts/pull-master.ts`. Exit 1: pull recusado, resolver a causa do stderr antes de seguir. Anotar `base_sha` (HEAD depois do pull) e `started_at` (hora real, ISO).
+3. `git checkout master`, depois `npx tsx scripts/pull-master.ts`. Exit 1: pull recusado, resolver a causa do stderr. Anotar `base_sha` (HEAD depois do pull) e `started_at` (hora ISO).
 4. `npx tsx scripts/lib/session-registry.ts register --kind {K}`.
 5. `npx tsx scripts/resolve-{K}-plan-path.ts --aammdd {AAMMDD}`. Usar sempre o `path` devolvido. `mode: resume` = retomar o plano; `fresh` = novo; `derived-after-collision` = outra sessão tem o plano do dia, usar o sufixo e citar no relatório.
 6. `npx tsx scripts/sync-issue-labels.ts --repo vjpixel/diaria-design --apply`.
@@ -51,7 +51,7 @@ Após compaction ou retomada, reler o `{plano}`: ele é a fonte. Status terminal
 3. `npx tsx scripts/fetch-open-issues-for-triage.ts --repos all` (mais `--bugs` ou `--priority P0,P1` se pedido). Exit 3: lista parcial, citar o repo que faltou. Exit 1: não há lista, halt.
 
 Cada item traz `ref` e `execTrack` (`scripts/lib/issue-exec-track.ts`). Fora do
-studio, usar `ref` (os números colidem). Gravar o track em `exec_track_painel`.
+studio, usar `ref`. Gravar o track em `exec_track_painel`.
 
 **Ler a thread inteira** de toda issue a despachar, perguntar ou deixar de fora
 por julgamento seu (a excluída só pelo track segue a skill):
@@ -65,9 +65,9 @@ Mais recente que o bloqueio: não perguntar de novo; senão segue bloqueada.
 `git log --all --grep "#N"`; o documento de acompanhamento que ela cita; e
 `grep -il <tema> docs/*.md`. Bloqueio herdado de rodada anterior: a label ainda
 está lá, e `npx tsx scripts/check-inherited-block-stale.ts --issue N --since AAAA-MM-DD`
-sai 0 (1 ou 3: classificar do zero). Prosa de relatório antigo não prova bloqueio.
+sai 0 (1 ou 3: classificar do zero).
 Issue com checklist se julga item a item: a parte que dá vai para a fila.
-Autoria não adia.
+Autoria do editor ou de outra sessão não adia.
 
 **Gravar o veredito com uma chamada:**
 
@@ -112,7 +112,7 @@ Reavaliada: `--remove-pending N`.
 **Unidade** = issue ou lote (mesmo subsistema, ou pequeno e seguro). Issue grande ou arriscada vai sozinha. Teto do lote: cabe numa
 revisão e não força compaction (uns 15 arquivos). Duas unidades que tocam o mesmo
 arquivo, ou o mesmo playbook do orchestrator, viram uma ou ficam em ondas
-diferentes. Agrupar não se pergunta.
+diferentes. Não perguntar para agrupar.
 
 **Por issue, na composição da onda:**
 
@@ -129,19 +129,18 @@ sem `pr`, o número vai em `nota: "PR #N"`. Assumir PR de `pr-em-voo` não pede 
 `dispatch` (o `wave-end` recusa) até mergear ou sair desse `orphan_action`. Desistiu dela
 sem mergear: `orphan_action: "editor"` e `pr`. Fora isso, quem grava `pr` é o
 `plan-record-merge.ts`, depois do merge. PR dessas fechada sem merge: tirar o `pr`
-(o número fica na `nota`). Nenhum script muda o status; a `pr-em-voo` se reavalia
-(o `check-block-staleness.ts` a aponta).
+(o número fica na `nota`). Reavaliar a `pr-em-voo`: nenhum script muda o status.
 
 **Por onda:**
 
 1. `npx tsx scripts/check-open-pr-cap.ts`. Despachar no máximo `slots`; 0 = só drenar o que está aberto. Exit 2: não mediu, vale o teto da skill.
 2. `npx tsx scripts/check-disk-space-guard.ts`. 1: não abrir onda, terminar o que está em voo e ir ao fechamento. 2: aviso, seguir.
-3. `npx tsx scripts/check-memory-guard.ts --units-in-flight N --plan {plano}`, antes de **todo** despacho, fixer ou retomada. 0: até `vagas` unidades. 1 ou 137: não despachar, medir de novo quando uma unidade voltar ou depois de `sleep 600` em segundo plano. 2: não mede aqui, seguir. `flag-invalida`: corrigir o comando.
-4. Reivindicar a onda numa chamada só, sozinha: `npx tsx scripts/lib/session-registry.ts claim-issue --kind {K} --issues A,B,C`. 1: tirar da onda a recusada. O `claim-issue` já publica a claim no GitHub (#17346): se o stderr avisar claim viva de outra sessão, tirar a issue e soltar. **3: registro indisponível, parar tudo com halt.** Unidade feita pelo coordenador também reivindica, e segue o `context/rodadas/subagente.md` menos os limites 2 (merge) e 8 (perguntar).
+3. `npx tsx scripts/check-memory-guard.ts --units-in-flight N --plan {plano}`, antes de **todo** despacho, fixer ou retomada. 0: até `vagas` unidades. 1 ou 137: não despachar, medir de novo quando uma unidade voltar ou depois de `sleep 600` em segundo plano. 2: não mede aqui, seguir. `flag-invalida` (também sai 1): corrigir o comando.
+4. Reivindicar a onda numa chamada só, sozinha: `npx tsx scripts/lib/session-registry.ts claim-issue --kind {K} --issues A,B,C`. 1: tirar da onda a recusada. Se o stderr avisar claim viva de outra sessão, tirar a issue e soltar. **3: registro indisponível, parar tudo com halt.** Unidade do coordenador também reivindica e segue o `context/rodadas/subagente.md` menos os limites 2 (merge) e 8 (perguntar).
 5. `npx tsx scripts/check-pre-dispatch-claim.ts --issues A,B,C --session-id {ID} --kind {K} --announce`. 0: despachar. 1: a ocupada é solta com `unclaim-issue` e sai como `claimed-por-outra-sessao` (só `pr-aberta`: regra acima; `autor-sem-vinculo`: fica fora). 2: não despachar, tentar de novo. `--ignore-plan-session` só com o editor confirmando que a outra rodada morreu.
-6. `npx tsx scripts/lib/session-registry.ts conflicts --paths a,b --branch {branch atual}`: a do checkout (`git branch --show-current`), não a da unidade, que acusa `branch-drift` falso. 1 com `path-overlap`: avisar a sessão por `SendMessage` e evitar a sobreposição; sem resposta, registrar no plano e seguir. `branch-shared` só informa.
+6. `npx tsx scripts/lib/session-registry.ts conflicts --paths a,b --branch {branch atual}`: a do checkout (`git branch --show-current`), não a da unidade, que acusa `branch-drift` falso. Com a do checkout, `branch-drift` é real: não commitar nele nem trocar de volta; anotar no plano e seguir por worktree (o `pull-master.ts` sairá 1: soltar o lock assim mesmo). 1 com `path-overlap`: avisar a sessão por `SendMessage` e evitar a sobreposição; sem resposta, registrar no plano e seguir. `branch-shared` só informa.
 7. `npx tsx scripts/plan-record-merge.ts dispatch --plan {plano} --issues A,B --branch {branch} --wave {id}`, uma vez por unidade. Falhou: não despachar.
-8. Depois de abrir a onda: `npx tsx scripts/lib/session-registry.ts heartbeat --kind {K} --active-worktrees N`. Repetir quando o número mudar.
+8. Depois de abrir a onda: `npx tsx scripts/lib/session-registry.ts heartbeat --kind {K} --active-worktrees N`. Repetir se o número mudar.
 
 **Soltar a claim em toda saída** (merge, `pulada`, falha do implementador, PR
 fechada, unidade recusada depois do anúncio):
@@ -214,7 +213,7 @@ mergear, comentar o motivo na PR (uma vez só: não repetir comentário igual) e
 com CI verde. Na ordem, todos com exit 0 no HEAD que vai entrar:
 
 1. `npx tsx scripts/check-pr-checks-gate.ts --pr N`. 1: reprovada. 2: pendente. 3: erro. 4: conflito, atualizar a branch.
-2. `npx tsx scripts/resolve-review-threads.ts --pr N --low-severity-only`, para as P2/P3 sem confiança alta; levar o que saiu em `resolvedFindings` ao relatório. Depois de tratar as demais, `--thread ID`, **nunca com ID que saiu em `skipped`**: é thread do editor, que o agente não resolve; a PR não entra e os IDs vão às pendências dele. O gate é a chamada com `--check`: 1, sobrou thread; 3, erro; 4, mais de 100.
+2. `npx tsx scripts/resolve-review-threads.ts --pr N --low-severity-only`, para as P2/P3 sem confiança alta; levar o que saiu em `resolvedFindings` ao relatório. Tratadas as demais, `--thread ID`, **nunca com ID que saiu em `skipped`**: é thread do editor, que o agente não resolve; a PR não entra e os IDs vão às pendências dele. O gate é a chamada com `--check`: 1, sobrou thread; 3, erro; 4, mais de 100.
 3. `npx tsx scripts/check-pr-retido-gate.ts --pr N`. 1: retida, de fork ou de autor sem vínculo: não mergear, comentar e seguir. 3: erro, também não mergear. Se a recusa pede checagem de hub: `npx tsx scripts/extract-hub-facts.ts --hub {slug} --out {arquivo}`, `fact-checker` com `mode=hub`, repetir.
 4. `npx tsx scripts/check-pr-session-claims.ts --pr N --session-id {ID}`. 1: claim de outra sessão, não tomar.
 5. O corpo tem `Closes #N` para cada issue resolvida por inteiro, ou `REFS #N, NÃO CLOSES (motivo)`. Corrigir com `npx tsx scripts/lib/gh-pr-safe-edit.ts --pr N --body-file {arquivo}`.
@@ -227,11 +226,13 @@ no corpo com `--body-file`. Está retida quando `check-pr-retido-gate.ts` sai 1.
 
 **Pedidos de outras sessões (#17816).** Antes de cada merge ou trem, e antes de ficar ociosa: `npx tsx scripts/lib/session-registry.ts merge-requests`. Com `headChecked: true`, conferir colisão e gates da PR e conceder ou recusar pelos `comandos` (`docs/coordenacao-merges.md`). Pedido de outra rodada: `grant-merge` recusa; levar no seu trem, com o gate extra.
 
-**Outra rodada mergeando no repo:** não revalidar a PR avulsa em série. Pronta: soltar a claim, `npx tsx scripts/lib/session-registry.ts request-merge --pr N --sha {SHA40}`, sem mexer na branch. Levada no trem, só o passo 1 do pós-merge, com o `--pr` do trem. Ou, para mergear você: pedir por `SendMessage`, antes de revalidar, que segure os merges. Sem resposta, seguir sozinho.
+**Outra rodada mergeando no repo:** não revalidar a PR avulsa em série. Pronta: soltar a claim, `npx tsx scripts/lib/session-registry.ts request-merge --pr N --sha {SHA40}`, sem mexer na branch. Ou, para mergear você: pedir por `SendMessage`, antes de revalidar, que segure os merges; sem resposta em 30 min, seguir sozinho.
+
+**PR pedida, quem conta é quem pediu:** só o passo 1 do pós-merge. No trem, `--pr` do trem e `--branch` da original; avulsa, o `--pr` dela. A dona pula o item 5 do gate extra e esse passo 1.
 
 **Duas ou mais prontas no studio:** trem.
 `npx tsx scripts/run-merge-train.ts --session-id {ID} --kind {K} --prs A,B --resolve-low-severity-threads --report {dir}/report.md`.
-Ele faz gates, CI do lote, lock e merge. Exit 0 não quer dizer que todas
+Exit 0 não quer dizer que todas
 entraram: ler `PULADO` e `EXCLUÍDO` na saída. 1: tratar cada PR que ele lista
 (`gate2-pendente` e `indeterminate` se repetem; as outras voltam ao gate).
 
@@ -244,7 +245,7 @@ entraram: ler `PULADO` e `EXCLUÍDO` na saída. 1: tratar cada PR que ele lista
 5. Confirmar com `gh pr view N --json state,mergedAt`. Só `MERGED` conta.
 6. `npx tsx scripts/pull-master.ts` e depois `npx tsx scripts/lib/session-registry.ts merge-lock-release --pr N`.
 
-O lock protege só esse trecho e é por repo. Sessão sem rodada que precise mergear
+O lock é por repo. Sessão sem rodada que precise mergear
 recebe uma janela, se a PR dela não toca arquivo de PR aberta desta rodada: `npx tsx scripts/lib/session-registry.ts grant-merge --kind {K} --granted-to {ID dela} --pr N`,
 sempre com `--pr`. Nunca mandar alguém se registrar como coordenadora.
 
@@ -262,7 +263,7 @@ sempre com `--pr`. Nunca mandar alguém se registrar como coordenadora.
 - **`## Escrita pendente em data/` no corpo da PR.** Depois do merge, nunca antes: `npx tsx scripts/register-pending-data-writes.ts --pr N --dry-run`, e aplicar no checkout principal, com Edit, cada linha aceita. No trem, ler cada PR original. Anotar na unidade `escrita data/: aplicada` ou `pendente` com o motivo; sem isso ela não está concluída.
 - **`requer agent-eval:` no corpo, ou check `Check agent-eval gate` vermelho.** No worktree da PR: `npx tsx scripts/run-agent-eval-for-pr.ts --pr N --live`. Regressão: não mergear. A label é do script, nunca à mão. Eval que não rodou é pendência no relatório.
 - **Ausência de arquivo em `data/`** não prova que a task não rodou: `npx tsx scripts/check-replicated-absence.ts --file {caminho}`, ou conferir na máquina que executa.
-- **Superfície tocada** (e-mail, site, Studio): conferência que só dá depois do merge ou do deploy (skills `diaria-verify-*`) é do coordenador. O que não foi conferido entra no relatório como não verificado.
+- **Superfície tocada** (e-mail, site, Studio): conferência que só dá depois do merge ou do deploy (skills `diaria-verify-*`) é do coordenador. O não conferido vai ao relatório como tal.
 - **Arquivo que o editor pode ter editado:** edição cirúrgica.
 
 ## 7. Review consolidado
@@ -282,7 +283,7 @@ pular e dizer.
 aberta tem `pr`, como número puro, sem aspas nem `#`: texto é ignorado. É o que faz o passo 1
 reprovar PR retida sem a label.
 
-1. Do checkout principal (sem `data/sessions/` a cobertura sai incompleta): `npx tsx scripts/check-round-closing-gates.ts --plan {plano} --kind {K}`. Cada linha traz status, itens e ação; embaixo, a prova (`detail` no `--json`).
+1. Do checkout principal (sem `data/sessions/` a cobertura sai incompleta): `npx tsx scripts/check-round-closing-gates.ts --plan {plano} --kind {K}`.
    - 0: nenhum `falta`. 1: fazer a ação de cada `falta` e rodar de novo. 2: plano ausente ou ilegível, ou flag errada: corrigir.
    - `não verificado` não muda o exit: rodar o script avulso que ele cita e, persistindo, levar ao relatório.
    - `aviso`: seguir a ação do próprio aviso e levar ao relatório. PR que aparece em aviso só se revisa, nunca mergear nem fechar por causa dele.
@@ -298,14 +299,14 @@ reprovar PR retida sem a label.
 6. `npx tsx scripts/reconcile-overnight-report.ts --report {dir}/report.md`. 3: falha do `gh`, repetir.
 7. `npx tsx scripts/register-report.ts --kind {K} --id {rodada} --html-path {dir}/report.md`, mais `--title` com texto seu (só números de unidades e issues, nada copiado de issue). 1: o título diverge da tabela, usar o sufixo que ele imprime.
 8. Soltar todas as claims da rodada (`unclaim-issue`; `no-op` é esperado).
-9. `npx tsx scripts/check-session-background-processes.ts`. 1: parar cada um por `TaskStop` ou pelo PID, nunca por nome; o que ficar vai ao relatório. Nunca afirmar que nada roda sem esta conferência.
+9. `npx tsx scripts/check-session-background-processes.ts`. 1: parar cada um por `TaskStop` ou pelo PID, nunca por nome; o que ficar vai ao relatório. Sem isso, não afirmar que nada roda.
 10. `git status --porcelain` limpo no checkout principal: nada desta sessão fica sem commit.
 11. `npx tsx scripts/cleanup-merged-worktrees.ts --report {dir}/report.md` (sozinho; nunca `--discard` nem `--confirm-shared` sem o editor pedir) e `npx tsx scripts/cleanup-round-tmp.ts --round {rodada} --report {dir}/report.md`.
 12. Por último, `npx tsx scripts/lib/session-registry.ts end --kind {K}`: qualquer comando depois dele recria o registro. Resta só mostrar ao editor o resultado, as pendências dele e a URL do relatório.
 
 ## 9. Medição do piloto
 
-Atual e v2 se comparam por **quota gasta por PR mergeada**, com tokens por PR.
+Comparar atual e v2 por **quota gasta por PR mergeada**, com tokens por PR.
 Gravar em `piloto` no `{plano}` e repetir no relatório:
 
 - `uso_inicio` e `uso_fim`: percentual da janela de 5 h e da semanal, com a hora. Tentar `mcp__ccd_session_mgmt__get_usage` no início e no fim; perguntar (`/usage`) só o que não vier, com editor presente. Sem valor: `null`, "não medido"; nunca estimar.
