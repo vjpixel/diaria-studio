@@ -229,5 +229,10 @@ describe("#17654 avisos", () => {
     assert.equal(preview(ed), 0);
     const html = readFileSync(join(ed, "_internal/carrossel/previa/index.html"), "utf8");
     assert.match(html, /<strong>Atenção:<\/strong> slide 4: o sentido pode ter mudado/);
+    // #18036: o próprio `previa` grava a versão autocontida e devolve o caminho.
+    const { embedded } = JSON.parse(String(log.mock.calls.at(-1)!.arguments[0])) as { embedded: { arquivo: string; url: string; ausentes: string[] } };
+    assert.match(embedded.url, /^file:.*previa-embedded\.html$/);
+    assert.deepEqual(embedded.ausentes, []);
+    assert.match(readFileSync(embedded.arquivo, "utf8"), /src="data:image\/jpeg;base64,/);
   });
 });
