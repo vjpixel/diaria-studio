@@ -61,6 +61,7 @@ import {
   episodeDate,
   isPromisedCorte,
   promisedSlotAvisos,
+  slotOccupants,
   gradeSlotOnDate,
   nextEpisodeNumber,
   parseAvulsosDir,
@@ -188,15 +189,25 @@ function listingOf(dir: string): FilaDirListing {
  * Último vertical deste fluxo já autorizado em `data/cortes/` (pasta com
  * `serie-captions.json`), fora o próprio slug: 1 vertical por horário da grade
  * (#15649). Cortes de outros fluxos (`guia-*`, agendados dias à frente) não
- * empurram a data. Sem `hhmm` no corte, `at` nulo = o dia inteiro.
+ * empurram a data, nem o episódio autorizado na própria data prometida
+ * (#18118). Sem `hhmm` no corte, `at` nulo = o dia inteiro.
  */
-function lastAuthorized(registered: RegisteredCorte[], exceptSlug: string | null): { slug: string; date: string; at: string | null } | null {
-  const rs = registered.filter((r) => r.authorized && r.vertical && r.slug !== exceptSlug && r.date && /^\d{6}$/.test(r.date));
+function lastAuthorized(registered: RegisteredCorte[], exceptSlug: string | null, presets: readonly SeriePreset[]): { slug: string; date: string; at: string | null } | null {
+  const rs = verticaisAutorizados(registered).filter((r) => r.slug !== exceptSlug && !isPromisedCorte(presets, r.slug, r.date));
   if (!rs.length) return null;
   // Sem hora vem depois de qualquer hora do mesmo dia (ocupa o dia inteiro).
   const key = (r: RegisteredCorte) => `${r.date}${r.at ?? "99:99"}`;
   const last = rs.sort((a, b) => key(a).localeCompare(key(b))).at(-1)!;
-  return { slug: last.slug, date: last.date!, at: last.at };
+  return { slug: last.slug, date: last.date, at: last.at };
+}
+
+/** Os cortes deste fluxo já autorizados e com data: os horários ocupados. */
+function verticaisAutorizados(registered: RegisteredCorte[]): (RegisteredCorte & { date: string })[] {
+  return registered.filter((r): r is RegisteredCorte & { date: string } => r.authorized && r.vertical && r.date !== null && /^\d{6}$/.test(r.date));
+}
+
+function allPresets(config: { publishing?: { series?: Record<string, unknown> } }): SeriePreset[] {
+  return Object.keys(config.publishing?.series ?? {}).filter((k) => !k.endsWith("_note")).map((k) => parseSeriePreset(config, k));
 }
 
 /**
@@ -299,7 +310,7 @@ async function main(argv: string[]): Promise<number> {
    * (`horarios`) depois do último autorizado.
    */
   const resolveSlot = (cfg: VerticalPublishCfg, exceptSlug: string | null): { date: string; at: string } => {
-    const last = lastAuthorized(registered, exceptSlug);
+    const last = lastAuthorized(registered, exceptSlug, allPresets(config));
     const prev = last ? { date: last.date, at: last.at } : null;
     const lastTxt = last ? `, último autorizado: ${last.slug} em ${last.date}${last.at ? ` ${last.at}` : ""}` : "";
     if (atArg !== undefined) {
@@ -398,17 +409,20 @@ async function main(argv: string[]): Promise<number> {
       const names = listDir(serieDir);
       const slug = episodeCorteSlug(preset, episodio);
       // #18118: sem --date, vale a data prometida do episódio (se não passou).
-      const prometida = dateArg === undefined ? episodeDate(preset, episodio) : null;
+      const prometida = episodeDate(preset, episodio);
+      const hoje = brtNow(new Date()).aammdd;
       let slot: { date: string; at: string };
       let avisosData: string[] = [];
-      if (prometida && prometida >= brtNow(new Date()).aammdd) {
-        const last = lastAuthorized(registered, slug);
+      if (dateArg === undefined && prometida !== null && prometida >= hoje) {
+        const last = lastAuthorized(registered, slug, allPresets(config));
         slot = { date: prometida, at: atArg ?? gradeSlotOnDate(prometida, cfg.horarios, last ? { date: last.date, at: last.at } : null) };
         avisosData = promisedSlotAvisos(prometida, slot.at, new Date());
         console.error(`Data não informada — assumindo ${slot.date} às ${slot.at} (BRT; data do episódio #${episodio} em episodios). Passe --date AAMMDD para outra.`);
       } else {
-        if (prometida) avisosData = promisedSlotAvisos(prometida, atArg ?? cfg.horario, new Date());
         slot = resolveSlot(cfg, slug);
+        // A fila manda `--date`/`--at` nos args: a data prometida de hoje ainda pede o aviso de horário.
+        if (prometida !== null && (dateArg === undefined || dateArg === prometida)) avisosData = promisedSlotAvisos(prometida, slot.at, new Date());
+        else if (prometida !== null) avisosData = [prometida < hoje ? `data prometida ${prometida} já passou` : `--date explícito: data prometida ${prometida} ignorada`];
       }
       const { date, at } = slot;
       corteDir = join(cortesDir, slug);
@@ -431,9 +445,7 @@ async function main(argv: string[]): Promise<number> {
 
   // --date/--at explícitos: avisar se o horário já tem outro vertical autorizado
   // (#15649: 1 por horário da grade; corte sem `hhmm` ocupa o dia inteiro).
-  const mesmoHorario = registered
-    .filter((r) => r.authorized && r.vertical && r.slug !== plan.slug && r.date === plan.date && (r.at === null || r.at === plan.at))
-    .map((r) => r.slug);
+  const mesmoHorario = slotOccupants(verticaisAutorizados(registered), plan.date, plan.at, plan.slug);
   if (mesmoHorario.length) plan.avisos.push(`${plan.date} ${plan.at} já tem vertical autorizado: ${mesmoHorario.join(", ")}`);
   // #15649: ordem dos episódios por conta (alerta; o gate mostra).
   let ordemPorConta: OrdemPorConta[] | null = null;
@@ -562,7 +574,7 @@ function runQueue(
   } else avisos.push("publishing.vertical_por_rede.avulsos_dir ausente: avulsos fora da varredura");
 
   const authorized = registered.filter((r) => r.authorized);
-  const last = lastAuthorized(registered, null);
+  const last = lastAuthorized(registered, null, allPresets(config));
   const fila = buildVerticalQueue({
     cfg: cfg!,
     series,
@@ -572,6 +584,7 @@ function runQueue(
     now: new Date(),
     lastAuthorizedDate: last?.date ?? null,
     lastAuthorizedAt: last?.at ?? null,
+    occupied: verticaisAutorizados(registered),
     at: opts.at,
     startDate: opts.startDate,
   });

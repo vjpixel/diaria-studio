@@ -308,6 +308,14 @@ export function isPromisedCorte(presets: readonly SeriePreset[], slug: string, d
   return date !== null && presets.some((p) => Object.keys(p.episodios).some((n) => episodeCorteSlug(p, Number(n)) === slug && episodeDate(p, Number(n)) === date));
 }
 
+/**
+ * Pure (#15649, #18118): slugs que já ocupam (date, at). `at: null` no corte
+ * = o dia inteiro.
+ */
+export function slotOccupants(cortes: readonly (GradeSlot & { slug: string })[], date: string, at: string, exceptSlug: string): string[] {
+  return [...new Set(cortes.filter((c) => c.slug !== exceptSlug && c.date === date && (c.at === null || c.at === at)).map((c) => c.slug))];
+}
+
 /** Pure (#18118): avisos do gate quando a data prometida já passou ou o horário de hoje já passou. */
 export function promisedSlotAvisos(prometida: string, at: string, now: Date): string[] {
   const { aammdd, minutes } = brtNow(now);

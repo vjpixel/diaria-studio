@@ -1,6 +1,10 @@
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { ctaExpired, episodeDate, isPromisedCorte, promisedSlotAvisos, parseSeriePreset, serieAgenda } from "../scripts/lib/diaria/serie-vertical.ts";
 import { buildVerticalQueue } from "../scripts/lib/diaria/serie-vertical-fila.ts";
 
@@ -85,5 +89,89 @@ describe("#18118 série retrospectiva-2026", () => {
       lastAuthorizedDate: null,
     });
     assert.deepEqual(fila.itens.map((i) => [i.date, i.at]), [["270110", "15:00"]]);
+  });
+});
+
+/** O CLI de verdade, com o relógio fixado por um `--import` (as datas prometidas envelhecem). */
+describe("#18118 CLI: data prometida e horários ocupados", () => {
+  const roots: string[] = [];
+  after(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })));
+
+  function cenario() {
+    const root = mkdtempSync(join(tmpdir(), "retro-18118-"));
+    roots.push(root);
+    const put = (rel: string, content: string) => {
+      const f = join(root, rel);
+      mkdirSync(dirname(f), { recursive: true });
+      writeFileSync(f, content);
+    };
+    put(
+      "clock.mjs",
+      `const Real = Date; const fixo = Real.parse(process.env.FAKE_NOW);
+globalThis.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(fixo); } static now() { return fixo; } };`,
+    );
+    const episodio = (slug: string, tema: string) => {
+      const preset = parseSeriePreset(CONFIG, slug);
+      const serieDir = join("video", preset.pasta);
+      put(join(serieDir, `${preset.projeto_prefix}_1 ${tema}.xml`), "x");
+      const rotulo = preset.episodios[1]?.export ?? tema;
+      const nome = preset.export_prefix ? `${preset.export_prefix}_${rotulo}` : rotulo;
+      for (const r of ["Youtube", "Instagram", "Tiktok"]) put(join(serieDir, preset.editados_dir, `${nome}_${r}_V1.mp4`), `${slug}-${r}`);
+    };
+    const corte = (slug: string, date: string, hhmm?: string) => {
+      put(join("cortes", slug, "corte.json"), JSON.stringify({ publish_confirmed_at: "2027-01-01T00:00:00Z", date, hhmm }));
+      put(join("cortes", slug, "serie-captions.json"), "{}");
+    };
+    const cli = (now: string, ...args: string[]) => {
+      const r = spawnSync(
+        process.execPath,
+        ["--import", pathToFileURL(join(root, "clock.mjs")).href, "--import", "tsx", "scripts/serie-vertical.ts", "--raiz-video", join(root, "video"), "--cortes-dir", join(root, "cortes"), ...args],
+        { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8", env: { ...process.env, FAKE_NOW: now } },
+      );
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout);
+    };
+    return { episodio, corte, cli };
+  }
+  const MANHA = "2027-01-05T13:00:00Z"; // 10:00 BRT
+
+  it("episódio autorizado na data prometida não empurra os outros verticais (fila e plano)", () => {
+    const c = cenario();
+    c.episodio("ia-em-1-minuto", "Agentes");
+    c.corte("retrospectiva-2026-8", "270117", "15:00");
+    const item = c.cli(MANHA).itens[0];
+    assert.deepEqual([item.date, item.at], ["270105", "12:00"]);
+    const plano = c.cli(MANHA, "--serie", "ia-em-1-minuto", "--episodio", "1");
+    assert.deepEqual([plano.date, plano.at], ["270105", "12:00"]);
+  });
+
+  it("corte fora da data prometida segue movendo o cursor", () => {
+    const c = cenario();
+    c.episodio("ia-em-1-minuto", "Agentes");
+    c.corte("retrospectiva-2026-8", "270118", "15:00");
+    assert.equal(c.cli(MANHA).itens[0].date, "270118");
+  });
+
+  for (const hhmm of ["15:00", undefined]) {
+    it(`a fila avisa o choque com corte autorizado (${hhmm ?? "sem hhmm: dia inteiro"}) na data prometida`, () => {
+      const c = cenario();
+      c.episodio(SLUG, "Agentes");
+      c.corte("outro-270110", "270110", hhmm);
+      const item = c.cli(MANHA).itens[0];
+      assert.deepEqual([item.date, item.at], ["270110", "15:00"]);
+      assert.match(item.avisos.join(), /já tem outro vertical: outro-270110/);
+    });
+  }
+
+  it("plano sem --date usa a data prometida; com os args da fila, avisa o horário de hoje já passado", () => {
+    const c = cenario();
+    c.episodio(SLUG, "Agentes");
+    const plano = c.cli(MANHA, "--serie", SLUG, "--episodio", "1");
+    assert.deepEqual([plano.date, plano.at], ["270110", "15:00"]);
+    const tarde = "2027-01-10T19:00:00Z"; // 16:00 BRT do dia prometido
+    const item = c.cli(tarde).itens[0];
+    const daFila = c.cli(tarde, ...item.args);
+    assert.match(daFila.avisos.join(), /já passou ou está a menos/);
+    assert.match(c.cli(MANHA, "--serie", SLUG, "--episodio", "1", "--date", "270112").avisos.join(), /data prometida 270110 ignorada/);
   });
 });

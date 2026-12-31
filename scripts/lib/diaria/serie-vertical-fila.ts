@@ -42,6 +42,7 @@ import { validateCorteSlug } from "./short-corte.ts";
 import {
   avulsoCorteSlug,
   nextQueueSlot,
+  slotOccupants,
   type GradeSlot,
   brtNow,
   episodeCorteSlug,
@@ -291,8 +292,8 @@ export function buildVerticalQueue(input: {
    * inteiro conta como ocupado (o modo antigo, 1 por dia).
    */
   lastAuthorizedAt?: string | null;
-  /** #18118: horários já autorizados (inclusive os de data prometida), só para avisar choque. */
-  occupied?: readonly { slug: string; date: string; at: string }[];
+  /** #18118: horários já autorizados (inclusive os de data prometida), só para avisar choque; `at: null` = o dia inteiro. */
+  occupied?: readonly (GradeSlot & { slug: string })[];
   /** Sobrescreve o horário do preset (`--at`). */
   at?: string;
   /** Sobrescreve o 1º dia da fila (`--date`). */
@@ -437,13 +438,9 @@ export function buildVerticalQueue(input: {
     }
   }
   // #18118: item em data prometida não anda pelo cursor, então o choque é avisado aqui.
-  const ocupados = new Map<string, string[]>();
-  for (const o of [...(input.occupied ?? []), ...itens]) {
-    const k = `${o.date} ${o.at}`;
-    ocupados.set(k, [...(ocupados.get(k) ?? []), o.slug!]);
-  }
+  const ocupados = [...(input.occupied ?? []), ...itens];
   for (const i of itens) {
-    const outros = ocupados.get(`${i.date} ${i.at}`)!.filter((s) => s !== i.slug);
+    const outros = slotOccupants(ocupados, i.date, i.at, i.slug);
     if (outros.length) i.avisos = [...i.avisos, `${i.date} ${i.at} já tem outro vertical: ${outros.join(", ")}`];
   }
   if (!itens.length) avisos.push("nenhum vertical pronto e não publicado nas pastas varridas");
