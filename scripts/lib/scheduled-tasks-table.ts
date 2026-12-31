@@ -2350,16 +2350,11 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // #8650: roda DEPOIS do Diaria-Brevo-Diaria-Evaluate (05:30, ~9 min), que
     // tira da Brevo quem confirmou no Kit. Antes dele (era 04:45) a confirmação
     // do dia anterior aparecia como sobreposição e reabria a issue do alarme.
+    // Troca aceita: o envio das 06:00 sai antes da medição (o guard só avisa,
+    // não bloqueia envio).
     schedule: { kind: "daily", hour: 6, minute: 30 },
-    // DECLARADA, NÃO ARMADA nesta unidade (worktree isolado, mesma
-    // disciplina do #5220/#5217/#5311/#5494/#5607/#5704/#5754/#5845/#7174/
-    // #7180 acima) — armar via `scripts/setup-systemd-timers.ts` na
-    // checkout compartilhada (`300`) é ação POSTERIOR do
-    // editor/coordenador, fora do alcance de um subagente implementador em
-    // worktree isolado. Comando exato pra armar (deixado no corpo do PR,
-    // #7385): `systemctl --user enable --now diaria-reconcile-send-
-    // audiences.timer` depois de rodar `scripts/setup-systemd-timers.ts`
-    // na checkout compartilhada.
+    // Armada no `300`. Mudança de horário só vale depois de reinstalar o timer
+    // (receita em `scripts/setup-systemd-timers.ts`).
     issue: "#7385",
   },
   {
