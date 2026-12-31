@@ -9,6 +9,8 @@ import { buildCodexAgentArgs, CODEX_ISOLATION_MEASURED, parseCodexEvents } from 
 
 const ROOT = resolve(import.meta.dirname, "..");
 
+// Formato do `codex exec --json` (`item.completed` com `item.{id,type,text}`):
+// https://learn.chatgpt.com/docs/non-interactive-mode
 const events = (...items: object[]) =>
   [{ type: "thread.started", thread_id: "t" }, { type: "turn.started" }, ...items, { type: "turn.completed", usage: {} }]
     .map((e) => JSON.stringify(e))
