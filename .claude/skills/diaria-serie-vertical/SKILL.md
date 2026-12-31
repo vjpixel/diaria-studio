@@ -321,9 +321,12 @@ cada vídeo, #11912) e:
 - **TikTok** (@diar.ia.br, pela Buffer, #15519): mesmo `create_post` do X,
   com o `results[].buffer` do item `tiktok` (`channelId`, `metadata.tiktok`
   com `title` e `isAiGenerated: false`) e a versão TikTok do vídeo, como no
-  Passo B5b do reference (parágrafo "TikTok"). Registrar com `npx tsx
+  Passo B5b do reference (parágrafo "TikTok"). Diferente do X, o TikTok leva
+  `thumbnailOffset` (ms, o de `results[].buffer`, quando houver), em
+  `assets[].video.metadata` (#15734). Registrar com `npx tsx
   scripts/publish-shorts.ts --corte {slug} --mark tiktok=buffer:{id}
-  --scheduled-at {dueAt}`. Se a Buffer recusar, registrar
+  --scheduled-at {dueAt}` (+ `--thumbnail-offset {ms}` se passou o offset).
+  Se a Buffer recusar, registrar
   o motivo e seguir: o TikTok não bloqueia os outros destinos.
 - **Fila do plano free da Buffer:** antes dos `create_post`, conferir com
   `list_posts` (agendados) a fila de cada canal (X, X pessoal, TikTok): o
