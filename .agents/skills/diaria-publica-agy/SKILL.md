@@ -1,6 +1,6 @@
 ---
 name: diaria-publica-agy
-description: "Entrada do dia normal depois do gate 4 (#12620) — publica os dois vídeos da edição (série \"notícias de IA\", o Pixel comentando o D1) e, entre eles, as Etapas 5 e 6 com o link do vídeo no D1 (#12591). Parte A, horizontal no YouTube pela API; Parte B, vertical em Shorts, Reels, Instagram, X, TikTok, Threads e LinkedIn. Roda depois da `/diaria-video-montagem-agy`. Não confundir com `/diaria-5-publicacao-agy`, que é a Etapa 5 isolada. Alias `/diaria-publica-video`; `/diaria-youtube` e `/diaria-shorts` são aliases só de vídeo. Uso — `/diaria-publica-agy AAMMDD [--so horizontal|vertical] [--sem-publicacao] [--skip canal[,canal...]] [--video-url URL]`."
+description: "Entrada do dia normal depois do gate 4 (#12620) — publica os dois vídeos da edição (série \"notícias de IA\", o Pixel comentando o D1) e, entre eles, as Etapas 5 e 6 com o link do vídeo no D1 (#12591). Parte A, horizontal no YouTube pela API; Parte B, vertical em Shorts, Reels, Instagram, X, TikTok, Threads e LinkedIn. Roda depois da `/diaria-video-montagem-agy`. Não confundir com `/diaria-5-publicacao-agy`, que é a Etapa 5 isolada. Alias `/diaria-publica-video-agy`; `/diaria-youtube-agy` e `/diaria-shorts-agy` são aliases só de vídeo. Uso — `/diaria-publica-agy AAMMDD [--so horizontal|vertical] [--sem-publicacao] [--skip canal[,canal...]] [--video-url URL]`."
 ---
 
 <!-- Gerado por scripts/generate-agy-skills.ts. Não editar à mão. -->
@@ -10,7 +10,7 @@ description: "Entrada do dia normal depois do gate 4 (#12620) — publica os doi
 Versão de `diaria-publica` para o Antigravity.
 
 1. Leia `.agents/rules/diaria.md` e aplique as trocas de ferramenta dele em tudo o que segue.
-2. Leia `.claude/skills/diaria-publica/SKILL.md` inteiro e execute-o com os argumentos recebidos. `$1`, `$2` e `$ARGUMENTS` são esses argumentos, na ordem.
+2. Leia `.claude/skills/diaria-publica/SKILL.md` inteiro e execute-o com os argumentos recebidos. `$1`, `$2` e `$ARGUMENTS` são esses argumentos, na ordem. Cada leitura devolve no máximo 800 linhas ou 45 KB: continue de onde parou até o fim do arquivo.
 3. Leia os outros arquivos só quando o playbook mandar.
 
 Onde o playbook e esta lista divergirem, vale a lista:
