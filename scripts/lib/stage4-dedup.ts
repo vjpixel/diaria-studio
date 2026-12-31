@@ -128,7 +128,7 @@ export function oneLine(s: string, max = 300): string {
 export type VerdictCheck = { ok: true; findings: DedupFinding[] } | { ok: false; reason: string };
 
 /** A saída do agente precisa julgar cada par da lista exatamente uma vez. */
-export function validateVerdicts(list: DedupPairsFile, data: unknown): VerdictCheck {
+export function validateVerdicts(list: Pick<DedupPairsFile, "pairs_id" | "pairs">, data: unknown): VerdictCheck {
   const fail = (reason: string): VerdictCheck => ({ ok: false, reason });
   if (!data || typeof data !== "object") return fail("saída do agente não é um objeto JSON");
   const d = data as { pairs_id?: unknown; verdicts?: unknown };
