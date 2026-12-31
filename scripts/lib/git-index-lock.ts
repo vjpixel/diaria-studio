@@ -69,7 +69,8 @@ export const findIndexLockOwners: IndexLockOwnerFinder = (lockPath) => {
       try {
         const cwd = readlinkSync(`/proc/${pid}/cwd`);
         holds =
-          readFileSync(`/proc/${pid}/comm`, "utf8").startsWith("git") &&
+          // `git` e `git-*`; não `gitstatusd` nem outro daemon de prompt, que mora no checkout.
+          /^git(-|$)/.test(readFileSync(`/proc/${pid}/comm`, "utf8").trim()) &&
           (cwd === workdir || cwd.startsWith(`${workdir}${sep}`)) &&
           !`${cwd}${sep}`.startsWith(nested);
       } catch {
