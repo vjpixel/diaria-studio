@@ -1,13 +1,16 @@
 /**
  * claude-agent-call.ts (#16273) — chama um agente do projeto por `claude --print`
  * (assinatura, #5608) e devolve o JSON da resposta. Só lê o arquivo do agente.
+ * Backend alternativo: `DIARIA_AGENT_BACKEND=claude|agy|codex` (#18007), que vale
+ * só para estas chamadas; sem ele, `DIARIA_EDITION_BACKEND=agy` segue valendo.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { BACKEND_ENV } from "./agy-stage-exec.ts";
 import { callClaudeCli, ClaudeCliError } from "./claude-cli-subprocess.ts";
+import { callCodexAgent } from "./codex-agent-call.ts";
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
 import { restrictedChildEnv } from "./stage-child-env.ts";
 
@@ -22,6 +25,22 @@ export function parseJsonReply<T>(text: string): T {
 /** A chamada em si falhou (login, limite de uso, prazo): repetir com outro texto não adianta. */
 export class AgentCallError extends Error {}
 
+/**
+ * Separada de `DIARIA_EDITION_BACKEND` porque o runner das etapas não sabe rodar
+ * `codex`: o valor lá mudaria stage, medição de uso e rótulo da ferramenta.
+ */
+export const AGENT_BACKEND_ENV = "DIARIA_AGENT_BACKEND";
+const AGENT_BACKENDS = ["claude", "agy", "codex"] as const;
+export type AgentBackend = (typeof AGENT_BACKENDS)[number];
+
+export function resolveAgentBackend(env: NodeJS.ProcessEnv): AgentBackend {
+  const asked = env[AGENT_BACKEND_ENV]?.trim();
+  if (!asked) return env[BACKEND_ENV] === "agy" ? "agy" : "claude";
+  const found = AGENT_BACKENDS.find((b) => b === asked);
+  if (!found) throw new AgentCallError(`${AGENT_BACKEND_ENV}=${asked} desconhecido: use ${AGENT_BACKENDS.join(", ")}`);
+  return found;
+}
+
 export interface AgentCallOptions {
   rootDir: string;
   /**
@@ -34,13 +53,26 @@ export interface AgentCallOptions {
   tools: readonly string[];
   timeoutMs: number;
   call?: typeof callClaudeCli;
-  /** #17572: default `process.env`; o backend `agy` troca o processo que atende. */
+  /** #17572: default `process.env`; o backend `agy`/`codex` troca o processo que atende. */
   env?: NodeJS.ProcessEnv;
   spawn?: typeof spawnSync;
+  /** #18007: só para teste (`CODEX_ISOLATION_MEASURED`). */
+  codexMeasuredPlatforms?: readonly NodeJS.Platform[];
 }
 
 /** O lookbehind mantém o custo linear em texto longo sem espaço. */
 const imageNames = (text: string): string[] => text.match(/(?<![\w.-])[\w.-]+\.(?:jpe?g|png|webp)\b/gi) ?? [];
+
+/** Imagens que o pedido cita e existem em `cwd`, para os backends que anexam em vez de ler. */
+function citedImages(agent: string, input: string, opts: AgentCallOptions): string[] {
+  const cited = opts.tools.includes("Read") ? [...new Set(imageNames(input))] : [];
+  // Nome que só aparece dentro de URL não é pedido de anexo: não avisa (#17727).
+  const asked = new Set(imageNames(input.replace(/(?::\/\/|\bwww\.)[^\s"'<>()[\]{},;|`]*/gi, " ")));
+  const absent = cited.filter((n) => !existsSync(join(opts.cwd, n)));
+  const missing = absent.filter((n) => asked.has(n));
+  if (missing.length) console.error(`[aviso] ${agent}: imagem citada não existe em ${opts.cwd} e não foi anexada: ${missing.join(", ")}`);
+  return cited.filter((n) => !absent.includes(n)).map((n) => join(opts.cwd, n));
+}
 
 /**
  * Mesmo agente pelo `agy` (`scripts/agy-agent.ts`). Lá não há leitura de disco:
@@ -51,13 +83,7 @@ function askAgyAgent(agent: string, input: string, opts: AgentCallOptions): stri
   try {
     const file = join(dir, "input.txt");
     writeFileSync(file, input);
-    const cited = opts.tools.includes("Read") ? [...new Set(imageNames(input))] : [];
-    // Nome que só aparece dentro de URL não é pedido de anexo: não avisa (#17727).
-    const asked = new Set(imageNames(input.replace(/(?::\/\/|\bwww\.)[^\s"'<>()[\]{},;|`]*/gi, " ")));
-    const absent = cited.filter((n) => !existsSync(join(opts.cwd, n)));
-    const missing = absent.filter((n) => asked.has(n));
-    if (missing.length) console.error(`[aviso] ${agent}: imagem citada não existe em ${opts.cwd} e não foi anexada: ${missing.join(", ")}`);
-    const images = cited.filter((n) => !absent.includes(n)).map((n) => join(opts.cwd, n));
+    const images = citedImages(agent, input, opts);
     const r = (opts.spawn ?? spawnSync)(
       process.execPath,
       [
@@ -80,8 +106,35 @@ function askAgyAgent(agent: string, input: string, opts: AgentCallOptions): stri
   }
 }
 
+/** Mesmo agente pelo `codex` (#18007): sem ferramenta, com as imagens citadas anexadas. */
+function askCodexAgent(agent: string, input: string, opts: AgentCallOptions): string {
+  const md = readFileSync(join(opts.rootDir, ".claude", "agents", `${agent}.md`), "utf8");
+  const config = JSON.parse(readFileSync(join(opts.rootDir, "platform.config.json"), "utf8")) as { codex?: { model?: string } };
+  const images = citedImages(agent, input, opts);
+  const attached = images.length
+    ? `Imagens anexadas, nesta ordem: ${images.map((p, k) => `${k + 1} = ${basename(p)}`).join(", ")}.`
+    : "Nenhuma imagem anexada.";
+  const preamble = `Você não tem ferramentas nem acesso a disco: onde as instruções mandam abrir um arquivo com Read, use a imagem anexada de mesmo nome. ${attached} Se faltar uma imagem indispensável, diga qual e não invente. Responda só o que as instruções pedem.`;
+  try {
+    return callCodexAgent({
+      model: config.codex?.model ?? "gpt-5.6-luna",
+      effort: parseAgentModelSpec(md).effort,
+      prompt: `${preamble}\n\n${stripAgentFrontmatter(md).trim()}\n\n---\n\n${input}`,
+      images,
+      timeoutMs: opts.timeoutMs,
+      env: opts.env ?? process.env,
+      spawn: opts.spawn,
+      measuredPlatforms: opts.codexMeasuredPlatforms,
+    });
+  } catch (e) {
+    throw new AgentCallError(`${agent}: ${(e as Error).message}`);
+  }
+}
+
 export function askProjectAgent<T>(agent: string, input: string, opts: AgentCallOptions): T {
-  if ((opts.env ?? process.env)[BACKEND_ENV] === "agy") return parseJsonReply<T>(askAgyAgent(agent, input, opts));
+  const backend = resolveAgentBackend(opts.env ?? process.env);
+  if (backend === "agy") return parseJsonReply<T>(askAgyAgent(agent, input, opts));
+  if (backend === "codex") return parseJsonReply<T>(askCodexAgent(agent, input, opts));
   const md = readFileSync(join(opts.rootDir, ".claude", "agents", `${agent}.md`), "utf8");
   const spec = parseAgentModelSpec(md);
   if (!spec.model) throw new Error(`${agent}.md sem model`);
