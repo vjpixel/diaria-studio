@@ -112,7 +112,10 @@ O `generate_image` lê arquivo de imagem local apesar do `deny`
   medido, e hook que quebra no `agy` libera a ação;
 - depois de cada chamada, o registro de todas as conversas é conferido: caminho
   de fora em `ImagePaths`, mesmo negado, recusa o resultado (`AGY_FOREIGN_IMAGE`,
-  nada gravado). Registro ausente, ilegível ou em formato novo vira `warnings`.
+  nada gravado). Registro ausente, ilegível, incompleto ou com argumento
+  desconhecido em `generate_image` vira `warnings`. Se o `agy` renomear a
+  ferramenta ou o campo `tool_calls`, a conferência passa sem aviso: repetir a
+  medição depois de atualizar o CLI.
 
 Não foi medido se o parâmetro aceita arquivo que não é imagem (cota de imagem
 esgotada na medição).
