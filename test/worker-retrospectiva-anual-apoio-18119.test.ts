@@ -112,7 +112,7 @@ describe("#18119 — /2026 com a trava de apoio", () => {
     } as unknown as KVNamespace;
     const seco = await corpo("/2026", env);
     assert.ok(!seco.includes("TEXTO COMPLETO"));
-    assert.match(seco, /exclusivo para apoiadores/);
+    assert.match(seco, /exclusiva para apoiadores/);
     env.ARTICLES = { async get() { throw new Error("KV fora do ar"); } } as unknown as KVNamespace;
     const res = await get("/2026?email=apoia@example.com", env);
     assert.equal(res.status, 404);
@@ -140,10 +140,76 @@ describe("#18119 — /2026 com a trava de apoio", () => {
     for (const html of [renderPaywall("2026"), renderEmailForm("2026", true), renderUseEmailLink("2026")]) {
       assert.match(html, /A Retrospectiva 2026 faz parte/);
       assert.match(html, /R\$10\/mês/);
-      assert.doesNotMatch(html, /Retrospectiva do Mês/);
+      assert.doesNotMatch(html, /Retrospectiva do Mês|[Aa]rtigo/);
     }
+    assert.match(renderPaywall("2026"), /<h1>Esta retrospectiva é exclusiva para apoiadores/);
+    assert.match(renderEmailForm("2026"), />Acessar retrospectiva</);
+    assert.match(renderPaywall("2607"), /<h1>Este artigo é exclusivo para apoiadores/);
+    assert.match(renderEmailForm("2607"), /<h1>Artigo exclusivo para apoiadores<\/h1>[\s\S]*>Acessar artigo</);
+    assert.match(renderUseEmailLink("2607"), /<h1>Artigo exclusivo para apoiadores<\/h1>/);
     assert.match(renderTeaserWithPaywall(TRECHO, "2607"), /Retrospectiva do Mês completa/);
     assert.match(renderCycleNotFound("2026"), /2026/);
+  });
+});
+
+describe("#18119 — /2026 pelo worker.fetch com ?email= desligado (como em produção)", () => {
+  const TOKEN_FORA = "b".repeat(32);
+
+  function envProducao(): Env {
+    const env = makeEnv() as unknown as Record<string, unknown>;
+    env.APOIO_GATE_ACCEPT_EMAIL = "false";
+    env.ALLOWLIST = {
+      async get(k: string) {
+        if (k === "emails") return JSON.stringify(["apoia@example.com"]);
+        if (k === `apoiadorconteudo:${TOKEN}`) return "apoia@example.com";
+        return k === `apoiadorconteudo:${TOKEN_FORA}` ? "fora@example.com" : null;
+      },
+    };
+    return env as unknown as Env;
+  }
+
+  const abre = (path: string, cookie?: string) =>
+    worker.fetch(new Request(`${BASE}${path}`, cookie ? { headers: { Cookie: cookie } } : undefined), envProducao());
+  const cookieDe = (res: Response) => (res.headers.get("Set-Cookie") ?? "").split(";")[0];
+
+  function soTrecho(body: string, msg: string) {
+    assert.ok(!body.includes("TEXTO COMPLETO"), msg);
+    assert.match(body, /primeiro tema/, msg);
+    assert.match(body, /id="retrospectiva-paywall"/, msg);
+  }
+
+  it("?email= de apoiador leva a 303 para a URL limpa, sem acesso", async () => {
+    const res = await abre("/2026?email=apoia@example.com");
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get("Location"), "/2026");
+    assert.equal(res.headers.get("Set-Cookie"), null);
+    soTrecho(await (await abre("/2026")).text(), "URL limpa");
+  });
+
+  it("cookie antigo de cadastro (e-mail) mostra só o trecho", async (t) => {
+    t.mock.method(globalThis, "fetch", kitAtivo);
+    for (const email of ["assinante@example.com", "apoia@example.com"]) {
+      const login = await abre(`/aniversario2026?email=${email}`);
+      assert.equal(login.status, 303, email);
+      const cookie = cookieDe(login);
+      assert.match(cookie, /^__Host-diaria_retro_id=.*email/, email);
+      soTrecho(await (await abre("/2026", cookie)).text(), email);
+    }
+  });
+
+  it("?t= de apoiador vira cookie e depois mostra o texto completo", async () => {
+    const res = await abre(`/2026?t=${TOKEN}`);
+    assert.equal(res.status, 303);
+    assert.doesNotMatch(res.headers.get("Location")!, /[?&]t=/);
+    const cookie = cookieDe(res);
+    assert.match(cookie, /^__Host-diaria_retro_id=/);
+    assert.equal(await (await abre(res.headers.get("Location")!, cookie)).text(), COMPLETO);
+  });
+
+  it("?t= de quem está fora da allowlist mostra só o trecho", async () => {
+    const res = await abre(`/2026?t=${TOKEN_FORA}`);
+    assert.equal(res.status, 303);
+    soTrecho(await (await abre(res.headers.get("Location")!, cookieDe(res))).text(), "token fora");
   });
 });
 

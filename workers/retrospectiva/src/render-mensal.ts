@@ -37,12 +37,22 @@ const BEGE = "#EBE5D0";
 const APOIASE_URL = "https://apoia.se/diaria";
 
 /** A anual só de apoiadores (#18119) usa as mesmas telas, com nome e UTM dela. */
-function produtoDoPath(path: string): { anual: boolean; nome: string; utm: Record<string, string> } {
+function produtoDoPath(path: string): {
+  anual: boolean;
+  nome: string;
+  utm: Record<string, string>;
+  telas: { titulo: string; abertura: string; acessar: string };
+} {
   const c = classifyRetrospectivaPath(path);
   if (c?.kind === "anual") {
     return {
       anual: true,
       nome: `A Retrospectiva ${c.ano}`,
+      telas: {
+        titulo: "Retrospectiva exclusiva para apoiadores",
+        abertura: "Esta retrospectiva é exclusiva",
+        acessar: "Acessar retrospectiva",
+      },
       utm: {
         utm_source: RETROSPECTIVA_ANUAL_UTM_SOURCE,
         utm_medium: RETROSPECTIVA_ANUAL_UTM_MEDIUM,
@@ -53,6 +63,7 @@ function produtoDoPath(path: string): { anual: boolean; nome: string; utm: Recor
   return {
     anual: false,
     nome: "A Retrospectiva do Mês",
+    telas: { titulo: "Artigo exclusivo para apoiadores", abertura: "Este artigo é exclusivo", acessar: "Acessar artigo" },
     utm: {
       utm_source: RETROSPECTIVA_MENSAL_UTM_SOURCE,
       utm_medium: RETROSPECTIVA_MENSAL_UTM_MEDIUM,
@@ -157,16 +168,17 @@ function shell(title: string, bodyHtml: string): string {
  */
 export function renderEmailForm(cycle: string, enviaLink = false): string {
   const action = `/${encodeURIComponent(cycle)}`;
+  const { nome, telas } = produtoDoPath(cycle);
   const body = `
-    <h1>Artigo exclusivo para apoiadores</h1>
-    <p>${produtoDoPath(cycle).nome} faz parte dos benefícios de quem apoia a diar.ia.br a partir do Clube, de R$10/mês. Digite o e-mail que você usa para apoiar${enviaLink ? " e mandamos o link de acesso para ele" : ""}:</p>
+    <h1>${telas.titulo}</h1>
+    <p>${nome} faz parte dos benefícios de quem apoia a diar.ia.br a partir do Clube, de R$10/mês. Digite o e-mail que você usa para apoiar${enviaLink ? " e mandamos o link de acesso para ele" : ""}:</p>
     <form method="${enviaLink ? "POST" : "GET"}" action="${escHtml(action)}">
       <input type="email" name="email" placeholder="seu@email.com" required />
-      <button class="button" type="submit">${enviaLink ? "Receber o link" : "Acessar artigo"}</button>
+      <button class="button" type="submit">${enviaLink ? "Receber o link" : telas.acessar}</button>
     </form>
     <p class="muted">Ainda não apoia? <a href="${escHtml(apoiaseUrlComUtm(cycle))}">Conheça o Apoia.se da diar.ia.br</a>.</p>
   `;
-  return shell("diar.ia.br — Artigo exclusivo para apoiadores", body);
+  return shell(`diar.ia.br — ${telas.titulo}`, body);
 }
 
 /**
@@ -175,12 +187,13 @@ export function renderEmailForm(cycle: string, enviaLink = false): string {
  * link mágico do e-mail de entrega, que já leva o token.
  */
 export function renderUseEmailLink(cycle: string): string {
+  const { nome, telas } = produtoDoPath(cycle);
   const body = `
-    <h1>Artigo exclusivo para apoiadores</h1>
-    <p>${produtoDoPath(cycle).nome} faz parte dos benefícios de quem apoia a diar.ia.br a partir do Clube, de R$10/mês. Para abrir, use o link do e-mail que a diar.ia.br mandou para você: ele já identifica o seu apoio, sem senha.</p>
+    <h1>${telas.titulo}</h1>
+    <p>${nome} faz parte dos benefícios de quem apoia a diar.ia.br a partir do Clube, de R$10/mês. Para abrir, use o link do e-mail que a diar.ia.br mandou para você: ele já identifica o seu apoio, sem senha.</p>
     <p class="muted">Ainda não apoia? <a href="${escHtml(apoiaseUrlComUtm(cycle))}">Conheça o Apoia.se da diar.ia.br</a>.</p>
   `;
-  return shell("diar.ia.br — Artigo exclusivo para apoiadores", body);
+  return shell(`diar.ia.br — ${telas.titulo}`, body);
 }
 
 /**
@@ -195,9 +208,10 @@ export function renderUseEmailLink(cycle: string): string {
  * quem de fato monta a allowlist.
  */
 export function renderPaywall(path: string): string {
+  const { nome, telas } = produtoDoPath(path);
   const body = `
-    <h1>Este artigo é exclusivo para apoiadores da diar.ia.br</h1>
-    <p>${produtoDoPath(path).nome} faz parte da recompensa do Clube, a partir de R$10/mês — não encontramos um apoio ativo nesse nível para esse e-mail neste mês.</p>
+    <h1>${telas.abertura} para apoiadores da diar.ia.br</h1>
+    <p>${nome} faz parte da recompensa do Clube, a partir de R$10/mês — não encontramos um apoio ativo nesse nível para esse e-mail neste mês.</p>
     <p><a class="button" href="${escHtml(apoiaseUrlComUtm(path))}">Apoiar a diar.ia.br</a></p>
     <p class="muted">Já apoia e acha que isso é um erro? <a href="?entrar=1">Entre com seu e-mail</a>.</p>
   `;

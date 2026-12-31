@@ -74,6 +74,17 @@ describe("#7658 — o gate vem do FORMATO do path, não de qual Worker atendeu",
     assert.equal(await res.text(), COMPLETO_MENSAL);
   });
 
+  it("/2025 (anual fora de ANUAIS_SO_APOIO) usa o gate de CADASTRO: assinante ativo basta", async () => {
+    const env = makeEnv(new Map([["article:2025", COMPLETO_ANUAL]]), JSON.stringify([]), "key");
+    const res = await handleGet(
+      new Request("https://retrospectiva.diar.ia.br/2025?email=assinante@x.com"),
+      env,
+      kitFetch(["assinante@x.com"]),
+    );
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), COMPLETO_ANUAL);
+  });
+
   it("/aniversario2026 usa o gate de CADASTRO", async () => {
     const env = makeEnv(new Map([["article:aniversario2026", COMPLETO_ANUAL]]), null, "key");
     const res = await handleGet(
