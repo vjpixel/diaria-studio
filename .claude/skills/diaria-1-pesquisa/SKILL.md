@@ -113,6 +113,12 @@ npx tsx scripts/pipeline-sentinel.ts write \
   auto-aprovado por `apply-gate-edits.ts --auto` e esta chamada vem em seguida,
   incondicionalmente. Em sessão com o editor, vem imediatamente após a aprovação
   do gate (ou após o editor confirmar "editar + re-aprovar").
+- **`dedup-judge` antes do sentinel (#18004, só `--auto`).** Se o `post-gate` do
+  `stage-1-run.ts` devolveu `pendingAgentDispatch` do `dedup-judge`, rodar o
+  agente, esperar a conclusão dele e só então rodar o `--phase post-judge`,
+  antes do `write` (playbook, "§1y repeat-judge"); é o
+  `post-judge` que grava o sentinel. Com pares sem julgamento o `write --step 1`
+  recusa, também com `--bypass-reason`.
 - **Falha do `write` é fail-soft, não desculpa para pular.** Se retorna exit != 0
   (inviável de write, violação de invariant `severity: error` sem
   `--bypass-reason`), logar `warn: sentinel_write_failed` via `log-event.ts` e

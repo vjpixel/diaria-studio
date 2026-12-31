@@ -1,7 +1,7 @@
 # Núcleo das rodadas v2 (coordenador)
 
 Lido inteiro no início por quem coordena `/diaria-overnight-v2` ou
-`/diaria-develop-v2` (piloto da #16653). Aqui, o comum às duas. Subagente: `context/rodadas/subagente.md`.
+`/diaria-develop-v2`. Subagente: `context/rodadas/subagente.md`.
 
 **Objetivo:** issues aprovadas até o merge, uma PR revisada e verde por unidade,
 sem publicar nada nem perder trabalho de outra sessão.
@@ -236,11 +236,11 @@ Exit 0 não quer dizer que todas
 entraram: ler `PULADO` e `EXCLUÍDO` na saída. 1: tratar cada PR que ele lista
 (`gate2-pendente` e `indeterminate` se repetem; as outras voltam ao gate).
 
-**Uma só, ou de outro repo:**
+**Uma só, ou outro repo:**
 
 1. Ler a base com `npx tsx scripts/gh-pr-review-api.ts ref-sha --branch master` (diaria-design: `--branch main --repo vjpixel/diaria-design`) e gravar em `validated_base_sha` na unidade. Depois `npx tsx scripts/gh-pr-update-branch.ts --pr N --expected-head {sha}`. Se atualizou: CI e gates de novo no HEAD novo, mais os testes afetados e os que `npx tsx scripts/which-set-guards.ts` apontar.
 2. `npx tsx scripts/lib/session-registry.ts merge-lock-acquire --pr N`. Negado: esperar 15 s, até 5 vezes; depois, halt.
-3. Com o lock, reler a base com o mesmo comando. Diferente de `validated_base_sha`: soltar o lock e voltar ao passo 1.
+3. Com o lock, reler a base com o mesmo comando. Diferente de `validated_base_sha`: soltar o lock e voltar ao passo 1. PR do studio, antes: `npx tsx scripts/check-merge-without-ci-rerun.ts --pr N --head {sha novo} --validated-base {validated_base_sha}`; exit 0: ir ao 4.
 4. Gravar o corpo do commit com a ferramenta Write, com a atribuição desta sessão no fim, e rodar `gh pr merge N --squash --match-head-commit {sha de 40 hex} --body-file {caminho absoluto}`, mais `--subject` com o título e `(#N)`. Sem `--delete-branch`, sem `--auto`, sem `--admin`.
 5. Confirmar com `gh pr view N --json state,mergedAt`. Só `MERGED` conta.
 6. `npx tsx scripts/pull-master.ts` e depois `npx tsx scripts/lib/session-registry.ts merge-lock-release --pr N`.
@@ -249,7 +249,7 @@ O lock é por repo. Sessão sem rodada que precise mergear
 recebe uma janela, se a PR dela não toca arquivo de PR aberta desta rodada: `npx tsx scripts/lib/session-registry.ts grant-merge --kind {K} --granted-to {ID dela} --pr N`,
 sempre com `--pr`. Nunca mandar alguém se registrar como coordenadora.
 
-**Logo depois de cada merge, antes do próximo:**
+**Depois de cada merge, antes do próximo:**
 
 1. `npx tsx scripts/plan-record-merge.ts --plan {plano} --pr N`, com `--fleet-review 'done'` ou `--fleet-review 'skipped: review leve do coordenador'`. No trem, uma vez por unidade, com o `--pr` do trem e `--branch` da original. Falhou: corrigir antes de seguir.
 2. `gh issue view N --json state` de cada issue com `Closes`. `REFS` mergeada não é issue fechada: rotear o que sobrou e comentar. O que dá para fazer agora volta à fila.
@@ -302,15 +302,15 @@ reprovar PR retida sem a label.
 9. `npx tsx scripts/check-session-background-processes.ts`. 1: parar cada um por `TaskStop` ou pelo PID, nunca por nome; o que ficar vai ao relatório. Sem isso, não afirmar que nada roda.
 10. `git status --porcelain` limpo no checkout principal: nada desta sessão fica sem commit.
 11. `npx tsx scripts/cleanup-merged-worktrees.ts --report {dir}/report.md` (sozinho; nunca `--discard` nem `--confirm-shared` sem o editor pedir) e `npx tsx scripts/cleanup-round-tmp.ts --round {rodada} --report {dir}/report.md`.
-12. Por último, `npx tsx scripts/lib/session-registry.ts end --kind {K}`: qualquer comando depois dele recria o registro. Resta só mostrar ao editor o resultado, as pendências dele e a URL do relatório.
+12. Por último, `npx tsx scripts/lib/session-registry.ts end --kind {K}`: qualquer comando depois dele recria o registro. Depois, só mostrar ao editor resultado, pendências dele e URL do relatório.
 
 ## 9. Medição do piloto
 
-Comparar atual e v2 por **quota gasta por PR mergeada**, com tokens por PR.
+Comparar atual e v2 por **quota gasta por PR mergeada**.
 Gravar em `piloto` no `{plano}` e repetir no relatório:
 
 - `uso_inicio` e `uso_fim`: percentual da janela de 5 h e da semanal, com a hora. Tentar `mcp__ccd_session_mgmt__get_usage` no início e no fim; perguntar (`/usage`) só o que não vier, com editor presente. Sem valor: `null`, "não medido"; nunca estimar.
 - `outras_sessoes`: saída de `npx tsx scripts/lib/session-registry.ts list-active` no começo e no fim, mais o que o editor disser que rodou na conta. Uso paralelo relevante, ou virada de janela no meio: `comparavel: false`, com o motivo.
-- `tokens`: entrada nova, escrita de cache, leitura de cache e saída. Os eventos do passo 2 do fechamento só separam `cache_read_tokens` e `uncached_tokens`. Para os quatro tipos, somar `message.usage` dos transcripts desta sessão e dos subagentes dela, uma vez por `message.id`, com um script no scratchpad que imprima só números.
+- `tokens`: entrada nova, escrita de cache, leitura de cache e saída (o passo 2 do fechamento só separa `cache_read_tokens` e `uncached_tokens`): somar `message.usage` dos transcripts desta sessão e dos subagentes dela, uma vez por `message.id`, por script no scratchpad que imprima só números.
 - `prs_mergeadas`, quota por PR e tokens por PR (nenhuma PR: sem divisão, dizer).
 - Regras da skill atual que fizeram falta, e o que a v2 mandou fazer sem necessidade.
