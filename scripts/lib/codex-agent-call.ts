@@ -15,8 +15,12 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { sanitizedCodexEnv } from "./codex-env.js";
 import { codexCandidatePaths } from "./diaria/video-env-check.ts";
+import { NOT_FOUND, TIMED_OUT } from "./tree-kill-exec.mjs";
+
+const TREE_KILL_EXEC = fileURLToPath(new URL("./tree-kill-exec.mjs", import.meta.url));
 
 /**
  * Plataformas em que se mediu, no CLI real, que nada fora dos anexos é lido.
@@ -110,16 +114,23 @@ export function callCodexAgent(c: CodexAgentCall): string {
   // Pasta vazia: o processo não nasce no meio dos arquivos da edição.
   const cwd = mkdtempSync(join(tmpdir(), "codex-ask-"));
   try {
+    // O `timeout` do `spawnSync` mata só o filho direto, e o `codex` do npm é um wrapper:
+    // quem encerra o grupo no prazo é o supervisor. O prazo de fora é só para ele travar.
     const exec = (bin: string) =>
-      run(bin, args, { cwd, env, input: c.prompt, encoding: "utf8", timeout: c.timeoutMs, maxBuffer: 32e6, windowsHide: true });
+      run(process.execPath, [TREE_KILL_EXEC, String(c.timeoutMs), bin, ...args], {
+        cwd, env, input: c.prompt, encoding: "utf8", timeout: c.timeoutMs + 60_000, maxBuffer: 32e6, windowsHide: true,
+      });
+    const marked = (res: ReturnType<typeof exec>, mark: string) => String(res.stderr ?? "").trim().endsWith(mark);
     let r = exec("codex");
     // #11532: shell não interativa não tem o codex no PATH.
-    if ((r.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+    if (marked(r, NOT_FOUND)) {
       const found = codexCandidatePaths(platform, homedir()).find((p) => existsSync(p));
       if (found) r = exec(found);
     }
     if (r.error || r.status !== 0) {
-      const why = r.error?.message ?? `exit ${r.status}: ${String(r.stderr || r.stdout).trim().slice(-500)}`;
+      const why = r.error?.message
+        ?? (marked(r, TIMED_OUT) ? `prazo de ${c.timeoutMs}ms esgotado, grupo de processos encerrado`
+          : `exit ${r.status}: ${String(r.stderr || r.stdout).trim().slice(-500)}`);
       throw new Error(`codex falhou: ${why}`);
     }
     return parseCodexEvents(String(r.stdout));

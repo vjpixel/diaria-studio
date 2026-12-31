@@ -1,9 +1,9 @@
 /** #18007: backend `codex` de `askProjectAgent`. Nada aqui chama o CLI real. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { AgentCallError, askProjectAgent, resolveAgentBackend } from "../scripts/lib/claude-agent-call.ts";
 import { buildCodexAgentArgs, CODEX_ISOLATION_MEASURED, parseCodexEvents } from "../scripts/lib/codex-agent-call.ts";
 
@@ -74,7 +74,9 @@ describe("backend codex: chamada", () => {
       const reply = call(spawn, { cwd: dir, env: { DIARIA_AGENT_BACKEND: "codex", PATH: "/bin", OPENAI_API_KEY: "x", CODEX_API_KEY: "x", KIT_API_KEY: "x" } }, "veja revisao-1.jpg");
       assert.deepEqual(reply, { ok: true });
       const [{ bin, args, env, input, cwd }] = seen;
-      assert.equal(bin, "codex");
+      assert.equal(bin, process.execPath);
+      assert.match(args[0], /tree-kill-exec\.mjs$/);
+      assert.deepEqual(args.slice(1, 3), ["1000", "codex"]);
       assert.deepEqual(args.filter((_, k) => args[k - 1] === "-i"), [join(dir, "revisao-1.jpg")]);
       assert.notEqual(cwd, dir);
       assert.deepEqual(env, { PATH: "/bin" });
@@ -88,6 +90,44 @@ describe("backend codex: chamada", () => {
   it("falha do processo vira AgentCallError com a causa", () => {
     const { spawn } = fakeSpawn("", { status: 1, stderr: "usage limit reached" });
     assert.throws(() => call(spawn), (e: Error) => e instanceof AgentCallError && /usage limit reached/.test(e.message));
+  });
+});
+
+describe("backend codex: prazo", () => {
+  it("encerra também o processo filho do codex", { skip: process.platform === "win32" }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "codex-18007-prazo-"));
+    const pidFile = join(dir, "neto.pid");
+    let pid = 0;
+    try {
+      // `codex` falso no começo do PATH: um wrapper que abre um filho e não volta.
+      const fake = join(dir, "codex");
+      writeFileSync(fake, `#!${process.execPath}
+const k = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" });
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(k.pid));
+setInterval(() => {}, 1000);
+`);
+      chmodSync(fake, 0o755);
+      assert.throws(
+        () => call(undefined as never, { timeoutMs: 5000, env: { DIARIA_AGENT_BACKEND: "codex", PATH: `${dir}${delimiter}${dirname(process.execPath)}` } }),
+        (e: Error) => e instanceof AgentCallError && /prazo de 5000ms esgotado/.test(e.message),
+      );
+      pid = Number(readFileSync(pidFile, "utf8"));
+      assert.ok(pid > 0);
+      // O neto morto pode demorar um instante a ser recolhido pelo init.
+      const alive = () => {
+        try {
+          process.kill(pid, 0);
+          return !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+        } catch {
+          return false;
+        }
+      };
+      for (let k = 0; k < 50 && alive(); k++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      assert.equal(alive(), false);
+    } finally {
+      if (pid > 0) try { process.kill(pid, "SIGKILL"); } catch { /* já morreu */ }
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
