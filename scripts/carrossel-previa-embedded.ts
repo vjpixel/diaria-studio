@@ -5,7 +5,7 @@
  * Vídeo não é embutido: vira o quadro parado com aviso. Imagem ausente e item
  * fora da prévia aparecem como falha visível no HTML.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mimeFor } from "./embed-images-base64.ts";
@@ -64,7 +64,13 @@ export function tryWriteEmbeddedPreview(dir: string, indexHtml: string, fora: re
   try {
     return { embedded: writeEmbeddedPreview(dir, indexHtml, fora) };
   } catch (e) {
-    const falha = `${EMBEDDED_PREVIEW} não foi gravado: ${(e as Error).message}`;
+    let falha = `${EMBEDDED_PREVIEW} não foi gravado: ${(e as Error).message}`;
+    // Arquivo antigo ou pela metade seria aberto como se fosse a prévia de agora.
+    try {
+      rmSync(join(dir, EMBEDDED_PREVIEW), { force: true });
+    } catch (rmErr) {
+      falha += `; e o arquivo anterior não foi apagado: ${(rmErr as Error).message}`;
+    }
     console.warn(`[aviso] ${falha}`);
     return { embedded_falhou: falha };
   }

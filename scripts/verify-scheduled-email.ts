@@ -28,7 +28,7 @@
  * agendada, compara o broadcast do Kit com o re-render do disco (assunto,
  * prévia, texto visível, alt e links; estilo, comentário e espaçamento não
  * contam). Exit 0 = sem diferença; 2 = há diferença; 3 = não comparado (pasta
- * da edição inexistente, sem estado, envio já saiu ou em curso, GET sem
+ * da edição inexistente, `data/` indisponível, sem estado, envio já saiu ou em curso, GET sem
  * conteúdo).
  *
  * Exit: 0 = todos os agendados lidos conferem; 2 = divergência; 3 = NÃO
@@ -308,10 +308,14 @@ export function resolveDiffEditionDir(
   const raw = (arg ?? "").trim();
   const path = /^\d{6}$/.test(raw) ? resolveEditionDir(resolve(root, "data/editions"), raw) : arg;
   const resolved = tryResolveEditionDirArg(path, { root });
-  if (!resolved.ok) return { ok: false, exitCode: 1, error: resolved.error };
+  if (!resolved.ok) {
+    // `data/` desmontado faz o resolvedor recusar o caminho: é "não comparado", não erro de uso.
+    const unavailable = path?.trim() ? describeDataUnavailable(root, path.trim()) : null;
+    if (unavailable) return { ok: false, exitCode: 3, error: `não comparado: ${resolved.error}` };
+    return { ok: false, exitCode: 1, error: resolved.error };
+  }
   if (existsSync(resolved.editionDir)) return resolved;
-  const why = describeDataUnavailable(root, resolved.editionDir);
-  return { ok: false, exitCode: 3, error: `não comparado: pasta da edição não existe: ${resolved.editionDir}${why ? ` (${why})` : ""}` };
+  return { ok: false, exitCode: 3, error: `não comparado: pasta da edição não existe: ${resolved.editionDir}` };
 }
 
 async function mainDiff(editionArg: string | undefined): Promise<void> {

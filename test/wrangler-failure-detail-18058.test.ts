@@ -4,7 +4,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { wranglerFailureDetail } from "../scripts/lib/poll-kv.ts";
 
-const anuncio = "Try the new cf CLI: run it to manage your whole Cloudflare account. ".repeat(12);
+// Anúncio real do stderr do `wrangler whoami` 4.176.2, com ANSI, copiado de
+// test/purge-leaderboard-kv-backend-11253.test.ts (#18034). O erro de gravação
+// que vem depois dele, em cada teste, é sintético.
+const anuncio = [
+  "\u001b[33m\u25b2 \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mUSE `cf`, THE CLOUDFLARE CLI\u001b[0m",
+  "",
+  "  `cf` 1.0 is now Cloudflare's recommended default CLI.",
+  "  Set WRANGLER_HIDE_BANNER=true to hide the Wrangler banner.",
+  "",
+].join("\n");
 
 describe("wranglerFailureDetail (#18058)", () => {
   it("com o anúncio antes do erro, a linha ERROR e o código da API aparecem", () => {
@@ -24,6 +33,11 @@ describe("wranglerFailureDetail (#18058)", () => {
 
   it("sem linha ERROR, devolve o fim do stderr", () => {
     assert.equal(wranglerFailureDetail(`${anuncio}\nfim`).endsWith("fim"), true);
+  });
+
+  it("sem linha ERROR e stderr só com aviso, o motivo no stdout aparece", () => {
+    const detail = wranglerFailureDetail(anuncio, "falhou sem rótulo");
+    assert.match(detail, /^stderr: [\s\S]*THE CLOUDFLARE CLI[\s\S]*\nstdout: falhou sem rótulo$/);
   });
 
   it("stderr vazio: mantém o fim do stdout", () => {

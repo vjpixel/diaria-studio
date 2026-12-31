@@ -50,4 +50,13 @@ describe("previa-embedded.html (#18036)", () => {
     assert.equal(r.embedded, undefined);
     assert.match(r.embedded_falhou ?? "", /previa-embedded\.html não foi gravado: EISDIR/);
   });
+
+  it("#18065: falha ao gravar apaga o embutido antigo", () => {
+    const alvo = mkdtempSync(join(dir, "velho-"));
+    writeFileSync(join(alvo, "previa-embedded.html"), "antigo");
+    mkdirSync(join(alvo, "pasta.jpg")); // imagem que é pasta: a leitura lança EISDIR
+    const r = tryWriteEmbeddedPreview(alvo, `<img src="pasta.jpg" alt="x">`, []);
+    assert.match(r.embedded_falhou ?? "", /não foi gravado: EISDIR/);
+    assert.ok(!existsSync(join(alvo, "previa-embedded.html")));
+  });
 });

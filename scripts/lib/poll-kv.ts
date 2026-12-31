@@ -69,15 +69,20 @@ export function wranglerErrorLine(output: string): string | undefined {
 
 /**
  * Detalhe de uma gravação do wrangler que falhou: a linha `[ERROR]` primeiro,
- * depois o fim do stderr (onde vem o código da API). E-mail e segredo são
- * tarjados ANTES do corte, para o corte não deixar meio endereço (#18058).
+ * depois o fim do stderr (onde vem o código da API). Sem linha `ERROR`, o fim
+ * dos dois: o stderr pode ter só aviso e o motivo estar no stdout. E-mail e
+ * segredo são tarjados ANTES do corte, para o corte não deixar meio endereço
+ * (#18058).
  */
 export function wranglerFailureDetail(stderr: string | null | undefined, stdout?: string | null): string {
   const clean = (s: string | null | undefined) => redactEmails(redactSecrets((s ?? "").replace(ANSI_RE, ""))).trim();
   const err = clean(stderr);
   const out = clean(stdout);
   const errorLine = wranglerErrorLine(`${err}\n${out}`);
-  const tail = err || !out ? `stderr: ${err.slice(-500)}` : `stdout: ${out.slice(-500)}`;
+  const errTail = `stderr: ${err.slice(-500)}`;
+  const outTail = `stdout: ${out.slice(-500)}`;
+  if (!errorLine && err && out) return `${errTail}\n${outTail}`;
+  const tail = err || !out ? errTail : outTail;
   return `${errorLine ? `${errorLine}\n` : ""}${tail}`;
 }
 

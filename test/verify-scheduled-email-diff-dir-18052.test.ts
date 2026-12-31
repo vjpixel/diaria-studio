@@ -1,7 +1,7 @@
 /** #18052: `--diff AAMMDD` resolve a pasta da edição; pasta inexistente tem erro próprio. */
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveDiffEditionDir } from "../scripts/verify-scheduled-email.ts";
@@ -26,6 +26,22 @@ describe("resolveDiffEditionDir (#18052)", () => {
       assert.match(r.error, /pasta da edição não existe: .*261229/);
       assert.doesNotMatch(r.error, /newsletter-kit-published/);
     }
+  });
+
+  it("data/ desmontado: exit 3, não erro de uso", () => {
+    const solto = mkdtempSync(join(root, "solto-"));
+    symlinkSync(join(solto, "GoogleDrive-desmontado"), join(solto, "data"), process.platform === "win32" ? "junction" : "dir");
+    for (const arg of ["261231", "data/editions/2612/261231"]) {
+      const r = resolveDiffEditionDir(arg, solto);
+      assert.ok(!r.ok, arg);
+      assert.equal(r.exitCode, 3, arg);
+      assert.match(r.error, /^não comparado: .*data\/ indisponível/);
+    }
+  });
+
+  it("mainDiff usa resolveDiffEditionDir", () => {
+    const src = readFileSync(new URL("../scripts/verify-scheduled-email.ts", import.meta.url), "utf8");
+    assert.match(src, /async function mainDiff[\s\S]{0,400}resolveDiffEditionDir\(editionArg, root\)/);
   });
 
   it("argumento vazio é erro de uso", () => {
