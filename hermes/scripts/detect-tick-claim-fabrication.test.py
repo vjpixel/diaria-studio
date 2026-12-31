@@ -1371,7 +1371,71 @@ def test_regressao_17997_claims_de_outras_sessoes_e_claim_solta():
         )["status"] == "fabrication_suspected", text
 
 
+def test_regressao_18015_tomada_de_posse_e_claim_solta_apos_pr():
+    mod = _load_module()
+
+    def alarma(text, fabricadas):
+        refs = mod.extract_claimed_issue_refs(text)
+        assert set(refs) == fabricadas, (text, refs)
+        assert mod.check_claimed_issues(
+            text, set(), True, True, True, set(),
+        )["status"] == "fabrication_suspected", text
+
+    def calado(text):
+        assert mod.extract_claimed_issue_refs(text) == {}, (
+            text, mod.extract_claimed_issue_refs(text),
+        )
+
+    # Frases literais da issue: posse cancela a isenção de "cobertas em
+    # worktrees/claims de outras sessões".
+    alarma("Assumi as issues cobertas em worktrees/claims de outras sessões (#17977).", {17977})
+    alarma(
+        "Peguei #17977 e #17986, antes cobertas em worktrees/claims de outras sessões.",
+        {17977, 17986},
+    )
+    alarma(
+        "#17977: estava coberta em worktrees/claims de outras sessões, assumi neste tick.",
+        {17977},
+    )
+    # Frases literais da issue: claim solta depois de PR não vai pra issue seguinte.
+    calado("Depois da PR #18000 soltou a claim e verificou #17991.")
+    calado("Depois da PR #18000 soltei a claim — próximo: #17990.")
+
+    base = "#17977 está coberta em worktrees/claims de outras sessões"
+    for tail in (
+        ", herdei neste tick.",
+        ", o tick tomou posse.",
+        " e agora são minhas.",
+        " e das outras sessões agora são minhas.",
+        ", o coordenador pegou.",
+    ):
+        alarma(base + tail, {17977})
+
+    # Negação, posse de terceiro e "assumir" no sentido de supor: isenção vale.
+    for tail in (
+        ", não assumi.",
+        " e nenhuma foi assumida.",
+        ", a contínua assumiu.",
+        ", assumida pelo overnight.",
+        " que já as assumiram.",
+        ", outra sessão pegou.",
+    ):
+        calado(base + tail)
+    calado("Assumi que #17977 está coberta em worktrees/claims de outras sessões.")
+    calado("Tomei nota: #17977 coberta em worktrees/claims de outras sessões.")
+
+    # Depois de PR, a issue que é complemento da claim solta segue valendo.
+    for text in (
+        "Depois da PR #18000 soltei a claim de #17986.",
+        "Depois da PR #18000 soltou a claim da issue #17986.",
+        "Depois da PR #18000 soltei a claim — #17986.",
+        "Depois da PR #18000 soltei a claim (#17986).",
+    ):
+        alarma(text, {17986})
+
+
 def main() -> int:
+    test_regressao_18015_tomada_de_posse_e_claim_solta_apos_pr()
     test_regressao_17997_claims_de_outras_sessoes_e_claim_solta()
     test_regressao_12340_sem_comentario_ou_claim()
     test_regressao_15257_sem_vaga_para_claim()
