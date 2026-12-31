@@ -37,7 +37,6 @@
  * (follow-up #625): lê tmp-urls-all.json após Stage 1 e compara contra inbox.md.
  */
 
-import "dotenv/config";
 import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { basename, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -722,7 +721,8 @@ async function main(): Promise<void> {
 }
 
 if (isMainModule(import.meta.url)) {
-  main().catch((e) => {
+  // `.env` só na entrada CLI: os runners importam este módulo no próprio processo (#14599).
+  import("dotenv/config").then(main).catch((e) => {
     console.error(e);
     process.exit(1);
   });
