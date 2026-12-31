@@ -105,7 +105,11 @@ export interface TopicAgyDeps {
   isolate?: typeof createIsolatedHome;
 }
 
-/** Caminho de produção: `generate_image` negado por hook e o registro conferido depois (#18053). */
+/**
+ * Caminho de produção: `generate_image` negado por hook e o registro conferido depois (#18053).
+ * Medido com o agy 1.6.5 (#18112): o `transcript_full.jsonl` já está completo quando o
+ * evento `result` chega, inclusive o de subagente, então a conferência não espera.
+ */
 export async function runTopicAgy(args: string[], input: string, deps: TopicAgyDeps = {}): Promise<AgyRunResult> {
   if (isTestSuite() && !(deps.run && deps.isolate)) throw new Error(testSuiteRefusalMessage("agy (topic-cluster)"));
   const cwd = mkdtempSync(join(tmpdir(), "agy-topic-"));
