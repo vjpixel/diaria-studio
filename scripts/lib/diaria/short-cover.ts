@@ -397,7 +397,7 @@ export function withCoverOriginEntry(entry: ShortPublishedEntry, origin: "first_
   return cover ? { ...entry, cover } : entry;
 }
 
-/** Destinos que recebem a capa por arquivo (o X usa só o offset; o Threads não tem capa). */
+/** Destinos que recebem a capa por arquivo (o TikTok usa só o offset; no X e no Threads não há capa). */
 const COVER_FILE_DESTINATIONS = (d: string): boolean =>
   d === "instagram" || d === "linkedin_profile" || d === "youtube_shorts" || d.startsWith("facebook:");
 

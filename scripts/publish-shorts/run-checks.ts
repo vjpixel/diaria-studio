@@ -342,7 +342,7 @@ export function buildMarkEntry(
   previous?: ShortPublishedEntry,
 ): { ok: true; entry: ShortPublishedEntry } | { ok: false; error: string } {
   if (scheduledAt !== undefined && (!mark.bufferId || Number.isNaN(Date.parse(scheduledAt)))) {
-    return { ok: false, error: "--scheduled-at só vale com --mark x=buffer:{id} (ou tiktok=buffer:{id}) e precisa ser ISO 8601" };
+    return { ok: false, error: "--scheduled-at só vale com --mark tiktok=buffer:{id} (no X é ignorado, #15734) e precisa ser ISO 8601" };
   }
   if (mark.bufferId) {
     return {
@@ -386,7 +386,7 @@ export function buildMarkEntry(
  */
 export function parseThumbnailOffsetArg(raw: string | undefined, isBufferMark: boolean): { ok: true; value: number | null } | { ok: false; error: string } {
   if (raw === undefined) return { ok: true, value: null };
-  if (!isBufferMark) return { ok: false, error: "--thumbnail-offset só vale com --mark x=buffer:{id} (ou tiktok=buffer:{id})" };
+  if (!isBufferMark) return { ok: false, error: "--thumbnail-offset só vale com --mark tiktok=buffer:{id} (no X é ignorado, #15734)" };
   if (!/^\d+$/.test(raw)) return { ok: false, error: `--thumbnail-offset espera milissegundos (inteiro ≥ 0), recebido ${JSON.stringify(raw)}` };
   return { ok: true, value: Number(raw) };
 }
