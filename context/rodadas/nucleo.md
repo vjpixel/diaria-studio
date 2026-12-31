@@ -61,7 +61,7 @@ falha de leitura, nunca "sem comentários".
 **Decisão do editor já registrada vale**: `npx tsx scripts/lib/issue-decisions.ts --issue N`.
 Mais recente que o bloqueio: não perguntar de novo; senão segue bloqueada.
 
-**Antes de deixar uma issue de fora por julgamento seu** (não pelo track), conferir quatro coisas: a thread inteira;
+**Antes de deixar uma issue de fora por julgamento seu**, conferir, além da thread:
 `git log --all --grep "#N"`; o documento de acompanhamento que ela cita; e
 `grep -il <tema> docs/*.md`. Bloqueio herdado de rodada anterior: a label ainda
 está lá, e `npx tsx scripts/check-inherited-block-stale.ts --issue N --since AAAA-MM-DD`
@@ -144,8 +144,8 @@ sem mergear: `orphan_action: "editor"` e `pr`. Fora isso, quem grava `pr` é o
 
 **Soltar a claim em toda saída** (merge, `pulada`, falha do implementador, PR
 fechada, unidade recusada depois do anúncio):
-`npx tsx scripts/lib/session-registry.ts unclaim-issue --kind {K} --issues A,B`,
-sozinho. Se avisar que o release não foi confirmado:
+`npx tsx scripts/lib/session-registry.ts unclaim-issue --kind {K} --issues A,B`.
+Se avisar que o release não foi confirmado:
 `npx tsx scripts/check-pre-dispatch-claim.ts --issues A,B --session-id {ID} --release`.
 
 ## 4. Despacho e fixer
@@ -245,7 +245,7 @@ entraram: ler `PULADO` e `EXCLUÍDO` na saída. 1: tratar cada PR que ele lista
 5. Confirmar com `gh pr view N --json state,mergedAt`. Só `MERGED` conta.
 6. `npx tsx scripts/pull-master.ts` e depois `npx tsx scripts/lib/session-registry.ts merge-lock-release --pr N`.
 
-O lock é por repo. Sessão sem rodada que precise mergear
+Sessão sem rodada que precise mergear
 recebe uma janela, se a PR dela não toca arquivo de PR aberta desta rodada: `npx tsx scripts/lib/session-registry.ts grant-merge --kind {K} --granted-to {ID dela} --pr N`,
 sempre com `--pr`. Nunca mandar alguém se registrar como coordenadora.
 
@@ -268,14 +268,7 @@ sempre com `--pr`. Nunca mandar alguém se registrar como coordenadora.
 
 ## 7. Review consolidado
 
-Com pelo menos um merge e mais de 50 linhas em `{base_sha}..HEAD`; abaixo disso,
-pular e dizer.
-
-1. `npx tsx scripts/check-review-checkout-litter.ts snapshot --out {arquivo no scratchpad}`.
-2. Um `pr-review-toolkit:code-reviewer`, `model: "opus"`, `description` "review consolidado". O prompt traz: o range explícito; **somente leitura**, sem trocar de branch nem criar arquivo no checkout (temporário só no scratchpad); confiança e severidade por achado; e o parágrafo "Contrato de API externa" copiado de `.claude/agents/dev-revisor.md`. Agente ausente: `dev-revisor`, depois `adhoc-opus-medium`. Nunca `general-purpose`.
-3. `npx tsx scripts/check-review-checkout-litter.ts check --snapshot {arquivo}`. 1: listar no relatório, não apagar. 2: dizer que a conferência não rodou.
-4. Defeito crítico já em produção, confirmado: hotfix pelo fluxo completo. `P2` ou pior, ou com cenário concreto: issue. O resto: só no relatório. Achado em código de outra sessão: issue, nunca hotfix.
-5. Review que falhou: registrar `review: "skipped: motivo (depth N)"`, com o `findings_depth` atual, e seguir.
+**Antes de todo review e do fechamento, ler a seção 7 de `context/rodadas/fim-de-rodada.md`.**
 
 ## 8. Fechamento
 
@@ -306,11 +299,5 @@ reprovar PR retida sem a label.
 
 ## 9. Medição do piloto
 
-Comparar atual e v2 por **quota gasta por PR mergeada**.
-Gravar em `piloto` no `{plano}` e repetir no relatório:
-
-- `uso_inicio` e `uso_fim`: percentual da janela de 5 h e da semanal, com a hora. Tentar `mcp__ccd_session_mgmt__get_usage` no início e no fim; perguntar (`/usage`) só o que não vier, com editor presente. Sem valor: `null`, "não medido"; nunca estimar.
-- `outras_sessoes`: saída de `npx tsx scripts/lib/session-registry.ts list-active` no começo e no fim, mais o que o editor disser que rodou na conta. Uso paralelo relevante, ou virada de janela no meio: `comparavel: false`, com o motivo.
-- `tokens`: entrada nova, escrita de cache, leitura de cache e saída (o passo 2 do fechamento só separa `cache_read_tokens` e `uncached_tokens`): somar `message.usage` dos transcripts desta sessão e dos subagentes dela, uma vez por `message.id`, por script no scratchpad que imprima só números.
-- `prs_mergeadas`, quota por PR e tokens por PR (nenhuma PR: sem divisão, dizer).
-- Regras da skill atual que fizeram falta, e o que a v2 mandou fazer sem necessidade.
+**Ler a seção 9 de `context/rodadas/fim-de-rodada.md` no passo 8 do início** e ao
+escrever o relatório.

@@ -21,13 +21,17 @@ type Dest = keyof typeof FILES;
 const DESTS = Object.keys(FILES) as Dest[];
 
 const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
+/** Seções 7 e 9 do núcleo, lidas por ordem dele (#18117). */
+const FIM = "context/rodadas/fim-de-rodada.md";
 const raw = Object.fromEntries(DESTS.map((d) => [d, read(FILES[d])])) as Record<Dest, string>;
+/** Conteúdo do destino: o núcleo inclui o arquivo que ele manda ler. */
+const body: Record<Dest, string> = { ...raw, N: `${raw.N}\n${read(FIM)}` };
 /** `{K}` é o placeholder do kind no núcleo; expandir para achar os dois scripts. */
 const text = Object.fromEntries(
-  DESTS.map((d) => [d, `${raw[d].replaceAll("{K}", "overnight")}\n${raw[d].replaceAll("{K}", "develop")}`]),
+  DESTS.map((d) => [d, `${body[d].replaceAll("{K}", "overnight")}\n${body[d].replaceAll("{K}", "develop")}`]),
 ) as Record<Dest, string>;
 /** Uma linha só: a prosa quebra linha no meio das frases procuradas. */
-const flat = Object.fromEntries(DESTS.map((d) => [d, raw[d].replace(/\s+/g, " ")])) as Record<Dest, string>;
+const flat = Object.fromEntries(DESTS.map((d) => [d, body[d].replace(/\s+/g, " ")])) as Record<Dest, string>;
 const bytes = (d: Dest) => Buffer.byteLength(raw[d], "utf8");
 
 describe("#16653 — tamanho dos textos da v2", () => {
@@ -38,11 +42,21 @@ describe("#16653 — tamanho dos textos da v2", () => {
       assert.ok(bytes(d) <= LIMITS[d], `${bytes(d)} bytes`);
     });
   }
+  const fimBytes = Buffer.byteLength(read(FIM), "utf8");
   for (const d of ["ON", "DV"] as const) {
     it(`núcleo + ${FILES[d]} cabem em 45 KB`, () => {
-      assert.ok(bytes("N") + bytes(d) <= 45 * KB, `${bytes("N") + bytes(d)} bytes`);
+      const total = bytes("N") + fimBytes + bytes(d);
+      assert.ok(total <= 45 * KB, `${total} bytes`);
     });
   }
+  it(`${FIM} cabe em 4 KB`, () => assert.ok(fimBytes <= 4 * KB, `${fimBytes} bytes`));
+  it("#18117: o núcleo manda ler o arquivo nas seções 7 e 9", () => {
+    for (const n of [7, 9]) {
+      const section = raw.N.split(/^## /m).find((p) => p.startsWith(`${n}. `)) ?? "";
+      assert.match(section.replace(/\s+/g, " "), /ler [^.]*`context\/rodadas\/fim-de-rodada\.md`/i, `seção ${n}`);
+      assert.match(read(FIM), new RegExp(`^## ${n}\\. `, "m"));
+    }
+  });
 });
 
 describe("#16653 — frontmatter do piloto", () => {
