@@ -24,7 +24,7 @@ import { tipoFromSlug } from "./lib/anual/annual-window.ts";
 import { AnnualTeaserCutError, buildAnnualHtml, buildAnnualTeaserHtml } from "./lib/anual/build-annual-page.ts";
 import { relinkAnnualEditionHtml } from "./lib/anual/annual-relink.ts";
 import { filterPublicEditionsWithWarning, loadUnifiedEditionCache } from "./lib/shared/edition-cache-reader.ts";
-import { RETROSPECTIVA_ANUAL_PAGE_UTM } from "./lib/shared/utm-registry.ts";
+import { RETROSPECTIVA_ANUAL_UTM_MEDIUM, RETROSPECTIVA_ANUAL_EDICOES_UTM_SOURCE } from "./lib/shared/utm-registry.ts";
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { DIARIA_RETROSPECTIVA_URL } from "./lib/canonical-urls.ts";
@@ -121,14 +121,23 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
         raw.destaques ?? [],
         posts,
         `anual-${slug}`,
-        RETROSPECTIVA_ANUAL_PAGE_UTM.source,
-        { medium: RETROSPECTIVA_ANUAL_PAGE_UTM.medium },
+        RETROSPECTIVA_ANUAL_EDICOES_UTM_SOURCE,
+        { medium: RETROSPECTIVA_ANUAL_UTM_MEDIUM },
       );
       log(`relink: ${r.relinked} link(s) reescrito(s) pra edição diária, ${r.naoMapeado} sem mapeamento.`);
+      if (r.ambiguous.length > 0) {
+        log(`aviso: URL em mais de uma edição, usada a 1ª: ${r.ambiguous.map((a) => a.url).join("; ")}`);
+      }
       return r.html;
     };
   } catch (e) {
     log(`aviso: relink pulado (${(e as Error).message})`);
+    // Página publicada vai ao ar na hora: não subir com os links da fonte.
+    if (hasFlag(argv, "push")) {
+      log("--push recusado: corrija o relink antes de publicar.");
+      process.exitCode = 1;
+      return;
+    }
   }
   page.html = relink(page.html);
 

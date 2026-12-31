@@ -27,6 +27,8 @@ describe("build-annual-page — relink pra edição diária", () => {
         join(annual, "_internal/raw-destaques.json"),
         JSON.stringify({ destaques: [{ url: "https://exemplo.com/materia-x", edition: "261105" }] }),
       );
+      // Forma do broadcast: https://developers.kit.com/api-reference/broadcasts/list-broadcasts
+      // (mesmos campos gravados em data/kit-cache/broadcasts/).
       writeFileSync(
         join(kit, "1.json"),
         JSON.stringify({
@@ -44,7 +46,7 @@ describe("build-annual-page — relink pra edição diária", () => {
       const html = readFileSync(join(root, "page.html"), "utf8");
       assert.ok(
         html.includes(
-          "https://diar.ia.br/p/edicao-x?utm_source=retrospectiva-anual&amp;utm_medium=web&amp;utm_campaign=anual-2026-janeiro",
+          "https://diar.ia.br/p/edicao-x?utm_source=retrospectiva-anual-edicoes&amp;utm_medium=web&amp;utm_campaign=anual-2026-janeiro",
         ),
         html,
       );

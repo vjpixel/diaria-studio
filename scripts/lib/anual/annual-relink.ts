@@ -23,19 +23,22 @@
 import { buildUrlToEdition, buildRelink, type BuildRelinkOptions, type DestaqueRef, type RelinkResult } from "../../monthly-relink-to-diaria.ts";
 import { editorialDate, type UnifiedCachedPost } from "../shared/edition-cache-reader.ts";
 import { unixToEdition } from "./annual-collect.ts";
+import { seoSlug } from "../slug.ts";
 import { LEGACY_SLUG_CORRECTIONS } from "../shared/legacy-slug-corrections.ts";
 
 /**
  * URL pública do post no nosso domínio (#18127). No Kit o `web_url` é
  * `{pub}.kit.com/posts/{slug}`, e a página publicada é `diar.ia.br/p/{slug}`.
  * `null` para broadcast Kit sem slug (stub `/posts/`): não há página a apontar.
+ * A página do site nasce em `seoSlug` (corte em 60); o slug do Kit vem inteiro.
  */
 function publicEditionUrl(post: UnifiedCachedPost): string | null {
   const url = String(post.web_url).replace(/^https:\/\/diaria\.beehiiv\.com/, "https://diar.ia.br");
   const slugPath = /^https:\/\/diar\.ia\.br\/p\/([^/?#]+)/.exec(url)?.[1];
   const slug = post.origin === "kit" ? (post.slug === "posts" ? undefined : post.slug) : slugPath;
   if (!slug) return post.origin === "kit" ? null : url;
-  return `https://diar.ia.br/p/${LEGACY_SLUG_CORRECTIONS[slug] ?? slug}`;
+  const corrected = LEGACY_SLUG_CORRECTIONS[slug] ?? (post.origin === "kit" ? seoSlug(slug) : slug);
+  return `https://diar.ia.br/p/${corrected}`;
 }
 
 /**
@@ -49,6 +52,8 @@ export function makeAnnualEditionUrlResolver(
   const byEdition = new Map<string, string>();
   for (const post of posts) {
     if (post.status !== "confirmed" || !post.web_url) continue;
+    // Broadcast Kit não público (probe, envio extra) não tem página no site (#18127).
+    if (post.origin === "kit" && post.public === false) continue;
     const secs = editorialDate(post);
     if (secs === undefined || secs === null) continue;
     const edition = unixToEdition(secs);
