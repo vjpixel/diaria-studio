@@ -22,6 +22,9 @@ import { parseArgs as parseCliArgs, hasFlag, isMainModule, refuseDryRun } from "
 import { annualPaths, themeIndexFromImageFilename } from "./lib/anual/annual-paths.ts";
 import { tipoFromSlug } from "./lib/anual/annual-window.ts";
 import { AnnualTeaserCutError, buildAnnualHtml, buildAnnualTeaserHtml } from "./lib/anual/build-annual-page.ts";
+import { relinkAnnualEditionHtml } from "./lib/anual/annual-relink.ts";
+import { filterPublicEditionsWithWarning, loadUnifiedEditionCache } from "./lib/shared/edition-cache-reader.ts";
+import { RETROSPECTIVA_ANUAL_PAGE_UTM } from "./lib/shared/utm-registry.ts";
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { DIARIA_RETROSPECTIVA_URL } from "./lib/canonical-urls.ts";
@@ -107,6 +110,36 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
 
   const page = buildAnnualHtml(draftMd, { windowLabel, tipo, images });
 
+  // #18127: mesmo relink do e-mail (`publish-annual-kit.ts`), com UTM de página.
+  let relink = (html: string): string => html;
+  try {
+    const raw = JSON.parse(readFileSync(paths.rawDestaques, "utf8")) as {
+      destaques?: { url?: string; edition?: string }[];
+    };
+    const posts = filterPublicEditionsWithWarning(
+      loadUnifiedEditionCache({
+        beehiivPostsDir: resolve(rootDir, "data/beehiiv-cache/posts"),
+        kitBroadcastsDir: resolve(rootDir, "data/kit-cache/broadcasts"),
+      }),
+      "build-annual-page",
+    );
+    relink = (html) => {
+      const r = relinkAnnualEditionHtml(
+        html,
+        raw.destaques ?? [],
+        posts,
+        `anual-${slug}`,
+        RETROSPECTIVA_ANUAL_PAGE_UTM.source,
+        { medium: RETROSPECTIVA_ANUAL_PAGE_UTM.medium },
+      );
+      log(`relink: ${r.relinked} link(s) reescrito(s) pra edição diária, ${r.naoMapeado} sem mapeamento.`);
+      return r.html;
+    };
+  } catch (e) {
+    log(`aviso: relink pulado (${(e as Error).message})`);
+  }
+  page.html = relink(page.html);
+
   const outPath = args.values.out;
   if (outPath) {
     writeFileSync(resolve(rootDir, outPath), page.html, "utf-8");
@@ -128,6 +161,7 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
     // paywall seco (ver workers/anual/src/render.ts).
     try {
       const trecho = buildAnnualTeaserHtml(draftMd, slug, { windowLabel, tipo, images });
+      trecho.html = relink(trecho.html);
       log(
         `--push: enviando ${annualTeaserKvKey(slug)} (${trecho.html.length} bytes, ` +
           `${Math.round((trecho.html.length / page.html.length) * 100)}% do completo)...`,

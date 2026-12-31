@@ -143,3 +143,25 @@ describe("relinkAnnualEditionHtml — escopo é TODO link, sem exceção de Use 
     assert.ok(r.html.includes("https://diar.ia.br/p/outra-edicao"));
   });
 });
+
+describe("#18127 — edição de origem Kit aponta pra diar.ia.br/p", () => {
+  const date = unix("2026-11-05T12:00:00Z");
+
+  it("web_url do Kit vira a página pública do site", () => {
+    const posts = [post({ origin: "kit", slug: "materia-x", web_url: "https://diariabr.kit.com/posts/materia-x", publish_date: date })];
+    assert.equal(makeAnnualEditionUrlResolver(posts)("261105"), "https://diar.ia.br/p/materia-x");
+  });
+
+  it("slug antigo passa por LEGACY_SLUG_CORRECTIONS", () => {
+    const posts = [post({ slug: "openai-lanc-a-sora-2", web_url: "https://diaria.beehiiv.com/p/openai-lanc-a-sora-2", publish_date: date })];
+    assert.equal(makeAnnualEditionUrlResolver(posts)("261105"), "https://diar.ia.br/p/openai-lanca-sora-2");
+  });
+
+  it("broadcast Kit sem slug não vira link nem ocupa a data", () => {
+    const posts = [
+      post({ origin: "kit", slug: "posts", web_url: "https://diariabr.kit.com/posts/", publish_date: date }),
+      post({ origin: "kit", slug: "materia-x", web_url: "https://diariabr.kit.com/posts/materia-x", publish_date: date }),
+    ];
+    assert.equal(makeAnnualEditionUrlResolver(posts)("261105"), "https://diar.ia.br/p/materia-x");
+  });
+});
