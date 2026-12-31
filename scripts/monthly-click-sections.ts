@@ -77,6 +77,8 @@ import {
   parseMonthlyCycleArg,
   monthlyDir as resolveMonthlyDir,
 } from "./lib/mensal/monthly-paths.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "monthly-click-sections.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

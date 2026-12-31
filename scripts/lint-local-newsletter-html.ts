@@ -30,6 +30,8 @@ import {
   compareStructure,
 } from "./lint-test-email-structure.ts";
 import { stripHtmlToText, checkEncoding } from "./lint-test-email-encoding.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "lint-local-newsletter-html.ts"); // #17821
 
 export type LocalLintPlatform = "kit" | "beehiiv";

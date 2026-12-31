@@ -28,6 +28,8 @@ import { readSentinel, sentinelExists } from "./lib/pipeline-state.ts";
 import { assessPublishSessionBoundary, describePublishSessionBoundary } from "./lib/publish-session-boundary.ts";
 import { currentSessionId } from "./lib/session-transcript.ts";
 import { resolveEditionDir } from "./pipeline-sentinel.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export const SAME_SESSION_EXIT = 3;
 

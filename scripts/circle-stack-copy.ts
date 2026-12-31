@@ -43,6 +43,8 @@ import {
   type StackVideoDestaque,
 } from "./lib/circle-stack-copy.ts";
 import type { CircleStackSelection } from "./lib/circle-stack-render.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

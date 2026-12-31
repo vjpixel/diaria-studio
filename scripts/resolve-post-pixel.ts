@@ -58,6 +58,8 @@ import { finalizeUseMelhorTextChannelPostText, planUseMelhorDispatch, prependUse
 import { readSocialPublished } from "./lib/social-published-store.ts"; // #9568 — horário real do 4º post
 import { USE_MELHOR_POST_ID } from "./lib/use-melhor-post.ts"; // #9568
 import { useMelhorSlideFilename } from "./lib/use-melhor-carousel.ts"; // #9568
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

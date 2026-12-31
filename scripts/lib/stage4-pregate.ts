@@ -64,6 +64,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule, refuseDryRunEntrypoint } from "./cli-args.ts";
 import { injectNewsletterBlocks } from "./stage4-newsletter-blocks.ts";
+import { loadProjectEnvForCli } from "./env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "lib/stage4-pregate.ts"); // #17821
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");

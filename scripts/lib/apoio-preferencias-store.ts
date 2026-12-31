@@ -38,10 +38,9 @@ import {
  *  (`voto-tema-channel.ts`, `workers/artigos/wrangler.toml`): já está ligado
  *  ao Worker `diaria-artigos`, onde a página vai morar, sem namespace novo
  *  para provisionar. */
-export const APOIO_PREF_KV_NAMESPACE_ID = process.env.POLL_KV_NAMESPACE_ID ?? "72784da4ae39444481eb422ebac357c6";
-
+// Leitura na chamada: o `.env` do CLI só entra depois dos imports (#18076).
 export function resolveApoioPrefKvConfig(): CloudflareKVConfig {
-  return { kvNamespaceId: APOIO_PREF_KV_NAMESPACE_ID };
+  return { kvNamespaceId: process.env.POLL_KV_NAMESPACE_ID ?? "72784da4ae39444481eb422ebac357c6" };
 }
 
 export class ApoioPreferenciasError extends Error {}

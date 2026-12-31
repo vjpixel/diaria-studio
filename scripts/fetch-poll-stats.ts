@@ -35,7 +35,6 @@ import { dohFetch } from "./lib/doh-fetch.ts"; // #1365 — DoH fallback pra UDP
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #3904
 refuseDryRunEntrypoint(import.meta.url, "fetch-poll-stats.ts"); // #17821
 
-const POLL_WORKER_URL = process.env.POLL_WORKER_URL ?? DIARIA_EIA_URL;
 const MIN_RESPONSES = 5;
 
 export type PollBrand = "diaria" | "clarice";
@@ -73,7 +72,7 @@ export async function fetchPollStats(
   opts: FetchPollStatsOptions = {},
 ): Promise<PollStatsOutput> {
   const brand = opts.brand && opts.brand !== "diaria" ? opts.brand : undefined;
-  const workerUrl = opts.workerUrl ?? POLL_WORKER_URL;
+  const workerUrl = opts.workerUrl ?? process.env.POLL_WORKER_URL ?? DIARIA_EIA_URL; // lido na chamada (#18076)
   const brandQ = brand ? `&brand=${brand}` : "";
   const url = `${workerUrl}/stats?edition=${edition}${brandQ}`;
 

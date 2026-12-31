@@ -29,6 +29,8 @@ import { buildNewsletterConsensus, consensusUnscoredArticles, renderNewsletterCo
 import { buildMultiCited, renderMultiCitedSection } from "./lib/newsletter-multi-cited.ts";
 import { renderNewsletterIntakeGateBlock } from "./lib/stage4-newsletter-blocks.ts";
 import { linkMissing, linkMissingBlocks, linkMissingScore, linkMissingTitle, OUT_OF_EDITION } from "./lib/newsletter-intake-link-rules.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "audit-newsletter-intake.ts"); // #17821
 
 export interface IntakeThread extends CapturedThread {

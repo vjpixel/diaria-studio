@@ -15,6 +15,8 @@ import {
   describeEnsureCoverTitlePt,
   ensureUseMelhorCoverTitlePt,
 } from "./lib/use-melhor-cover-title-pt.ts"; // #14720
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "swap-use-melhor-post.ts"); // #17821
 
 export async function swapUseMelhorPost(editionDir: string, url: string) {

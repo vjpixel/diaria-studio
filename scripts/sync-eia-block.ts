@@ -45,6 +45,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { eiaMdHasRealContent, syncEiaBlockFromReviewed, syncReviewedMirrorFromEia } from "./lib/eia-sync.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "sync-eia-block.ts"); // #17821
 
 export type SyncDirection = "02" | "01";

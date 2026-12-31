@@ -40,6 +40,8 @@ import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from 
 import { extractContent } from "./lib/newsletter-parse.ts";
 import { buildKitHtml } from "./publish-newsletter-kit.ts";
 import type { PublicImagesFile } from "./substitute-image-urls.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "render-kit-html-preview.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

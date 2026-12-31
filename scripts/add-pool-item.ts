@@ -67,6 +67,8 @@ import {
   reconcileIntroCount,
   sameUrl,
 } from "./move-pool-item.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 /** `category` gravado no item novo, pela convenção dos buckets do approved (261113). */
 const BUCKET_CATEGORY: Record<SectionBucket, string> = {

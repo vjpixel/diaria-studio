@@ -17,6 +17,8 @@ import { runCli } from "./lib/cli-exit.ts";
 import { unixSecondsToBrtDate } from "./lib/beehiiv-publish-date.ts";
 import { isValidPlatform, serializeSocialFollowerSample, SOCIAL_PLATFORMS, type SocialFollowerSample } from "./lib/social-followers.ts";
 import { DEFAULT_OUTPUT_PATH } from "./social-followers-collect.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export const CLI_SPEC: CliSpec = {
   script: "scripts/social-followers-record.ts",

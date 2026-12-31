@@ -16,6 +16,8 @@ import { getArg, isMainModule } from "./cli-args.ts";
 import { computeContentHash, factCheckStaleness, parseContentHash } from "./fact-check-staleness.ts";
 import { computeUnitHashes, parseUnitHashes, POOL_UNIT, readUnitSourceInputs, sortUnits } from "./fact-check-units.ts";
 import { editionUrlCandidates, normalizeForApprovedHash } from "./stage5-freshness.ts";
+import { loadProjectEnvForCli } from "./env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const FACT_CHECK_REL = "_internal/fact-check.json";
 export const FACT_CHECK_WARNING_REL = "_internal/fact-check-warning.json";

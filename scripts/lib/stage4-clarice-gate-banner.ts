@@ -51,6 +51,8 @@ import { logEvent, type RunLogEvent } from "./run-log.ts";
 import type { InvariantViolation } from "./invariant-checks/types.ts";
 import { checkClaricePending } from "./invariant-checks/stage-4/edicao.ts";
 import { checkSocialClaricePending } from "./invariant-checks/stage-4/social.ts";
+import { loadProjectEnvForCli } from "./env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "lib/stage4-clarice-gate-banner.ts"); // #17821
 
 /** Nome do placeholder no template do gate e da seção no resumo do pré-gate. */

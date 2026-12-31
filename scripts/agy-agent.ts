@@ -20,6 +20,8 @@ import { parseArgs } from "node:util";
 import { recordAgyAgentCost } from "./lib/agy-agent-cost.ts";
 import { AgyAgentError, callAgyAgent } from "./lib/agy-agent-call.ts";
 import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "agy-agent.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

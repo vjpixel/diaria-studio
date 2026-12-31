@@ -82,6 +82,8 @@ import { writeFilesVerified, type VerifiedWrite } from "./lib/write-files-verifi
 import { assessStage2BaselineOnDisk, readSnapshots, STAGE2_BASELINE_LABEL } from "./lib/editor-request-snapshots.ts";
 import type { IntentionalError, IntentionalErrorJson } from "./lib/intentional-errors.ts";
 import { sectionKeyFromLocation, sectionTexts } from "./lib/intentional-error-sections.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 /** Linha da declaração corrente ("Nessa edição, …" — frase única até o 1º ponto final da linha). */
 const CURRENT_NARRATIVE_LINE_RE = /^Nessa edição,.*$/m;

@@ -141,6 +141,8 @@ import { ClaudeCliError, preview } from "./lib/claude-cli-subprocess.ts";
 import { parseArms, readAgentModelSpecAtGitRef, readAgentModelSpecFromDisk, type AgentModelSpec, type EvalArm } from "./lib/prompt-regression-eval.ts";
 import { resolveRepoRoot } from "./lib/session-registry.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DEFAULT_NUM_EDITIONS = 3;

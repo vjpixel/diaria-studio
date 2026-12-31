@@ -57,6 +57,8 @@ import { isPaywall } from "./lib/paywalls.ts"; // #12537
 import { destaqueTitleUrl, ensurePaidLinkMarker, isPaidHighlightArticle, isPaidUrl, normalizeUrlForMatch } from "./lib/diaria/paywall-section-policy.ts"; // #12537
 import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts"; // #12537
 import { readTextCapped, safeFetch } from "./lib/safe-fetch.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "stitch-newsletter.ts"); // #17821
 
 // #14529/#14607: remoção do bloco "Aprofunde:" aposentado — lógica em lib/

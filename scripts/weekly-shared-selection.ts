@@ -76,6 +76,8 @@ import {
   type SharedOverrides,
   type SharedProduct,
 } from "./lib/weekly-shared-ranking.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "weekly-shared-selection.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

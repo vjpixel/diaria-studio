@@ -68,6 +68,8 @@ import { canonicalize } from "./lib/url-utils.ts";
 import { readExistingManifest, type ManifestEntry } from "./lib/fact-check-manifest.ts";
 export { readExistingManifest, type ManifestEntry };
 import { readPoolSourceText } from "./lib/diaria/pool-sources.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 // ---------------------------------------------------------------------------
 // Types — exportados para teste

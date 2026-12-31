@@ -65,6 +65,8 @@ import {
   type AutofixReplacement,
   type TitlePick,
 } from "./lib/manual-edit-diff.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 // Only the fields consumed by the diff; optional for historical/partial snapshots.
 type DiffArticle = Partial<Pick<Article, "url" | "title" | "score" | "score_base" | "bonuses_applied" | "source" | "rank">> & {

@@ -115,6 +115,8 @@ import {
   parseNegativeImpactFlag,
   unclassifiedWarning,
 } from "./lib/negative-impact-classification.ts"; // #17636
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export { removeUrlFromPoolBuckets }; // #9869 — vive no swap-destaque.ts desde o #9961
 

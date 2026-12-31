@@ -49,6 +49,8 @@ import {
   type DedupSide,
   type PresetFinding,
 } from "./lib/stage4-dedup.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const TEXT_MAX = 1500;
 

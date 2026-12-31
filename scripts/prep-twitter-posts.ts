@@ -113,6 +113,8 @@ import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #805
 import { TWITTER_CHAR_LIMIT, TWITTER_URL_WEIGHT, computeTwitterWeightedLength } from "./lib/twitter-weight.ts"; // #10180
 import { buildTwitterVideoReplyText, injectVideoLinkWithinLimit, textHasVideoLink } from "./lib/diaria/d1-video-link.ts"; // #10772, #12762
 import { readD1VideoUrlForPosts as readD1VideoUrl } from "./lib/diaria/d1-video-link-file.ts"; // #10772; no-video.json vence a URL (#12588)
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "prep-twitter-posts.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

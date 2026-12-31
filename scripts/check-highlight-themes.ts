@@ -140,6 +140,8 @@ import type { CategorizedJson } from "./lib/types/categorized-json.ts";
 // (jaccard/entity/domain/cross_vehicle/product_code + os 2 sinais adicionais de
 // `crossEditionMode`) em vez de desenhar um detector novo — ver checkFullBodyThemes.
 import { isIntraEditionDuplicate } from "./dedup-intra-edition.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "check-highlight-themes.ts"); // #17821
 
 // ---------------------------------------------------------------------------

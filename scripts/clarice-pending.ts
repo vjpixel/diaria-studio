@@ -85,6 +85,8 @@ import {
   type PostStepRun,
   type ResumeOutcome,
 } from "./lib/diaria/clarice-pending.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "clarice-pending.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

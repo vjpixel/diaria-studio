@@ -44,6 +44,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { buildCreditLine, PREV_RESULT_LINE_PREFIX, type WikimediaImage } from "./eia-compose.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "apply-eia-description.ts"); // #17821
 
 interface ComposeContext {

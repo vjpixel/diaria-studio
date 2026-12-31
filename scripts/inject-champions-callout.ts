@@ -73,6 +73,8 @@ import {
   type RaffleConfig,
 } from "./lib/build-champions-callout.ts";
 import { extractIntroCallout } from "./lib/newsletter-parse.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "inject-champions-callout.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

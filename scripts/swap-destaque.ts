@@ -161,6 +161,8 @@ import {
   unclassifiedWarning,
   type NegativeImpactStatus,
 } from "./lib/negative-impact-classification.ts"; // #17636
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

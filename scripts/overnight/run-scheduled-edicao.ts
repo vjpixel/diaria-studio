@@ -8,6 +8,8 @@
  */
 import { isMainModule, refuseDryRun } from "../lib/cli-args.ts";
 import { runCli } from "../edicao-agendada/run-scheduled-edicao.ts";
+import { loadProjectEnvForCli } from "../lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export * from "../edicao-agendada/run-scheduled-edicao.ts";
 

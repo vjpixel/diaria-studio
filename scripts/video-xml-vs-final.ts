@@ -122,6 +122,8 @@ import {
 import { BASELINE_11670 } from "./lib/diaria/video-xml-vs-final-baseline.ts";
 import { editionsOfFolder } from "./lib/diaria/video-bruto-archive.ts";
 import { concatListText, MULTI_AUDIO_FILE } from "./video-montagem.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 /** Montagem do HD do 300 onde o `archive-video-brutos.ts` guarda os brutos (`DEFAULT_MOUNT`, #12548). */
 const DEFAULT_ARCHIVE_MOUNT = "/mnt/hd-sata";

@@ -45,7 +45,6 @@
  * que foi aprovado no gate.
  */
 
-import 'dotenv/config';
 import {
   readFileSync,
   writeFileSync,
@@ -71,6 +70,8 @@ import { logPaidImageUsage, paidImageLedgerPath, readPaidImageUsage } from "./li
 // @ts-expect-error — módulo JS sem tipos
 import { PIPELINE_LAST_RESORT_FLAG } from "./lib/paid-image-flag.js";
 import { parsePlatformConfig } from "./lib/schemas/platform-config.ts"; // #4625 item 4
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 // Geradores de `platform.config.json > image_generator` que este arquivo
 // dispatcha (ver resolveImageScriptName, #4625): os mesmos aceitos pelo schema,

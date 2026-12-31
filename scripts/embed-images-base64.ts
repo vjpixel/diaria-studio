@@ -31,6 +31,8 @@ import { resolve, dirname, join, extname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { adicionarPerguntaNaPrevia, lerPerguntaFrequencia } from "./lib/pergunta-frequencia-previa.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "embed-images-base64.ts"); // #17821
 
 interface PublicImage {

@@ -38,6 +38,8 @@ import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { buildMetaDescriptionSuggestion } from "./lib/meta-description.ts";
 import { buildWhatsappEditionUrl } from "./lib/newsletter-render-html.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export interface D1Previews {
   edition: string;

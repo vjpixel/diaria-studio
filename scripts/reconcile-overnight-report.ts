@@ -54,6 +54,8 @@ import {
   type PrView,
   type ReconciledPr,
 } from "./lib/overnight-report-reconcile.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "reconcile-overnight-report.ts"); // #17821
 
 export type GhJson = (args: string[]) => { ok: true; data: unknown } | { ok: false; error: string };

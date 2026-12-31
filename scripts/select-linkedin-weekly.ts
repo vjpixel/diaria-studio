@@ -103,6 +103,8 @@ import { normalizeUrl } from "./lib/weekly-linkedin-clicks.ts";
 import { hasSuspiciousCommercialLanguage } from "./lib/weekly-linkedin-filter.ts";
 import { parseDestaques } from "./extract-destaques.ts";
 import { checkSharedFileForProduct, validateOverrides } from "./lib/weekly-shared-ranking.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "select-linkedin-weekly.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
