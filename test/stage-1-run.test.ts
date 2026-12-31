@@ -1542,6 +1542,38 @@ describe("runStage1 --phase post-gate", () => {
     });
   });
 
+  it("#18004 --auto: pares de repetição viram pendingAgentDispatch do dedup-judge", async () => {
+    return withTmpRoot("stage-1-repeat-judge-18004-", async (root, editionDir) => {
+      const { exec, calls } = makeFakeExec(happyHandlers({
+        "stage1-repeat-judge.ts": () => ok(JSON.stringify({ needs_agent: true, pairs: 2, pairs_path: "p.json", out_path: "v.json" })),
+      }));
+      const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec }) } as Stage1RunDeps;
+      const result = await runStage1(["--phase", "post-gate", "--edition", "260423", "--auto"], deps);
+      assert.deepEqual(result.pendingAgentDispatch.map((d) => d.agent), ["dedup-judge"]);
+      assert.match(result.pendingAgentDispatch[0].detail, /--phase post-judge/);
+      const wrote = (c: { script: string; args: string[] }) => c.script.endsWith("pipeline-sentinel.ts") && c.args[0] === "write";
+      assert.equal(calls.some(wrote), false, "sentinel só depois do julgamento");
+
+      const after = await runStage1(["--phase", "post-judge", "--edition", "260423"], deps);
+      assert.equal(after.code, 0);
+      assert.ok(calls.findIndex((c) => c.args[0] === "apply" && c.script.endsWith("stage1-repeat-judge.ts")) < calls.findIndex(wrote));
+    });
+  });
+
+  it("#18004: sem --auto não há julgamento; --started-at segue para o post-judge", async () => {
+    return withTmpRoot("stage-1-repeat-judge-18004-b-", async (root, editionDir) => {
+      const { exec, calls } = makeFakeExec(happyHandlers({
+        "stage1-repeat-judge.ts": () => ok(JSON.stringify({ needs_agent: true, pairs: 1, pairs_path: "p.json", out_path: "v.json" })),
+      }));
+      const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec }) } as Stage1RunDeps;
+      const manual = await runStage1(["--phase", "post-gate", "--edition", "260423"], deps);
+      assert.deepEqual(manual.pendingAgentDispatch, []);
+      assert.equal(calls.some((c) => c.script.endsWith("stage1-repeat-judge.ts")), false);
+      const auto = await runStage1(["--phase", "post-gate", "--edition", "260423", "--auto", "--started-at", "2026-04-23T08:00:00Z"], deps);
+      assert.match(auto.pendingAgentDispatch[0].detail, /--started-at 2026-04-23T08:00:00Z/);
+    });
+  });
+
   it("--auto: aplica gate sem edição humana, pula re-render/validate-lancamentos", async () => {
     return withTmpRoot("stage-1-run-p5-auto-", (root, editionDir) => {
       writeFileSync(resolve(root, "data", "inbox.md"), "conteúdo do inbox", "utf8");
