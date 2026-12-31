@@ -54,8 +54,11 @@ export interface AgentCostEntry extends AgentUsage {
   stage: number;
   agent_type: string;
   recorded_at: string;
-  /** #17246: `hook` = capturada pelo runner; ausente = `record-agent-costs.ts`. */
-  source?: "hook";
+  /**
+   * #17246: `hook` = capturada pelo runner; `agy` = `agy-agent.ts` (#18037);
+   * ausente = `record-agent-costs.ts`.
+   */
+  source?: "hook" | "agy";
   model?: string;
 }
 
@@ -92,7 +95,8 @@ export const COST_ARTIFACT_SCOPE_NOTE =
   "discovery-searcher, writer-destaque, scorer-chunk, etc — capturados pelo hook " +
   "do runner ou do bloco <usage> de cada dispatch). subagent_tokens é o da " +
   "ÚLTIMA requisição do subagente (https://code.claude.com/docs/en/hooks), não " +
-  "o total consumido na execução. NÃO " +
+  "o total consumido na execução. Nas entradas `source: agy` (despachos do " +
+  "agy-agent.ts) é o total da execução e tool_uses não é medido (fica 0). NÃO " +
   "inclui o custo do orchestrator/coordenador (a sessão top-level) — o harness " +
   "não expõe usage do coordenador de forma programática (achado overnight " +
   "260721). Limitação conhecida do mecanismo, não um bug deste artefato.";

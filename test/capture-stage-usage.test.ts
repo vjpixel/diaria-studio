@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureAgyUsageForWindow, captureUsageForWindow, hasCapturedUsage } from "../scripts/capture-stage-usage.ts";
-import { agyTranscriptPath } from "../scripts/lib/agy-transcript.ts";
+import { agyTranscriptPaths } from "../scripts/lib/agy-transcript.ts";
 import { dirname } from "node:path";
 import { makeInitialDoc, applyUpdate, saveDoc, loadDoc } from "../scripts/update-stage-status.ts";
 
@@ -747,7 +747,7 @@ describe("uso de sessão agy (#17936)", () => {
   const withHome = (lines: string[], run: (home: string) => void) => {
     const home = mkdtempSync(join(tmpdir(), "capture-agy-"));
     try {
-      const path = agyTranscriptPath("conv-1", home);
+      const path = agyTranscriptPaths("conv-1", home)[0];
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, lines.join("\n"), "utf8");
       run(home);
@@ -755,6 +755,25 @@ describe("uso de sessão agy (#17936)", () => {
       rmSync(home, { recursive: true, force: true });
     }
   };
+
+  // #18030: CLI e app desktop gravam em pastas diferentes.
+  for (const [i, app] of ["antigravity-cli", "antigravity"].entries()) {
+    it(`acha o transcript em .gemini/${app}/brain`, () => {
+      const home = mkdtempSync(join(tmpdir(), "capture-agy-"));
+      try {
+        const path = join(home, ".gemini", app, "brain", "conv-1", ".system_generated", "logs", "transcript.jsonl");
+        assert.equal(agyTranscriptPaths("conv-1", home)[i], path);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, line("2026-12-29T19:10:00Z"), "utf8");
+        assert.equal(captureAgyUsageForWindow("conv-1", START, END, { home }).tokens_in, 140);
+        // Formato sem os campos de token: motivo próprio, sem número inventado.
+        writeFileSync(path, '{"type":"PLANNER_RESPONSE","content":"x"}', "utf8");
+        assert.equal(captureAgyUsageForWindow("conv-1", START, END, { home }).reason, "agy_transcript_without_token_fields");
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+  }
 
   it("soma os turnos da janela, sem custo", () => {
     withHome(

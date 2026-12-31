@@ -3,7 +3,11 @@
  * Claude Code (#17936). Só números: o conteúdo das linhas nunca sai daqui.
  *
  * Cobre a conversa raiz. Os despachos do `agy-agent.ts` rodam num HOME
- * descartável e não entram; o total do stage sai menor que o real.
+ * descartável e não entram no total do stage, que sai menor que o real; o uso
+ * deles vai para o `_internal/cost.json` (`agy-agent-cost.ts`, #18037).
+ *
+ * O formato do transcript do app desktop não foi confirmado: sem os campos de
+ * tokens sai `agy_transcript_without_token_fields`, nunca um número estimado.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -15,8 +19,10 @@ export function isAgySession(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.DIARIA_EDITION_BACKEND === "agy";
 }
 
-export function agyTranscriptPath(conversationId: string, home = homedir()): string {
-  return join(home, ".gemini", "antigravity-cli", "brain", conversationId, ".system_generated", "logs", "transcript.jsonl");
+/** O CLI grava em `antigravity-cli`; o app desktop, em `antigravity` (#18030). */
+export function agyTranscriptPaths(conversationId: string, home = homedir()): string[] {
+  return ["antigravity-cli", "antigravity"].map((app) =>
+    join(home, ".gemini", app, "brain", conversationId, ".system_generated", "logs", "transcript.jsonl"));
 }
 
 export type AgyUsageRead =
@@ -29,8 +35,8 @@ const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(
 export function readAgyUsage(conversationId: string | null, home = homedir()): AgyUsageRead {
   // O id vira nome de pasta: nada de separador nem `..`.
   if (!conversationId || !/^[\w-]+$/.test(conversationId)) return { ok: false, reason: "agy_session_id_missing" };
-  const path = agyTranscriptPath(conversationId, home);
-  if (!existsSync(path)) return { ok: false, reason: "agy_transcript_not_found" };
+  const path = agyTranscriptPaths(conversationId, home).find((p) => existsSync(p));
+  if (!path) return { ok: false, reason: "agy_transcript_not_found" };
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
