@@ -1,6 +1,6 @@
 ---
 name: diaria-continuo-agy
-description: "Sessão CONTÍNUA que nunca termina sozinha (#5293) — derivada do overnight, mesma maquinaria de implementação, outro critério de parada; toda invocação se auto-envolve em `/loop` (#5332). Ver \"Itens 3-6\" antes do 1º uso em produção. Uso — `/diaria-continuo-agy [--dry-run] [--bugs] [--priority P0,P1,P2,P3]`."
+description: "Faz UMA passada do contínuo (#5293): implementa issues da fila e abre as PRs, sem merge e sem loop. Cada passada depende de o editor chamar de novo. Uso — `/diaria-continuo-agy [--dry-run] [--bugs] [--priority P0,P1,P2,P3]`."
 ---
 
 <!-- Gerado por scripts/generate-agy-skills.ts. Não editar à mão. -->

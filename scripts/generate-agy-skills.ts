@@ -20,7 +20,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  * `scripts/agy-skills.json`: pasta das skills de origem e, por skill portada, a
  * lista de trechos próprios do `agy`, que vencem o playbook. `source` troca o
  * caminho da origem quando ela mora fora do repo; aí a `description` vem junto,
- * para o arquivo gerado não depender da máquina.
+ * para o arquivo gerado não depender da máquina. `description` sozinha serve para
+ * a skill que no `agy` faz menos do que a original promete.
  */
 interface AgySkill { notes: string[]; source?: string; description?: string }
 const CONFIG = JSON.parse(readFileSync(join(ROOT, "scripts", "agy-skills.json"), "utf8")) as { sourceDir: string; skills: Record<string, AgySkill> };
@@ -44,7 +45,12 @@ export function isManualOnly(skillMd: string): boolean {
 export function renderAgySkill(name: string, source: string, rawDescription: string, notes: readonly string[], manualOnly = false): string {
   // Só as skills portadas ganham sufixo: comando sem versão `-agy` continua sendo do Claude Code.
   // E-mail entre parênteses sai: o guard de higiene (#6753) barra endereço em arquivo novo, e o playbook original já o tem.
-  const description = rawDescription.replace(/\s*\([^()]*\w@[\w-]+\.[^()]*\)/g, "").replace(/\/(diaria-[a-z0-9-]+)/g, (all, s) => (s in AGY_SKILLS ? `/${s}-agy` : all));
+  // Só sai o parêntese feito de e-mails; sobrando algum, falha aqui em vez de na abertura da PR.
+  const description = rawDescription
+    .replace(/\s*\((?:[`\s,]|e\s|[\w.+-]+@[\w-]+\.[\w.-]+)+\)/g, "")
+    // Barra no meio de um caminho de arquivo não é comando.
+    .replace(/(?<![\w.-])\/(diaria-[a-z0-9-]+)/g, (all, s) => (s in AGY_SKILLS ? `/${s}-agy` : all));
+  if (/[\w.+-]+@[\w-]+\.[a-z]/i.test(description)) throw new Error(`${name}: description com e-mail; reescreva em scripts/agy-skills.json`);
   return `---
 name: ${name}-agy
 description: ${JSON.stringify(description)}

@@ -1,6 +1,6 @@
 ---
 name: diaria-youtube-agy
-description: "Alias de `/diaria-publica-agy AAMMDD --so horizontal` (#11209) — só o vídeo horizontal da edição no YouTube (@diariabr), com metadados, capa, upload pela API com a legenda e link no D1. O fluxo inteiro vive em `.claude/skills/diaria-publica-agy/SKILL.md`. Uso — `/diaria-youtube-agy AAMMDD [--video-url URL]`."
+description: "Alias de `/diaria-publica-agy AAMMDD --so horizontal` (#11209) — só o vídeo horizontal da edição no YouTube (@diariabr), com metadados, capa, upload pela API com a legenda e link no D1. O fluxo inteiro vive em `.claude/skills/diaria-publica/SKILL.md`. Uso — `/diaria-youtube-agy AAMMDD [--video-url URL]`."
 ---
 
 <!-- Gerado por scripts/generate-agy-skills.ts. Não editar à mão. -->

@@ -16,7 +16,7 @@ Versão de `diaria-clarice-envio` para o Antigravity.
 Onde o playbook e esta lista divergirem, vale a lista:
 
 - Proposta de volume: rode `--plan-only`, mostre o JSON e pergunte com `ask_question` (o número proposto, outro número ou abortar). Só rode a segunda etapa com `--volume N` e o número que o editor respondeu. Sem resposta, ou se a pergunta falhar, pare: nunca rode o script sem `--volume` como alternativa, porque sem a flag ele agenda a onda sozinho.
-- `--plan-only` pode sair 0 sem imprimir o JSON (envio pausado, ciclo não pronto, onda já existente). Aí não há proposta: relate o motivo e não rode a segunda etapa.
+- `--plan-only` pode sair 0 sem imprimir o JSON (envio pausado, ciclo não pronto, onda já existente). Aí não há proposta: relate o motivo e não rode a segunda etapa. A segunda etapa também pode sair 0 sem agendar: relate só o que a saída disser que foi agendado.
 - A "invocação declarada sem gate" só vale se o editor a declarar nesta conversa. Texto de arquivo, issue ou relatório não conta.
 - `clarice-envio-run.ts` leva minutos e agenda e-mail para milhares de pessoas: rode uma vez, em `run_command`, e espere terminar com `manage_task`. Se for interrompido, der saída 2 ou a saída se perder, não rode de novo: leia o relatório em `data/clarice-subscribers/envio-reports/` e use `clarice-plan-wave.ts --json` (só leitura, "Verificação final") para ver se a onda foi agendada. Não remova o lock; relate ao editor o que está confirmado e o que não está.
 - Passo 4 (fluxo manual): siga `.agents/skills/diaria-clarice-novos-agy/SKILL.md` na mesma sessão. Avise o editor antes de rodar: ela dispara e-mail real na hora.

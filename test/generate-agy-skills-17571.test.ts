@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AGY_SKILLS, descriptionOf, isManualOnly, missingAgySkills, renderAgySkill, staleAgySkills } from "../scripts/generate-agy-skills.ts";
 
@@ -22,6 +23,17 @@ test("toda skill do escopo do épico #17569 tem versão -agy, e a referência a 
 
 test("toda skill de .claude/skills tem versão -agy (#18135)", () => {
   assert.deepEqual(missingAgySkills(ROOT), [], "acrescente a entrada em scripts/agy-skills.json e rode: npx tsx scripts/generate-agy-skills.ts");
+  const root = mkdtempSync(join(tmpdir(), "agy-falta-"));
+  for (const n of ["diaria-edicao", "diaria-inventada"]) {
+    mkdirSync(join(root, ".claude/skills", n), { recursive: true });
+    writeFileSync(join(root, ".claude/skills", n, "SKILL.md"), "x");
+  }
+  assert.deepEqual(missingAgySkills(root), ["diaria-inventada"]);
+});
+
+test("comando na description ganha -agy; caminho de arquivo fica intacto (#18135)", () => {
+  const out = renderAgySkill("x", "o.md", "Alias de `/diaria-edicao`; vive em `.claude/skills/diaria-edicao/SKILL.md`", ["n"]);
+  assert.ok(out.includes("Alias de `/diaria-edicao-agy`; vive em `.claude/skills/diaria-edicao/SKILL.md`"));
 });
 
 test("skill que só o editor inicia continua assim no agy (#18135)", () => {
@@ -44,6 +56,8 @@ test("nome ganha o sufixo e a description sobrevive a dois-pontos e aspas", () =
 
 test("nenhuma skill gerada leva e-mail na description (#18135)", () => {
   assert.match(renderAgySkill("x", "o.md", "Remove votos (a@b.com e c@d.com) do ranking (sempre).", ["n"]), /"Remove votos do ranking \(sempre\)\."/);
+  assert.match(renderAgySkill("x", "o.md", "Canal (@diariabr).", ["n"]), /\(@diariabr\)/);
+  assert.throws(() => renderAgySkill("x", "o.md", "Remove (só com o editor, a@b.com).", ["n"]), /e-mail/);
   for (const n of Object.keys(AGY_SKILLS)) assert.doesNotMatch(agySkill(n), /[\w.+-]+@[\w-]+\.[a-z]/i, n);
 });
 

@@ -1,6 +1,6 @@
 ---
 name: diaria-overnight-agy
-description: "Assume o turno no fim do dia (#2021) — varre as issues abertas, faz briefing com o editor e resolve a fila sozinho até esgotá-la (PR → CI → auto-merge), com code-review consolidado e relatório no Studio (#3714). Uso — `/diaria-overnight-agy [--dry-run] [--bugs] [--priority P0,P1,P2,P3] [--agendado]`."
+description: "Prepara o turno do fim do dia (#2021) — varre as issues abertas, faz o briefing com o editor e grava as respostas nas issues. Não resolve a fila sozinho: a fase autônoma só roda no Claude Code. Uso — `/diaria-overnight-agy [--dry-run] [--bugs] [--priority P0,P1,P2,P3]`."
 disable-model-invocation: true
 ---
 

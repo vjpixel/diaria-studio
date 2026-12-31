@@ -1,6 +1,6 @@
 ---
 name: diaria-shorts-agy
-description: "Alias de `/diaria-publica-agy AAMMDD --so vertical` (#11209) — só o vídeo vertical da edição (YouTube Shorts, Reels das páginas, Instagram em collab, perfil pessoal, X, Threads, LinkedIn). O fluxo inteiro vive em `.claude/skills/diaria-publica-agy/SKILL.md`. Uso — `/diaria-shorts-agy AAMMDD`."
+description: "Alias de `/diaria-publica-agy AAMMDD --so vertical` (#11209) — só o vídeo vertical da edição (YouTube Shorts, Reels das páginas, Instagram em collab, perfil pessoal, X, Threads, LinkedIn). O fluxo inteiro vive em `.claude/skills/diaria-publica/SKILL.md`. Uso — `/diaria-shorts-agy AAMMDD`."
 ---
 
 <!-- Gerado por scripts/generate-agy-skills.ts. Não editar à mão. -->

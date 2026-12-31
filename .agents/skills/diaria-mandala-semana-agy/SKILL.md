@@ -1,6 +1,6 @@
 ---
 name: diaria-mandala-semana-agy
-description: "Preenche o formulário semanal (Tally, janela de 24h) do Desafio Mandala Mão na Massa para @diar.ia.br — monta os links dos posts do dia, extras, novos seguidores e planilha, mostra ao editor e preenche pelo Claude in Chrome, parando antes de enviar. Uso — `/diaria-mandala-semana-agy <url-tally> [--semana N]`."
+description: "Prepara o formulário semanal (Tally, janela de 24h) do Desafio Mandala Mão na Massa para @diar.ia.br — monta os links dos posts do dia, extras, novos seguidores e planilha e entrega as respostas prontas; quem preenche e envia é o editor. Uso — `/diaria-mandala-semana-agy <url-tally> [--semana N]`."
 ---
 
 <!-- Gerado por scripts/generate-agy-skills.ts. Não editar à mão. -->

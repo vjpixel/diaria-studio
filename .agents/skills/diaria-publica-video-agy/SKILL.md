@@ -1,6 +1,6 @@
 ---
 name: diaria-publica-video-agy
-description: "Alias de `/diaria-publica-agy AAMMDD` (#12620) — o nome antigo da skill que publica os dois vídeos da edição e, entre eles, as Etapas 5 e 6 (#12591). O fluxo inteiro vive em `.claude/skills/diaria-publica-agy/SKILL.md`. Uso — `/diaria-publica-video-agy AAMMDD [--so horizontal|vertical] [--sem-publicacao] [--skip canal[,canal...]] [--video-url URL]`."
+description: "Alias de `/diaria-publica-agy AAMMDD` (#12620) — o nome antigo da skill que publica os dois vídeos da edição e, entre eles, as Etapas 5 e 6 (#12591). O fluxo inteiro vive em `.claude/skills/diaria-publica/SKILL.md`. Uso — `/diaria-publica-video-agy AAMMDD [--so horizontal|vertical] [--sem-publicacao] [--skip canal[,canal...]] [--video-url URL]`."
 ---
 
 <!-- Gerado por scripts/generate-agy-skills.ts. Não editar à mão. -->
