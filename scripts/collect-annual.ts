@@ -57,7 +57,11 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { loadUnifiedEditionCache, type UnifiedCachedPost } from "./lib/shared/edition-cache-reader.ts";
+import {
+  filterPublicEditionsWithWarning,
+  loadUnifiedEditionCache,
+  type UnifiedCachedPost,
+} from "./lib/shared/edition-cache-reader.ts";
 import { convertBeehiivHtmlToMarkdown } from "./lib/shared/edition-html-convert.ts";
 import { parseLegacyEditionHtml } from "./lib/shared/legacy-edition-parse.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
@@ -142,6 +146,16 @@ export function destaquesForPost(
   intentionalJsonl: readonly IntentionalError[] = [],
 ): { destaques: AnnualDestaque[]; source: AnnualMonthSource } {
   const res = destaquesForPostRaw(post, edition, localEditionDirs, warnings);
+  return scrubResult(res, edition, localEditionDirs, intentionalJsonl);
+}
+
+/** Tira o erro intencional da edição dos destaques extraídos (#13051). */
+function scrubResult(
+  res: { destaques: AnnualDestaque[]; source: AnnualMonthSource },
+  edition: string,
+  localEditionDirs: Map<string, string>,
+  intentionalJsonl: readonly IntentionalError[],
+): { destaques: AnnualDestaque[]; source: AnnualMonthSource } {
   const localDir = localEditionDirs.get(edition);
   const pair = localDir
     ? loadIntentionalErrorPair(localDir, edition, { jsonlEntries: intentionalJsonl })
@@ -201,36 +215,55 @@ export function annualScrubScope(pair: IntentionalErrorPair): "all" | "none" | n
   return m ? Number(m[1]) : "none";
 }
 
+function toAnnualDestaques(edition: string, list: ReturnType<typeof parseLocalEdition>): AnnualDestaque[] {
+  const month = editionMonth(edition);
+  return list.map((d) => ({
+    edition,
+    month,
+    position: d.position,
+    category: d.category,
+    title: d.title,
+    url: d.url,
+    body: d.body,
+    why: d.why,
+    is_brazil: d.is_brazil,
+  }));
+}
+
+/** (1) markdown final publicado, quando a máquina tem a edição em disco; `null` sem ele. */
+function localDestaques(
+  edition: string,
+  localEditionDirs: Map<string, string>,
+  warnings: string[],
+): AnnualDestaque[] | null {
+  const localDir = localEditionDirs.get(edition);
+  if (!localDir) return null;
+  const reviewed = join(localDir, "02-reviewed.md");
+  if (!existsSync(reviewed)) return null;
+  const parsed = parseLocalEdition(edition, readFileSync(reviewed, "utf8"));
+  if (parsed.length > 0) return toAnnualDestaques(edition, parsed);
+  warnings.push(`${edition}: 02-reviewed.md presente mas sem destaque parseável — caindo pro cache`);
+  return null;
+}
+
 function destaquesForPostRaw(
   post: UnifiedCachedPost,
   edition: string,
   localEditionDirs: Map<string, string>,
   warnings: string[],
 ): { destaques: AnnualDestaque[]; source: AnnualMonthSource } {
-  const month = editionMonth(edition);
-  const toAnnual = (list: ReturnType<typeof parseLocalEdition>): AnnualDestaque[] =>
-    list.map((d) => ({
-      edition,
-      month,
-      position: d.position,
-      category: d.category,
-      title: d.title,
-      url: d.url,
-      body: d.body,
-      why: d.why,
-      is_brazil: d.is_brazil,
-    }));
+  const local = localDestaques(edition, localEditionDirs, warnings);
+  if (local) return { destaques: local, source: "edicoes-locais" };
+  return cacheDestaques(post, edition, warnings);
+}
 
-  // (1) markdown final publicado, quando a máquina tem a edição em disco.
-  const localDir = localEditionDirs.get(edition);
-  if (localDir) {
-    const reviewed = join(localDir, "02-reviewed.md");
-    if (existsSync(reviewed)) {
-      const parsed = parseLocalEdition(edition, readFileSync(reviewed, "utf8"));
-      if (parsed.length > 0) return { destaques: toAnnual(parsed), source: "edicoes-locais" };
-      warnings.push(`${edition}: 02-reviewed.md presente mas sem destaque parseável — caindo pro cache`);
-    }
-  }
+function cacheDestaques(
+  post: UnifiedCachedPost,
+  edition: string,
+  warnings: string[],
+): { destaques: AnnualDestaque[]; source: AnnualMonthSource } {
+  const month = editionMonth(edition);
+  const toAnnual = (list: ReturnType<typeof parseLocalEdition>) => toAnnualDestaques(edition, list);
 
   // (2) HTML do cache. Dois formatos convivem na janela de 12-13 meses: o
   // layout ATUAL (título como link markdown, `##### CATEGORIA`) e o ANTIGO
@@ -304,6 +337,56 @@ export function dominantSource(sources: readonly AnnualMonthSource[]): AnnualMon
   return best;
 }
 
+/** Quantas URLs de `a` também estão em `b`. */
+function sharedUrls(a: readonly AnnualDestaque[], b: readonly AnnualDestaque[]): number {
+  const urls = new Set(b.map((d) => d.url).filter(Boolean));
+  return a.filter((d) => urls.has(d.url)).length;
+}
+
+/**
+ * Data com 2+ posts públicos (#18123). O `02-reviewed.md` é um por data, então
+ * é lido uma vez só e substitui o HTML do post que mais se parece com ele
+ * (mais URLs em comum; empate = o 1º); os outros saem do próprio HTML, senão
+ * uma 2ª edição do dia sumiria. Destaque repetido entre os posts (mesma URL)
+ * entra uma vez, e `editions` só conta post que trouxe destaque novo (mínimo 1).
+ */
+function destaquesForSharedDate(
+  posts: readonly UnifiedCachedPost[],
+  edition: string,
+  localEditionDirs: Map<string, string>,
+  warnings: string[],
+  intentionalJsonl: readonly IntentionalError[],
+): { destaques: AnnualDestaque[]; sources: AnnualMonthSource[]; editions: number } {
+  const extract = (fn: () => { destaques: AnnualDestaque[]; source: AnnualMonthSource }) => {
+    try {
+      return scrubResult(fn(), edition, localEditionDirs, intentionalJsonl);
+    } catch (err) {
+      warnings.push(`${edition}: falha ao extrair destaques (${(err as Error).message}) — post pulado`);
+      return { destaques: [] as AnnualDestaque[], source: "vazio" as const };
+    }
+  };
+  const results = posts.map((post) => extract(() => cacheDestaques(post, edition, warnings)));
+  const local = extract(() => {
+    const found = localDestaques(edition, localEditionDirs, warnings);
+    return { destaques: found ?? [], source: found ? "edicoes-locais" : "vazio" };
+  });
+  if (local.destaques.length > 0) {
+    const overlap = results.map((r) => sharedUrls(r.destaques, local.destaques));
+    results[overlap.indexOf(Math.max(...overlap))] = local;
+    // O local entra primeiro: no dedup por URL, é a versão dele que fica.
+    results.sort((a, b) => Number(b === local) - Number(a === local));
+  }
+
+  let destaques: AnnualDestaque[] = [];
+  let editions = 0;
+  for (const r of results) {
+    const merged = dedupDestaquesByUrl([...destaques, ...r.destaques]);
+    if (merged.length > destaques.length) editions++;
+    destaques = merged;
+  }
+  return { destaques, sources: results.map((r) => r.source), editions: Math.max(1, editions) };
+}
+
 export function collectAnnual(opts: {
   window: AnnualWindow;
   posts: readonly UnifiedCachedPost[];
@@ -312,7 +395,14 @@ export function collectAnnual(opts: {
   intentionalJsonl?: readonly IntentionalError[];
 }): { destaques: AnnualDestaque[]; months: AnnualMonthReport[]; warnings: string[] } {
   const warnings: string[] = [];
-  const byMonth = groupPostsByMonth(opts.posts, opts.window.months);
+  // #18123: broadcast do Kit que não é edição (boas-vindas, pedido de apoio,
+  // formulário) passa pelo filtro de título do `groupPostsByMonth`; sem este,
+  // cada um contava como mais uma edição da mesma data.
+  const publicPosts = filterPublicEditionsWithWarning(
+    opts.posts.filter((p) => p.status === "confirmed"),
+    "collect-annual",
+  );
+  const byMonth = groupPostsByMonth(publicPosts, opts.window.months);
   const all: AnnualDestaque[] = [];
   const months: AnnualMonthReport[] = [];
 
@@ -321,17 +411,38 @@ export function collectAnnual(opts: {
     const monthWarnings: string[] = [];
     const sources: AnnualMonthSource[] = [];
     let found = 0;
+    let editions = 0;
 
+    const byEdition = new Map<string, UnifiedCachedPost[]>();
     for (const post of posts) {
       const edition = postEdition(post);
       if (!edition) continue;
+      byEdition.set(edition, [...(byEdition.get(edition) ?? []), post]);
+    }
+
+    for (const [edition, samedate] of byEdition) {
+      if (samedate.length > 1) {
+        const r = destaquesForSharedDate(
+          samedate,
+          edition,
+          opts.localEditionDirs,
+          monthWarnings,
+          opts.intentionalJsonl ?? [],
+        );
+        sources.push(...r.sources);
+        editions += r.editions;
+        found += r.destaques.length;
+        all.push(...r.destaques);
+        continue;
+      }
+      editions++;
       // Isolamento por edição, mesmo padrão que `loadBeehiivCache` usa por
       // arquivo: uma edição com encoding estranho ou markdown inesperado não
       // pode derrubar a coleta dos outros 12 meses. Perder uma edição é um
       // aviso; perder a janela inteira é recomeçar do zero.
       try {
         const { destaques, source } = destaquesForPost(
-          post,
+          samedate[0],
           edition,
           opts.localEditionDirs,
           monthWarnings,
@@ -353,7 +464,7 @@ export function collectAnnual(opts: {
     months.push({
       month,
       source: dominantSource(sources),
-      editions_found: posts.length,
+      editions_found: editions,
       destaques_found: found,
       destaques_selected: 0, // preenchido depois do top-K (Etapa 1b)
       warnings: monthWarnings,
@@ -467,22 +578,9 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
   for (const w of window.warnings) log(`aviso: ${w}`);
   log(`janela: ${window.label} (${window.months.length} meses) — tipo ${window.tipo}, dir ${slug}`);
 
-  // Superfície PÚBLICA (#8233): já filtrada, mas NÃO por `isPublicEdition`
-  // — `collectAnnual` → `groupPostsByMonth` chama `isRealEditionTitle`
-  // (`lib/anual/annual-collect.ts`, #8035), um filtro por TÍTULO
-  // (`[teste-...]`, sufixo `- patronos`/`- apoiadores`) em vez de por SLUG.
-  // As duas listas de exclusão coincidem hoje (envio de teste do Stage 5 +
-  // variante Patronos), mas nasceram de mecanismos diferentes e não
-  // convergidas: `isRealEditionTitle` existe desde antes de
-  // `isPublicEdition` (#8035 é anterior) e mede pelo campo que a issue de
-  // origem media (assunto do e-mail), não pelo slug. Gap registrado, não
-  // corrigido nesta rodada: não há teste cruzado garantindo que os dois
-  // filtros nunca divirjam (ex: um slug `teste-*` cujo TÍTULO não começa
-  // com `[` passaria por `isRealEditionTitle` mas seria pego por
-  // `isPublicEdition`, e vice-versa). `posts` aqui NÃO é filtrado por
-  // `isPublicEdition` antes de entrar em `collectAnnual` de propósito —
-  // fazer os dois picles empilhados só esconderia a divergência em vez de
-  // resolvê-la.
+  // Superfície PÚBLICA (#8233): `collectAnnual` filtra por `isPublicEdition`
+  // (slug/public, #18123) e, via `groupPostsByMonth`, por `isRealEditionTitle`
+  // (título, #8035). Os dois ficam: cada um pega o que o outro deixa passar.
   const posts = loadUnifiedEditionCache();
   const localEditionDirs = enumerateEditionDirs(resolve(rootDir, "data/editions"));
   const intentionalJsonl = loadJsonlForEditionsRoot(resolve(rootDir, "data/editions"));

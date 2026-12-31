@@ -17,7 +17,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { destaquesForPost, dominantSource } from "../scripts/collect-annual.ts";
+import { collectAnnual, destaquesForPost, dominantSource } from "../scripts/collect-annual.ts";
+import { resolveAnnualWindow } from "../scripts/lib/anual/annual-window.ts";
 import type { UnifiedCachedPost } from "../scripts/lib/shared/edition-cache-reader.ts";
 import type { AnnualMonthSource } from "../scripts/lib/anual/annual-collect.ts";
 
@@ -223,5 +224,69 @@ describe("dominantSource", () => {
     // execuções com a mesma entrada.
     assert.equal(s("cache-html", "edicoes-locais"), "edicoes-locais");
     assert.equal(s("cache-html-legado", "cache-html"), "cache-html");
+  });
+});
+
+describe("collectAnnual — cada edição conta uma vez (#18123)", () => {
+  const window = resolveAnnualWindow({ tipo: "aniversario", desde: "2604", ate: "2604" });
+  const at = Date.UTC(2026, 3, 9, 12) / 1000;
+  const item = (slug: string, html: string, extra: Partial<UnifiedCachedPost> = {}): UnifiedCachedPost => ({
+    ...post(html),
+    slug,
+    title: `Título ${slug}`,
+    publish_date: at,
+    ...extra,
+  });
+  const noise = Array.from({ length: 6 }, (_, i) =>
+    item("", modernHtml(1), { origin: "kit", slug: undefined, public: false, title: `Aviso ${i}` }),
+  );
+  const run = (posts: UnifiedCachedPost[], localEditionDirs = new Map<string, string>()) =>
+    collectAnnual({ window, posts, localEditionDirs });
+
+  it("1 edição pública + 6 broadcasts public:false = 1 edição e 3 destaques", () => {
+    const local = withLocalEdition("260409", reviewedMd(3));
+    try {
+      const r = run([item("edicao", modernHtml(3), { origin: "kit", public: true }), ...noise], local.dirs);
+      assert.equal(r.months[0].editions_found, 1);
+      assert.equal(r.destaques.length, 3);
+    } finally {
+      local.cleanup();
+    }
+  });
+
+  it("2 posts públicos da mesma edição na mesma data: local lido uma vez só", () => {
+    const local = withLocalEdition("260409", reviewedMd(3));
+    const html = modernHtml(3).replaceAll("moderno-", "local-");
+    try {
+      const r = run([item("a", html), item("b", html, { origin: "kit", public: true })], local.dirs);
+      assert.equal(r.months[0].editions_found, 1);
+      assert.equal(r.destaques.length, 3);
+    } finally {
+      local.cleanup();
+    }
+  });
+
+  it("2 edições diferentes na mesma data não perdem destaque, em qualquer ordem", () => {
+    const local = withLocalEdition("260409", reviewedMd(3));
+    const doLocal = item("a", modernHtml(3).replaceAll("moderno-", "local-"));
+    const outra = item("b", modernHtml(3));
+    try {
+      for (const posts of [[doLocal, outra], [outra, doLocal]]) {
+        const r = run(posts, local.dirs);
+        assert.equal(r.months[0].editions_found, 2);
+        assert.deepEqual(
+          r.destaques.map((d) => d.url).sort(),
+          [1, 2, 3].flatMap((k) => [`https://exemplo.com/local-${k}`, `https://exemplo.com/moderno-${k}`]).sort(),
+        );
+      }
+    } finally {
+      local.cleanup();
+    }
+  });
+
+  it("post antigo do Beehiiv sem o campo public continua contando", () => {
+    const r = run([item("edicao-antiga", modernHtml(3))]);
+    assert.equal(r.months[0].editions_found, 1);
+    assert.equal(r.destaques.length, 3);
   });
 });

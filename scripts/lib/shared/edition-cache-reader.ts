@@ -809,12 +809,9 @@ export interface LoadUnifiedEditionsOptions {
  *   pro relink de `annual-relink.ts`).
  * - **Medição de envio (sem filtro, `-patronos` é envio real a preservar):**
  *   `build-link-ctr.ts`, `box-click-report.ts::loadUnifiedPostsCache`.
- * - **Já filtrado por mecanismo PRÓPRIO, não por `isPublicEdition`:**
- *   `collect-annual.ts` → `collectAnnual`/`groupPostsByMonth` usa
- *   `isRealEditionTitle` (`lib/anual/annual-collect.ts`, #8035) — filtro
- *   por TÍTULO, não por slug; as duas listas de exclusão coincidem hoje mas
- *   não há teste cruzado garantindo que nunca divirjam (gap aceito, ver
- *   comentário no call site).
+ * - **`isPublicEdition` + filtro próprio por título:** `collect-annual.ts` →
+ *   `collectAnnual` (#18123) aplica os dois, este via `groupPostsByMonth`
+ *   (`isRealEditionTitle`, `lib/anual/annual-collect.ts`, #8035).
  *
  * Um novo consumidor entra nesta lista ao ser escrito — decidir a
  * classificação no ponto de uso (comentário no call site), não aqui
