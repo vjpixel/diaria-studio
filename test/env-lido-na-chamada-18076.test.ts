@@ -6,22 +6,25 @@ import { fetchTop1ForPeriod } from "../scripts/fetch-leaderboard-top1.ts";
 import { fetchPollStats } from "../scripts/fetch-poll-stats.ts";
 import { DIARIA_EIA_URL } from "../scripts/lib/canonical-urls.ts";
 import { resolveApoioPrefKvConfig } from "../scripts/lib/apoio-preferencias-store.ts";
+import { resolveVotoTemaKvConfig } from "../scripts/lib/voto-tema-channel.ts";
 
 function withEnv(t: { after(fn: () => void): void }, key: string) {
   const before = process.env[key];
   t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
 }
 
-test("resolveApoioPrefKvConfig: override depois do import; em branco usa o default", (t) => {
-  withEnv(t, "POLL_KV_NAMESPACE_ID");
-  delete process.env.POLL_KV_NAMESPACE_ID;
-  const padrao = resolveApoioPrefKvConfig().kvNamespaceId;
-  assert.ok(padrao);
-  process.env.POLL_KV_NAMESPACE_ID = "";
-  assert.equal(resolveApoioPrefKvConfig().kvNamespaceId, padrao);
-  process.env.POLL_KV_NAMESPACE_ID = "outro";
-  assert.equal(resolveApoioPrefKvConfig().kvNamespaceId, "outro");
-});
+for (const [nome, resolver] of [["resolveApoioPrefKvConfig", resolveApoioPrefKvConfig], ["resolveVotoTemaKvConfig (#18086)", resolveVotoTemaKvConfig]] as const) {
+  test(`${nome}: override depois do import; em branco usa o default`, (t) => {
+    withEnv(t, "POLL_KV_NAMESPACE_ID");
+    delete process.env.POLL_KV_NAMESPACE_ID;
+    const padrao = resolver().kvNamespaceId;
+    assert.ok(padrao);
+    process.env.POLL_KV_NAMESPACE_ID = "";
+    assert.equal(resolver().kvNamespaceId, padrao);
+    process.env.POLL_KV_NAMESPACE_ID = "outro";
+    assert.equal(resolver().kvNamespaceId, "outro");
+  });
+}
 
 test("fetchTop1ForPeriod: POLL_WORKER_URL depois do import; em branco usa o default", async (t) => {
   withEnv(t, "POLL_WORKER_URL");
