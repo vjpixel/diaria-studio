@@ -57,6 +57,9 @@ import { readShareCue, shareTimeInPlan, SHARE_FILE } from "./lib/diaria/video-sh
  *       [aviso] `curta` (estalo, respiro, ruído) ou `sem-abertura` (provável fala cortada,
  *       com o limite: palavra vizinha, clipe vizinho ou teto), gravado em `softEdges` no
  *       verify-xml.json, para o editor conferir no Premiere junto com a prévia
+ *       (#13742) SOM CORTADO sem nenhuma palavra transcrita a 0,6 s do lado de fora
+ *       vira [aviso] e não entra no exit 1 (sem transcrição, ou sem prova em
+ *       `transcript.meta.json` de que ela é do `audio.wav` atual, segue erro).
  *       (#13372) 2º leitor independente: o adapter FCP7 do OpenTimelineIO lê o mesmo XML
  *       e confere clipes de áudio, in/out e duração contra o leitor próprio. Opcional
  *       (scripts/video/otio-requirements.txt, Python em DIARIA_OTIO_PYTHON ou o da
@@ -591,7 +594,7 @@ import {
 } from "./lib/diaria/video-multi-source.ts";
 import { decideXmlLeve, esperarTrechosNaNuvem, parseEsperarNuvemArg, parseTrechoFrameProbe, parseTrechoName, parseTrechosFolgaArg, parseXmlLeveChoice, pickTrechoEncoder, planTrechos, silencesPerFile, TRECHOS, trechoEncodeArgs, TRECHO_END_SHORT_TOL_S, TRECHO_FRAME_TOL, trechoFileFramesByStem, trechoFrameProbeArgs, trechoFramesOk, trechoMinFrames, trechoNamesInXml, trechoSourceStem, trechosCoverage, xmlLeveLimiarFrom, type TrechoEncoder, type TrechoXml, type XmlLeveChoice } from "./lib/diaria/video-xml-trechos.ts";
 import { otioCheckLines, otioCrossCheck, resolveOtioPython } from "./lib/diaria/video-xml-otio.ts";
-import { assemblySegments, cutEdgeWordNotes, cutEdgeWordNoteText, EDGE_WORD_NEAR_S, edgeFindings, edgeLine, localEdgeThreshold, LOCAL_FLOOR_EDGE, longPauses, type EdgeFindingsContext, type TimelineClip, softEdges, softEdgeWarnings, softReasonText, SUSTAINED_EDGE, CUT_EDGE_OPEN, openCutSoundEdges, parseXmlAudio, sequenceCutsS, toTimeline, xmlPlanIssues, xmlStructureIssues } from "./lib/diaria/video-xml-verify.ts";
+import { assemblySegments, cutEdgeWordNotes, cutEdgeWordNoteText, demoteNoiseEdges, EDGE_WORD_NEAR_S, edgeFindings, edgeLine, localEdgeThreshold, LOCAL_FLOOR_EDGE, longPauses, type EdgeFindingsContext, type TimelineClip, softEdges, softEdgeWarnings, softReasonText, SUSTAINED_EDGE, CUT_EDGE_OPEN, openCutSoundEdges, parseXmlAudio, sequenceCutsS, toTimeline, xmlPlanIssues, xmlStructureIssues } from "./lib/diaria/video-xml-verify.ts";
 import { CTA_CARD, ctaCardDurationFrom, ctaCardFileName, ctaCardFrames, ctaCardOrientation, ctaCardPreviewClipArgs, ctaCardRenderArgs, ctaCardSvg, ctaCardXmlIssues, ctaShareLine, type CtaCardAsset } from "./lib/diaria/video-cta-card.ts";
 import { applyItemFramings, FACE_SAMPLE_FRACTIONS, gazeMarks, itemFramings, type FrameDetection } from "./lib/diaria/video-face.ts";
 import { compareFaceDetectors, FACE_COMPARE_TOL, FACE_DETECTORS, type FaceReference } from "./lib/diaria/video-face-compare.ts";
@@ -718,7 +721,7 @@ import {
 } from "./lib/diaria/video-montage-drive.ts";
 export { driveCacheDir, driveModeFor, workDirDefault };
 import { resolveVideoPython } from "./lib/diaria/video-montage-env.ts";
-import { audioIdentity, sameAudio, type AudioIdentity } from "./lib/diaria/video-audio-identity.ts";
+import { audioIdentity, sameAudio, stampMatches, transcriptStamp, type AudioIdentity } from "./lib/diaria/video-audio-identity.ts";
 import { batchFrameArgs, chunkFrameJobs, clipsToRedoOnCpu, createHwDecoder, ffmpegListsCuda, type FrameJob } from "./lib/diaria/video-hwaccel.ts";
 import { gpuLockAfterDownload, releaseGpuLockEarly, withGpuLock, type GpuLockDeps } from "./lib/diaria/video-gpu-lock.ts";
 import { clipsHaveSpokenCta, sequenceEndingWarning } from "./lib/diaria/video-sequence-fecho.ts";
@@ -2381,6 +2384,23 @@ function stashAudioTranscript(ctx: Ctx, audioPath: string, explicit: string | un
   throw new Error(`--from-audio ${audioPath}: nenhuma transcrição desse áudio (rode transcribe --source "${audioPath}" antes, ou passe --audio-transcript ARQ)`);
 }
 
+const TRANSCRIPT_STAMP_FILE = "transcript.meta.json";
+
+/** #13742: chamar só logo depois de o `transcript.json` ser gerado deste `audio.wav`, nunca num mantido. */
+export function stampTranscript(ctx: Pick<Ctx, "stateDir">, audio: string): void {
+  writeJson(join(ctx.stateDir, TRANSCRIPT_STAMP_FILE), transcriptStamp(readFileSync(join(ctx.stateDir, "transcript.json")), audioIdentity(audio)));
+}
+
+/** #13742: o `transcript.json` é comprovadamente do `audio.wav` atual? Sem prova, ou ilegível, é `false`. */
+export function transcriptIsFromAudio(ctx: Pick<Ctx, "stateDir">, audio: string): boolean {
+  try {
+    const stamp = JSON.parse(readFileSync(join(ctx.stateDir, TRANSCRIPT_STAMP_FILE), "utf8"));
+    return stampMatches(stamp, readFileSync(join(ctx.stateDir, "transcript.json")), audioIdentity(audio));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * `transcribe --from-audio` (#11504): alinha o áudio separado ao do vídeo,
  * remapeia as palavras dos trechos com par e retranscreve no vídeo só o que
@@ -2757,14 +2777,17 @@ function cmdTranscribe(ctx: Ctx, sourceArg: string | undefined, silenceDb: numbe
     else {
       try {
         alignFromAudio(ctx, source, audio, audioPath, audioTr, trPath);
+        stampTranscript(ctx, audio);
       } catch (e) {
         if (!wroteSource) throw e;
         const back = rollbackSourceSwitch(ctx, prevSourceText, source.path);
         throw new Error(`${(e as Error).message}${back}`);
       }
     }
-  } else if (ctx.force || !existsSync(trPath)) transcribeWithPython(ctx, audio, trPath, { vad: true });
-  else if (redo) {
+  } else if (ctx.force || !existsSync(trPath)) {
+    transcribeWithPython(ctx, audio, trPath, { vad: true });
+    stampTranscript(ctx, audio);
+  } else if (redo) {
     // #11504: source.json novo (ou áudio refeito nesta máquina) não retranscreve por cima de um transcript.json existente.
     const prev = readJson<Transcript>(trPath, "transcript.json");
     console.error(`[aviso] ${keptTranscriptWarning(prev, source.durationS)}`);
@@ -3323,12 +3346,18 @@ function cmdVerifyXml(ctx: Ctx, target: string | undefined, transcribe = true): 
     const durS = (parsed.clips[parsed.clips.length - 1]?.end ?? 0) / parsed.rate;
     console.log(`== ${basename(xmlPath)}: timebase ${parsed.timebase}${parsed.ntsc ? " NTSC" : ""}, ${clips.length} clipes, ${durS.toFixed(2)} s (plano: ${(plan.durationFrames / pf.source.fps).toFixed(2)} s)${cardFrames ? ` + card de CTA ${(cardFrames / pf.source.fps).toFixed(2)} s sem fala` : ""}`);
     for (const x of issues) console.log(`[erro] ${x}`);
-    for (const e of edges) console.log(edgeLine(e, clockTime));
+    // #13742: a palavra transcrita mais perto de fora de cada borda acusada; sem nenhuma no raio, a borda é só [aviso] (sem transcrição, ou sem prova de que ela é deste audio.wav, segue erro).
+    const hasTranscript = !!edgeWordsInput.transcript?.some((x) => x.text?.trim());
+    const provenTranscript = hasTranscript && transcriptIsFromAudio(ctx, audio);
+    const staleWarning = "transcript.json sem prova de ser deste audio.wav (transcript.meta.json ausente ou de outro): bordas com SOM CORTADO não são rebaixadas; a prova só é gravada ao transcrever (transcribe --force, que põe a decupagem e o blocks.json de lado se o texto mudar, #11603) (#13742)";
+    if (cut.length && hasTranscript && !provenTranscript && !edgeWarned.has(staleWarning)) (edgeWarned.add(staleWarning), console.error(`[aviso] verify-xml: ${staleWarning}`));
+    const cutWords = cutEdgeWordNotes(cut, edgeCtx.ctx.words, provenTranscript);
+    const judged = demoteNoiseEdges(edges, cutWords);
+    const cutErrors = judged.filter((e) => e.cutIn || e.cutOut);
+    for (const e of judged) console.log(edgeLine(e, clockTime));
     // #13194: acima só do limiar relativo, curta (estalo, respiro, ruído) ou sem abertura pelo build: aviso, nunca erro.
     for (const x of softEdgeWarnings(edges, clockTime)) console.error(`[aviso] verify-xml ${key}: ${x}`);
-    // #13742: a palavra transcrita mais perto de fora de cada borda acusada; sem nenhuma no raio, provável ruído de fundo (o veredito não muda).
-    const cutWords = cutEdgeWordNotes(cut, edgeCtx.ctx.words, !!edgeWordsInput.transcript?.some((x) => x.text?.trim()));
-    for (const x of cutWords ?? []) console.error(`[video-montagem] verify-xml ${key}: ${cutEdgeWordNoteText(x, clockTime)}`);
+    for (const x of cutWords ?? []) console.error(`${x.noise ? "[aviso]" : "[video-montagem]"} verify-xml ${key}: ${cutEdgeWordNoteText(x, clockTime)}`);
     let findings: ReviewFinding[] = [];
     if (transcribe && clips.length) {
       // Áudio montado SÓ pelo XML (cortes secos, sem fades): o que o Premiere tocaria.
@@ -3375,23 +3404,25 @@ function cmdVerifyXml(ctx: Ctx, target: string | undefined, transcribe = true): 
       if (x.level === "aviso") console.error(`[aviso] verify-xml ${key}: ${x.text}`);
       else console.error(`[video-montagem] verify-xml ${key}: ${x.text}`);
     }
-    bad += issues.length + cut.length + findings.length;
-    cutTotal += cut.length;
+    bad += issues.length + cutErrors.length + findings.length;
+    cutTotal += cutErrors.length;
     softTotal += soft.length;
     cutNoiseTotal += cutWords?.filter((x) => x.noise).length ?? 0;
-    report[key] = { xml: xmlPath, clips: clips.length, issues, cutEdges: cut, ...(cutWords ? { cutEdgeWords: cutWords } : {}), softEdges: soft, findings, otio };
+    report[key] = { xml: xmlPath, clips: clips.length, issues, cutEdges: cutErrors, ...(cutWords ? { cutEdgeWords: cutWords } : {}), softEdges: soft, findings, otio };
   }
   writeJson(f(ctx, "verify-xml.json"), report);
+  // #13742: sai antes do veredito, porque vale com e sem erro.
+  if (cutNoiseTotal) console.error(`[aviso] verify-xml: ${cutNoiseTotal} borda(s) sem palavra transcrita a ${EDGE_WORD_NEAR_S} s do lado de fora (verify-xml.json, cutEdgeWords, noise): provável ruído de fundo, não conta como erro (#13742)`);
   if (bad) {
     console.error(`[erro] verify-xml: ${bad} problema(s) no XML (borda com SOM CORTADO, estrutura, fala divergente ou tomada colapsada, #12711): corrigir o blocks.json/build antes da prévia (#12561)`);
     // #13194: o build já abre sozinho a borda com SOM CORTADO até o silêncio; a que sobra é a que ele não conseguiu (ou um XML anterior).
     if (cutTotal) console.error(`[erro] verify-xml: ${cutTotal} borda(s) com SOM CORTADO: rode build de novo (ele abre a borda até o silêncio, #13194); a que sobrar depois do build não tem silêncio antes do limite da abertura (aviso do build, com o limite): abrir o item no blocks.json ou conferir no Premiere`);
-    if (cutNoiseTotal) console.error(`[aviso] verify-xml: ${cutNoiseTotal} dessas borda(s) sem palavra transcrita a ${EDGE_WORD_NEAR_S} s do lado de fora (verify-xml.json, cutEdgeWords, noise): provável ruído de fundo, ouvir primeiro; seguem SOM CORTADO até o editor ouvir (#13194, #13742)`);
     if (softTotal) console.error(`[aviso] verify-xml: ${softTotal} borda(s) com [aviso] (verify-xml.json, softEdges): levar ao editor com a prévia, para conferir no Premiere (#13194)`);
     return 1;
   }
   const softNote = softTotal ? `, ${softTotal} borda(s) com [aviso] (verify-xml.json, softEdges: levar ao editor com a prévia, #13194)` : ", 0 borda(s) com [aviso]";
-  console.error(`[video-montagem] verify-xml: zero bordas cortadas${softNote}${transcribe ? "; áudio do XML batendo com o roteiro" : "; fala NÃO conferida (--no-transcribe)"} (#12561)`);
+  const noiseNote = cutNoiseTotal ? `, ${cutNoiseTotal} borda(s) de provável ruído em [aviso] (#13742)` : "";
+  console.error(`[video-montagem] verify-xml: zero bordas cortadas${noiseNote}${softNote}${transcribe ? "; áudio do XML batendo com o roteiro" : "; fala NÃO conferida (--no-transcribe)"} (#12561)`);
   return 0;
 }
 
@@ -4354,7 +4385,7 @@ export function openCutEdgesOfPlan(
     })),
     warnings: r.unresolved.map((u) =>
       u.error
-        ? `${u.block}: ${side(u.edge)} em ${u.atS.toFixed(2)} s do bruto com SOM CORTADO (${Math.round(u.db)} dB fora, limiar ${Math.round(u.thresholdDb)} dB${limiarNote(u.thresholdDb)}) sem silêncio antes do limite da abertura (${u.limit} em ${u.limitS.toFixed(2)} s): o verify-xml vai acusar; conferir no Premiere (#13194)`
+        ? `${u.block}: ${side(u.edge)} em ${u.atS.toFixed(2)} s do bruto com SOM CORTADO (${Math.round(u.db)} dB fora, limiar ${Math.round(u.thresholdDb)} dB${limiarNote(u.thresholdDb)}) sem silêncio antes do limite da abertura (${u.limit} em ${u.limitS.toFixed(2)} s): o verify-xml vai acusar (só [aviso] se não houver palavra transcrita a ${EDGE_WORD_NEAR_S} s, #13742); conferir no Premiere (#13194)`
         : `${u.block}: ${side(u.edge)} em ${u.atS.toFixed(2)} s do bruto com ${Math.round(u.db)} dB fora (limiar ${Math.round(u.thresholdDb)} dB${limiarNote(u.thresholdDb)}): ${softReasonText({ reason: "sem-abertura", aboveMs: Math.round(u.aboveS * 1000), thresholdDb: u.thresholdDb, limit: u.limit, limitS: u.limitS }, (x) => `${x.toFixed(2)} s`)}; o verify-xml avisa (#13194)`,
     ),
   };
