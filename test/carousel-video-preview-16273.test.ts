@@ -33,7 +33,7 @@ describe("aprovar confere o vídeo único da prévia", () => {
       });
       w("video.mp4");
       w("pintura/video.json", JSON.stringify({ hash: videoInputsHash(dir, cenas.length) }));
-      t.mock.method(console, "log", () => {});
+      const log = t.mock.method(console, "log", () => {});
       preview(ed);
       assert.ok(existsSync(join(dir, PREVIEW_HASHES)));
       // #17653: o aviso do slide aparece na página, não só no `status`.
@@ -43,6 +43,13 @@ describe("aprovar confere o vídeo único da prévia", () => {
       writeFileSync(slideRecordPath(dir, 3), aviso);
       preview(ed);
       assert.ok(page().includes("slide 3: [aviso] o quadro pronto corta 9% do pé"), "aviso fora da prévia");
+      // #18065: falha no embutido não derruba o `previa`.
+      const embedded = join(ed, "_internal/carrossel/previa/previa-embedded.html");
+      rmSync(embedded);
+      mkdirSync(embedded);
+      t.mock.method(console, "warn", () => {});
+      assert.equal(preview(ed), 0);
+      assert.match(JSON.parse(String(log.mock.calls.at(-1)!.arguments[0])).embedded_falhou, /previa-embedded\.html não foi gravado/);
       const check = () => assertMatchesPreview({ destaque: "d1", dir });
 
       assert.doesNotThrow(check);

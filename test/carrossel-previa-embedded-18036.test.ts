@@ -1,9 +1,9 @@
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { embedPreview, writeEmbeddedPreview } from "../scripts/carrossel-previa-embedded.ts";
+import { embedPreview, tryWriteEmbeddedPreview, writeEmbeddedPreview } from "../scripts/carrossel-previa-embedded.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "previa-embedded-"));
 for (const f of ["a.jpg", "capa.jpg"]) writeFileSync(join(dir, f), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
@@ -33,5 +33,30 @@ describe("previa-embedded.html (#18036)", () => {
     assert.match(r.url, /^file:\/\/.*previa-embedded\.html$/);
     assert.ok(existsSync(r.arquivo));
     assert.match(readFileSync(r.arquivo, "utf8"), /<\/h1><p role="alert"><strong>FALHA: fora da prévia: d2: slide 3 &lt;ausente&gt;/);
+  });
+
+  it("#18065: a introdução do previa.html real não promete vídeo tocando no embutido", () => {
+    const template = readFileSync(new URL("../scripts/carrossel/previa.html", import.meta.url), "utf8");
+    assert.match(template, /toca com som/);
+    const { html } = embedPreview(template.replace("{{secoes}}", ""), dir);
+    assert.doesNotMatch(html, /toca ao aparecer|toca com som/);
+    assert.match(html, /os vídeos não tocam/);
+  });
+
+  it("#18065: falha ao gravar vira aviso, sem lançar", () => {
+    const alvo = mkdtempSync(join(dir, "falha-"));
+    mkdirSync(join(alvo, "previa-embedded.html"));
+    const r = tryWriteEmbeddedPreview(alvo, HTML, []);
+    assert.equal(r.embedded, undefined);
+    assert.match(r.embedded_falhou ?? "", /previa-embedded\.html não foi gravado: EISDIR/);
+  });
+
+  it("#18065: falha ao gravar apaga o embutido antigo", () => {
+    const alvo = mkdtempSync(join(dir, "velho-"));
+    writeFileSync(join(alvo, "previa-embedded.html"), "antigo");
+    mkdirSync(join(alvo, "pasta.jpg")); // imagem que é pasta: a leitura lança EISDIR
+    const r = tryWriteEmbeddedPreview(alvo, `<img src="pasta.jpg" alt="x">`, []);
+    assert.match(r.embedded_falhou ?? "", /não foi gravado: EISDIR/);
+    assert.ok(!existsSync(join(alvo, "previa-embedded.html")));
   });
 });
