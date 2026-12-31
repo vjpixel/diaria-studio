@@ -278,7 +278,7 @@ Com a página no ar, acrescentar o path em `RETROSPECTIVAS_PUBLICADAS` (`scripts
 
 ### 5b. E-mail
 
-**Página só para apoiadores (`trava: apoio` no 5a):** fora do `--dry-run`, `publish-annual-kit.ts` recusa com exit 4, sem tocar o Kit (#18171), e não se contorna. Em `2026-janeiro` o e-mail é o modo curto da #18120, ainda não escrito: não rodar os comandos abaixo, não gravar o checkpoint da Etapa 5, dizer no banner que o e-mail está pendente e seguir para a Etapa 6. Só o `--dry-run` (4a) roda.
+**Página só para apoiadores (`trava: apoio` no 5a):** fora do `--dry-run`, `publish-annual-kit.ts` recusa com exit 4, sem tocar o Kit (#18171), e não se contorna. Em `2026-janeiro` o e-mail é o modo curto da #18120. Enquanto ele não existir, a skill **para depois do 5a** (inclusive com `--no-gate`): não rodar os comandos abaixo, não gravar o checkpoint da Etapa 5, não ir à Etapa 6, e avisar que falta a #18120. A retomada volta à Etapa 5. Só o `--dry-run` (4a) roda.
 
 ```bash
 npx tsx scripts/publish-annual-kit.ts --slug $SLUG

@@ -13,7 +13,8 @@ finais diferentes, e cada rede recebe a sua (#15310):
 
 > **Série `retrospectiva-2026` (#18118), exceções ao texto desta skill:**
 >
-> - Grade própria: 15:00, um episódio por dia, de 10 a 17/01/2027.
+> - Grade própria: 15:00, um episódio por dia a partir de 10/01/2027, nas datas
+>   de `episodios.{N}.data`.
 > - Instagram com a @diar.ia.br autora e a @vjpixel em collab
 >   (`instagram_author: null`). No Passo 2 use o `command` que o Passo 0 traz
 >   (`--instagram-author null --instagram-collab vjpixel`), nunca o par do
