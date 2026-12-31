@@ -291,6 +291,8 @@ export function buildVerticalQueue(input: {
    * inteiro conta como ocupado (o modo antigo, 1 por dia).
    */
   lastAuthorizedAt?: string | null;
+  /** #18118: horários já autorizados (inclusive os de data prometida), só para avisar choque. */
+  occupied?: readonly { slug: string; date: string; at: string }[];
   /** Sobrescreve o horário do preset (`--at`). */
   at?: string;
   /** Sobrescreve o 1º dia da fila (`--date`). */
@@ -382,10 +384,12 @@ export function buildVerticalQueue(input: {
     const grade = input.at !== undefined ? [input.at] : c.tipo === "serie" ? input.series[c.fonte]!.preset.horarios : input.cfg.horarios;
     // #18118: episódio com data prometida fica nela e não move o cursor dos demais.
     const prometida = c.tipo === "serie" ? episodeDate(input.series[c.fonte]!.preset, c.episodio!) : null;
-    const fixa = prometida !== null && prometida >= today ? prometida : null;
-    if (prometida !== null && !fixa) c.avisos = [...c.avisos, `data prometida ${prometida} já passou: assumido o próximo horário livre`];
+    // --date explícito vence a data prometida, como no plano de um vertical.
+    const fixa = input.startDate === undefined && prometida !== null && prometida >= today ? prometida : null;
+    if (prometida !== null && !fixa) {
+      c.avisos = [...c.avisos, prometida < today ? `data prometida ${prometida} já passou: assumido o próximo horário livre` : `--date explícito: data prometida ${prometida} ignorada`];
+    }
     const { date, at, imediato } = nextQueueSlot({ grade, after: fixa ? null : cursor, from: fixa ?? from, now: input.now });
-    if (fixa && date !== fixa) c.avisos = [...c.avisos, `data prometida ${fixa} sem horário livre: assumido ${date}`];
     let slug = c.slug;
     if (!slug) {
       try {
@@ -431,6 +435,16 @@ export function buildVerticalQueue(input: {
       cursor = { date, at };
       from = date;
     }
+  }
+  // #18118: item em data prometida não anda pelo cursor, então o choque é avisado aqui.
+  const ocupados = new Map<string, string[]>();
+  for (const o of [...(input.occupied ?? []), ...itens]) {
+    const k = `${o.date} ${o.at}`;
+    ocupados.set(k, [...(ocupados.get(k) ?? []), o.slug!]);
+  }
+  for (const i of itens) {
+    const outros = ocupados.get(`${i.date} ${i.at}`)!.filter((s) => s !== i.slug);
+    if (outros.length) i.avisos = [...i.avisos, `${i.date} ${i.at} já tem outro vertical: ${outros.join(", ")}`];
   }
   if (!itens.length) avisos.push("nenhum vertical pronto e não publicado nas pastas varridas");
   return { itens, fora, publicados, avisos };

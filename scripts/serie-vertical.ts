@@ -59,6 +59,8 @@ import {
   defaultEpisodeSlot,
   episodeCorteSlug,
   episodeDate,
+  isPromisedCorte,
+  promisedSlotAvisos,
   gradeSlotOnDate,
   nextEpisodeNumber,
   parseAvulsosDir,
@@ -398,12 +400,14 @@ async function main(argv: string[]): Promise<number> {
       // #18118: sem --date, vale a data prometida do episódio (se não passou).
       const prometida = dateArg === undefined ? episodeDate(preset, episodio) : null;
       let slot: { date: string; at: string };
+      let avisosData: string[] = [];
       if (prometida && prometida >= brtNow(new Date()).aammdd) {
         const last = lastAuthorized(registered, slug);
         slot = { date: prometida, at: atArg ?? gradeSlotOnDate(prometida, cfg.horarios, last ? { date: last.date, at: last.at } : null) };
+        avisosData = promisedSlotAvisos(prometida, slot.at, new Date());
         console.error(`Data não informada — assumindo ${slot.date} às ${slot.at} (BRT; data do episódio #${episodio} em episodios). Passe --date AAMMDD para outra.`);
       } else {
-        if (prometida) console.error(`[aviso] a data do episódio #${episodio} (${prometida}) já passou.`);
+        if (prometida) avisosData = promisedSlotAvisos(prometida, atArg ?? cfg.horario, new Date());
         slot = resolveSlot(cfg, slug);
       }
       const { date, at } = slot;
@@ -419,6 +423,7 @@ async function main(argv: string[]): Promise<number> {
         corteDir: corteDir.replace(/\\/g, "/"),
         acceptMissing,
       });
+      plan.avisos.push(...avisosData);
     }
   } catch (e) {
     fail((e as Error).message);
