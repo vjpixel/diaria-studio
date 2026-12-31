@@ -162,6 +162,15 @@ export function wranglerKvGet(key: string, exec: (key: string) => KvGetOutput = 
 }
 
 /**
+ * Pura (#18111): mensagem da gravação que falhou. `error` do spawnSync vem
+ * primeiro: se o wrangler nem rodou, stderr e stdout vêm vazios.
+ */
+export function wranglerPutFailureMessage(r: KvGetOutput): string {
+  const cause = r.error ? `${redactEmails(redactSecrets(r.error.message))}\n` : "";
+  return `wrangler kv key put failed (exit ${r.status}):\n${cause}${wranglerFailureDetail(r.stderr, r.stdout)}`;
+}
+
+/**
  * Escreve `value` no KV sob `key`. Usa `--path=<tmpfile>` (#1237) pra
  * eliminar shell escape problem com JSON contendo aspas duplas — wrangler
  * lê arquivo como bytes raw, sem interpolação.
@@ -201,11 +210,7 @@ export function wranglerKvPut(key: string, value: string): void {
       shell: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    if (r.status !== 0) {
-      throw new Error(
-        `wrangler kv key put failed (exit ${r.status}):\n${wranglerFailureDetail(r.stderr, r.stdout)}`,
-      );
-    }
+    if (r.status !== 0) throw new Error(wranglerPutFailureMessage(r));
   } finally {
     try {
       rmSync(tmpDir, { recursive: true, force: true });

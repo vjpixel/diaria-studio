@@ -305,10 +305,13 @@ export function resolveDiffEditionDir(
   arg: string | undefined,
   root: string,
 ): { ok: true; editionDir: string } | { ok: false; exitCode: 1 | 3; error: string } {
-  const raw = (arg ?? "").trim();
+  // #18111: `261231/` (autocomplete do shell) é a mesma edição.
+  const raw = (arg ?? "").trim().replace(/^(\d{6})[\\/]+$/, "$1");
   const path = /^\d{6}$/.test(raw) ? resolveEditionDir(resolve(root, "data/editions"), raw) : arg;
   const resolved = tryResolveEditionDirArg(path, { root });
   if (!resolved.ok) {
+    // #18111: o resolvedor fala em `--edition-dir`, mas quem chamou digitou `--diff`.
+    resolved.error = resolved.error.replaceAll("--edition-dir", "--diff");
     // `data/` desmontado faz o resolvedor recusar o caminho: é "não comparado", não erro de uso.
     const unavailable = path?.trim() ? describeDataUnavailable(root, path.trim()) : null;
     if (unavailable) return { ok: false, exitCode: 3, error: `não comparado: ${resolved.error}` };

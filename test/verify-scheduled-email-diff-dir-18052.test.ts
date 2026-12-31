@@ -44,6 +44,21 @@ describe("resolveDiffEditionDir (#18052)", () => {
     assert.match(src, /async function mainDiff[\s\S]{0,400}resolveDiffEditionDir\(editionArg, root\)/);
   });
 
+  it("#18111: data com barra no fim é a mesma edição", () => {
+    for (const arg of ["261231/", "261231//", "261231\\"]) {
+      assert.deepEqual(resolveDiffEditionDir(arg, root), { ok: true, editionDir: dir }, arg);
+    }
+  });
+
+  it("#18111: erro de uso cita --diff, não --edition-dir", () => {
+    for (const arg of ["", "/"]) {
+      const r = resolveDiffEditionDir(arg, root);
+      assert.ok(!r.ok, arg);
+      assert.match(r.error, /--diff/);
+      assert.doesNotMatch(r.error, /--edition-dir/);
+    }
+  });
+
   it("argumento vazio é erro de uso", () => {
     const r = resolveDiffEditionDir("", root);
     assert.ok(!r.ok);
