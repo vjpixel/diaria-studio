@@ -1430,8 +1430,26 @@ def test_regressao_18015_tomada_de_posse_e_claim_solta_apos_pr():
         "Depois da PR #18000 soltou a claim da issue #17986.",
         "Depois da PR #18000 soltei a claim — #17986.",
         "Depois da PR #18000 soltei a claim (#17986).",
+        "Depois da PR #18000 soltei a claim no fim: #17986.",
+        "Depois da PR #18000 soltei a claim no final: #17986.",
+        "Depois da PR #18000 soltei a claim em seguida de #17986.",
     ):
         alarma(text, {17986})
+
+    # Negação com "ninguém" e com auxiliar no subjuntivo; agente depois do verbo.
+    for tail in (
+        ", ninguém assumiu.",
+        ", ninguém as pegou.",
+        ", sem que eu tenha assumido.",
+        ", sem que a gente tivesse assumido.",
+        ", assumida pela rodada overnight.",
+        ", pega pela sessão do develop.",
+        ", herdada pela rodada do overnight.",
+    ):
+        calado(base + tail)
+    # A negação não se estende a outro verbo da mesma cauda.
+    alarma(base + ", ninguém quis e eu assumi.", {17977})
+    alarma(base + ", sem que eu soubesse, o coordenador pegou.", {17977})
 
 
 def main() -> int:

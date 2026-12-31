@@ -796,7 +796,10 @@ _POSSESSION_VERB = re.compile(
     re.IGNORECASE,
 )
 _POSSESSION_NEGATED = re.compile(
-    r"\b(?:n[ãa]o|nunca|nem|sem|nenhum[ao]?)\s+"
+    r"(?:\b(?:n[ãa]o|nunca|nem|sem|nenhum[ao]?|ningu[ée]m)\s+"
+    # "sem que eu tenha assumido": só com o auxiliar no subjuntivo.
+    r"|\bsem\s+que\s+(?:(?:eu|n[óo]s|a\s+gente)\s+)?(?:(?:a|o|as|os|me)\s+)?"
+    r"(?:tenha|tenhamos|tivesse|tiv[ée]ssemos)\s+)"
     r"(?:(?:a|o|as|os|me|foi|foram|fui|ser|sido|ter|j[áa]|ainda)\s+){0,3}$",
     re.IGNORECASE,
 )
@@ -815,7 +818,9 @@ _POSSESSION_BY_OTHER_BEFORE = re.compile(
     re.IGNORECASE,
 )
 _POSSESSION_BY_OTHER_AFTER = re.compile(
-    r"\s+(?:por|pel[oa]s?)\s+(?:(?:a|o|um|uma)\s+)?(?:sess[ãa]o\s+)?" + _POSSESSOR + r"\b",
+    r"\s+(?:por|pel[oa]s?)\s+(?:(?:a|o|um|uma)\s+)?"
+    r"(?:(?:sess[ãa]o|rodada|tick|inst[âa]ncia)\s+(?:d[eoa]\s+)?)?"
+    + _POSSESSOR + r"\b",
     re.IGNORECASE,
 )
 
@@ -851,6 +856,8 @@ _PR_LIST_INTRO = re.compile(r"\bPRs?\s+" + _OPT_REPO + r"$", re.IGNORECASE)
 # verificou #N" ou "— próximo: #N" falam de outra coisa.
 _CLAIM_COMPLEMENT = re.compile(
     r"s?[\s(\[:—–*`_-]*"
+    # Quando a claim foi solta, não o que veio depois dela.
+    r"(?:(?:no\s+(?:fim|final)|em\s+seguida)\b[\s(\[:—–*`_-]*)?"
     r"(?:(?:que\s+(?:eu\s+)?tinha\s+)?"
     r"(?:de|da|do|das|dos|desta|dessa|deste|desse|em|na|no|sobre)\s+"
     r"(?:(?:a|o|as|os|duas|dois)\s+)?(?:issues?\s+)?[\s(\[*`_]*)?",
