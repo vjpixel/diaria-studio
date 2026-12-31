@@ -9,7 +9,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { edgeRetranscriptionAt, retranscribeFinalEdges } from "../scripts/video-montagem.ts";
+import { edgeRetranscriptionAt, retranscribeFinalEdges, verifyEdgeWords } from "../scripts/video-montagem.ts";
 import { edgeWindowsFor, uncoveredEdgeWindows } from "../scripts/lib/diaria/video-cut-refine.ts";
 import { EDGE_WORD_NEAR_S } from "../scripts/lib/diaria/video-xml-verify.ts";
 import { audioIdentity } from "../scripts/lib/diaria/video-audio-identity.ts";
@@ -44,6 +44,25 @@ describe("#18104 uncoveredEdgeWindows", () => {
   });
 });
 
+describe("#18104 janela final nas pontas do bruto", () => {
+  const audio = { size: 1, mtimeMs: 1, sha256: "a" };
+  const word = { text: "fora", start: 0.05, end: 0.2 };
+  for (const [name, edge, refined, final] of [
+    ["começo", "in", { srcIn: 0.7, srcOut: 20 }, { srcIn: 0.25, srcOut: 20 }],
+    ["fim", "out", { srcIn: DUR - 20, srcOut: DUR - 0.7 }, { srcIn: DUR - 20, srcOut: DUR - 0.25 }],
+  ] as const) {
+    it(`${name}: cobre a borda, mas a palavra dela não vira limite de abertura`, () => {
+      const atS = edge === "in" ? final.srcIn : final.srcOut;
+      const [extra] = uncoveredEdgeWindows([final], edgeWindowsFor(refined, DUR).map((w) => w.key), DUR, EDGE_WORD_NEAR_S);
+      // O caso do review: o mesmo intervalo de uma janela de `edgeWindowsFor` do clipe final.
+      assert.ok(edgeWindowsFor(final, DUR).some((w) => w.start === extra.start && w.end === extra.end));
+      const cache = { audio, windows: { [extra.key]: [word] } };
+      assert.deepEqual(verifyEdgeWords({ transcript: [], cache, audio, planClips: [final], durationS: DUR }).words, []);
+      assert.deepEqual(edgeRetranscriptionAt({ cache, audio }, edge, atS, DUR), [word]);
+    });
+  }
+});
+
 describe("#18104 retranscribeFinalEdges", { skip: process.platform === "win32" }, () => {
   const setup = (script: string) => {
     const dir = mkdtempSync(join(tmpdir(), "vm-18104-"));
@@ -57,7 +76,7 @@ describe("#18104 retranscribeFinalEdges", { skip: process.platform === "win32" }
   };
   const source = { fps: 30, durationS: DUR } as unknown as Parameters<typeof retranscribeFinalEdges>[2];
   const plans = [{ clips: [{ frameIn: 2982, frameOut: 3300 }] }] as unknown as Parameters<typeof retranscribeFinalEdges>[1];
-  const ok = `printf '{"windows":[{"key":"98.80-101.00","start":98.8,"end":101,"segments":[]}]}' > "$4"`;
+  const ok = `printf '{"windows":[{"key":"final:98.80-101.00","start":98.8,"end":101,"segments":[]}]}' > "$4"`;
 
   it("grava a janela nova sem apagar as do refino, mesmo com --force", () => {
     const { dir, ctx } = setup(ok);
@@ -66,7 +85,7 @@ describe("#18104 retranscribeFinalEdges", { skip: process.platform === "win32" }
       writeFileSync(cachePath, JSON.stringify({ audio: audioIdentity(join(dir, "audio.wav")), windows: Object.fromEntries(keys.map((k) => [k, []])) }));
       assert.deepEqual(retranscribeFinalEdges(ctx, plans, source, keys), []);
       const got = Object.keys(JSON.parse(readFileSync(cachePath, "utf8")).windows).sort();
-      assert.deepEqual(got, [...keys, "98.80-101.00"].sort());
+      assert.deepEqual(got, [...keys, "final:98.80-101.00"].sort());
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -85,6 +104,7 @@ describe("#18104 retranscribeFinalEdges", { skip: process.platform === "win32" }
   it("o build chama depois da fusão dos clipes curtos", () => {
     const src = readFileSync(new URL("../scripts/video-montagem.ts", import.meta.url), "utf8");
     const call = src.indexOf("retranscribeFinalEdges(ctx, ps, source, refined.heardKeys)");
-    assert.ok(call > src.indexOf("absorbShortClipsOfPlans(refined.plans"));
+    const absorb = src.indexOf("absorbShortClipsOfPlans(refined.plans");
+    assert.ok(absorb >= 0 && call > absorb, `fusão em ${absorb}, chamada em ${call}`);
   });
 });

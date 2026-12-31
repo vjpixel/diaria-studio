@@ -657,6 +657,7 @@ import {
   edgeWindowsFor,
   uncoveredEdgeWindows,
   windowCoversEdge,
+  windowKeyRange,
   energyEnvelope,
   type Envelope,
   noiseFloorThreshold,
@@ -4357,8 +4358,9 @@ function refineCuts(ctx: Ctx, ps: SequencePlan[], source: SourceInfo, enabled: b
 /**
  * #18104: retranscreve as bordas FINAIS (depois do refino, da abertura e da fusão dos clipes curtos) que as
  * janelas do refino não cobrem, no mesmo `edge-retranscribe.json`, para o `verify-xml` ter com o que julgar.
- * As janelas vão `EDGE_WORD_NEAR_S` para fora do corte (o raio inteiro em que o verify procura fala) e não
- * repetem as chaves de `edgeWindowsFor`, então não entram como limite de abertura no verify. Falha só avisa:
+ * As janelas vão `EDGE_WORD_NEAR_S` para fora do corte (o raio inteiro em que o verify procura fala). A chave
+ * leva `FINAL_WINDOW_PREFIX`, que `verifyEdgeWords` nunca pede: a palavra delas não limita a abertura, nem nas
+ * pontas do bruto. Falha só avisa:
  * sem janela, a borda com SOM CORTADO segue erro.
  */
 export function retranscribeFinalEdges(
@@ -4527,8 +4529,8 @@ export function edgeRetranscriptionAt(input: Pick<VerifyEdgeWordsInput, "cache" 
   let covered = false;
   const words: Word[] = [];
   for (const [key, ws] of Object.entries(c.windows)) {
-    const k = /^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(key);
-    if (!k || !Array.isArray(ws) || Number(k[1]) > atS + tol || Number(k[2]) < atS - tol) continue;
+    const k = windowKeyRange(key);
+    if (!k || !Array.isArray(ws) || k[0] > atS + tol || k[1] < atS - tol) continue;
     // A janela curta do lado de fora não prova silêncio, mas a palavra que ela ouviu conta.
     words.push(...ws.filter(isCachedWord));
     covered ||= windowCoversEdge(key, edge, atS, durationS);

@@ -258,17 +258,29 @@ export function edgeWindowsFor(clip: Pick<RawClip, "srcIn" | "srcOut">, duration
 }
 
 /**
+ * #18104: prefixo da chave das janelas finais no cache. Sem ele, na borda a até 0,3 s do começo ou do fim do
+ * bruto a chave saía igual à de `edgeWindowsFor`, e a palavra ouvida virava limite de abertura no verify-xml.
+ */
+export const FINAL_WINDOW_PREFIX = "final:";
+
+/** Intervalo (s) da chave de uma janela do cache, do refino ou final; `null` se não for chave de janela. */
+export function windowKeyRange(key: string): [number, number] | null {
+  const k = /^(?:final:)?(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(key);
+  return k ? [Number(k[1]), Number(k[2])] : null;
+}
+
+/**
  * A janela de chave `key` cobre a borda em `atS` (#18085): contém o corte e vai pelo menos metade de
  * `edgeOutsideS` para fora dele (ou até o limite do bruto). Janela só com o corte, sem isso, não prova silêncio.
  */
 export function windowCoversEdge(key: string, edge: "in" | "out", atS: number, durationS: number): boolean {
-  const k = /^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(key);
+  const k = windowKeyRange(key);
   if (!k) return false;
   const margin = CUT_REFINE.edgeOutsideS / 2;
   const lo = edge === "in" ? Math.max(0, atS - margin) : atS;
   const hi = edge === "out" ? Math.min(durationS, atS + margin) : atS;
   const tol = 0.005 + 1e-9; // a chave da janela tem 2 casas
-  return Number(k[1]) <= lo + tol && Number(k[2]) >= hi - tol;
+  return k[0] <= lo + tol && k[1] >= hi - tol;
 }
 
 /**
@@ -291,7 +303,7 @@ export function uncoveredEdgeWindows(
       const span = CUT_REFINE.edgeSpanS;
       const start = round3(Math.max(0, edge === "in" ? atS - outsideS : atS - span));
       const end = round3(Math.min(durationS, edge === "in" ? atS + span : atS + outsideS));
-      const key = windowKey(start, end);
+      const key = FINAL_WINDOW_PREFIX + windowKey(start, end);
       missing.set(key, { key, start, end });
     }
   }
