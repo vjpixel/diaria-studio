@@ -90,7 +90,7 @@ import {
   type VerticalPlan,
   type VerticalPublishCfg,
 } from "./lib/diaria/serie-vertical.ts";
-import { buildVerticalQueue, type FilaDirListing, type FilaSerieSource } from "./lib/diaria/serie-vertical-fila.ts";
+import { buildVerticalQueue, readyEpisodeSlugs, type FilaDirListing, type FilaPublished, type FilaSerieSource } from "./lib/diaria/serie-vertical-fila.ts";
 
 /** Raiz do repo (config e `data/` saem daqui, não do diretório corrente). */
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -192,6 +192,24 @@ function listingOf(dir: string): FilaDirListing {
   return { dir: dir.replace(/\\/g, "/"), names, mtimes };
 }
 
+/** O que já foi publicado, por slug e por sha256 (o critério da fila e do plano). */
+function publishedOf(registered: RegisteredCorte[]): FilaPublished {
+  const authorized = registered.filter((r) => r.authorized);
+  return { slugs: new Set(authorized.map((r) => r.slug)), shas: new Set(authorized.flatMap((r) => r.approvedShas)) };
+}
+
+/** Listagens das pastas da série; `ausente` = a pasta que falta (fora da varredura). */
+function serieSource(preset: SeriePreset, videoRoot: string): { source: FilaSerieSource; dirs: string[] } | { ausente: string; dirs: string[] } {
+  const serieDir = join(videoRoot, preset.pasta);
+  const exportsDir = preset.editados_dir ? join(serieDir, preset.editados_dir) : serieDir;
+  const dirs = [serieDir, exportsDir];
+  const ausente = dirs.find((d) => !existsSync(d));
+  if (ausente) return { ausente, dirs };
+  return { source: { preset, serieNames: listDir(serieDir), exports: listingOf(exportsDir) }, dirs };
+}
+
+const avisoPastaAusente = (slug: string, dir: string) => `série ${slug}: pasta não existe (${dir}), fora da varredura`;
+
 /**
  * Último vertical deste fluxo já autorizado em `data/cortes/` (pasta com
  * `serie-captions.json`), fora o próprio slug: 1 vertical por horário da grade
@@ -232,8 +250,8 @@ function allPresets(config: { publishing?: { series?: Record<string, unknown> } 
 }
 
 /** #18118: horários que a escolha automática pula (autorizados e datas prometidas), fora o próprio slug. */
-function takenSlots(registered: RegisteredCorte[], presets: readonly SeriePreset[], exceptSlug: string | null): { slug: string; date: string; at: string | null }[] {
-  const reservas = promisedReservations(presets, registered.filter((r) => r.authorized).map((r) => r.slug));
+function takenSlots(registered: RegisteredCorte[], presets: readonly SeriePreset[], exceptSlug: string | null, at?: string): { slug: string; date: string; at: string | null }[] {
+  const reservas = promisedReservations(presets, registered.filter((r) => r.authorized).map((r) => r.slug), at);
   return [...verticaisAutorizados(registered), ...reservas].filter((t) => t.slug !== exceptSlug);
 }
 
@@ -341,7 +359,7 @@ async function main(argv: string[]): Promise<number> {
   const resolveSlot = (cfg: VerticalPublishCfg, exceptSlug: string | null): { date: string; at: string } => {
     const { presets } = series();
     const last = lastAuthorized(registered, exceptSlug, presets);
-    const taken = takenSlots(registered, presets, exceptSlug);
+    const taken = takenSlots(registered, presets, exceptSlug, atArg);
     /** O corte que ocupa o horário que sairia sem nada no caminho. */
     const ocupante = (date: string, at: string) => verticaisAutorizados(registered).find((r) => r.slug !== exceptSlug && r.date === date && (r.at === null || r.at === at));
     const prev = last ? { date: last.date, at: last.at } : null;
@@ -451,14 +469,27 @@ async function main(argv: string[]): Promise<number> {
       if (dateArg === undefined && prometida !== null && prometida >= hoje) {
         const { presets } = series();
         const last = lastAuthorized(registered, slug, presets);
-        slot = { date: prometida, at: atArg ?? gradeSlotOnDate(prometida, cfg.horarios, last ? { date: last.date, at: last.at } : null, takenSlots(registered, presets, slug)) };
+        slot = { date: prometida, at: atArg ?? gradeSlotOnDate(prometida, cfg.horarios, last ? { date: last.date, at: last.at } : null, takenSlots(registered, presets, slug, atArg)) };
         avisosData = promisedSlotAvisos(prometida, slot.at, new Date());
         console.error(`Data não informada — assumindo ${slot.date} às ${slot.at} (BRT; data do episódio #${episodio} em episodios). Passe --date AAMMDD para outra.`);
       } else if (dateArg === undefined && prometida !== null) {
         // #18170: data vencida não segue o cursor dos demais (mesmo cálculo da fila).
+        // #18182: mesmo cálculo da fila, inclusive quais vencidos têm vídeo pronto.
         const { presets } = series();
+        const fontes = presets.map((p) => ({ slug: p.slug, ...serieSource(p, videoRoot) }));
+        avisosData = fontes.flatMap((f) => ("ausente" in f ? [avisoPastaAusente(f.slug, f.ausente)] : []));
+        const prontos = readyEpisodeSlugs({
+          series: fontes.flatMap((f) => ("source" in f ? [f.source] : [])),
+          published: publishedOf(registered),
+          shaOf: sha256FileSync,
+          interessa: (p, n) => {
+            const d = episodeDate(p, n);
+            return d !== null && d < hoje;
+          },
+        });
         slot = lateEpisodeSlots({
           now: new Date(),
+          prontos,
           presets,
           geral: generalGrade(parseVerticalDefaults(config).horarios, presets),
           authorizedSlugs: registered.filter((r) => r.authorized).map((r) => r.slug),
@@ -476,7 +507,7 @@ async function main(argv: string[]): Promise<number> {
       const { date, at } = slot;
       if (prometida !== null && prometida < hoje) {
         const authorizedSlugs = registered.filter((r) => r.authorized).map((r) => r.slug);
-        avisosData = [lateEpisodeAviso({ now: new Date(), preset, episodio, date, at, assumido: dateArg === undefined, authorizedSlugs, occupied: verticaisAutorizados(registered) })];
+        avisosData.push(lateEpisodeAviso({ now: new Date(), preset, episodio, date, at, assumido: dateArg === undefined, authorizedSlugs, occupied: verticaisAutorizados(registered), horarioPrometidos: atArg }));
       }
       corteDir = join(cortesDir, slug);
       plan = planSerieEpisode({
@@ -603,16 +634,10 @@ function runQueue(
     cfg = parseVerticalDefaults(config);
     avulsosDir = parseAvulsosDir(config);
     for (const slug of Object.keys(config.publishing?.series ?? {}).filter((k) => !k.endsWith("_note"))) {
-      const preset = parseSeriePreset(config, slug);
-      const serieDir = join(videoRoot, preset.pasta);
-      const exportsDir = preset.editados_dir ? join(serieDir, preset.editados_dir) : serieDir;
-      pastasDeSerie.add(norm(serieDir));
-      pastasDeSerie.add(norm(exportsDir));
-      if (!existsSync(serieDir) || !existsSync(exportsDir)) {
-        avisos.push(`série ${slug}: pasta não existe (${existsSync(serieDir) ? exportsDir : serieDir}), fora da varredura`);
-        continue;
-      }
-      series.push({ preset, serieNames: listDir(serieDir), exports: listingOf(exportsDir) });
+      const fonte = serieSource(parseSeriePreset(config, slug), videoRoot);
+      for (const d of fonte.dirs) pastasDeSerie.add(norm(d));
+      if ("source" in fonte) series.push(fonte.source);
+      else avisos.push(avisoPastaAusente(slug, fonte.ausente));
     }
   } catch (e) {
     fail((e as Error).message);
@@ -635,13 +660,13 @@ function runQueue(
     cfg: cfg!,
     series,
     avulsoDirs,
-    published: { slugs: new Set(authorized.map((r) => r.slug)), shas: new Set(authorized.flatMap((r) => r.approvedShas)) },
+    published: publishedOf(registered),
     shaOf: sha256FileSync,
     now: new Date(),
     lastAuthorizedDate: last?.date ?? null,
     lastAuthorizedAt: last?.at ?? null,
     occupied: verticaisAutorizados(registered),
-    reserved: promisedReservations(presets, authorized.map((r) => r.slug)),
+    reserved: promisedReservations(presets, authorized.map((r) => r.slug), opts.at),
     presets,
     at: opts.at,
     startDate: opts.startDate,

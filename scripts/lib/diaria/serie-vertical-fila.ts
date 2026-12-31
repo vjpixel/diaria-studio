@@ -17,7 +17,7 @@
  *    trio da pasta da série que não casa com episódio nenhum entra como
  *    avulso, com aviso (não some).
  * 3. Sai da fila o que já tem corte autorizado em `data/cortes/`: o slug do
- *    episódio (`{serie}-{N}`) autorizado, ou qualquer export do trio com o
+ *    episódio (`{serie}-{N}` ou `-v{M}`) autorizado, ou qualquer export do trio com o
  *    mesmo sha256 de um vídeo aprovado (`publish_confirmed_content`).
  * 4. Ordem: dentro de cada série, pelo número do episódio; avulsos, pela data
  *    de modificação do export. Entre as séries e os avulsos, a fila intercala
@@ -30,7 +30,8 @@
  *    aviso; não pula para amanhã. #18118: sem `--date`, a escolha pula horário
  *    ocupado e data prometida; episódio com `data` no preset fica na data dele
  *    (enquanto não venceu) e nunca move o cursor dos demais. Vencido (#18170),
- *    vai para o primeiro horário livre a partir de agora (`lateEpisodeSlots`).
+ *    vai para o primeiro horário livre a partir de agora (`lateEpisodeSlots`);
+ *    só o vencido com trio pronto segura horário (`readyEpisodeSlugs`, #18182).
  *
  * Trio incompleto (falta uma rede) ou ambíguo (dois no mesmo V) fica fora da
  * fila, em `fora`, com o motivo, para o gate mostrar. Export sem versão
@@ -48,6 +49,7 @@ import {
   slotOccupants,
   type GradeSlot,
   brtNow,
+  episodeAuthorizedSlug,
   episodeCorteSlug,
   episodeDate,
   generalGrade,
@@ -279,6 +281,51 @@ function shaPublished(
 }
 
 /**
+ * Pure: separa os candidatos da série em prontos (`vivos`) e já publicados
+ * (corte autorizado do episódio, ou sha256 de vídeo aprovado). Critério único
+ * da fila e do horário do atrasado no plano (#18182).
+ */
+function splitPublished(
+  preset: SeriePreset,
+  candidates: readonly Candidate[],
+  published: FilaPublished,
+  shaOf: (path: string) => string | null,
+): { vivos: Candidate[]; publicados: (FilaPublicado & { episodio: number })[] } {
+  const vivos: Candidate[] = [];
+  const publicados: (FilaPublicado & { episodio: number })[] = [];
+  for (const c of candidates) {
+    const base = { nome: c.nome, pasta: c.pasta, serie: c.serie, episodio: c.episodio! };
+    const slug = episodeAuthorizedSlug(published.slugs, preset, c.episodio!);
+    if (slug) {
+      publicados.push({ ...base, por: "slug", ref: slug });
+      continue;
+    }
+    const sha = shaPublished(c, published, shaOf, preset.rede_padrao);
+    if (sha) publicados.push({ ...base, por: "sha256", ref: sha });
+    else vivos.push(c);
+  }
+  return { vivos, publicados };
+}
+
+/**
+ * Pure (#18182): slugs dos episódios com vídeo pronto e ainda não publicado.
+ * `interessa` limita os que precisam de resposta (evita hashear os demais).
+ */
+export function readyEpisodeSlugs(input: {
+  series: readonly FilaSerieSource[];
+  published: FilaPublished;
+  shaOf: (path: string) => string | null;
+  interessa?: (preset: SeriePreset, episodio: number) => boolean;
+}): Set<string> {
+  return new Set(
+    input.series.flatMap((src, i) => {
+      const candidates = serieCandidates(src, i, []).candidates.filter((c) => input.interessa?.(src.preset, c.episodio!) ?? true);
+      return splitPublished(src.preset, candidates, input.published, input.shaOf).vivos.map((c) => c.slug!);
+    }),
+  );
+}
+
+/**
  * Pure: monta a fila. `shaOf` devolve o sha256 de um caminho absoluto (ou
  * `null` se ilegível); só é chamado para trio completo que o slug não tirou.
  */
@@ -327,27 +374,14 @@ export function buildVerticalQueue(input: {
 
   input.series.forEach((src, i) => {
     const { candidates, sobras, naoReconhecidos } = serieCandidates(src, i, fora);
-    const vivos: Candidate[] = [];
+    const { vivos, publicados: daSerie } = splitPublished(src.preset, candidates, input.published, input.shaOf);
+    publicados.push(...daSerie);
     // Episódios desta série já publicados (por slug ou pelo sha256 do trio).
-    const episodiosPublicados = new Set<number>();
-    for (const c of candidates) {
-      if (input.published.slugs.has(c.slug!)) {
-        publicados.push({ nome: c.nome, pasta: c.pasta, serie: c.serie, episodio: c.episodio, por: "slug", ref: c.slug! });
-        episodiosPublicados.add(c.episodio!);
-        continue;
-      }
-      const sha = shaPublished(c, input.published, input.shaOf, src.preset.rede_padrao);
-      if (sha) {
-        publicados.push({ nome: c.nome, pasta: c.pasta, serie: c.serie, episodio: c.episodio, por: "sha256", ref: sha });
-        episodiosPublicados.add(c.episodio!);
-        continue;
-      }
-      vivos.push(c);
-    }
+    const episodiosPublicados = new Set(daSerie.map((p) => p.episodio));
     // #15579: .mp4 fora do padrão de um episódio já publicado (o export com typo que
     // ficou na pasta depois do reexport certo) não pede mais ação: não vai para `fora`.
     for (const u of naoReconhecidos) {
-      if (u.episodio !== null && (episodiosPublicados.has(u.episodio) || input.published.slugs.has(episodeCorteSlug(src.preset, u.episodio)))) continue;
+      if (u.episodio !== null && (episodiosPublicados.has(u.episodio) || episodeAuthorizedSlug(input.published.slugs, src.preset, u.episodio))) continue;
       fora.push(u);
     }
     streams.push(vivos.sort((a, b) => a.episodio! - b.episodio!));
@@ -408,6 +442,7 @@ export function buildVerticalQueue(input: {
         presets,
         geral: generalGrade(input.cfg.horarios, presets),
         authorizedSlugs: [...input.published.slugs],
+        prontos: new Set(ordered.flatMap((c) => (c.tipo === "serie" ? [c.slug!] : []))),
         occupied: input.occupied ?? [],
         at: input.at,
       })
@@ -437,7 +472,7 @@ export function buildVerticalQueue(input: {
       : nextQueueSlot({ grade, after: fixa ? null : cursor, from: fixa ?? from, now: input.now, taken });
     if (prometida !== null && prometida < today) {
       const preset = input.series[c.fonte]!.preset;
-      const aviso = lateEpisodeAviso({ now: input.now, preset, episodio: c.episodio!, date, at, assumido: pula, authorizedSlugs: [...input.published.slugs], occupied: input.occupied ?? [] });
+      const aviso = lateEpisodeAviso({ now: input.now, preset, episodio: c.episodio!, date, at, assumido: pula, authorizedSlugs: [...input.published.slugs], occupied: input.occupied ?? [], horarioPrometidos: input.at });
       c.avisos = [...c.avisos, aviso];
     }
     let slug = c.slug;
