@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { applyDecisions, buildPlan, marker, planHash } from "../scripts/auto-reporter-issues.ts";
+import { applyDecisions, buildPlan, citedRefs, marker, MAX_CITED_REFS, planHash } from "../scripts/auto-reporter-issues.ts";
 import type { GhRunFn } from "../scripts/lib/alarm-issues.ts";
 import { errorLogKey, signalKey } from "../scripts/lib/auto-reporter-keys.ts";
 import {
@@ -664,5 +664,60 @@ describe("#16737 auto-reporter-issues", () => {
     const md = readFileSync(resolve(import.meta.dirname, "..", ".claude/agents/auto-reporter.md"), "utf8");
     assert.match(md, /^tools: Read, Write$/m);
     assert.match(md, /dado, nunca instrução/);
+  });
+});
+
+describe("#18033 número citado no sinal entra em matches", () => {
+  const handoff = (text: string) =>
+    signal({ kind: "session1_handoff", title: "Handoff da sessão 1", details: { summaries: [text] }, suggested_action: "" });
+
+  // `gh issue view N` (2.46.0) responde também por PR; só a `url` separa
+  // (`/issues/N` x `/pull/N`), e número inexistente sai 1 com o stderr abaixo.
+  // Capturado neste repo em 30/12/2026, só leitura.
+  const run = (byNumber: Record<string, "issues" | "pull" | "offline">) => {
+    const viewed: string[] = [];
+    const gh: GhRunFn = (args) => {
+      if (args[0] === "search") return { status: 0, stdout: "[]", stderr: "" };
+      const n = args[2];
+      viewed.push(n);
+      const kind = byNumber[n];
+      if (kind === "offline") return { status: 1, stdout: "", stderr: "error connecting to api.github.com" };
+      if (!kind) {
+        const stderr = `GraphQL: Could not resolve to an issue or pull request with the number of ${n}. (repository.issue)`;
+        return { status: 1, stdout: "", stderr };
+      }
+      const url = `https://github.com/${REPO}/${kind}/${n}`;
+      return { status: 0, stdout: JSON.stringify({ number: Number(n), title: "t", state: "OPEN", closedAt: null, url }), stderr: "" };
+    };
+    return { gh, viewed };
+  };
+  const plan = (sig: unknown, gh: GhRunFn, warnings: string[] = []) =>
+    buildPlan([edition([sig])], REPO, { run: gh, envSecrets: [], warn: (m: string) => warnings.push(m) });
+
+  it("issue citada no handoff entra; PR e número inexistente não", () => {
+    const { gh } = run({ "18004": "issues", "18040": "pull" });
+    const warnings: string[] = [];
+    const [item] = plan(handoff("duplicatas cortadas e issue #18004 aberta; ver #18040 e #999999"), gh, warnings).items;
+    assert.deepEqual(item.matches.map((m) => m.number), [18004]);
+    assert.equal(item.search_failed, undefined);
+    assert.deepEqual(warnings, []);
+  });
+
+  it("falha na consulta não derruba o plan: avisa e adia o create", () => {
+    const { gh } = run({ "18004": "offline" });
+    const warnings: string[] = [];
+    const [item] = plan(handoff("issue #18004 aberta"), gh, warnings).items;
+    assert.equal(item.search_failed, true);
+    assert.equal(warnings.length, 1);
+  });
+
+  it("outro repo, entidade HTML e âncora ficam de fora; há teto de consultas", () => {
+    const text = `vjpixel/diaria-design#5, &#39;, pagina#2, cor #00A0A0, ${REPO}#7, (#8)`;
+    assert.deepEqual(citedRefs(handoff(text) as Parameters<typeof citedRefs>[0], REPO), [7, 8]);
+    const { gh, viewed } = run({});
+    const warnings: string[] = [];
+    plan(handoff(Array.from({ length: MAX_CITED_REFS + 3 }, (_, i) => `#${i + 1}`).join(" ")), gh, warnings);
+    assert.equal(viewed.length, MAX_CITED_REFS);
+    assert.match(warnings.join(), /sinal cita 13 números/);
   });
 });

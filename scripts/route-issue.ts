@@ -545,6 +545,12 @@ function buildCommentBody(
   return lines.join("\n");
 }
 
+/** #14557 — também usada pela validação de plano do `desbloqueia-apply` (#18029). */
+export function clearDecisionLabelError(track: RouteTrack, clearDecisionLabel: boolean | undefined): string | null {
+  if (!clearDecisionLabel || track === "overnight" || track === "develop") return null;
+  return `--clear-decision-label só é aceito com --track overnight ou develop (recebido --track ${track}) (#14557).`;
+}
+
 /**
  * Ponto de entrada programático (o CLI abaixo é uma casca fina em cima
  * disto) — separado pra ser testável sem `spawnSync`/rede real, mesmo
@@ -607,11 +613,8 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
   if (options.dependsOn !== undefined && track !== "bloqueada") {
     return failResult(`--depends-on só é aceito com --track bloqueada (recebido --track ${track}).`);
   }
-  if (options.clearDecisionLabel && track !== "overnight" && track !== "develop") {
-    return failResult(
-      `--clear-decision-label só é aceito com --track overnight ou develop (recebido --track ${track}) (#14557).`,
-    );
-  }
+  const clearLabelError = clearDecisionLabelError(track, options.clearDecisionLabel);
+  if (clearLabelError) return failResult(clearLabelError);
 
   // #7270/#7288 — `--reason` passa a ser OBRIGATÓRIO pros dois vereditos que
   // ficam invisíveis pra sempre sem ele: `bloqueada` sem motivo registrado é
