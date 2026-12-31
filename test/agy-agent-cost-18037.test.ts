@@ -9,6 +9,9 @@ import { AGENT_COST_CAPTURE_ENV, finishCostCapture, startCostCapture } from "../
 import { readCostArtifactFromDisk, writeCostArtifact } from "../scripts/lib/edition-cost.ts";
 import { applyUpdate, makeInitialDoc, saveDoc } from "../scripts/update-stage-status.ts";
 
+/** `usage` da saída real do `agy` 1.6.4 (29/12/2026), citada em `agy-stage-exec-17572.test.ts`. */
+const REAL_USAGE = { input_tokens: 11556, output_tokens: 23, thinking_tokens: 21, cache_read_tokens: 0, total_tokens: 11579 };
+
 function withEdition(run: (editionDir: string, dispatch: (over?: Partial<AgyDispatch>) => AgyDispatch) => void, running: number | null = 2): void {
   const root = mkdtempSync(join(tmpdir(), "agy-cost-"));
   const editionDir = join(root, "data", "editions", "2612", "261231");
@@ -20,7 +23,7 @@ function withEdition(run: (editionDir: string, dispatch: (over?: Partial<AgyDisp
     run(editionDir, (over) => ({
       agent: "writer-destaque",
       model: "gemini-4-neon-medium",
-      usage: { input_tokens: 100, output_tokens: 20, total_tokens: 150 },
+      usage: REAL_USAGE,
       durationMs: 1234,
       paths: [join(editionDir, "_internal", "agy-writer-destaque-1.txt")],
       ...over,
@@ -37,8 +40,8 @@ describe("recordAgyAgentCost", () => {
       assert.equal(recordAgyAgentCost(dispatch({ agent: "social-curto" }), {}), null);
       const entries = readCostArtifactFromDisk(dir)!.entries;
       assert.deepEqual(entries.map((e) => [e.stage, e.agent_type, e.subagent_tokens, e.duration_ms, e.source]), [
-        [2, "writer-destaque", 150, 1234, "agy"],
-        [2, "social-curto", 150, 1234, "agy"],
+        [2, "writer-destaque", 11579, 1234, "agy"],
+        [2, "social-curto", 11579, 1234, "agy"],
       ]);
       assert.equal(existsSync(join(dir, "_internal", "cost.json.lock")), false);
     });
@@ -53,7 +56,7 @@ describe("recordAgyAgentCost", () => {
       assert.equal(readCostArtifactFromDisk(dir)!.entries.length, 1, "não grava direto");
       assert.equal(finishCostCapture(capture, dir, "261231", 2).recorded, 1);
       const entries = readCostArtifactFromDisk(dir)!.entries;
-      assert.deepEqual(entries.map((e) => [e.subagent_tokens, e.source]), [[150, "agy"]]);
+      assert.deepEqual(entries.map((e) => [e.subagent_tokens, e.source]), [[11579, "agy"]]);
     });
   });
 
@@ -91,8 +94,11 @@ describe("recordAgyAgentCost", () => {
     assert.equal(recordAgyAgentCost({ agent: "writer", model: "m", usage: { total_tokens: 1 }, durationMs: 1, paths: ["data/monthly/2612/x.md"] }, {}), null);
   });
 
-  it("soma os campos quando não há total", () => {
-    assert.equal(agyTotalTokens({ input_tokens: 1, output_tokens: 2, thinking_tokens: 3, cache_read_tokens: 4 }), 10);
+  it("sem total, soma entrada e saída e bate com o total do agy", () => {
+    const { total_tokens, ...parts } = REAL_USAGE;
+    assert.equal(agyTotalTokens(parts), total_tokens);
+    // Captura com cache lido (`antigravity-image-16011.test.ts`).
+    assert.equal(agyTotalTokens({ input_tokens: 29286, output_tokens: 1762, thinking_tokens: 915, cache_read_tokens: 22514 }), 31048);
     assert.equal(agyTotalTokens({}), null);
   });
 });

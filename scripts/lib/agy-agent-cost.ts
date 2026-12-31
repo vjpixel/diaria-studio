@@ -27,7 +27,8 @@ const EDITION_PATH = /^(.*[/\\]data[/\\]editions[/\\](?:\d{4}[/\\])?(\d{6}))[/\\
 /** Total da execução; sem nenhum campo numérico, `null` (nunca um número estimado). */
 export function agyTotalTokens(u: AgyUsage): number | null {
   if (typeof u.total_tokens === "number") return u.total_tokens;
-  const parts = [u.input_tokens, u.output_tokens, u.thinking_tokens, u.cache_read_tokens].filter((v) => typeof v === "number");
+  // Como no `total_tokens` do agy: `thinking` já vem dentro da saída e `cache_read` fica fora.
+  const parts = [u.input_tokens, u.output_tokens].filter((v) => typeof v === "number");
   return parts.length ? parts.reduce((a, b) => a + b, 0) : null;
 }
 
