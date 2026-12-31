@@ -4,6 +4,7 @@
  * `--mark-not-sent` (#17879). Cada um é uma rodada inteira: grava, imprime o JSON e
  * devolve o exit code.
  */
+import { bufferIgnoresThumbnailOffset } from "../lib/diaria/short-cover.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readAuthorizationStore } from "../lib/diaria/video-publish-authorization.ts";
@@ -96,11 +97,14 @@ export function runMark(input: {
     console.error(`publish-shorts: ${markScopeErr}`);
     return 2;
   }
-  // #11547: a capa do X só entra no registro com o offset que a skill DE FATO passou à Buffer.
+  // #11547: a capa só entra no registro com o offset que a skill DE FATO passou à Buffer.
   const offset = parseThumbnailOffsetArg(values["thumbnail-offset"], Boolean(mark.bufferId));
   if (!offset.ok) {
     console.error(offset.error);
     return 2;
+  }
+  if (offset.value !== null && bufferIgnoresThumbnailOffset(mark.destination)) {
+    console.error(`[aviso] ${mark.destination}: --thumbnail-offset ignorado, o X não usa o campo (#15734); nenhuma capa registrada`);
   }
   const previous = published.entries.find((e) => e.destination === mark.destination);
   const built = buildMarkEntry(mark, values["scheduled-at"], new Date().toISOString(), offset.value, previous);

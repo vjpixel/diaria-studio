@@ -175,7 +175,7 @@ export interface ShortsSendContext {
   replaceRun: boolean;
   /** #12279: o post antigo de cada alvo da substituição (`undefined` fora dela). */
   replaceTargetOf(destination: string): ShortReplacementTarget | undefined;
-  /** #11547/#11679: offset da capa do X já limitado à duração do vertical. */
+  /** #11547/#11679: offset da capa do TikTok já limitado à duração do vertical. */
   bufferOffsetMs: number | null;
   /** `--force-youtube`. */
   forceYouTube: boolean;

@@ -550,8 +550,8 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
         detail:
           "Buffer upload_asset com results[].buffer.videoUrl (o --publish sobe o vertical pro R2) até status ready, " +
           "depois create_post no canal @diariabr com o asset por id, { video: { id } } (#15520: o conector não aceita mais video.url); " +
-          "com results[].buffer.thumbnailOffset presente, o asset vai como { video: { id, metadata: { thumbnailOffset } } } (ms, a capa do X, #11547); " +
-          "registre com --mark x=buffer:{id do post} --scheduled-at {dueAt} (+ --thumbnail-offset {ms} se passou o offset)",
+          "sem thumbnailOffset (o X ignora o campo, a capa não se controla, #15734); " +
+          "registre com --mark x=buffer:{id do post} --scheduled-at {dueAt}",
       };
     }
     if (dest.kind === "x_profile") {
@@ -580,7 +580,8 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
         channelHandle: handle,
         detail:
           `Buffer list_channels: achar o canal X @${handle}. Se NÃO estiver conectado, PARE com erro explícito (o editor conecta o @${handle} na Buffer via OAuth; nunca Chrome, nunca publicar à mão). ` +
-          "Com o canal: upload_asset com results[].buffer.videoUrl até status ready, depois create_post nesse canal com { video: { id } }; " +
+          "Com o canal: upload_asset com results[].buffer.videoUrl até status ready, depois create_post nesse canal com { video: { id } }, " +
+          "sem thumbnailOffset (#15734); " +
           "registre com --mark x_profile=buffer:{id do post} --scheduled-at {dueAt}",
       };
     }
