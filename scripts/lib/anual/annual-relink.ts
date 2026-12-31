@@ -20,9 +20,23 @@
  * resolver do mensal, 98/102 com este.
  */
 
-import { buildUrlToEdition, buildRelink, type DestaqueRef, type RelinkResult } from "../../monthly-relink-to-diaria.ts";
+import { buildUrlToEdition, buildRelink, type BuildRelinkOptions, type DestaqueRef, type RelinkResult } from "../../monthly-relink-to-diaria.ts";
 import { editorialDate, type UnifiedCachedPost } from "../shared/edition-cache-reader.ts";
 import { unixToEdition } from "./annual-collect.ts";
+import { LEGACY_SLUG_CORRECTIONS } from "../site-archive-pages.ts";
+
+/**
+ * URL pública do post no nosso domínio (#18127). No Kit o `web_url` é
+ * `{pub}.kit.com/posts/{slug}`, e a página publicada é `diar.ia.br/p/{slug}`.
+ * `null` para broadcast Kit sem slug (stub `/posts/`): não há página a apontar.
+ */
+function publicEditionUrl(post: UnifiedCachedPost): string | null {
+  const url = String(post.web_url).replace(/^https:\/\/diaria\.beehiiv\.com/, "https://diar.ia.br");
+  const slugPath = /^https:\/\/diar\.ia\.br\/p\/([^/?#]+)/.exec(url)?.[1];
+  const slug = post.origin === "kit" ? (post.slug === "posts" ? undefined : post.slug) : slugPath;
+  if (!slug) return post.origin === "kit" ? null : url;
+  return `https://diar.ia.br/p/${LEGACY_SLUG_CORRECTIONS[slug] ?? slug}`;
+}
 
 /**
  * edição AAMMDD → URL canônica, a partir do cache unificado (Beehiiv + Kit).
@@ -39,14 +53,15 @@ export function makeAnnualEditionUrlResolver(
     if (secs === undefined || secs === null) continue;
     const edition = unixToEdition(secs);
     if (byEdition.has(edition)) continue; // 1ª ocorrência vence — mesma regra do mensal
-    byEdition.set(edition, String(post.web_url).replace(/^https:\/\/diaria\.beehiiv\.com/, "https://diar.ia.br"));
+    const url = publicEditionUrl(post);
+    if (url) byEdition.set(edition, url);
   }
   return (edition: string) => byEdition.get(edition) ?? null;
 }
 
 /**
  * Reescreve o HTML da anual. Pura: não lê nem escreve arquivo — os callers
- * (`publish-annual-kit.ts`, testes) montam `destaques`/`posts` a partir do
+ * (`publish-annual-kit.ts`, `build-annual-page.ts`, testes) montam `destaques`/`posts` a partir do
  * disco.
  */
 export function relinkAnnualEditionHtml(
@@ -55,11 +70,12 @@ export function relinkAnnualEditionHtml(
   posts: readonly UnifiedCachedPost[],
   campaignOverride?: string,
   sourceOverride?: string,
+  opts?: BuildRelinkOptions,
 ): RelinkResult & { ambiguous: { url: string; editions: string[] }[] } {
   const { urlToEdition, ambiguous } = buildUrlToEdition([...destaques]);
   const editionUrl = makeAnnualEditionUrlResolver(posts);
   // Sem seções de serviço na anual — todo link é elegível ao relink.
   const servicoUrls = new Set<string>();
-  const r = buildRelink(html, { urlToEdition, servicoUrls, editionUrl }, campaignOverride, sourceOverride);
+  const r = buildRelink(html, { urlToEdition, servicoUrls, editionUrl }, campaignOverride, sourceOverride, opts);
   return { ...r, ambiguous };
 }

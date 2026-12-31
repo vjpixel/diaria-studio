@@ -677,6 +677,12 @@ export const QUIZ_NIVEL_IA_URL = `https://diar.ia.br${QUIZ_NIVEL_IA_PATH}`;
 /** Path da página de inscrição da aula gratuita do Delegue ao Claude (14/01/2027). */
 export const DELEGUECLAUDE_AULA_PATH = "/evento/delegueclaude";
 
+/**
+ * #18127: links da página web da retrospectiva ANUAL para as edições diárias.
+ * O e-mail da anual usa `utm_source=kit`; `campaign` é o mesmo (`anual-{slug}`).
+ */
+export const RETROSPECTIVA_ANUAL_PAGE_UTM = { source: "retrospectiva-anual", medium: "web" } as const;
+
 /** URL absoluta da aula, base do link "Aula Delegue ao Claude" do canal do YouTube (#15179). */
 export const DELEGUECLAUDE_AULA_URL = `https://diar.ia.br${DELEGUECLAUDE_AULA_PATH}`;
 

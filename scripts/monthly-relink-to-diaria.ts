@@ -144,6 +144,8 @@ export interface RelinkMaps {
 export interface BuildRelinkOptions {
   /** #16289: troca só o `href` dos destaques, sem as normalizações do render. */
   hrefOnly?: boolean;
+  /** #18127: `utm_medium` do link reescrito (default `email`; página web passa outro). */
+  medium?: string;
 }
 
 export interface RelinkResult {
@@ -240,7 +242,7 @@ export function buildRelink(
       if (termsUsed.has(term)) term = `${term}-${ed}`;
       termsUsed.add(term);
 
-      const url = `${base}?utm_source=${source}&utm_medium=email&utm_campaign=${campaign}&utm_term=${term}`;
+      const url = `${base}?utm_source=${source}&utm_medium=${opts.medium ?? "email"}&utm_campaign=${campaign}&utm_term=${term}`;
       relinked++;
       log.push(`  ${term.padEnd(46)} ← "${anchor.slice(0, 40)}…"  (ed ${ed})`);
       return `<a ${pre}href="${url.replace(/&/g, "&amp;")}"${post}>${inner}</a>`;
