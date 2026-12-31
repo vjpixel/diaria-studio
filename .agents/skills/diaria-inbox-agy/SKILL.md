@@ -1,6 +1,6 @@
 ---
 name: diaria-inbox-agy
-description: "(Opcional) Drena manualmente as submissões enviadas para o inbox editorial (`diariaeditor@gmail.com`) e anexa em `data/inbox.md`. O Stage 1 de `/diaria-1-pesquisa-agy` e `/diaria-edicao-agy` já faz isso sozinho — use para recuperar submissões depois de renovar o token Google (`oauth-setup.ts`), pré-visualizar o que entra na próxima edição, ou depurar."
+description: "(Opcional) Drena manualmente as submissões enviadas para o inbox editorial e anexa em `data/inbox.md`. O Stage 1 de `/diaria-1-pesquisa-agy` e `/diaria-edicao-agy` já faz isso sozinho — use para recuperar submissões depois de renovar o token Google (`oauth-setup.ts`), pré-visualizar o que entra na próxima edição, ou depurar."
 ---
 
 <!-- Gerado por scripts/generate-agy-skills.ts. Não editar à mão. -->

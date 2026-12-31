@@ -42,6 +42,11 @@ test("nome ganha o sufixo e a description sobrevive a dois-pontos e aspas", () =
   assert.throws(() => descriptionOf("sem frontmatter"));
 });
 
+test("nenhuma skill gerada leva e-mail na description (#18135)", () => {
+  assert.match(renderAgySkill("x", "o.md", "Remove votos (a@b.com e c@d.com) do ranking (sempre).", ["n"]), /"Remove votos do ranking \(sempre\)\."/);
+  for (const n of Object.keys(AGY_SKILLS)) assert.doesNotMatch(agySkill(n), /[\w.+-]+@[\w-]+\.[a-z]/i, n);
+});
+
 test("regra do agy cabe no limite de 24 KB e entra sempre", () => {
   const p = join(ROOT, ".agents/rules/diaria.md");
   assert.ok(statSync(p).size < 24_000);

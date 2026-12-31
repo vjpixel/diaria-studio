@@ -1,6 +1,6 @@
 ---
 name: diaria-remover-votos-pixel-agy
-description: "Remove os votos do editor (pixel@memelab.com.br e vjpixel@gmail.com) do leaderboard do \"É IA?\", para que testes e curadoria dele não entrem no ranking público. Usa `scripts/purge-leaderboard.ts` (plano via dry-run e execução direta; a invocação é a confirmação). Uso — `/diaria-remover-votos-pixel-agy`."
+description: "Remove os votos do editor do leaderboard do \"É IA?\", para que testes e curadoria dele não entrem no ranking público. Usa `scripts/purge-leaderboard.ts` (plano via dry-run e execução direta; a invocação é a confirmação). Uso — `/diaria-remover-votos-pixel-agy`."
 ---
 
 <!-- Gerado por scripts/generate-agy-skills.ts. Não editar à mão. -->

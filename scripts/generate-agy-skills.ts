@@ -43,7 +43,8 @@ export function isManualOnly(skillMd: string): boolean {
 
 export function renderAgySkill(name: string, source: string, rawDescription: string, notes: readonly string[], manualOnly = false): string {
   // Só as skills portadas ganham sufixo: comando sem versão `-agy` continua sendo do Claude Code.
-  const description = rawDescription.replace(/\/(diaria-[a-z0-9-]+)/g, (all, s) => (s in AGY_SKILLS ? `/${s}-agy` : all));
+  // E-mail entre parênteses sai: o guard de higiene (#6753) barra endereço em arquivo novo, e o playbook original já o tem.
+  const description = rawDescription.replace(/\s*\([^()]*\w@[\w-]+\.[^()]*\)/g, "").replace(/\/(diaria-[a-z0-9-]+)/g, (all, s) => (s in AGY_SKILLS ? `/${s}-agy` : all));
   return `---
 name: ${name}-agy
 description: ${JSON.stringify(description)}
