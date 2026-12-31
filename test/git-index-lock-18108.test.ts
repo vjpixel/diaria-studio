@@ -5,11 +5,11 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn as spawnChild, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdtempSync, openSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describeIndexLock, indexLockNoteFromStderr } from "../scripts/lib/git-index-lock.ts";
+import { describeIndexLock, findIndexLockOwners, indexLockNoteFromStderr, type ProcReader } from "../scripts/lib/git-index-lock.ts";
 import { pullMaster } from "../scripts/pull-master.ts";
 import { createRealTrainRunner } from "../scripts/lib/merge-train-live.ts";
 import { syncCode, type SpawnFn } from "../scripts/lib/git-sync.ts";
@@ -88,14 +88,56 @@ describe("index.lock no pull do checkout principal (#18108)", () => {
     }
   });
 
+  it("git ocioso no checkout sem o lock aberto: nem EM USO nem órfão, sem espera indefinida", linuxOnly, async () => {
+    const { base, local, lock } = setup(2 * HOUR);
+    const idle = spawnChild("git", ["cat-file", "--batch"], { cwd: local, stdio: ["pipe", "ignore", "ignore"], env: gitEnv() });
+    try {
+      await new Promise((ok) => idle.once("spawn", ok));
+      await new Promise((ok) => setTimeout(ok, 200));
+      const msg = describeIndexLock(lock)!;
+      assert.match(msg, new RegExp(`PID ${idle.pid} \`git cat-file\``));
+      assert.match(msg, /pode ou não ser o dono.*não adianta esperar.*mv "/);
+      assert.doesNotMatch(msg, /EM USO|ÓRFÃO/);
+      assert.ok(existsSync(lock));
+    } finally {
+      idle.kill();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  for (const denied of ["cwd", "fd"]) {
+    it(`git de outro usuário (${denied} com EACCES): não deu para conferir, nunca órfão`, () => {
+      const { base, lock } = setup(2 * HOUR);
+      const eacces = () => {
+        throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+      };
+      const proc: ProcReader = {
+        readdir: (p) => (p === "/proc" ? ["4242"] : denied === "fd" ? eacces() : []),
+        readlink: () => (denied === "cwd" ? eacces() : "/outro/lugar"),
+        readFile: () => "git\n",
+      };
+      try {
+        assert.equal(findIndexLockOwners(lock, proc, "linux"), null);
+        const msg = describeIndexLock(lock, { findOwners: (p) => findIndexLockOwners(p, proc, "linux") })!;
+        assert.match(msg, /não deu para conferir/);
+        assert.doesNotMatch(msg, /ÓRFÃO/);
+        // Processo ilegível que não é git não vira dúvida.
+        const other: ProcReader = { ...proc, readFile: () => "sshd\n" };
+        assert.deepEqual(findIndexLockOwners(lock, other, "linux"), { open: [], inCheckout: [] });
+      } finally {
+        rmSync(base, { recursive: true, force: true });
+      }
+    });
+  }
+
   it("recente ou sem como conferir o dono: não afirma que é órfão", () => {
     const { base, lock } = setup(10_000);
     try {
-      assert.match(describeIndexLock(lock, { findOwners: () => [] })!, /recente.*Espere/);
+      assert.match(describeIndexLock(lock, { findOwners: () => ({ open: [], inCheckout: [] }) })!, /recente.*Espere/);
       const unknown = describeIndexLock(lock, { findOwners: () => null })!;
       assert.match(unknown, /não deu para conferir/);
       assert.doesNotMatch(unknown, /ÓRFÃO/);
-      assert.match(indexLockNoteFromStderr(`fatal: Unable to create '${lock}': File exists.`, { findOwners: () => [42] })!, /EM USO.*PID\(s\) 42/);
+      assert.match(indexLockNoteFromStderr(`fatal: Unable to create '${lock}': File exists.`, { findOwners: () => ({ open: [42], inCheckout: [] }) })!, /EM USO.*PID\(s\) 42/);
     } finally {
       rmSync(base, { recursive: true, force: true });
     }

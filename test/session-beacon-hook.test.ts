@@ -22,23 +22,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { childClosed } from "./_helpers/child-closed.ts";
 
-/**
- * #18114: no Windows o rename falha enquanto outro processo (o beacon do teste)
- * tem o destino aberto. Só esses códigos repetem, e com limite.
- */
-function renameRetrying(from: string, to: string): void {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      renameSync(from, to);
-      return;
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (attempt >= 50 || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) throw e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-    }
-  }
-}
-
 import {
   BEACON_KIND,
   COORDINATOR_KIND_PREFIXES,
@@ -69,6 +52,23 @@ import {
   drainHookRunLogSpool, persistHookRunLog, spoolHookRunLogLine, MAX_SPOOLED,
 } from "../.claude/hooks/lib/hook-run-log.mjs";
 import { logHookBlock } from "../.claude/hooks/lib/hook-block-log.mjs";
+
+/**
+ * #18114: no Windows o rename falha enquanto outro processo (o beacon do teste)
+ * tem o destino aberto. Só esses códigos repetem, e com limite.
+ */
+function renameRetrying(from: string, to: string): void {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (attempt >= 50 || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+}
 
 describe("#17681: freio do lançamento no processo do hook", () => {
   const job = { sessionId: "freio", branch: "b", newPaths: [] as string[], verb: null as string | null };

@@ -12,8 +12,18 @@ import { basename, dirname, sep } from "node:path";
 /** Abaixo disto o lock pode ser de um git que o diagnóstico não enxergou. */
 export const INDEX_LOCK_OLD_MS = 5 * 60_000;
 
-/** PIDs donos; `[]` = nenhum achado; `null` = não deu para conferir. */
-export type IndexLockOwnerFinder = (lockPath: string) => number[] | null;
+/**
+ * `open`: processos com o lock aberto (donos). `inCheckout`: `git` rodando no
+ * checkout sem o arquivo aberto (indício, não prova: `cat-file --batch`, pager
+ * do log e `fsmonitor--daemon` ficam ali sem tocar o índice).
+ */
+export interface IndexLockOwners {
+  open: number[];
+  inCheckout: { pid: number; command: string }[];
+}
+
+/** `null` = não deu para conferir. */
+export type IndexLockOwnerFinder = (lockPath: string) => IndexLockOwners | null;
 
 export interface IndexLockDeps {
   now?: () => number;
@@ -32,55 +42,104 @@ function workdirOf(lockPath: string): string {
   }
 }
 
+/** Leituras de `/proc`; injetável para teste. */
+export interface ProcReader {
+  readdir: (path: string) => string[];
+  readlink: (path: string) => string;
+  readFile: (path: string) => string;
+}
+
+const realProc: ProcReader = {
+  readdir: (p) => readdirSync(p),
+  readlink: (p) => readlinkSync(p),
+  readFile: (p) => readFileSync(p, "utf8"),
+};
+
+/** Só `git {subcomando}`: os demais argumentos podem trazer URL com credencial. */
+function gitCommandLabel(cmdline: string): string {
+  const args = cmdline.split("\0").slice(1);
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "-c" || args[i] === "-C") i++;
+    else if (args[i] && !args[i].startsWith("-")) return `git ${args[i]}`;
+  }
+  return "git";
+}
+
+const isDenied = (e: unknown): boolean => ["EACCES", "EPERM"].includes((e as NodeJS.ErrnoException).code ?? "");
+
 /**
- * Dono = processo com o lock aberto, ou processo `git` com cwd no mesmo
- * checkout (os worktrees em `.claude/worktrees/` têm índice próprio e não
- * contam). Só Linux (`/proc`), e só enxerga processos do mesmo usuário.
+ * Só Linux (`/proc`). `git` que não dá para ler (outro usuário) e nenhum outro
+ * indício → `null`, nunca "sem dono". Os worktrees em `.claude/worktrees/` têm
+ * índice próprio e não contam.
  */
-export const findIndexLockOwners: IndexLockOwnerFinder = (lockPath) => {
-  if (process.platform !== "linux") return null;
+export function findIndexLockOwners(
+  lockPath: string,
+  proc: ProcReader = realProc,
+  platform: NodeJS.Platform = process.platform,
+): IndexLockOwners | null {
+  if (platform !== "linux") return null;
   let pids: string[];
   let target: string;
   let workdir: string;
   try {
-    pids = readdirSync("/proc").filter((d) => /^\d+$/.test(d));
+    pids = proc.readdir("/proc").filter((d) => /^\d+$/.test(d));
     target = realpathSync(lockPath);
     workdir = realpathSync(workdirOf(lockPath));
   } catch {
     return null;
   }
   const nested = `${workdir}${sep}.claude${sep}worktrees${sep}`;
-  const owners: number[] = [];
+  const owners: IndexLockOwners = { open: [], inCheckout: [] };
+  let unreadableGit = false;
   for (const pid of pids) {
-    // Processo que morreu no meio ou de outro usuário: cada leitura falha sozinha.
+    // `comm` é legível mesmo em processo de outro usuário; falha = processo que morreu.
+    let comm = "";
+    try {
+      comm = proc.readFile(`/proc/${pid}/comm`).trim();
+    } catch {
+      /* morreu */
+    }
+    // `git` e `git-*`; não `gitstatusd` nem outro daemon de prompt, que mora no checkout.
+    const isGit = /^git(-|$)/.test(comm);
+    const denied = (e: unknown) => {
+      if (isGit && isDenied(e)) unreadableGit = true;
+    };
     let holds = false;
     try {
-      holds = readdirSync(`/proc/${pid}/fd`).some((fd) => {
+      holds = proc.readdir(`/proc/${pid}/fd`).some((fd) => {
         try {
-          return readlinkSync(`/proc/${pid}/fd/${fd}`) === target;
-        } catch {
+          return proc.readlink(`/proc/${pid}/fd/${fd}`) === target;
+        } catch (e) {
+          denied(e);
           return false;
         }
       });
-    } catch {
-      /* sem permissão */
+    } catch (e) {
+      denied(e);
     }
-    if (!holds) {
-      try {
-        const cwd = readlinkSync(`/proc/${pid}/cwd`);
-        holds =
-          // `git` e `git-*`; não `gitstatusd` nem outro daemon de prompt, que mora no checkout.
-          /^git(-|$)/.test(readFileSync(`/proc/${pid}/comm`, "utf8").trim()) &&
-          (cwd === workdir || cwd.startsWith(`${workdir}${sep}`)) &&
-          !`${cwd}${sep}`.startsWith(nested);
-      } catch {
-        /* sem permissão */
+    if (holds) {
+      owners.open.push(Number(pid));
+      continue;
+    }
+    if (!isGit) continue;
+    try {
+      const cwd = proc.readlink(`/proc/${pid}/cwd`);
+      if ((cwd === workdir || cwd.startsWith(`${workdir}${sep}`)) && !`${cwd}${sep}`.startsWith(nested)) {
+        let command = comm;
+        try {
+          command = gitCommandLabel(proc.readFile(`/proc/${pid}/cmdline`));
+        } catch {
+          /* fica o comm */
+        }
+        owners.inCheckout.push({ pid: Number(pid), command });
       }
+    } catch (e) {
+      denied(e);
     }
-    if (holds) owners.push(Number(pid));
   }
+  if (unreadableGit && owners.open.length === 0 && owners.inCheckout.length === 0) return null;
   return owners;
-};
+}
 
 function formatAge(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -100,11 +159,19 @@ export function describeIndexLock(lockPath: string, deps: IndexLockDeps = {}): s
   const ageMs = (deps.now ?? Date.now)() - mtimeMs;
   const head = `${lockPath} (idade ${formatAge(ageMs)})`;
   const owners = (deps.findOwners ?? findIndexLockOwners)(lockPath);
-  if (owners && owners.length > 0) {
-    return `index.lock EM USO: ${head}, PID(s) ${owners.join(", ")}. Não mexa no arquivo: espere o git terminar e rode de novo.`;
+  if (owners && owners.open.length > 0) {
+    return `index.lock EM USO: ${head}, PID(s) ${owners.open.join(", ")}. Não mexa no arquivo: espere o git terminar e rode de novo.`;
   }
-  const how = `confira que nenhum git roda neste checkout e mova o arquivo (mv "${lockPath}" "${lockPath}.orfao"), depois rode de novo.`;
+  const how = `confira que nenhum git está escrevendo neste checkout e só então mova o arquivo (mv "${lockPath}" "${lockPath}.orfao"), depois rode de novo.`;
   if (owners === null) return `index.lock presente: ${head}; não deu para conferir o processo dono. Antes de mexer, ${how}`;
+  if (owners && owners.inCheckout.length > 0) {
+    const list = owners.inCheckout.map((o) => `PID ${o.pid} \`${o.command}\``).join(", ");
+    return (
+      `index.lock presente: ${head}; há git rodando neste checkout (${list}) sem o arquivo aberto, e pode ou não ser o dono. ` +
+      `Confira o que esse processo faz: se não for escrever no índice (leitor parado, pager, monitor), não adianta esperar por ele; ` +
+      `${how}`
+    );
+  }
   if (ageMs < INDEX_LOCK_OLD_MS) {
     return `index.lock recente: ${head}, sem processo dono visível. Espere alguns minutos e rode de novo antes de mexer nele.`;
   }
