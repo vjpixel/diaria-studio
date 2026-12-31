@@ -164,4 +164,21 @@ describe("#18127 — edição de origem Kit aponta pra diar.ia.br/p", () => {
     ];
     assert.equal(makeAnnualEditionUrlResolver(posts)("261105"), "https://diar.ia.br/p/materia-x");
   });
+
+  it("probe Kit não público não vence a edição real da mesma data", () => {
+    const posts = [
+      post({ origin: "kit", public: false, slug: "probe-rodape", web_url: "https://diariabr.kit.com/posts/probe-rodape", publish_date: date }),
+      post({ slug: "materia-x", web_url: "https://diar.ia.br/p/materia-x", publish_date: date }),
+    ];
+    assert.equal(makeAnnualEditionUrlResolver(posts)("261105"), "https://diar.ia.br/p/materia-x");
+  });
+
+  it("slug Kit longo é cortado como o da página do site", () => {
+    const slug = "google-pode-usar-seus-dados-do-photos-para-direcionar-anuncios";
+    const posts = [post({ origin: "kit", slug, web_url: `https://diariabr.kit.com/posts/${slug}`, publish_date: date })];
+    assert.equal(
+      makeAnnualEditionUrlResolver(posts)("261105"),
+      "https://diar.ia.br/p/google-pode-usar-seus-dados-do-photos-para-direcionar",
+    );
+  });
 });
