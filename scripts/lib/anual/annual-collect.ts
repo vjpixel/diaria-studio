@@ -74,6 +74,7 @@ export type AnnualMonthSource = "edicoes-locais" | "cache-html" | "cache-html-le
 export interface AnnualMonthReport {
   month: string;
   source: AnnualMonthSource;
+  /** Datas distintas com pelo menos um destaque (#18123), não posts. */
   editions_found: number;
   destaques_found: number;
   destaques_selected: number;
@@ -241,7 +242,7 @@ export function groupPostsByMonth(
 }
 
 /** Identidade de artigo pro dedup por URL — sem querystring de tracking, `www.` e barra final. */
-function normDestaqueUrl(url: string): string {
+export function normDestaqueUrl(url: string): string {
   try {
     const u = new URL(url);
     for (const k of [...u.searchParams.keys()]) if (/^utm_|^ref$|^via$/i.test(k)) u.searchParams.delete(k);

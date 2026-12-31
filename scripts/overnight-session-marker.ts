@@ -111,6 +111,7 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { autonomousRefusal } from "./lib/overnight-model-probe-record.ts";
+import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 refuseDryRunEntrypoint(import.meta.url, "overnight-session-marker.ts"); // #17821
 
 /** Fases da rodada (#4450) — ver docblock do topo do arquivo. */
@@ -499,7 +500,8 @@ export function resolveSessionIdOrThrow(
 }
 
 if (isMainModule(import.meta.url)) {
-  const repoRoot = process.cwd();
+  // #18113: o hook do AskUserQuestion lê o marker no checkout principal; gravar no cwd de um worktree o esconde dele.
+  const repoRoot = resolveMainCheckoutRoot();
   const argv = process.argv.slice(2);
   const arg = argv[0];
   const parsed = parseArgs(argv);
