@@ -192,6 +192,24 @@ if (process.env.FAKE_CONFIG) { const ler = fs.readFileSync; fs.readFileSync = (p
     assert.match(explicito.avisos.join(), /já tem vertical autorizado/);
   });
 
+  it("#18162: último horário de hoje ocupado não vira imediato num horário passado (fila e plano)", () => {
+    const c = cenario();
+    c.episodio("ia-em-1-minuto", "Agentes");
+    c.corte("retrospectiva-2026-3", "270113", "17:30");
+    const tarde = "2027-01-13T16:00:00Z"; // 13:00 BRT
+    const item = c.cli(tarde).itens[0];
+    assert.deepEqual([item.date, item.at, item.imediato], ["270114", "12:00", false]);
+    const plano = c.cli(tarde, "--serie", "ia-em-1-minuto", "--episodio", "1");
+    assert.deepEqual([plano.date, plano.at], ["270114", "12:00"]);
+  });
+
+  it("#18162: sem horário futuro hoje e nada ocupado, a fila segue com imediato", () => {
+    const c = cenario();
+    c.episodio("ia-em-1-minuto", "Agentes");
+    const item = c.cli("2027-01-05T21:00:00Z").itens[0]; // 18:00 BRT
+    assert.deepEqual([item.date, item.at, item.imediato], ["270105", "17:30", true]);
+  });
+
   it("--date explícito numa data vencida não promete horário livre", () => {
     const c = cenario();
     c.episodio(SLUG, "Agentes");

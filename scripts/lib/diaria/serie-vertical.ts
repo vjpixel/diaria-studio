@@ -660,7 +660,9 @@ export function gradeSlotOnDate(date: string, grade: readonly string[], previous
  * primeiro horário da grade depois de `after` (o item anterior, ou o último
  * autorizado). Hoje: o primeiro horário que ainda não passou; se todos os
  * livres de hoje já passaram, o último deles com `imediato` (o editor pediu
- * "publica o de hoje", não pula para amanhã, #15401).
+ * "publica o de hoje", não pula para amanhã, #15401). Exceção (#18162): com
+ * horário futuro de hoje em `taken`, não há `imediato` e a fila segue para o
+ * dia seguinte.
  */
 export function nextQueueSlot(input: { grade: readonly string[]; after: GradeSlot | null; from: string; now: Date; taken?: readonly (GradeSlot & { slug: string })[] }): { date: string; at: string; imediato: boolean } {
   const { aammdd: today, minutes } = brtNow(input.now);
@@ -670,7 +672,10 @@ export function nextQueueSlot(input: { grade: readonly string[]; after: GradeSlo
     if (!livres.length) continue;
     if (d !== today) return { date: d, at: livres[0]!, imediato: false };
     const futuro = livres.find((at) => minutes < hhmmMinutes(at));
-    return futuro ? { date: d, at: futuro, imediato: false } : { date: d, at: livres[livres.length - 1]!, imediato: true };
+    if (futuro) return { date: d, at: futuro, imediato: false };
+    // #18162: já há vertical mais tarde hoje (mesmo fora da grade): publicar agora furaria a vez dele.
+    if ((input.taken ?? []).some((t) => t.date === d && t.at !== null && minutes < hhmmMinutes(t.at))) continue;
+    return { date: d, at: livres[livres.length - 1]!, imediato: true };
   }
   throw new Error(`grade ${input.grade.join(", ")} sem horário livre em ${GRADE_MAX_DAYS} dias`);
 }
