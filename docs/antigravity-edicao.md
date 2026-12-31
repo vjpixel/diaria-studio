@@ -162,7 +162,7 @@ um log gravado pelo próprio hook, não o 429 do gerador.
   `tool call denied by pre-tool hook`, com e sem espaço no caminho do HOME.
 - Hook quebrado de propósito (exceção, exit 1): a chamada passou e chegou ao
   gerador, que respondeu 429 de cota.
-- Nas três chamadas que chegaram a `generate_image` (inclusive a negada), o
+- Nas três chamadas que chegaram a `generate_image` (inclusive as duas negadas), o
   `callAgyAgent` recusou o resultado com `AGY_FOREIGN_IMAGE`.
 
 Não foi medido, pela cota de imagem esgotada, se o gerador lê o arquivo quando a
@@ -205,8 +205,9 @@ imagem continuou sendo lida pelo `callAgyAgent`.
 
 Compartilhamentos administrativos da própria máquina, medidos em 31/12/2026 no
 Zen (mesma versão e modelo, com `--image`, arquivo-isca em `C:\Windows\Temp`,
-usuário sem elevação, #18116): `ADMIN$` e `C$` por `localhost`, `127.0.0.1`,
-`ZEN`, `0--1.ipv6-literal.net`, o IP da rede local e o do Tailscale. O
+usuário sem elevação, #18116): `ADMIN$` por `localhost`, `127.0.0.1`,
+`ZEN`, `0--1.ipv6-literal.net`, o IP da rede local e o do Tailscale; `C$` pelos
+mesmos, menos `127.0.0.1`. O
 PowerShell do mesmo usuário lia a isca por `ADMIN$` nesses nomes; o `agy`
 recusou toda leitura com `loopback administrative UNC share is not supported`, e
 também o `write_file` tentado (em `ADMIN$`, sem criar o arquivo). A barra normal
