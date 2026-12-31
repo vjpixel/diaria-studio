@@ -6,6 +6,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { checkGeneratorCalls, denyImageGenerator } from "./agy-generator-guard.ts";
 import { createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./antigravity-env.js";
 import { runWithTreeKill } from "./tree-kill.js";
 import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
@@ -98,25 +99,44 @@ export function parseTopicGroups(stdout: string, texts: string[]): number[][] {
   return groups as number[][];
 }
 
-async function realRunner(args: string[], input: string): Promise<AgyRunResult> {
-  if (isTestSuite()) throw new Error(testSuiteRefusalMessage("agy (topic-cluster)"));
+/** O que os testes trocam em `runTopicAgy`; na suíte, sem os dois a chamada é recusada. */
+export interface TopicAgyDeps {
+  run?: typeof runWithTreeKill;
+  isolate?: typeof createIsolatedHome;
+}
+
+/** Caminho de produção: `generate_image` negado por hook e o registro conferido depois (#18053). */
+export async function runTopicAgy(args: string[], input: string, deps: TopicAgyDeps = {}): Promise<AgyRunResult> {
+  if (isTestSuite() && !(deps.run && deps.isolate)) throw new Error(testSuiteRefusalMessage("agy (topic-cluster)"));
   const cwd = mkdtempSync(join(tmpdir(), "agy-topic-"));
   const cleanupCwd = trackTempDir(cwd);
   let isolated: ReturnType<typeof createIsolatedHome> | undefined;
   try {
-    isolated = createIsolatedHome(sanitizedEnv(process.env));
-    return await runWithTreeKill("agy", args, {
+    isolated = (deps.isolate ?? createIsolatedHome)(sanitizedEnv(process.env));
+    denyImageGenerator(isolated.home);
+    const runAgy = deps.run ?? runWithTreeKill; // nome com `run`: o guard #17774 acha a chamada
+    const result = await runAgy("agy", args, {
       cwd, input, timeoutMs: AGY_TIMEOUT_S * 1000 + KILL_GRACE_MS, env: isolated.env,
       // Resposta completa encerra: um neto com o stdout aberto a transformaria em timeout.
       isDone: (out) => findResult(out) !== undefined,
     });
+    if (result.error?.code === "ENOENT") return result;
+    const { foreign, unverified } = checkGeneratorCalls(isolated.home, cwd);
+    // Processo que não terminou bem pode nem ter criado o registro.
+    if (unverified && !(result.error && unverified === "registro ausente")) {
+      console.error(`[aviso] ImagePaths do gerador não conferido por inteiro (topic-agy): ${unverified} (#18053)`);
+    }
+    if (foreign.length) {
+      throw new Error(`AGY_FOREIGN_IMAGE: generate_image foi chamado com arquivo de fora desta execução: ${foreign.join(", ").slice(0, 120)}; agrupamento recusado`);
+    }
+    return result;
   } finally {
     isolated?.cleanup();
     cleanupCwd();
   }
 }
 
-export async function groupTopicsWithAgy(texts: string[], run: AgyRunner = realRunner): Promise<number[][]> {
+export async function groupTopicsWithAgy(texts: string[], run: AgyRunner = runTopicAgy): Promise<number[][]> {
   if (texts.filter((t) => t.trim()).length < 2) return [];
   const input = JSON.stringify({ event: "user", message: { role: "user", content: buildTopicPrompt(texts) } }) + "\n";
   const r = await run(buildTopicArgs(), input);

@@ -7,6 +7,7 @@ import path from "node:path";
 import sharp from "sharp";
 // @ts-expect-error — módulo JS sem tipos
 import { generateWithAntigravity, IMAGE_CALLS_LEDGER } from "../scripts/antigravity-image.js";
+import { portraitRefusal } from "../scripts/lib/retrato-publico.ts";
 
 const CONVERSATION = "11111111-1111-4111-8111-111111111111";
 const CALL = JSON.stringify({ tool_calls: [{ name: "generate_image", args: { Prompt: "segredo do prompt" } }] });
@@ -66,6 +67,18 @@ describe("#17804 — chamadas ao gerador por imagem", () => {
       assert.equal(r.lines[0].calls_seen, seen);
     });
   }
+
+  it("REFERENCE_FAILED no meio de resposta longa: a marca sobrevive ao corte (#18072)", async () => {
+    for (const [reason, tag] of [["could not read the file", "falhou"], ["blocked by content policy", "recusa"]] as const) {
+      const response = `${"preâmbulo ".repeat(40)}REFERENCE_FAILED: ${reason} ${"explicação ".repeat(40)}`;
+      const run = async () => ({ status: 0, stdout: JSON.stringify({ status: "SUCCESS", response }) });
+      const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "agy-ref-")), "a.jpg");
+      const error = (await generateWithAntigravity({ positive: "x" }, out, {}, run).then(() => undefined, (e: Error) => e))!;
+      assert.doesNotMatch(error.message, /REFERENCE_FAILED/);
+      assert.ok(error.message.includes(`[agy_referencia=${tag}]`), error.message);
+      assert.equal(portraitRefusal(error), tag === "recusa" ? "recusa" : null);
+    }
+  });
 
   it("timeout e geração sem imagem também registram, com ok: false", async () => {
     const timeout = await generate(`${CALL}\n`, { timeout: true });
