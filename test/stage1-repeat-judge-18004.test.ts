@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apply, buildRepeatPairs, prepare } from "../scripts/stage1-repeat-judge.ts";
+import { apply, buildRepeatPairs, pastLookup, prepare } from "../scripts/stage1-repeat-judge.ts";
 
 // Itens reais da edição 261231.
 const G = "https://canaltech.com.br/inteligencia-artificial/hackers-invadem-google/";
@@ -32,16 +32,33 @@ const themeCheck = {
   ],
 };
 
-function withEdition(fn: (dir: string) => void) {
-  const dir = mkdtempSync(join(tmpdir(), "repeat-judge-"));
+const found = () => ({ url: "https://example.com/antes" });
+
+/** Edição passada: `items` vira o 01-approved.json e `reviewed` o RADAR do 02-reviewed.md. */
+function writePast(root: string, edition: string, items: object[], reviewed?: [string, string][]) {
+  const dir = join(root, edition.slice(0, 4), edition);
+  mkdirSync(join(dir, "_internal"), { recursive: true });
+  writeFileSync(join(dir, "_internal/01-approved.json"), JSON.stringify({ radar: items }));
+  if (!reviewed) return;
+  const body = reviewed.map(([t, u]) => `**[${t}](${u})**\nResumo publicado.`).join("\n\n");
+  writeFileSync(join(dir, "02-reviewed.md"), `**📡 RADAR**\n\n${body}\n`);
+}
+
+function withEdition(fn: (dir: string) => void, current: object = approved) {
+  const root = mkdtempSync(join(tmpdir(), "repeat-judge-"));
   try {
-    mkdirSync(join(dir, "_internal"));
-    writeFileSync(join(dir, "_internal/01-approved.json"), JSON.stringify(approved));
+    const dir = join(root, "2612", "261231");
+    mkdirSync(join(dir, "_internal"), { recursive: true });
+    writeFileSync(join(dir, "_internal/01-approved.json"), JSON.stringify(current));
     writeFileSync(join(dir, "_internal/01-highlight-theme-check.json"), JSON.stringify(themeCheck));
+    for (const [edition, title] of [["261228", "AI generated fake citations"], ["261230", "App do Claude coletava dados"]]) {
+      const url = `https://example.com/${edition}`;
+      writePast(root, edition, [{ url, title }], [[title, url]]);
+    }
     prepare(dir);
     fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }
 const read = (dir: string, f: string) => JSON.parse(readFileSync(join(dir, "_internal", f), "utf8"));
@@ -50,14 +67,14 @@ const writeVerdicts = (dir: string, data: unknown) =>
 
 describe("stage1-repeat-judge (#18004)", () => {
   it("monta pares para os 3 casos da 261231", () => {
-    const pairs = buildRepeatPairs(approved, themeCheck);
+    const pairs = buildRepeatPairs(approved, themeCheck, found);
     assert.deepEqual(pairs.map((p) => [p.a.url, p.b.label]), [[N, "261228"], [T, "261230"], [G, "D1"]]);
   });
 
   it("destaque presente no radar não vira par, nem contra si mesmo", () => {
     const h = { url: "https://openai.com/index/x", title: "An update on security", summary: "OpenAI says." };
     const warn = { full_body_warnings: [{ candidate_url: h.url, matched_edition: "261230", matched_title: "y" }] };
-    assert.deepEqual(buildRepeatPairs({ highlights: [{ article: h }], radar: [h] }, warn), []);
+    assert.deepEqual(buildRepeatPairs({ highlights: [{ article: h }], radar: [h] }, warn, found), []);
   });
 
   it("mesmo aviso nas duas listas gera um par só, com url e texto do passado", () => {
@@ -89,6 +106,56 @@ describe("stage1-repeat-judge (#18004)", () => {
       writeVerdicts(dir, { pairs_id: "velho", verdicts: [] });
       assert.equal(apply(dir).ok, false);
       assert.equal(read(dir, "01-approved.json").radar.length, 4);
+    });
+  });
+
+  it("passado só conta se saiu no 02-reviewed.md, inclusive com título reescrito", () => {
+    const root = mkdtempSync(join(tmpdir(), "repeat-judge-past-"));
+    try {
+      const url = "https://example.com/saiu";
+      writePast(root, "261229",
+        [{ url, title: "Original title" }, { url: "https://example.com/cortado", title: "Cortado no gate" }],
+        [["Título publicado em português", url]]);
+      writePast(root, "261228", [{ url, title: "Sem reviewed" }]);
+      const lookup = pastLookup(join(root, "2612", "261231"));
+      assert.equal(lookup("261229", "Original title")?.url, url);
+      const rewritten = lookup("261229", "Título publicado em português");
+      assert.equal(rewritten?.url, url);
+      assert.match(rewritten?.summary, /Resumo publicado/);
+      assert.equal(lookup("261229", "Cortado no gate"), null);
+      assert.equal(lookup("261228", "Sem reviewed"), null);
+      const warn = { full_body_warnings: [{ candidate_url: O, matched_edition: "261229", matched_title: "Cortado no gate" }] };
+      assert.deepEqual(buildRepeatPairs({ radar: [{ url: O, title: "t" }] }, warn, lookup), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  const allRepeat = (dir: string) => {
+    const list = read(dir, "01-repeat-pairs.json");
+    writeVerdicts(dir, {
+      pairs_id: list.pairs_id,
+      verdicts: list.pairs.map((p: { id: string }) => ({ id: p.id, class: "repeticao", repeats: "a", recommendation: "b" })),
+    });
+  };
+
+  it("não remove item fixado pelo editor nem same_fact_demoted", () => {
+    const [g, n, t, o] = approved.radar;
+    const radar = [{ ...g, editor_submitted: true }, { ...n, flag: "editor_submitted" }, { ...t, same_fact_demoted: true }, o];
+    withEdition((dir) => {
+      allRepeat(dir);
+      assert.deepEqual(apply(dir), { ok: true, removed: 0 });
+      assert.equal(read(dir, "01-approved.json").radar.length, 4);
+    }, { ...approved, radar });
+  });
+
+  it("soma ao 01-same-fact-removed.json existente sem apagar registros", () => {
+    withEdition((dir) => {
+      const before = { bucket: "radar", url: "https://example.com/ja-removido" };
+      writeFileSync(join(dir, "_internal/01-same-fact-removed.json"), JSON.stringify({ removed: [before] }));
+      allRepeat(dir);
+      assert.equal(apply(dir).removed, 3);
+      assert.deepEqual(read(dir, "01-same-fact-removed.json").removed.map((r: { url: string }) => r.url), [before.url, G, N, T]);
     });
   });
 });

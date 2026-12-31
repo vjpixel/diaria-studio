@@ -1902,7 +1902,7 @@ async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: 
         pendingAgentDispatch: [{
           step: "1y repeat-judge (#18004)",
           agent: "dedup-judge",
-          detail: `pairs_path=${out.pairs_path} out_path=${out.out_path} (${out.pairs} par(es)). O Stage 1 NÃO terminou: depois do agente (mesmo se falhar), rodar npx tsx scripts/stage-1-run.ts --phase post-judge --edition ${opts.edition}.`,
+          detail: `pairs_path=${out.pairs_path} out_path=${out.out_path} (${out.pairs} par(es)). O Stage 1 NÃO terminou: depois do agente (mesmo se falhar), rodar npx tsx scripts/stage-1-run.ts --phase post-judge --edition ${opts.edition}${opts.startedAtIso ? ` --started-at ${opts.startedAtIso}` : ""}.`,
           manifestPath: out.pairs_path,
         }],
       });

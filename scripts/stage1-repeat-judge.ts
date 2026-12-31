@@ -19,9 +19,12 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
+import { readPublishedUrls } from "./check-highlight-themes.ts";
 import { extractCompanyMentionsFromUrl } from "./dedup-intra-edition.ts";
 import { applyCliAction, isMainModule, parseArgs, refuseDryRunEntrypoint, type CliSpec } from "./lib/cli-args.ts";
+import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
+import { readPastStoryItems } from "./lib/invariant-checks/stage-4/repeticao.ts";
 import { isOfficialLancamentoUrl } from "./lib/launch-heuristics.ts";
 import { isEditorPinned } from "./lib/pool-quality.ts";
 import { SAME_FACT_REMOVABLE_KINDS } from "./lib/same-fact-check.ts";
@@ -44,10 +47,10 @@ function side(label: string, i: Item): DedupSide {
 
 const hasWord = (text: string, w: string) => new RegExp(`(?<![\\p{L}\\p{N}])${w}(?![\\p{L}\\p{N}])`, "u").test(text);
 
-/** Item de edição passada (url e resumo); null = o juiz fica só com o título. */
+/** Item PUBLICADO de edição passada; null = não saiu (ou não dá para provar) e não vira par. */
 export type PastLookup = (edition: string, title: string) => Item | null;
 
-export function buildRepeatPairs(approved: Item, themeCheck: Item | null, past: PastLookup = () => null): DedupPair[] {
+export function buildRepeatPairs(approved: Item, themeCheck: Item | null, past: PastLookup): DedupPair[] {
   // Os destaques também aparecem nos buckets; não são item do pool.
   const highlightUrls = new Set(
     ((approved.highlights ?? []) as Item[]).map((h) => canonicalize(String(art(h).url ?? h.url ?? ""))),
@@ -73,12 +76,12 @@ export function buildRepeatPairs(approved: Item, themeCheck: Item | null, past: 
     seen.add(key);
     const hit = w.url ? pool.get(canonicalize(w.url)) : undefined;
     if (!hit) continue;
+    // Item cortado no cap ou no gate 4 nunca chegou ao leitor.
+    const published = past(w.matched_edition, w.matched_title);
+    if (!published) continue;
     add({
       scope: "past", shared: [], a: side(hit.bucket, hit.item),
-      b: {
-        ...side(w.matched_edition, past(w.matched_edition, w.matched_title) ?? {}),
-        edition: w.matched_edition, title: w.matched_title,
-      },
+      b: { ...side(w.matched_edition, published), edition: w.matched_edition, title: w.matched_title },
     });
   }
 
@@ -98,11 +101,30 @@ export function buildRepeatPairs(approved: Item, themeCheck: Item | null, past: 
   return pairs;
 }
 
-function pastLookup(editionDir: string): PastLookup {
+/**
+ * O aviso traz o título do `01-approved.json` (vale só se a URL está no
+ * `02-reviewed.md`) ou o publicado, reescrito, do próprio `02-reviewed.md`.
+ */
+export function pastLookup(editionDir: string): PastLookup {
+  const current = resolve(editionDir);
+  const aammdd = basename(current);
+  const parent = dirname(current);
+  const root = basename(parent) === aammdd.slice(0, 4) ? dirname(parent) : parent;
+  const dirs = enumerateEditionDirs(root);
+  // Folga sobre as janelas dos avisos (até 10 edições).
+  const published = readPastStoryItems(root, aammdd, 30);
   return (edition, title) => {
-    const data = readJsonOrNull<Item>(resolve(editionDir, "../..", edition.slice(0, 4), edition, "_internal/01-approved.json"));
-    const items = ["highlights", "radar", "lancamento", "use_melhor", "video"].flatMap((k) => (data?.[k] ?? []) as Item[]);
-    return items.find((i) => art(i).title === title) ?? null;
+    const dir = dirs.get(edition);
+    const urls = dir ? readPublishedUrls(dir) : null;
+    if (!dir || !urls) return null;
+    const data = readJsonOrNull<Item>(resolve(dir, "_internal/01-approved.json"))
+      ?? readJsonOrNull<Item>(resolve(dir, "01-approved.json"));
+    const approved = ["highlights", "radar", "lancamento", "use_melhor", "video"]
+      .flatMap((k) => (data?.[k] ?? []) as Item[])
+      .find((i) => String(art(i).title ?? i.title ?? "").trim() === title
+        && urls.has(canonicalize(String(art(i).url ?? i.url ?? ""))));
+    if (approved) return approved;
+    return published.find((i) => i.aammdd === edition && i.title.trim() === title) ?? null;
   };
 }
 
