@@ -1257,6 +1257,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
       let postDetail: string | null = null;
       let sentinelMissing = false;
       if (preGate) {
+        // #18023 não se aplica aqui: o pré-gate não grava sentinela.
         // #14034: o pré-gate tem de deixar o marcador e NUNCA o sentinel do
         // Stage 4 (que só o `sim` do editor escreve, §4e).
         const st = stage4PregateState(editionDir, assertSentinelFn, checkPregateFn);
@@ -1268,7 +1269,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
       } else {
         const after = assertSentinelFn(editionDir, stage);
         if (!after.ok) {
-          sentinelMissing = after.reason !== "outputs_missing";
+          sentinelMissing = after.reason === "sentinel_missing";
           postDetail =
             after.reason === "outputs_missing"
               ? `outputs declarados ausentes: ${after.missingOutputs.join(", ")}`
@@ -1292,6 +1293,15 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
         const tailFile = sentinelMissing ? saveMissingSentinelTail(editionDir, stage, attempt, diagnosticText) : null;
         if (tailFile) onProgress(`⚠ Stage ${stage}: saída 0 sem sentinela — fim da saída em ${tailFile}`);
         else if (sentinelMissing) onProgress(`⚠ Stage ${stage}: saída 0 sem sentinela — não consegui gravar o fim da saída`);
+        if (sentinelMissing) {
+          // Run-log: sem ele, um retry que dá certo não deixa rastro da reincidência.
+          try {
+            const message = `stage ${stage} saiu 0 sem sentinela (tentativa ${attempt})${tailFile ? ` — ${tailFile}` : ""}`;
+            logEvent({ edition: aammdd, stage, agent: "edition-stage-runner", level: "warn", message }, repoRootAbs);
+          } catch {
+            // o aviso no progresso já saiu
+          }
+        }
         const backgroundWait = shouldRetryBackgroundWait(diagnosticText, stdoutText);
         // #18023: estouro de turnos também não repete aqui (mesmo teto, mesmo custo).
         const retryMissing = sentinelMissing && !hitMaxTurns(stdoutText);
@@ -1319,7 +1329,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
           exitCode: 1,
           durationMs: nowMs() - startedAt,
           authFailure: AUTH_FAILURE_RE.test(failureSignal(diagnosticText)),
-          failureTail: `stage ${stage} saiu com código 0 mas não completou — ${detail}${runMeta ? ` | ${runMeta}` : ""}${denials ? ` | ${denials}` : ""}${pollingPart} | últimas linhas de stdout: ${tail}`,
+          failureTail: `stage ${stage} saiu com código 0 mas não completou — ${detail}${runMeta ? ` | ${runMeta}` : ""}${denials ? ` | ${denials}` : ""}${pollingPart}${tailFile ? ` | fim da saída em ${tailFile}` : ""} | últimas linhas de stdout: ${tail}`,
         };
         break;
       }

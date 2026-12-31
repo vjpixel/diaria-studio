@@ -4,7 +4,7 @@
  */
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runEditionStages, STAGE_PLAN } from "../scripts/lib/edition-stage-runner.ts";
@@ -53,4 +53,32 @@ describe("#18023 saída 0 sem sentinela", () => {
     assert.match(result.outcomes[0].failureTail ?? "", /sentinela não foi escrita/);
     assert.match(log, /chamada 1[\s\S]*chamada 2/);
   });
+
+  for (const reason of ["outputs_missing", "sentinel_malformed"] as const) {
+    it(`${reason} (sentinela em disco) não repete nem grava o log`, () => {
+      const editionDir = mkdtempSync(join(tmpdir(), "stage-18023-"));
+      dirs.push(editionDir);
+      let calls = 0;
+      const result = runEditionStages({
+        aammdd: "261231",
+        repoRootAbs: editionDir,
+        editionDir,
+        env: {},
+        resolveClaudeBin: () => "/fake/bin/claude",
+        plan: STAGE_PLAN.filter((s) => s.stage === 2),
+        execFn: (() => {
+          calls++;
+          return "fim";
+        }) as unknown as typeof import("node:child_process").execFileSync,
+        assertSentinelFn: () =>
+          reason === "outputs_missing"
+            ? { ok: false, reason, missingOutputs: ["02-reviewed.md"] }
+            : { ok: false, reason, detail: "json inválido" },
+        onProgress: () => {},
+      });
+      assert.equal(calls, 1);
+      assert.equal(result.exitCode, 1);
+      assert.equal(existsSync(join(editionDir, "_internal", "stage-2-sem-sentinela.log")), false);
+    });
+  }
 });
