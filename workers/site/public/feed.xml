@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Wed, 30 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Thu, 31 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Invasão ao Google rouba código do Gemini 4</title>
+      <link>https://diar.ia.br/p/invasao-ao-google-rouba-codigo-do-gemini-4</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/invasao-ao-google-rouba-codigo-do-gemini-4</guid>
+      <pubDate>Thu, 31 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Chefe da Meta chama humanos de &quot;estúpidos&quot; em áudio | Singapura acusa Megaspeed de fraude com chips Nvidia</description>
+    </item>
     <item>
       <title>Anthropic confirma: Claude coletou dados do seu PC</title>
       <link>https://diar.ia.br/p/anthropic-confirma-claude-coletou-dados-do-seu-pc</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/meta-admite-que-seus-oculos-gravaram-sem-comando</guid>
       <pubDate>Mon, 19 Oct 2026 09:00:00 GMT</pubDate>
       <description>Itaú põe GPT na conta de 300 mil clientes | NVIDIA põe agente para rodar no seu PC, sem nuvem</description>
-    </item>
-    <item>
-      <title>RH da Riachuelo cria sistema em 12 dias sem código</title>
-      <link>https://diar.ia.br/p/rh-da-riachuelo-cria-sistema-em-12-dias-sem-codigo</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/rh-da-riachuelo-cria-sistema-em-12-dias-sem-codigo</guid>
-      <pubDate>Fri, 16 Oct 2026 09:00:00 GMT</pubDate>
-      <description>Editoras não conseguem provar que livro é humano | ChatGPT fez mal a crianças, acusam 8 estados dos EUA</description>
     </item>
   </channel>
 </rss>
