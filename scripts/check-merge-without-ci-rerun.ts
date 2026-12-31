@@ -48,7 +48,13 @@ export interface Result {
 
 export const EXIT_CODES = { dispensa: 0, "nao-dispensa": 1, erro: 2 } as const;
 
-export function runGate(pr: number, head: string, validatedBase: string, run: Runner): Result {
+export function runGate(
+  pr: number,
+  head: string,
+  validatedBase: string,
+  run: Runner,
+  parse?: Parameters<typeof diffRefusals>[3],
+): Result {
   let currentBase: string | null = null;
   const done = (verdict: Result["verdict"], reasons: string[]): Result => ({
     verdict,
@@ -112,7 +118,7 @@ export function runGate(pr: number, head: string, validatedBase: string, run: Ru
 
     const prEntries = parseRawDiff(ok("git", ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", mergeBases[0], head]));
     const basePaths = ok("git", ["diff", "--name-only", "-z", "--no-renames", validatedBase, remote]).split("\0").filter(Boolean);
-    const reasons = diffRefusals(prEntries, basePaths, (oid) => ok("git", ["cat-file", "blob", oid]));
+    const reasons = diffRefusals(prEntries, basePaths, (oid) => ok("git", ["cat-file", "blob", oid]), parse);
     return done(reasons.length === 0 ? "dispensa" : "nao-dispensa", reasons);
   } catch (e) {
     return done("erro", [(e as Error).message]);

@@ -130,6 +130,14 @@ describe("runGate (git real, gh fake)", () => {
     assert.equal(gate(okHead, { statusCheckRollup: null }).verdict, "erro");
   });
 
+  it("processo do parser que falha sai como erro, não nao-dispensa", () => {
+    const r = runGate(7, okHead, validated, runner(view(okHead)), () => {
+      throw new Error("spawn do parser falhou");
+    });
+    assert.equal(r.verdict, "erro");
+    assert.match(r.reasons.join("; "), /spawn do parser falhou/);
+  });
+
   it("main: exit 0/1/2 e uso estrito", () => {
     const log = console.log;
     console.log = () => {};

@@ -57,9 +57,13 @@ export function isDocPath(path: string): boolean {
   return path === "README.md" || (path.startsWith("docs/") && path.endsWith(".md"));
 }
 
-/** Diretivas de ferramenta e marcadores que guards/testes leem em comentário. */
+/**
+ * Diretivas de ferramenta e marcadores que guards/testes leem em comentário.
+ * `@palavra:` e `@palavra-composta` são genéricos (`@uso-manual:`,
+ * `@one-off-validity:` e os que vierem): recusar demais é o lado aceito.
+ */
 const DIRECTIVE_RE =
-  /@ts-|eslint|oxlint|biome-ignore|prettier-ignore|\b(?:c8|v8|istanbul)\s+ignore|node:coverage|\bknip\b|[@#]__[A-Z_]+__|source(?:Mapping)?URL|<reference|<amd|@jsx|vite-ignore|webpack[A-Z]|@(?:public|internal|beta|alias|lintignore)\b|<!--|\b[a-z0-9]+(?:-[a-z0-9]+)*-(?:ok|allow|ignore|exempt|skip|intentional|disable)\b|\b[a-z0-9]+-safe:/i;
+  /@[a-z][a-z0-9_-]*:|@[a-z0-9]+(?:-[a-z0-9]+)+\b|\b(?:removal-declaration|no-regression-test)\s*:|@ts-|eslint|oxlint|biome-ignore|prettier-ignore|\b(?:c8|v8|istanbul)\s+ignore|node:coverage|\bknip\b|[@#]__[A-Z_]+__|source(?:Mapping)?URL|<reference|<amd|@jsx|vite-ignore|webpack[A-Z]|@(?:public|internal|beta|alias|lintignore)\b|<!--|\b[a-z0-9]+(?:-[a-z0-9]+)*-(?:ok|allow|ignore|exempt|skip|intentional|disable)\b|\b[a-z0-9]+-safe:/i;
 /** Em JS, JSDoc (`@type`, `@param`) é lido pelo type checker. */
 const JS_DIRECTIVE_RE = /@[a-z]/i;
 
@@ -80,10 +84,16 @@ export interface Fingerprint {
   directives: string[];
 }
 
-/** Tokens (com marca de quebra de linha) e diretivas. Lança se o scanner se perder. */
-export function fingerprint(path: string, source: string): Fingerprint {
+/** O parser leu o arquivo, mas não dá para comparar: recusa, não é erro da ferramenta. */
+class NotComparable extends Error {}
+
+/**
+ * Tokens (com marca de quebra de linha) e diretivas. Lança `NotComparable` se o
+ * scanner se perder; erro de `parse` (processo do parser) passa direto.
+ */
+export function fingerprint(path: string, source: string, parse: typeof parseSource = parseSource): Fingerprint {
   const text = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
-  const sf = parseSource(path, text);
+  const sf = parse(path, text);
 
   // Só o parser sabe se `/` abre uma regex e onde um template recomeça.
   const atomic = new Map<number, number>();
@@ -122,7 +132,7 @@ export function fingerprint(path: string, source: string): Fingerprint {
 
     const atomicEnd = atomic.get(start);
     if (atomicEnd === undefined && (kind === ts.SyntaxKind.Unknown || scanner.isUnterminated())) {
-      throw new Error(`token não reconhecido na posição ${start}`);
+      throw new NotComparable(`token não reconhecido na posição ${start}`);
     }
     let end = scanner.getTokenEnd();
     if (atomicEnd !== undefined) {
@@ -134,24 +144,30 @@ export function fingerprint(path: string, source: string): Fingerprint {
     tokens.push(`${tokens.length > 0 && LINE_BREAK_RE.test(gap) ? "\n" : ""}${text.slice(start, end)}`);
     prevEnd = end;
   }
-  if (hits !== atomic.size) throw new Error(`scanner saiu de sincronia com o parser (${hits}/${atomic.size} literais)`);
+  if (hits !== atomic.size) throw new NotComparable(`scanner saiu de sincronia com o parser (${hits}/${atomic.size} literais)`);
   return { tokens, directives };
 }
 
 const sameList = (a: string[], b: string[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
 
-/** `null` = as duas versões só diferem em comentário sem efeito. */
-export function commentOnlyRefusal(path: string, before: string, after: string): string | null {
+/** `null` = as duas versões só diferem em comentário sem efeito. Lança se o parser falhar. */
+export function commentOnlyRefusal(
+  path: string,
+  before: string,
+  after: string,
+  parse: typeof parseSource = parseSource,
+): string | null {
   if (!CODE_RE.test(path)) return "linguagem sem parser para provar que só comentário mudou";
   // Byte inválido vira U+FFFD na leitura e dois conteúdos distintos ficariam iguais.
   if (before.includes("\uFFFD") || after.includes("\uFFFD")) return "conteúdo com U+FFFD (encoding duvidoso)";
   let a: Fingerprint;
   let b: Fingerprint;
   try {
-    a = fingerprint(path, before);
-    b = fingerprint(path, after);
+    a = fingerprint(path, before, parse);
+    b = fingerprint(path, after, parse);
   } catch (e) {
-    return `não foi possível analisar o arquivo: ${(e as Error).message}`;
+    if (!(e instanceof NotComparable)) throw e;
+    return `não foi possível analisar o arquivo: ${e.message}`;
   }
   if (!sameList(a.tokens, b.tokens)) return "o código muda além dos comentários";
   if (!sameList(a.directives, b.directives)) return "muda diretiva ou marcador em comentário";
@@ -159,7 +175,11 @@ export function commentOnlyRefusal(path: string, before: string, after: string):
 }
 
 /** `readBlob` só é chamado para código modificado. */
-export function proveEntry(entry: DiffEntry, readBlob: (oid: string) => string): Proof {
+export function proveEntry(
+  entry: DiffEntry,
+  readBlob: (oid: string) => string,
+  parse: typeof parseSource = parseSource,
+): Proof {
   const no = (reason: string): Proof => ({ ok: false, reason: `${entry.path}: ${reason}` });
   const modes = [entry.oldMode, entry.newMode].filter((m) => m !== "000000");
   if (!modes.every((m) => REGULAR_MODES.has(m))) return no("não é arquivo comum (symlink ou submódulo)");
@@ -169,7 +189,7 @@ export function proveEntry(entry: DiffEntry, readBlob: (oid: string) => string):
   if (isPromptPath(entry.path)) return no("prompt ou regra executada, não conta como doc");
   if (!CODE_RE.test(entry.path)) return no("não é doc nem código com parser suportado");
   if (entry.status !== "M") return no("arquivo de código criado, apagado ou renomeado");
-  const refusal = commentOnlyRefusal(entry.path, readBlob(entry.oldOid), readBlob(entry.newOid));
+  const refusal = commentOnlyRefusal(entry.path, readBlob(entry.oldOid), readBlob(entry.newOid), parse);
   return refusal ? no(refusal) : { ok: true, kind: "comment-only" };
 }
 
@@ -182,6 +202,7 @@ export function diffRefusals(
   prEntries: DiffEntry[],
   basePaths: string[],
   readBlob: (oid: string) => string,
+  parse: typeof parseSource = parseSource,
 ): string[] {
   if (prEntries.length === 0) return ["diff da PR vazio: nada para provar"];
   const moved = new Set(basePaths.map((p) => p.toLowerCase()));
@@ -189,7 +210,7 @@ export function diffRefusals(
     .filter((e) => moved.has(e.path.toLowerCase()))
     .map((e) => `${e.path}: também mudou na base desde o SHA validado`);
   for (const entry of prEntries) {
-    const proof = proveEntry(entry, readBlob);
+    const proof = proveEntry(entry, readBlob, parse);
     if (!proof.ok) reasons.push(proof.reason);
   }
   return reasons;

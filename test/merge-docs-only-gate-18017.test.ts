@@ -70,6 +70,29 @@ describe("commentOnlyRefusal", () => {
     refused("x();", "/** @type {string} */\nx();", "scripts/a.mjs");
   });
 
+  it("marcadores `@...:` e de PR em comentário recusam remoção e troca", () => {
+    for (const marker of [
+      "@uso-manual: rodar à mão",
+      "@one-off-validity: até 2027-01-01",
+      "@marca-nova sem dois-pontos",
+      "@outra: x",
+      "removal-declaration: nada relevante",
+      "no-regression-test: só texto",
+    ]) {
+      refused(`// ${marker}\nx();`, "x();");
+      refused(`/**\n * ${marker}\n */\nx();`, `/**\n * ${marker} mudou\n */\nx();`);
+    }
+    same("/** @see outro */\nx();", "/** texto */\nx();");
+  });
+
+  it("falha do parser propaga; arquivo lido mas não comparável recusa", () => {
+    const boom = () => {
+      throw new Error("processo do parser não subiu");
+    };
+    assert.throws(() => commentOnlyRefusal("scripts/a.ts", "// a\nx();", "// b\nx();", boom), /não subiu/);
+    assert.match(commentOnlyRefusal("scripts/a.ts", "const a = 1; ¬", "const a = 1;") ?? "", /não foi possível analisar/);
+  });
+
   it("diretiva intocada não impede editar o comentário acima dela", () => {
     same("// um\n// @ts-ignore\nx();", "// dois\n// @ts-ignore\nx();");
   });
