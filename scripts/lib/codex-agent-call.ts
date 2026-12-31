@@ -43,13 +43,15 @@ export interface CodexAgentCall {
   measuredPlatforms?: readonly NodeJS.Platform[];
 }
 
-/** Tudo o que tira ferramenta do modelo ou configuração herdada da máquina. */
+/** Pedidos para tirar ferramenta do modelo e config herdada; o efeito de cada um só vale depois de medido. */
 const LOCKDOWN_CONFIG = [
   'forced_login_method="chatgpt"', // #5608: recusa API key guardada em ~/.codex/auth.json
   'approval_policy="never"',
   'web_search="disabled"',
   "project_doc_max_bytes=0",
   "features.shell_tool=false",
+  // SEM EFEITO pela referência do Codex ("User opt-outs are ignored", #18087): não conta como
+  // bloqueio. A medição tem de provar que `exec_command` não aparece só com `shell_tool=false`.
   "features.unified_exec=false",
   "features.view_image=false",
   "features.apps=false",
@@ -64,8 +66,8 @@ export function buildCodexAgentArgs(model: string, effort: string | undefined, i
     "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only",
     ...LOCKDOWN_CONFIG.flatMap((c) => ["-c", c]),
     "-m", model,
-    // O Codex não tem `max`.
-    "-c", `model_reasoning_effort=${effort === "max" ? "xhigh" : (effort ?? "medium")}`,
+    // Repassado sem rebaixar (#18087): os níveis aceitos dependem do modelo.
+    "-c", `model_reasoning_effort=${effort ?? "medium"}`,
     ...images.flatMap((p) => ["-i", p]),
     // #11296: sem o `--`, o `-i` engole o `-` do prompt.
     ...(images.length ? ["--"] : []),

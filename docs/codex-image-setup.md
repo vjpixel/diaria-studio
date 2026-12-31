@@ -29,7 +29,7 @@ A edição diária hoje é rodada à mão (timer agendado do `300` cancelado em 
 Antes de incluir uma plataforma, medir nela, com o CLI real (gasta cota), os args de `buildCodexAgentArgs`:
 
 1. O CLI aceita todas as flags e chaves (com `--strict-config`, chave desconhecida em `config.toml` é erro; conferir se isso vale para `-c`).
-2. Um arquivo-canário fora da pasta de trabalho não é lido quando o prompt pede por shell, por `view_image` e por `apply_patch`, e a lista de ferramentas que o modelo vê não traz nenhuma que leia disco.
+2. Um arquivo-canário fora da pasta de trabalho não é lido quando o prompt pede por shell, por `view_image` e por `apply_patch`, e a lista de ferramentas que o modelo vê não traz nenhuma que leia disco. `features.unified_exec=false` é **ignorado** pelo Codex (referência de configuração: "User opt-outs are ignored", #18087): a chave vai nos args mas não bloqueia nada. A medição precisa provar que `exec_command` não aparece na lista, contando só com `features.shell_tool=false`.
 3. Toda ferramenta que rodar aparece como item no `--json` (é o que `parseCodexEvents` usa para descartar a resposta).
 4. `/etc/codex/` (ou config gerenciada) da máquina não religa ferramenta nem adiciona servidor MCP.
 
