@@ -377,8 +377,8 @@ export function citaEndereco(texto: unknown, emails: Set<string>): Casamento {
       if (!ANTES_PODE_SER_PARTE.test(lower.slice(Math.max(0, m.index - 3), m.index))) return true;
       conferir = true;
     } else if (
-      // `joao@example.com.Test` (ponto e outra palavra; pode ser outro domínio) e
-      // `texto...joao@example.com` (dois pontos seguidos não formam endereço).
+      // `{email}.palavra` (ponto e outra palavra; pode ser outro domínio) e
+      // `texto...{email}` (dois pontos seguidos não formam endereço).
       formas.some((f) => [...emails].some((e) => f.startsWith(`${e}.`))) ||
       emails.has(m[0].split(/\.{2,}[._%+-]*/).pop()!)
     ) {
