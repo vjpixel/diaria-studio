@@ -26,6 +26,10 @@ describe("wranglerFailureDetail (#18058)", () => {
     assert.equal(wranglerFailureDetail(`${anuncio}\nfim`).endsWith("fim"), true);
   });
 
+  it("stderr vazio: mantém o fim do stdout", () => {
+    assert.equal(wranglerFailureDetail("", "falhou sem rótulo"), "stdout: falhou sem rótulo");
+  });
+
   it("as três gravações usam o helper", () => {
     for (const f of ["scripts/lib/poll-kv.ts", "scripts/sync-cursos-subscribers-kv.ts", "scripts/sync-artigos-apoio-kv.ts"]) {
       const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");

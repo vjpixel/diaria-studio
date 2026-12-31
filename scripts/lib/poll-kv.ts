@@ -75,8 +75,10 @@ export function wranglerErrorLine(output: string): string | undefined {
 export function wranglerFailureDetail(stderr: string | null | undefined, stdout?: string | null): string {
   const clean = (s: string | null | undefined) => redactEmails(redactSecrets((s ?? "").replace(ANSI_RE, ""))).trim();
   const err = clean(stderr);
-  const errorLine = wranglerErrorLine(`${err}\n${clean(stdout)}`);
-  return `${errorLine ? `${errorLine}\n` : ""}stderr: ${err.slice(-500)}`;
+  const out = clean(stdout);
+  const errorLine = wranglerErrorLine(`${err}\n${out}`);
+  const tail = err || !out ? `stderr: ${err.slice(-500)}` : `stdout: ${out.slice(-500)}`;
+  return `${errorLine ? `${errorLine}\n` : ""}${tail}`;
 }
 
 /** Leitura do KV que FALHOU (auth, rede, 5xx, wrangler quebrado). Nunca é o
