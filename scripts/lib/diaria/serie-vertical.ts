@@ -71,6 +71,10 @@ export interface SerieEpisodeCfg {
   export: string | null;
   /** CTA do episódio (sobrescreve o da série; `null` = sem CTA). `undefined` = o da série. */
   cta?: SerieCta | null;
+  /** #18118: tema do episódio para o e-mail curto e o box da diária (`serieAgenda`). */
+  tema?: string;
+  /** #18118: AAAA-MM-DD prometido ao leitor; é a data padrão do plano e da fila. */
+  data?: string;
 }
 
 /** `publishing.series.{slug}` do `platform.config.json`, já com os defaults herdados. */
@@ -252,18 +256,30 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
   const episodios: Record<number, SerieEpisodeCfg> = {};
   const epRaw = r["episodios"];
   if (epRaw !== undefined) {
-    if (!epRaw || typeof epRaw !== "object" || Array.isArray(epRaw)) throw new Error(`${where}.episodios precisa ser objeto N → {export, cta}`);
+    if (!epRaw || typeof epRaw !== "object" || Array.isArray(epRaw)) throw new Error(`${where}.episodios precisa ser objeto N → {export, cta, tema, data}`);
     for (const [n, v] of Object.entries(epRaw as Record<string, unknown>)) {
       if (!/^\d+$/.test(n)) throw new Error(`${where}.episodios.${n}: chave precisa ser o número do episódio`);
-      if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`${where}.episodios.${n} precisa ser objeto {export, cta}`);
+      if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`${where}.episodios.${n} precisa ser objeto {export, cta, tema, data}`);
       const e = v as Record<string, unknown>;
-      rejectUnknownKeys(e, ["export", "cta"], `${where}.episodios.${n}`);
+      rejectUnknownKeys(e, ["export", "cta", "tema", "data"], `${where}.episodios.${n}`);
       if (e["export"] !== undefined && (typeof e["export"] !== "string" || !e["export"].trim())) throw new Error(`${where}.episodios.${n}.export precisa ser texto`);
       const cfg: SerieEpisodeCfg = { export: (e["export"] as string | undefined) ?? null };
       if ("cta" in e) cfg.cta = parseCta(e["cta"], `${where}.episodios.${n}.cta`);
+      if (e["tema"] !== undefined) {
+        if (typeof e["tema"] !== "string" || !e["tema"].trim()) throw new Error(`${where}.episodios.${n}.tema precisa ser texto`);
+        cfg.tema = e["tema"];
+      }
+      if (e["data"] !== undefined) {
+        const d = e["data"];
+        if (typeof d !== "string" || !ISO_DATE.test(d) || Number.isNaN(Date.parse(d)) || new Date(d).toISOString().slice(0, 10) !== d) throw new Error(`${where}.episodios.${n}.data precisa ser AAAA-MM-DD`);
+        cfg.data = d;
+      }
       episodios[Number(n)] = cfg;
     }
   }
+  // #18118: data repetida ou fora da ordem dos episódios poria dois no mesmo horário.
+  const datas = Object.keys(episodios).map(Number).sort((a, b) => a - b).flatMap((n) => (episodios[n]!.data ? [episodios[n]!.data!] : []));
+  if (datas.some((d, i) => i > 0 && d <= datas[i - 1]!)) throw new Error(`${where}.episodios: data precisa crescer com o número do episódio, sem repetir`);
   return {
     ...pub,
     slug,
@@ -275,6 +291,64 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
     episodios,
     cta_origem: "cta" in r ? "serie" : "padrao",
   };
+}
+
+/** Pure (#18118): data prometida do episódio em AAMMDD, ou `null` sem `data` no config. */
+export function episodeDate(preset: SeriePreset, episodio: number): string | null {
+  const d = preset.episodios[episodio]?.data;
+  return d ? d.slice(2).replace(/-/g, "") : null;
+}
+
+/**
+ * Pure (#18118): o corte é de um episódio com `data` no preset (`-v{M}`
+ * incluído)? Esse não move o cursor dos outros verticais, em data nenhuma;
+ * o horário dele conta só como ocupado.
+ */
+export function isDatedSerieCorte(presets: readonly SeriePreset[], slug: string): boolean {
+  return presets.some((p) => {
+    const n = serieEpisodeOfSlug(slug, p);
+    return n !== null && episodeDate(p, n) !== null;
+  });
+}
+
+/**
+ * Pure (#18118): horários reservados pelas datas prometidas dos episódios que
+ * ainda não têm corte autorizado; a escolha automática de outro vertical os pula.
+ */
+export function promisedReservations(presets: readonly SeriePreset[], authorizedSlugs: readonly string[]): { slug: string; date: string; at: string }[] {
+  return presets.flatMap((p) => {
+    const feitos = new Set(authorizedSlugs.map((s) => serieEpisodeOfSlug(s, p)));
+    return Object.keys(p.episodios).map(Number).flatMap((n) => {
+      const date = episodeDate(p, n);
+      return date === null || feitos.has(n) ? [] : [{ slug: episodeCorteSlug(p, n), date, at: p.horarios[0]! }];
+    });
+  });
+}
+
+/**
+ * Pure (#15649, #18118): slugs que já ocupam (date, at). `at: null` no corte
+ * = o dia inteiro.
+ */
+export function slotOccupants(cortes: readonly (GradeSlot & { slug: string })[], date: string, at: string, exceptSlug: string): string[] {
+  return [...new Set(cortes.filter((c) => c.slug !== exceptSlug && c.date === date && (c.at === null || c.at === at)).map((c) => c.slug))];
+}
+
+/** Pure (#18118): avisos do gate quando a data prometida já passou ou o horário de hoje já passou. */
+export function promisedSlotAvisos(prometida: string, at: string, now: Date): string[] {
+  const { aammdd, minutes } = brtNow(now);
+  if (prometida < aammdd) return [`data prometida ${prometida} já passou: assumido o próximo horário livre`];
+  if (prometida === aammdd && minutes + SERIE_MIN_LEAD_MINUTES > hhmmMinutes(at)) return [`${at} de hoje (data prometida) já passou ou está a menos de ${SERIE_MIN_LEAD_MINUTES} min: horário passado sai na hora`];
+  return [];
+}
+
+/**
+ * Pure (#18118): a lista tema/data da série, em ordem de episódio, para quem
+ * anuncia os episódios (e-mail curto, box da diária). `tema: null` = ainda não definido.
+ */
+export function serieAgenda(config: unknown, slug: string): { episodio: number; tema: string | null; data: string | null }[] {
+  return Object.entries(parseSeriePreset(config, slug).episodios)
+    .map(([n, e]) => ({ episodio: Number(n), tema: e.tema ?? null, data: e.data ?? null }))
+    .sort((a, b) => a.episodio - b.episodio);
 }
 
 /** Pure: minúsculas e sem acento, para casar "Alucinacao" (projeto) com "Alucinação" (export). */
@@ -560,13 +634,13 @@ const GRADE_MAX_DAYS = 800;
  * `previous.at` nulo, dá a mesma data que `defaultEpisodeDate`. A skill
  * imprime o banner com o horário assumido e nunca para (#5321).
  */
-export function defaultEpisodeSlot(now: Date, grade: readonly string[], previous: GradeSlot | null): { date: string; at: string } {
+export function defaultEpisodeSlot(now: Date, grade: readonly string[], previous: GradeSlot | null, taken: readonly (GradeSlot & { slug: string })[] = []): { date: string; at: string } {
   const { aammdd: today, minutes } = brtNow(now);
   let d = previous && /^\d{6}$/.test(previous.date) && previous.date > today ? previous.date : today;
   for (let i = 0; i < GRADE_MAX_DAYS; i++, d = addDaysAammdd(d, 1)) {
     for (const at of grade) {
       if (d === today && minutes + SERIE_MIN_LEAD_MINUTES > hhmmMinutes(at)) continue;
-      if (slotIsAfter(d, at, previous)) return { date: d, at };
+      if (slotIsAfter(d, at, previous) && !slotOccupants(taken, d, at, "").length) return { date: d, at };
     }
   }
   throw new Error(`grade ${grade.join(", ")} sem horário livre em ${GRADE_MAX_DAYS} dias`);
@@ -577,8 +651,8 @@ export function defaultEpisodeSlot(now: Date, grade: readonly string[], previous
  * da grade naquele dia depois de `previous`; nenhum livre = o 1º da grade (o
  * aviso de horário ocupado do CLI mostra o choque).
  */
-export function gradeSlotOnDate(date: string, grade: readonly string[], previous: GradeSlot | null): string {
-  return grade.find((at) => slotIsAfter(date, at, previous)) ?? grade[0]!;
+export function gradeSlotOnDate(date: string, grade: readonly string[], previous: GradeSlot | null, taken: readonly (GradeSlot & { slug: string })[] = []): string {
+  return grade.find((at) => slotIsAfter(date, at, previous) && !slotOccupants(taken, date, at, "").length) ?? grade[0]!;
 }
 
 /**
@@ -588,11 +662,11 @@ export function gradeSlotOnDate(date: string, grade: readonly string[], previous
  * livres de hoje já passaram, o último deles com `imediato` (o editor pediu
  * "publica o de hoje", não pula para amanhã, #15401).
  */
-export function nextQueueSlot(input: { grade: readonly string[]; after: GradeSlot | null; from: string; now: Date }): { date: string; at: string; imediato: boolean } {
+export function nextQueueSlot(input: { grade: readonly string[]; after: GradeSlot | null; from: string; now: Date; taken?: readonly (GradeSlot & { slug: string })[] }): { date: string; at: string; imediato: boolean } {
   const { aammdd: today, minutes } = brtNow(input.now);
   let d = input.from;
   for (let i = 0; i < GRADE_MAX_DAYS; i++, d = addDaysAammdd(d, 1)) {
-    const livres = input.grade.filter((at) => slotIsAfter(d, at, input.after));
+    const livres = input.grade.filter((at) => slotIsAfter(d, at, input.after) && !slotOccupants(input.taken ?? [], d, at, "").length);
     if (!livres.length) continue;
     if (d !== today) return { date: d, at: livres[0]!, imediato: false };
     const futuro = livres.find((at) => minutes < hhmmMinutes(at));
@@ -800,6 +874,10 @@ export function planSerieEpisode(input: {
   const epCta = ep && ep.cta !== undefined;
   const ctaAvisos: string[] = [];
   // Série com CTA por episódio e este episódio sem o seu: herda o da série, que pode não casar com a fala.
+  const datados = Object.keys(preset.episodios).map(Number).filter((n) => preset.episodios[n]!.data);
+  if (!epCta && preset.cta && datados.length && episodio === Math.max(...datados)) {
+    ctaAvisos.push(`episódio ${episodio} é o último da série e usa o CTA da série, que não muda no último: conferir se ele promete um próximo episódio; para trocar, episodios.${episodio}.cta`);
+  }
   if (!epCta && Object.values(preset.episodios).some((e) => e.cta !== undefined)) {
     ctaAvisos.push(`episódio ${episodio} sem cta próprio em episodios.${episodio}: herdou o da ${preset.cta_origem === "serie" ? "série" : "vertical_por_rede"}${preset.cta?.palavra_instagram ? ` (Comente ${preset.cta.palavra_instagram})` : ""}; conferir com o final do vídeo`);
   }
