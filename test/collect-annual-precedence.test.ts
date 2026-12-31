@@ -273,12 +273,45 @@ describe("collectAnnual — cada edição conta uma vez (#18123)", () => {
     try {
       for (const posts of [[doLocal, outra], [outra, doLocal]]) {
         const r = run(posts, local.dirs);
-        assert.equal(r.months[0].editions_found, 2);
+        assert.equal(r.months[0].editions_found, 1);
         assert.deepEqual(
           r.destaques.map((d) => d.url).sort(),
           [1, 2, 3].flatMap((k) => [`https://exemplo.com/local-${k}`, `https://exemplo.com/moderno-${k}`]).sort(),
         );
       }
+    } finally {
+      local.cleanup();
+    }
+  });
+
+  it("2 edições diferentes na data contam 1, com os destaques das duas", () => {
+    const r = run([item("a", modernHtml(3)), item("b", modernHtml(3).replaceAll("moderno-", "outro-"))]);
+    assert.equal(r.months[0].editions_found, 1);
+    assert.equal(r.destaques.length, 6);
+  });
+
+  it("post público sem destaque fica fora da contagem, com aviso que cita a data", () => {
+    const r = run([item("tendencias", "<html><body><p>Texto solto.</p></body></html>")]);
+    assert.equal(r.months[0].editions_found, 0);
+    assert.ok(r.warnings.some((w) => w.includes("260409: post público sem destaque nenhum")));
+  });
+
+  it("2ª edição do dia sem destaque parseado: a data conta 1, com aviso", () => {
+    const r = run([item("a", modernHtml(3)), item("b", "<html><body><p>Texto solto.</p></body></html>")]);
+    assert.equal(r.months[0].editions_found, 1);
+    assert.equal(r.destaques.length, 3);
+    assert.ok(r.warnings.some((w) => w.includes("260409: nenhum destaque extraído")));
+  });
+
+  it("sobreposição com o local ignora utm, www e barra final", () => {
+    const local = withLocalEdition("260409", reviewedMd(3));
+    const doLocal = item(
+      "b",
+      modernHtml(3).replace(/https:\/\/exemplo\.com\/moderno-(\d)/g, "https://www.exemplo.com/local-$1/?utm_source=x"),
+    );
+    try {
+      const r = run([item("a", modernHtml(3)), doLocal], local.dirs);
+      assert.equal(r.destaques.length, 6, "o local substitui o post dele, não o da outra edição");
     } finally {
       local.cleanup();
     }

@@ -88,6 +88,7 @@ import {
   editionMonth,
   topKPerMonth,
   dedupDestaquesByUrl,
+  normDestaqueUrl,
   unscoredCount,
   type AnnualDestaque,
   type AnnualMonthReport,
@@ -337,10 +338,10 @@ export function dominantSource(sources: readonly AnnualMonthSource[]): AnnualMon
   return best;
 }
 
-/** Quantas URLs de `a` também estão em `b`. */
+/** Quantas URLs de `a` também estão em `b`, na mesma normalização do dedup. */
 function sharedUrls(a: readonly AnnualDestaque[], b: readonly AnnualDestaque[]): number {
-  const urls = new Set(b.map((d) => d.url).filter(Boolean));
-  return a.filter((d) => urls.has(d.url)).length;
+  const urls = new Set(b.filter((d) => d.url).map((d) => normDestaqueUrl(d.url)));
+  return a.filter((d) => d.url && urls.has(normDestaqueUrl(d.url))).length;
 }
 
 /**
@@ -348,7 +349,7 @@ function sharedUrls(a: readonly AnnualDestaque[], b: readonly AnnualDestaque[]):
  * é lido uma vez só e substitui o HTML do post que mais se parece com ele
  * (mais URLs em comum; empate = o 1º); os outros saem do próprio HTML, senão
  * uma 2ª edição do dia sumiria. Destaque repetido entre os posts (mesma URL)
- * entra uma vez, e `editions` só conta post que trouxe destaque novo (mínimo 1).
+ * entra uma vez.
  */
 function destaquesForSharedDate(
   posts: readonly UnifiedCachedPost[],
@@ -356,7 +357,7 @@ function destaquesForSharedDate(
   localEditionDirs: Map<string, string>,
   warnings: string[],
   intentionalJsonl: readonly IntentionalError[],
-): { destaques: AnnualDestaque[]; sources: AnnualMonthSource[]; editions: number } {
+): { destaques: AnnualDestaque[]; sources: AnnualMonthSource[] } {
   const extract = (fn: () => { destaques: AnnualDestaque[]; source: AnnualMonthSource }) => {
     try {
       return scrubResult(fn(), edition, localEditionDirs, intentionalJsonl);
@@ -377,14 +378,8 @@ function destaquesForSharedDate(
     results.sort((a, b) => Number(b === local) - Number(a === local));
   }
 
-  let destaques: AnnualDestaque[] = [];
-  let editions = 0;
-  for (const r of results) {
-    const merged = dedupDestaquesByUrl([...destaques, ...r.destaques]);
-    if (merged.length > destaques.length) editions++;
-    destaques = merged;
-  }
-  return { destaques, sources: results.map((r) => r.source), editions: Math.max(1, editions) };
+  const destaques = dedupDestaquesByUrl(results.flatMap((r) => r.destaques));
+  return { destaques, sources: results.map((r) => r.source) };
 }
 
 export function collectAnnual(opts: {
@@ -421,6 +416,8 @@ export function collectAnnual(opts: {
     }
 
     for (const [edition, samedate] of byEdition) {
+      // #18123: conta a DATA com destaque, não o post — 2ª edição do dia não soma.
+      const foundBefore = found;
       if (samedate.length > 1) {
         const r = destaquesForSharedDate(
           samedate,
@@ -430,31 +427,31 @@ export function collectAnnual(opts: {
           opts.intentionalJsonl ?? [],
         );
         sources.push(...r.sources);
-        editions += r.editions;
         found += r.destaques.length;
         all.push(...r.destaques);
-        continue;
+      } else {
+        // Isolamento por edição, mesmo padrão que `loadBeehiivCache` usa por
+        // arquivo: uma edição com encoding estranho ou markdown inesperado não
+        // pode derrubar a coleta dos outros 12 meses. Perder uma edição é um
+        // aviso; perder a janela inteira é recomeçar do zero.
+        try {
+          const { destaques, source } = destaquesForPost(
+            samedate[0],
+            edition,
+            opts.localEditionDirs,
+            monthWarnings,
+            opts.intentionalJsonl ?? [],
+          );
+          sources.push(source);
+          found += destaques.length;
+          all.push(...destaques);
+        } catch (err) {
+          monthWarnings.push(`${edition}: falha ao extrair destaques (${(err as Error).message}) — edição pulada`);
+          sources.push("vazio");
+        }
       }
-      editions++;
-      // Isolamento por edição, mesmo padrão que `loadBeehiivCache` usa por
-      // arquivo: uma edição com encoding estranho ou markdown inesperado não
-      // pode derrubar a coleta dos outros 12 meses. Perder uma edição é um
-      // aviso; perder a janela inteira é recomeçar do zero.
-      try {
-        const { destaques, source } = destaquesForPost(
-          samedate[0],
-          edition,
-          opts.localEditionDirs,
-          monthWarnings,
-          opts.intentionalJsonl ?? [],
-        );
-        sources.push(source);
-        found += destaques.length;
-        all.push(...destaques);
-      } catch (err) {
-        monthWarnings.push(`${edition}: falha ao extrair destaques (${(err as Error).message}) — edição pulada`);
-        sources.push("vazio");
-      }
+      if (found > foundBefore) editions++;
+      else monthWarnings.push(`${edition}: post público sem destaque nenhum — fora da contagem de edições`);
     }
 
     if (posts.length === 0) {
