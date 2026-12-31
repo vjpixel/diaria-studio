@@ -36,7 +36,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync, renameSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, realpathSync, renameSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { assertSentinel as assertSentinelImpl, type AssertResult } from "./pipeline-state.ts";
 import { logEvent, resolveRunLogPath } from "./run-log.ts";
@@ -431,6 +431,11 @@ function lastNonEmptyLines(text: string, n: number): string {
     .join("\n");
 }
 
+function hitMaxTurns(rawStdout: string | undefined): boolean {
+  if (!rawStdout) return false;
+  return /max_turns/i.test(parseCliRunMeta(rawStdout)?.terminalReason ?? "");
+}
+
 /**
  * Decide o retry único do #6045/#9597. Nunca re-roda um stage que terminou por
  * estouro de turnos (`terminal_reason` com `max_turns`, lido do envelope JSON
@@ -439,15 +444,32 @@ function lastNonEmptyLines(text: string, n: number): string {
  * do self-review da PR #9605.
  */
 export function shouldRetryBackgroundWait(diagnosticText: string, rawStdout: string | undefined): boolean {
-  if (rawStdout) {
-    const reason = parseCliRunMeta(rawStdout)?.terminalReason ?? "";
-    if (/max_turns/i.test(reason)) return false;
-  }
+  if (hitMaxTurns(rawStdout)) return false;
   return looksLikeBackgroundWaitExit(diagnosticText);
 }
 
-/** Tentativas por stage quando o sintoma do #6045 é detectado (1 original + 1 retry). */
+/** Tentativas por stage (1 original + 1 retry): background-wait (#6045) ou saída 0 sem sentinela (#18023). */
 export const BACKGROUND_WAIT_MAX_ATTEMPTS = 2;
+
+/** Quanto do fim da saída fica em disco quando o stage sai 0 sem sentinela (#18023). */
+export const MISSING_SENTINEL_TAIL_CHARS = 8000;
+
+/**
+ * Anexa o fim da saída a `_internal/stage-{N}-sem-sentinela.log` e devolve o
+ * caminho relativo, ou `null` se não gravou (nunca derruba o stage).
+ */
+export function saveMissingSentinelTail(editionDir: string, stage: number, attempt: number, text: string): string | null {
+  const rel = `_internal/stage-${stage}-sem-sentinela.log`;
+  try {
+    mkdirSync(join(editionDir, "_internal"), { recursive: true });
+    // Tarjar ANTES do corte, que partiria o segredo (#17809).
+    const tail = redactDenialSecrets(text).slice(-MISSING_SENTINEL_TAIL_CHARS);
+    appendFileSync(join(editionDir, rel), `=== ${new Date().toISOString()} tentativa ${attempt} ===\n${tail}\n`, "utf8");
+    return rel;
+  } catch {
+    return null;
+  }
+}
 
 /** Resultado de um stage individual — nunca inclui o stdout de sucesso. */
 export interface StageOutcome {
@@ -1137,16 +1159,15 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
     const dotenvFailures: DotenvFailure[] = [];
     // #14034: ids de sessão dados aos spawns do pré-gate (1 por tentativa).
     const pregateSessionIds: string[] = [];
-    // Defesa em profundidade (#6045): se MESMO com a diretiva a sub-sessão
-    // sair com a assinatura "despachei background e estou esperando", repete
-    // o stage UMA vez antes de declarar falha. A resumabilidade por sentinela
+    // Repete o stage UMA vez antes de declarar falha quando a sub-sessão sai 0
+    // sem sentinela (#18023) ou com a assinatura "despachei background e estou
+    // esperando" (#6045, também no caminho de exceção). A resumabilidade por sentinela
     // torna o retry barato: trabalho já gravado em disco não é refeito pelo
     // orquestrador da skill.
+    let retryReason = "";
     for (let attempt = 1; attempt <= BACKGROUND_WAIT_MAX_ATTEMPTS; attempt++) {
       if (attempt > 1) {
-        onProgress(
-          `Stage ${stage}: retry (tentativa ${attempt}/${BACKGROUND_WAIT_MAX_ATTEMPTS}) — saída anterior com sintoma background-wait (#6045)`,
-        );
+        onProgress(`Stage ${stage}: retry (tentativa ${attempt}/${BACKGROUND_WAIT_MAX_ATTEMPTS}) — ${retryReason}`);
       }
       const startedAt = nowMs();
       const sessionIdArgs: string[] = [];
@@ -1234,6 +1255,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
       // exatamente o pior desfecho possível deste mecanismo. A verificação é
       // barata e não depende de adivinhar a semântica de exit code do harness.
       let postDetail: string | null = null;
+      let sentinelMissing = false;
       if (preGate) {
         // #14034: o pré-gate tem de deixar o marcador e NUNCA o sentinel do
         // Stage 4 (que só o `sim` do editor escreve, §4e).
@@ -1246,6 +1268,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
       } else {
         const after = assertSentinelFn(editionDir, stage);
         if (!after.ok) {
+          sentinelMissing = after.reason !== "outputs_missing";
           postDetail =
             after.reason === "outputs_missing"
               ? `outputs declarados ausentes: ${after.missingOutputs.join(", ")}`
@@ -1266,7 +1289,16 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
         // #9222/#9312: persiste num_turns/terminal_reason/custo da tentativa
         // ANTES do `continue` do retry — senão a tentativa 1 nem era gravada.
         recordStageRun(editionDir, aammdd, stage, stdoutText, onProgress, repoRootAbs);
-        if (shouldRetryBackgroundWait(diagnosticText, stdoutText) && attempt < BACKGROUND_WAIT_MAX_ATTEMPTS) {
+        const tailFile = sentinelMissing ? saveMissingSentinelTail(editionDir, stage, attempt, diagnosticText) : null;
+        if (tailFile) onProgress(`⚠ Stage ${stage}: saída 0 sem sentinela — fim da saída em ${tailFile}`);
+        else if (sentinelMissing) onProgress(`⚠ Stage ${stage}: saída 0 sem sentinela — não consegui gravar o fim da saída`);
+        const backgroundWait = shouldRetryBackgroundWait(diagnosticText, stdoutText);
+        // #18023: estouro de turnos também não repete aqui (mesmo teto, mesmo custo).
+        const retryMissing = sentinelMissing && !hitMaxTurns(stdoutText);
+        if ((retryMissing || backgroundWait) && attempt < BACKGROUND_WAIT_MAX_ATTEMPTS) {
+          retryReason = backgroundWait
+            ? "saída anterior com sintoma background-wait (#6045)"
+            : "saída anterior com código 0 sem sentinela (#18023)";
           continue;
         }
         const denials = summarizePermissionDenials(stdoutText);
@@ -1321,6 +1353,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
         shouldRetryBackgroundWait(combined, typeof err.stdout === "string" ? err.stdout : undefined) &&
         attempt < BACKGROUND_WAIT_MAX_ATTEMPTS
       ) {
+        retryReason = "saída anterior com sintoma background-wait (#6045)";
         continue;
       }
       exitCode = err.status ?? 1;
