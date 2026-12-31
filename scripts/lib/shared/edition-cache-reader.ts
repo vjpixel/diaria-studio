@@ -356,9 +356,61 @@ function isoToUnixSeconds(iso: string | null | undefined): number | undefined {
  * como foi enviado, então a correção é aplicada em toda LEITURA dele.
  * O certo não pode conter o errado (senão reaplicar acumula).
  */
-const PUBLISHED_TEXT_CORRECTIONS: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
+export const PUBLISHED_TEXT_CORRECTIONS: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
   "cfm-normatiza-o-uso-da-ia-na-medicina": [["R$ 42,8 milhões", "R$ 4,28 milhões por ano"]], // #17254
+  // #18126: o Senado aprovou o PL 2338/2023 em 10/12/2024, não na semana da edição.
+  "soberania-ia-pu-blica-nacional": [
+    ["Senado aprova marco legal da IA no Brasil", "Marco legal da IA, aprovado no Senado, está na Câmara"],
+    [
+      "O Plenário do Senado aprovou o PL 2338/2023 e mandou o texto para a Câmara",
+      "O Plenário do Senado aprovou o PL 2338/2023 em dezembro de 2024, e o texto está na Câmara",
+    ],
+    ["a parte difícil só começa agora na Câmara", "a parte difícil está na Câmara"],
+  ],
+  "deepseek-corta-75-do-pre-o-da-api": [
+    ["Nova lei classifica sistemas de IA por risco", "Projeto de lei classifica sistemas de IA por risco"],
+    ["A lei brasileira de regulação", "O projeto de lei brasileiro de regulação"],
+  ],
+  // #18128. Chave é o slug do cache (o antigo, antes de LEGACY_SLUG_CORRECTIONS).
+  "claude-code-afunda-ac-o-es-da-ibm": [
+    ["Canadá intima OpenAI", "Canadá convoca OpenAI"],
+    ["governo canadense intimou", "governo canadense convocou"],
+  ],
+  "brasil-emprega-mais-em-cargos-que-somem": [
+    [
+      "O Brasil bateu em março o maior nível de emprego formal da história.",
+      "O Brasil encerrou 2025 com a menor taxa de desemprego da série histórica, 5,1%.",
+    ],
+    [
+      "a maioria das admissões de jovens de 18 a 24 anos concentra-se em funções de alta exposição à automação:",
+      "metade dos jovens de 18 a 24 anos está em 20 ocupações, e entre elas há funções de alta exposição à automação:",
+    ],
+    ["Crescimento formal agora", "Desemprego baixo agora"],
+    ["Recorde de emprego e destruição", "Desemprego em mínima histórica e destruição"],
+  ],
+  "advogadas-paraenses-multadas-por-burlar-ia": [
+    [
+      "para manipular o sistema de triagem automatizada do tribunal.",
+      "que pedia uma contestação superficial. O alvo podia ser a IA da outra parte ou a do tribunal, e as advogadas negam ter tentado manipular o juiz.",
+    ],
+    ["modelo de linguagem usado na triagem.", "modelo de linguagem que lê o documento."],
+    ["por tentativa de manipulação de triagem por prompt", "por tentativa de manipulação de IA por prompt"],
+    ["punir manipulação de sistemas automatizados do Estado", "punir manipulação de sistemas automatizados"],
+    ["inserir instruções para manipular triagem é", "inserir instruções escondidas para uma IA é"],
+  ],
+  "anthropic-lan-a-o-claude-opus-5": [
+    ["EUA fiscalizam GPT-5.6 e Claude antes do lançamento", "EUA fiscalizam GPT-5.6 e Claude"],
+    ["O GPT-5.6 Sol, da OpenAI, e o Claude Fable 5, da Anthropic, chegaram ao público só depois", "O GPT-5.6 Sol, da OpenAI, chegou ao público só depois"],
+    ["anterior ao lançamento amplo.", "anterior ao lançamento amplo do modelo. O Claude Fable 5, da Anthropic, saiu em 09/06 e foi bloqueado três dias depois."],
+    ["barrado de chegar ao público por decisão regulatória", "tirado do ar por decisão regulatória"],
+  ],
 };
+
+/** Aplica os pares nas formas NFC e NFD do errado: o cache mistura as duas
+ * (título e subtítulo da edição de 24/02/2026 vêm decompostos, #18128). */
+export function applyPublishedPairs(text: string, pairs: ReadonlyArray<readonly [string, string]>): string {
+  return pairs.reduce((out, [wrong, right]) => out.replaceAll(wrong, right).replaceAll(wrong.normalize("NFD"), right), text);
+}
 
 const CORRECTABLE_FIELDS = ["title", "subtitle", "subject", "preview_text", "meta_default_title", "meta_default_description"] as const;
 
@@ -371,7 +423,7 @@ export function correctPublishedPost<T extends { slug?: string | null; content?:
   const pairs = post.slug ? PUBLISHED_TEXT_CORRECTIONS[post.slug] : undefined;
   if (!pairs) return post;
   const fix = (value: unknown): unknown =>
-    typeof value === "string" ? pairs.reduce((out, [wrong, right]) => out.replaceAll(wrong, right), value) : value;
+    typeof value === "string" ? applyPublishedPairs(value, pairs) : value;
   const out: Record<string, unknown> = { ...post };
   for (const field of CORRECTABLE_FIELDS) if (field in out) out[field] = fix(out[field]);
   const free = post.content?.free;
