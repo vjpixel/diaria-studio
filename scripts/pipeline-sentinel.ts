@@ -103,6 +103,8 @@ import {
   saveDoc,
   STAGES,
 } from "./update-stage-status.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "pipeline-sentinel.ts"); // #17821
 
 /**

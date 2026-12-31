@@ -35,6 +35,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getStringArg, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { createRealTrainRunner, syncLocalCheckoutAfterMerge, type TrainRunner } from "./lib/merge-train-live.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export interface PullMasterResult {
   ok: boolean;

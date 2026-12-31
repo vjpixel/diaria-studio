@@ -42,8 +42,8 @@ import { parseArgsSimple, isMainModule, refuseDryRunEntrypoint } from "./lib/cli
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #3904
 refuseDryRunEntrypoint(import.meta.url, "fetch-leaderboard-top1.ts"); // #17821
 
-const WORKER_URL =
-  process.env.POLL_WORKER_URL ?? DIARIA_EIA_URL;
+/** Lido na chamada: o `.env` do CLI só entra depois dos imports (#18076). Vazio = default. */
+const workerUrl = () => process.env.POLL_WORKER_URL?.trim() || DIARIA_EIA_URL;
 const FETCH_TIMEOUT_MS = 15_000; // #1365 — bumped 5s→15s pra acomodar DoH fallback path
 
 interface Top1Entry {
@@ -212,7 +212,7 @@ export async function fetchTop1ForPeriod(
     // omite o param (back-compat com a URL legada).
     const brandParam = brand === "diaria" ? "" : `&brand=${brand}`;
     const res = await fetchImpl(
-      `${WORKER_URL}/leaderboard/top1?period=${slug}${brandParam}`,
+      `${workerUrl()}/leaderboard/top1?period=${slug}${brandParam}`,
       { signal: controller.signal },
     );
     if (!res.ok) {

@@ -129,6 +129,8 @@ import {
   type SectionPair,
 } from "./lib/social-rewrite-diff.ts";
 import { renderedUseMelhorUrls, selectUseMelhorItem, useMelhorCandidatesFromApproved } from "./lib/use-melhor-post.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

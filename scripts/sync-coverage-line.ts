@@ -48,6 +48,8 @@ import { countSelectedItems as sharedCountSelectedItems } from "./lib/newsletter
 import { hasCoverageCountOpening } from "./lib/newsletter-parse.ts"; // #15721
 import { pluralPtBr, coverageSelPhrase } from "./lib/coverage-words.ts";
 import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts"; // #2834
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "sync-coverage-line.ts"); // #17821
 
 interface RawArticle {

@@ -67,6 +67,8 @@ import { readUseMelhorPostState, USE_MELHOR_MOVED_FROM_KEY } from "./lib/use-mel
 import { intentionalErrorJsonPath, isIntentionalErrorPlaceholder, loadIntentionalErrorJson } from "./lib/intentional-errors.ts";
 import { sectionKeyFromLocation, sectionTexts } from "./lib/intentional-error-sections.ts";
 import { countWholeWord } from "./replant-intentional-error.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export const POOL_BUCKETS: readonly SectionBucket[] = ["lancamento", "radar", "use_melhor", "video"];
 

@@ -44,6 +44,8 @@ import { recentEditionDirs } from "./lib/past-editions-extract.ts";
 import { sharedStudyPublishers, STUDY_RECURRENCE_WINDOW_DAYS, type StudyItem } from "./lib/study-source-recurrence.ts";
 import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
 import { canonicalize } from "./lib/url-utils.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export interface PairItem {
   /** "D1".."D3" ou nome da seção. */

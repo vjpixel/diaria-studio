@@ -35,6 +35,8 @@ import {
   formatClaudeAuthEvidence,
   type ClaudeAuthResult,
 } from "./lib/claude-auth-method.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export function diagnoseExitCode(results: ReadonlyArray<ClaudeAuthResult>): number {
   if (results.some(authBlocksRun)) return 1;

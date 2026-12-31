@@ -51,6 +51,8 @@ import {
   type FirstCommentAttempt,
   type FirstCommentRetryState,
 } from "./lib/diaria/instagram-first-comment-retry.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

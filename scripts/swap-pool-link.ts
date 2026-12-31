@@ -40,6 +40,8 @@ import {
   type EditorLink,
 } from "./lib/diaria/editor-links.ts";
 import { readUseMelhorPostState } from "./lib/use-melhor-post.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "swap-pool-link.ts"); // #17821
 
 type Rec = Record<string, unknown>;

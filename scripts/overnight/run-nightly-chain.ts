@@ -123,6 +123,8 @@ import {
 
 import { handleClaudeSignInStderr } from "../lib/claude-login-expiry.ts";
 import { logEvent as logRunEvent } from "../lib/run-log.ts";
+import { loadProjectEnvForCli } from "../lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export { EXIT_WORKSPACE_UNTRUSTED } from "../lib/claude-workspace-trust.ts";
 export { EXIT_AUTH_NOT_SUBSCRIPTION } from "../lib/claude-auth-method.ts";

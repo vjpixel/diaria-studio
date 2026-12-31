@@ -66,6 +66,8 @@ import { runHolisticCritique, buildCritiquePrompt, type HolisticCritiqueResult, 
 import { callClaudeCli } from "./lib/claude-cli-subprocess.ts";
 import type { EditorRequestEntry, RequestType } from "./log-editor-request.ts";
 import type { ScoringFeatureRow } from "./lib/scoring-features.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(import.meta.dirname, "..");
 

@@ -49,6 +49,8 @@ import {
   reconcileIntroCount,
   removeBlockFromSection,
 } from "./move-pool-item.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export interface MdRemoveResult {
   md: string;

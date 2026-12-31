@@ -28,6 +28,8 @@ import { expandFileArgs, parseArgs, isMainModule, refuseDryRunEntrypoint } from 
 import { runCli } from "./lib/cli-exit.ts";
 import { highlightSourceUrls } from "./run-fact-checker.ts";
 import { addEditorExtraSource } from "./lib/fact-check-extra-sources.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "add-destaque-source.ts"); // #17821
 
 async function main(): Promise<number | void> {

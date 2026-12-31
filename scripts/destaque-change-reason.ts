@@ -21,6 +21,8 @@ import { matchEditionDestaques, type EditionManualEdits } from "./edition-manual
 import { applyCliAction, isMainModule, parseArgs, type CliSpec } from "./lib/cli-args.ts";
 import { destaqueUrlKey, type DestaqueEntry } from "./lib/manual-edit-diff.ts";
 import { writeFilesVerified } from "./lib/write-files-verified.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export const REASONS = {
   repetido: "já cobrimos ou está repetido",

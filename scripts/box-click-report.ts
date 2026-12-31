@@ -113,6 +113,8 @@ export {
   type BoxSlot,
   type BoxUsage,
 } from "./lib/box-usage.ts"; // #16293: movidos
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SNIPPETS_DIR = resolve(ROOT, "data/snippets"); // #5227: migrado de context/snippets/

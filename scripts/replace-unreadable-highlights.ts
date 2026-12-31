@@ -66,6 +66,8 @@ import {
   type SourceBucket,
 } from "./swap-destaque.ts";
 import { refreshDestaqueSources } from "./refresh-destaque-sources.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 /** Rodadas de troca + re-download (o substituto também pode falhar). */
 export const MAX_ROUNDS = 3;

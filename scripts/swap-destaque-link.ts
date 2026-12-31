@@ -76,6 +76,8 @@ import { isPaywall } from "./lib/paywalls.ts"; // #14824
 import { isPaidUrl } from "./lib/diaria/paywall-section-policy.ts"; // #14824
 import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts"; // #14824
 import { readTextCapped, safeFetch } from "./lib/safe-fetch.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

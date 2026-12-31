@@ -26,15 +26,11 @@ import {
   type BallotTema,
   type VotoRegistrado,
 } from "./shared/voto-tema-core.ts";
+import { resolveApoioPrefKvConfig } from "./apoio-preferencias-store.ts";
 import { resolveAudienceTagName, type TagNameResolution } from "./shared/kit-apoio-tag.ts";
 import type { ApoioNivel } from "./shared/apoio-nivel-types.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-
-/** Mesmo namespace físico `POLL` do worker `poll` — `workers/artigos/wrangler.toml`
- *  adiciona o binding no mesmo id, e `scripts/lib/poll-kv.ts` usa o mesmo
- *  default (env var override idêntico, pra nunca divergir por engano). */
-export const VOTO_TEMA_KV_NAMESPACE_ID = process.env.POLL_KV_NAMESPACE_ID ?? "72784da4ae39444481eb422ebac357c6";
 
 /** Eleitorado da votação — Mantenedor + Patrono (R$25+), decisão do editor
  *  18/09/2026. Mesmo formato de `ARTIGO_ESPECIAL_EMAIL_NIVEIS`. */
@@ -68,7 +64,7 @@ export function resolveVotoTemaTagName(config: KitVotacaoChannelConfig | undefin
 }
 
 export function resolveVotoTemaKvConfig(): CloudflareKVConfig {
-  return { kvNamespaceId: VOTO_TEMA_KV_NAMESPACE_ID };
+  return resolveApoioPrefKvConfig(); // mesmo namespace físico `POLL`, lido num lugar só (#18086)
 }
 
 // ── I/O do KV (ballot / votos / resultado) ────────────────────────────────

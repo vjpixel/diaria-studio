@@ -107,6 +107,8 @@ import {
 } from "./lib/alarm-issues.ts";
 import { createRealTrainRunner } from "./lib/merge-train-live.ts";
 import { hubCoverageDate } from "./lib/shared/hub-page.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PROSE_STATE_PATH = resolve(ROOT, "data", "hubs", "prose-review-state.json");

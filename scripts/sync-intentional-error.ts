@@ -49,6 +49,8 @@ import {
   extractPreviousRevealFromRecord,
 } from "./render-erro-intencional.ts";
 import { parseArgs as parseCliArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts"; // #2834
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "sync-intentional-error.ts"); // #17821
 
 export interface Flags {

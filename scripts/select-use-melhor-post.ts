@@ -68,6 +68,8 @@ import {
   loadDiscontinuationTopics,
   type DiscontinuationTopic,
 } from "./lib/use-melhor-discontinued.ts"; // #9599
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "select-use-melhor-post.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");

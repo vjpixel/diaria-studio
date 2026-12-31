@@ -34,6 +34,8 @@ import {
   type SourceNotReadDropped,
   type UnreadItemInEdition,
 } from "./lib/diaria/source-readability.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "drop-unread-pool-items.ts"); // #17821
 
 export interface DropUnreadResult {

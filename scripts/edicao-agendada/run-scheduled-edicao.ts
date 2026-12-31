@@ -80,6 +80,8 @@ import {
   type ClaudeAuthResult,
 } from "../lib/claude-auth-method.ts";
 import { handleClaudeSignInStderr } from "../lib/claude-login-expiry.ts";
+import { loadProjectEnvForCli } from "../lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 /**
  * `STAGE_PLAN` e `HEADLESS_FLAGS` mudaram de casa no #5744.

@@ -39,6 +39,8 @@ import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.
 // (headers de seção e categoria do DESTAQUE) — fonte única, nada de regex paralela.
 import { stripKickerEmoji } from "./lib/newsletter-render-html.ts";
 import { ALL_SECTION_NAMES_PATTERN } from "./lib/section-naming.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "lint-test-email-encoding.ts"); // #17821
 
 export interface EncodingIssue {

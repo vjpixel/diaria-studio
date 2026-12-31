@@ -71,6 +71,8 @@ import { main as validateAmazonTagsMain } from "./validate-amazon-affiliate-tags
 import { main as lintNewsletterMain } from "./lint-newsletter-md.ts";
 import { main as lintSocialMain } from "./lint-social-md.ts";
 import { main as humanizerSocialMain } from "./check-humanizer-social.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

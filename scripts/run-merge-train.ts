@@ -120,6 +120,8 @@ import { existsSync } from "node:fs";
 import { readGitCommonDir, resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 import { recordTrainMergedTimeline } from "./lib/overnight-unit-timeline.ts";
 import { evaluateGitIdentity, formatGitIdentityProblem, readGitIdentity } from "./lib/git-identity-guard.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const DEFAULT_MAX_BATCH_SIZE = 3; // "K não deve ser grande. Começar em 3." — issue #6300
 const VALID_KINDS = ["overnight", "develop", "continuo"] as const;

@@ -112,6 +112,8 @@ import {
   type CarouselSourceHashes,
   type CarouselCardParagraphs, // #11211
 } from "./lib/daily-carousel-card.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "gen-carousel-cards.ts"); // #17821
 
 // #14001: o carrossel do 4º post (`genUseMelhorCarousel`,

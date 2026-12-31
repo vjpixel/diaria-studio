@@ -73,6 +73,8 @@ import {
   type DomainTally,
   type EditionCutRecord,
 } from "./lib/editorial-domain-cuts.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BLOCKLIST_FILE = join(ROOT, "scripts", "lib", "editorial-blocklist.ts");

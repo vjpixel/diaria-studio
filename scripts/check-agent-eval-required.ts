@@ -63,6 +63,8 @@ import { isMainModule } from "./lib/cli-args.ts";
 import type { PrCheckSpawnFn } from "./lib/spawn-types.ts";
 import { classifyAgentEvalEligibility, evaluateAgentEvalTrigger, AGENT_FILE_RE, type PromptEvalAgent } from "./lib/agent-eval-trigger-allowlist.ts";
 import { gitMergeBase, gitShowFileAtSha } from "./lib/diff-touched-lines.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export const AGENT_EVAL_LABEL = "agent-eval:passed";
 

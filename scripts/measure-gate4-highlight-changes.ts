@@ -47,6 +47,8 @@ import {
   type ReporterEvent,
   type TitlePickLike,
 } from "./lib/gate4-highlight-changes.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

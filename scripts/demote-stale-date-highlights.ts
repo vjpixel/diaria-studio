@@ -59,6 +59,8 @@ import {
 } from "./lib/stale-date-demotion.ts";
 import { readPastStoryItems } from "./lib/invariant-checks/stage-4.ts";
 import { fetchSourceText, htmlToText } from "./fetch-source-text.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 type Rec = Record<string, unknown>;
 

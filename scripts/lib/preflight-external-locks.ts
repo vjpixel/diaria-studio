@@ -50,6 +50,7 @@ import { PAID_IMAGE_COST_USD } from "./paid-image-ledger.js";
 import { IMAGE_USES, resolveImageFallbackForUse, resolveImageGenerator, resolveImageLastResort, type ImageFallback, type ImageGeneratorName, type ImageUse } from "./image-backends.ts"; // #15090, #16125, #16277
 import { createIsolatedHome, sanitizedEnv } from "./antigravity-env.js"; // #16294
 import { sanitizedCodexEnv } from "./codex-env.js"; // #16566
+import { CODEX_LOGIN_MODE_REFUSAL_RE } from "./codex-login-refusal.ts";
 import { agyVersionNotice } from "./agy-version.ts"; // #17705
 refuseDryRunEntrypoint(import.meta.url, "lib/preflight-external-locks.ts"); // #17821
 
@@ -423,7 +424,8 @@ export function classifyCodexRefreshProbe(r: CodexStatusResult, why: string): Lo
   const dependency = "Codex CLI (login ChatGPT — image_generator=codex, Stages 1, 3)";
   const out = redactSecrets(`${r.stdout ?? ""}\n${r.stderr ?? ""}`.trim());
   const exitOk = !r.error && r.status === 0;
-  const authFailed = exitOk ? CODEX_AUTH_FAILURE_STRONG_RE.test(out) : CODEX_AUTH_FAILURE_RE.test(out);
+  const authFailed =
+    CODEX_LOGIN_MODE_REFUSAL_RE.test(out) || (exitOk ? CODEX_AUTH_FAILURE_STRONG_RE : CODEX_AUTH_FAILURE_RE).test(out);
   if (exitOk && !authFailed) {
     return { dependency, state: "ok", blocks_stages: [], reauth_action: "", detail: `refresh testado via \`codex exec\` (${why}) — ok` };
   }

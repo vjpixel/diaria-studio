@@ -111,6 +111,8 @@ import {
   unclassifiedWarning,
   type NegativeImpactStatus,
 } from "./lib/negative-impact-classification.ts"; // #17636
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 /** Pure: newOrder que insere o slot vazio (3) na `position` (1..3). */
 export function insertionOrder(position: number): number[] {
