@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import sharp from "sharp";
 import { generateCast } from "../scripts/carrossel-narrativo.ts";
 import { reviewStoryboards, saveStory } from "../scripts/carrossel-rodizio.ts";
-import { runWithImageFallback } from "../scripts/lib/image-backends.ts";
+import { agyReferenceTag, runWithImageFallback } from "../scripts/lib/image-backends.ts";
 import { anonymizeSpec, buildCastPrompt, parseNarrativeSpec } from "../scripts/lib/narrative-carousel.ts";
 import { fetchFreePortrait, isFreeLicense, PORTRAIT_PHOTO, portraitRefusal, portraitWarnings, refusalDetail, WIKIMEDIA_USER_AGENT, type PortraitResult } from "../scripts/lib/retrato-publico.ts";
 
@@ -102,6 +102,24 @@ describe("#18009 portraitRefusal", () => {
       assert.equal(portraitRefusal(new Error(m)), null, m);
       assert.equal(await chain("NO_IMAGE_FILE: sem imagem", m), null, m);
     }
+  });
+
+  it("#18072: agy sem ler a foto (REFERENCE_FAILED) é falha, não figura anônima", async () => {
+    // Forma do erro de `antigravity-image.js`; o texto depois do código é do modelo.
+    const m = "NO_IMAGE_FILE: Antigravity terminou sem gravar imagem: REFERENCE_FAILED: could not read the reference file";
+    assert.equal(portraitRefusal(new Error(m)), null);
+    assert.equal(await chain(m, "CODEX_FAILED exit=1: content policy"), null);
+  });
+
+  it("REFERENCE_FAILED por política é recusa, no texto ou só na marca", () => {
+    const head = "NO_IMAGE_FILE: Antigravity terminou sem gravar imagem:";
+    assert.equal(portraitRefusal(new Error(`${head} REFERENCE_FAILED: blocked by content policy`)), "recusa");
+    assert.equal(portraitRefusal(new Error(`${head} a […] b [agy_referencia=recusa]`)), "recusa");
+    assert.equal(portraitRefusal(new Error(`${head} a […] b [agy_referencia=falhou]`)), null);
+    // A marca sai da resposta inteira do agy.
+    assert.equal(agyReferenceTag("REFERENCE_FAILED: could not read the file"), "[agy_referencia=falhou]");
+    assert.equal(agyReferenceTag("REFERENCE_FAILED: blocked by content policy"), "[agy_referencia=recusa]");
+    assert.equal(agyReferenceTag("The image was generated."), undefined);
   });
 
   it("sem imagem não é chamado de recusa", async () => {
