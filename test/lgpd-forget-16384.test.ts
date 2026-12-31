@@ -38,7 +38,7 @@ import {
 import { discoverSubject, isSuppressedClariceStore, rewriteFile, runDataFiles, runDiariaStore, runRunLog, scrubText, type Subject } from "../scripts/lib/lgpd-local.ts";
 import { insertBeehiivAliasIfMissing } from "../scripts/lib/beehiiv-subscribers-ingest.ts";
 import { eleitorHash } from "../scripts/lib/shared/voto-tema-core.ts";
-import { kvNamespaceId, TOKEN_NAMESPACES, tokenKvKeys } from "../scripts/lib/lgpd-remote.ts";
+import { citaEndereco, kvNamespaceId, TOKEN_NAMESPACES, tokenKvKeys } from "../scripts/lib/lgpd-remote.ts";
 import { formHistoryKey } from "../scripts/lib/onboarding-form-contract.ts";
 import { main as buildClariceDb } from "../scripts/clarice-build-db.ts";
 import { main as clariceForget } from "../scripts/clarice-forget.ts";
@@ -144,6 +144,10 @@ describe("o plano cobre todo store com e-mail", () => {
 
 interface Sim {
   calls: { method: string; url: string }[];
+  /** Chaves que a listagem ainda mostra e já não têm valor. Fonte (#15868): a KV é
+   * de consistência eventual (developers.cloudflare.com/kv/concepts/how-kv-works/);
+   * chave sem valor = `null` (developers.cloudflare.com/kv/api/read-key-value-pairs/). */
+  kvGhosts?: string[];
   kit: Map<string, { id: number; first_name: string | null; fields: Record<string, string>; state: string }>;
   kv: Map<string, string>;
   fail: Set<string>;
@@ -247,7 +251,7 @@ function install(sim: Sim): () => void {
       const [, namespace, rest] = /namespaces\/([^/]+)\/(.*)$/.exec(url.pathname)!;
       if (rest === "keys") {
         const prefix = `${namespace}|${url.searchParams.get("prefix") ?? ""}`;
-        const result = [...sim.kv.keys()].filter((k) => k.startsWith(prefix)).map((k) => ({ name: k.slice(namespace.length + 1) }));
+        const result = [...sim.kv.keys(), ...(sim.kvGhosts ?? [])].filter((k) => k.startsWith(prefix)).map((k) => ({ name: k.slice(namespace.length + 1) }));
         const from = Number(url.searchParams.get("cursor") ?? 0);
         const to = from + (sim.kvPage ?? result.length);
         return json({ success: true, result: result.slice(from, to), result_info: to < result.length ? { cursor: String(to) } : {} });
@@ -521,6 +525,67 @@ describe("comando de exclusão", () => {
     assert.ok(!sim.kv.has(comentKey(SESSAO)) && sim.kv.has(comentKey("aaaaaaaaaaaaaaaa")));
   });
 
+  const JOAO = "joao@example.com";
+  const emails = new Set([JOAO]);
+
+  it("citaEndereco: endereço colado em pontuação casa (#17999)", () => {
+    for (const t of ["...joao@example.com", "joao@example.com_", `${JOAO}...obrigado`, `oi, ${JOAO}, obrigado`, `${JOAO} - obrigado`, "mailto:joao@example.com", "“joao@example.com”", "meu: joao@example.com.", "'JOAO@example.com'", "(joao@example.com)"]) {
+      assert.equal(citaEndereco(t, emails), true, t);
+    }
+  });
+
+  it("citaEndereco: endereço contido em outro maior nunca casa (#17999)", () => {
+    for (const t of ["maria.joao@example.com", "maria_joao@example.com", "xjoao@example.com", "joséjoao@example.com", "josé.joao@example.com", "jose\u0301.joao@example.com", "joao@example.comx.test", "maria.joao@example.com.br", "maria-joao@example.com", "maria+joao@example.com", "joao@other.example"]) {
+      assert.equal(citaEndereco(t, emails), false, t);
+    }
+  });
+
+  it("citaEndereco: achado incerto vai para conferir (#17999)", () => {
+    for (const t of ["joao@example.com.test", "joao@example.com.br", "...joao@example.com.test", "o'joao@example.com", "maria/joao@example.com", "maria@joao@example.com", "escrevam...joao@example.com", `escrevam...${JOAO}.Obrigado`, "oi..joao@example.com.br", "_joao@example.com", "-joao@example.com", "+joao@example.com", "o’joao@example.com", "maria‑joao@example.com", "maria​joao@example.com", "maria!!joao@example.com", "maria.'joao@example.com", `${JOAO}-loja.test`, `${JOAO}--x.test`, `${JOAO}\u2011br`, `${JOAO}\u200b.br`, `${JOAO}。br`, `maria{${JOAO}`, `maria,${JOAO}`, `maria\ufeff${JOAO}`]) {
+      assert.equal(citaEndereco(t, emails), "conferir", t);
+    }
+    assert.equal(citaEndereco("maria/joao@example.com ou joao@example.com", emails), true);
+  });
+
+  it("citaEndereco: endereço da pessoa com apóstrofo casa inteiro (#17999)", () => {
+    assert.equal(citaEndereco("sou o'ana@example.com.", new Set(["o'ana@example.com"])), true);
+  });
+
+  it("quiz: endereço colado em pontuação é apagado; o incerto sai para conferir e fica (#17999)", async () => {
+    const sim = quizSim(undefined);
+    const [colado, incerto, alheio] = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"].map(comentKey);
+    sim.kv.set(colado, coment(`escrevam ...${EMAIL}`));
+    sim.kv.set(incerto, coment(`${EMAIL}.Obrigado`));
+    sim.kv.set(alheio, coment(`maria.${EMAIL}`));
+    const { out, code } = await run(make(), sim, ["--execute"]);
+    assert.equal(code, 4, out);
+    assert.match(out, /\[conferir\] quiz-nivel .*1 comentário\(s\) do quiz apagado.*1 comentário\(s\) citam um endereço parecido/);
+    const linha = out.split("\n").find((l) => l.includes("] quiz-nivel "))!;
+    assert.ok(linha.includes(incerto.split("|")[1]) && !linha.includes(alheio.split("|")[1]) && !linha.includes("Obrigado"), linha);
+    assert.ok(!sim.kv.has(colado) && sim.kv.has(incerto) && sim.kv.has(alheio));
+  });
+
+  it("quiz: chave listada e já apagada, confirmada na leitura individual, não falha (#17999)", async () => {
+    const sim = quizSim(undefined);
+    sim.kvGhosts = [comentKey("aaaaaaaaaaaaaaaa")];
+    sim.kv.set(comentKey(SESSAO), coment(`sou ${EMAIL}`));
+    const { out, code } = await run(make(), sim, ["--execute"]);
+    assert.equal(code, 0, out);
+    assert.match(out, /\[ok\] quiz-nivel .*1 comentário\(s\) do quiz apagado/);
+    assert.ok(!sim.kv.has(comentKey(SESSAO)));
+  });
+
+  it("quiz: sem valor no lote e leitura individual com erro é falhou, sem apagar (#17999)", async () => {
+    const sim = quizSim(undefined);
+    sim.kvGhosts = [comentKey("aaaaaaaaaaaaaaaa")];
+    sim.kvFailGet = "aaaaaaaaaaaaaaaa";
+    sim.kv.set(comentKey(SESSAO), coment(`sou ${EMAIL}`));
+    const { out, code } = await run(make(), sim, ["--execute"]);
+    assert.equal(code, 1, out);
+    assert.match(out, /\[falhou\] quiz-nivel .*leitura individual do KV falhou/);
+    assert.ok(sim.kv.has(comentKey(SESSAO)));
+  });
+
   it("quiz: apaga todas as rodadas e dias da sessão do cadastro, paginando, sem tocar sessão parecida (#17250)", async () => {
     const sim = quizSim(SESSAO);
     sim.kvPage = 2;
@@ -636,6 +701,31 @@ describe("comando de exclusão", () => {
     assert.equal(code, 0, out);
     assert.match(out, /2 resultado\(s\) do quiz apagado/);
     assert.deepEqual(keys.filter((k) => sim.kv.has(k)), []);
+  });
+
+  it("quiz: comentário sai pelo próprio vid e pela sessão de um resultado achado pelo vid (#17999)", async () => {
+    const sim = vidSim();
+    const resultado = quizKey("aaaaaaaaaaaaaaaa");
+    const [doResultado, comVid, alheio] = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"].map(comentKey);
+    sim.kv.set(resultado, registro(VID));
+    sim.kv.set(doResultado, coment("sem vid nem endereço"));
+    sim.kv.set(comVid, coment("sem endereço", VID));
+    sim.kv.set(alheio, coment("de outra pessoa"));
+    const { out, code } = await run(make(), sim, ["--execute"]);
+    assert.equal(code, 0, out);
+    assert.match(out, /1 resultado\(s\) do quiz apagado\(s\) e 2 comentário\(s\) do quiz apagado/);
+    assert.ok([resultado, doResultado, comVid].every((k) => !sim.kv.has(k)) && sim.kv.has(alheio));
+  });
+
+  it("quiz: falha ao apagar comentário com elo presente mantém o campo no Kit (#17999)", async () => {
+    const sim = vidSim();
+    sim.kv.set(comentKey(SESSAO), coment("sem endereço", VID));
+    sim.kvFailDelete = "quiz:nivel-ia-comentario:";
+    const { out, code } = await run(make(), sim, ["--execute"]);
+    assert.equal(code, 1, out);
+    assert.match(out, /\[falhou\] quiz-nivel/);
+    assert.match(out, /kit-diaria .*mantido até .*origem_external_id/);
+    assert.equal(vidNoKit(sim), VID);
   });
 
   it("quiz: vid malformado não dispara leitura de valores (#17250)", async () => {

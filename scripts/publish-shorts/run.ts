@@ -191,7 +191,7 @@ export function shortsSendContextForDestination(
  * `--cover`). Destino com vídeo próprio (`ownVideo`) usa a capa do 1º frame da
  * versão dele; os outros, a do `video`. A capa só vale se saiu do vídeo que
  * este destino sobe (sha256): senão, nenhuma capa (frame automático), nunca a
- * de outra versão. X e TikTok (Buffer) recebem `thumbnailOffset: 0`, que é o
+ * de outra versão. O TikTok (Buffer) recebe `thumbnailOffset: 0`, que é o
  * 1º frame por definição, mesmo sem o JPEG. Capa manual (`--cover`) ou rodada
  * fora do corte: o contexto passa igual.
  */
@@ -650,7 +650,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
       continue;
     }
     if (item.action !== "publish" && item.action !== "enqueue") continue;
-    // #15478: só os destinos de API sobem a capa (X/TikTok da Buffer, acima, usam o offset 0): a recusa vale para eles.
+    // #15478: só os destinos de API sobem a capa (na Buffer, acima, o TikTok usa o offset 0 e o X não tem capa, #15734): a recusa vale para eles.
     const rejectedWarning = corteCoverRejectedWarning(firstFrameCovers, { destination: item.destination, ownVideo });
     if (rejectedWarning) coverRejected.set(item.destination, rejectedWarning);
     // #12100 opção 2 (review da PR #12844): o encode da capa no 1º frame roda ANTES do

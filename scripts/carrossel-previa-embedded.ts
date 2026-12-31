@@ -38,7 +38,11 @@ export function embedPreview(html: string, dir: string): EmbeddedPreview {
   };
 
   const out = html.replace(/<p data-intro>[\s\S]*?<\/p>/, () => EMBEDDED_INTRO).replace(/<video\b[^>]*>\s*<\/video>|<img\b[^>]*>/g, (tag) => {
-    if (tag.startsWith("<img")) return image(attr(tag, "src"), attr(tag, "alt") ?? "");
+    if (tag.startsWith("<img")) {
+      // O `style` impede que o CSS geral da prévia deforme a foto de referência; já vem escapado.
+      const style = attr(tag, "style");
+      return image(attr(tag, "src"), attr(tag, "alt") ?? "", style === undefined ? "" : ` style="${style}"`);
+    }
     const src = attr(tag, "src") ?? "(sem nome)";
     videos_fora.push(src);
     const style = /\sclass="unico"/.test(tag) ? ' style="max-width:360px"' : "";

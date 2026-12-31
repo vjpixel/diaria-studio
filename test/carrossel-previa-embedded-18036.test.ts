@@ -21,6 +21,14 @@ describe("previa-embedded.html (#18036)", () => {
     assert.deepEqual(r.ausentes, []);
   });
 
+  it("#18094: a foto de referência mantém o style da tag que o rodízio gera", () => {
+    const source = readFileSync(new URL("../scripts/carrossel-rodizio.ts", import.meta.url), "utf8");
+    const tag = source.match(/<img [^>]*alt="Foto de referência do retrato"[^>]*>/)?.[0].replace(/\$\{put\(.*?\)\}/, "a.jpg");
+    assert.ok(tag && tag.includes('src="a.jpg"'), `tag da foto de referência: ${tag}`);
+    const { html } = embedPreview(tag, dir);
+    assert.match(html, /^<img src="data:image\/jpeg;base64,[^"]+" alt="Foto de referência do retrato" style="max-width:220px;aspect-ratio:auto">$/);
+  });
+
   it("imagem ausente vira falha visível, sem src quebrado", () => {
     const r = embedPreview(`<img src="sumiu.jpg" alt="x">`, dir);
     assert.deepEqual(r.ausentes, ["sumiu.jpg"]);

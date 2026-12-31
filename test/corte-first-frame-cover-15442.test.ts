@@ -235,7 +235,7 @@ describe("#15442 envio: capa por destino, offset 0 na Buffer, registro", () => {
     assert.deepEqual(ups, [[`shorts/cortes/${SLUG}--instagram-cover.jpg`, "i"]]);
   });
 
-  it("X/TikTok (vídeo padrão) vão com thumbnailOffset 0, mesmo sem JPEG; versão sem capa válida não herda a de outra", async () => {
+  it("X/TikTok (vídeo padrão) recebem o contexto com offset 0 (o X descarta, #15734), mesmo sem JPEG; versão sem capa válida não herda a de outra", async () => {
     const x = shortsSendContextWithFirstFrameCover(base(), "x", { origin: "none", covers: {} }, false, async () => "u");
     assert.equal(x.bufferOffsetMs, 0);
     assert.equal(x.shortCover.bytes, null);
