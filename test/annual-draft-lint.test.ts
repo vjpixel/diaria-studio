@@ -242,6 +242,12 @@ describe("#18125: a seção O que mudou foi cortada", () => {
     assert.ok(r.errors.some((e) => e.includes('"O QUE MUDOU" não existe')), r.errors.join("; "));
   });
 
+  it("em caixa mista dentro de PREVISÕES também reprova (não vira título de previsão)", () => {
+    const md = draft().replace("**PARA ENCERRAR**", "**O que mudou**\n\nContraste.\n\n**PARA ENCERRAR**");
+    const r = lintAnnualDraft(md, "aniversario");
+    assert.ok(r.errors.some((e) => e.includes('"O que mudou" não existe')), r.errors.join("; "));
+  });
+
   it("draft sem a seção passa sem aviso sobre ela", () => {
     const r = lintAnnualDraft(draft(), "aniversario");
     assert.equal(r.ok, true);

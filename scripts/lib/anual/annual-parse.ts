@@ -180,8 +180,8 @@ export function parseAnnualDraft(md: string): AnnualDraft {
  * Conta caracteres de um bloco de markdown, descontando as URLs dos links
  * ancorados — `[âncora](url)` conta só a âncora, porque a URL não é texto
  * que o leitor lê. Usado por qualquer bloco de prosa livre do draft (temas,
- * "Previsões") para que o lint meça o que o leitor vê, não o
- * tamanho do markdown cru.
+ * "Previsões") para que o lint meça o que o leitor vê, não o tamanho do
+ * markdown cru.
  */
 export function textCharCount(text: string): number {
   return text.replace(/\[([^\]]*)\]\((?:[^)]*)\)/g, "$1").length;
