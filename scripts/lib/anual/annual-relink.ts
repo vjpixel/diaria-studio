@@ -153,6 +153,34 @@ function externalHrefs(html: string): string[] {
     });
 }
 
+const EDITION_PAGE_RE = /^https:\/\/(?:www\.)?diar\.ia\.br\/p\//i;
+
+/**
+ * Troca `utm_source`/`medium`/`campaign` dos links `diar.ia.br/p/` pelos do
+ * canal (#18172). `buildRelink` não toca o domínio próprio (`KEEP_HOSTS`), então
+ * o link que o draft já traz pronto manteria o UTM de outra origem. Destino e
+ * demais parâmetros ficam; o resto do domínio (chamada de apoio) também.
+ */
+function retagEditionPageLinks(
+  html: string,
+  utm: { source: string; medium: string; campaign: string },
+): { html: string; retagged: number } {
+  let retagged = 0;
+  const out = html.replace(/(<a\s[^>]*?href=")([^"]+)(")/g, (full, open: string, raw: string, close: string) => {
+    const href = raw.replace(/&amp;/g, "&");
+    if (!EDITION_PAGE_RE.test(href) || href.includes("{{")) return full;
+    const [semHash, ...hash] = href.split("#");
+    const [path, ...query] = semHash.split("?");
+    const kept = query.join("?").split("&").filter((p) => p && !/^utm_(source|medium|campaign)=/i.test(p));
+    const params = [`utm_source=${utm.source}`, `utm_medium=${utm.medium}`, `utm_campaign=${utm.campaign}`, ...kept];
+    const url = [`${path}?${params.join("&")}`, ...hash].join("#");
+    if (url === href) return full;
+    retagged++;
+    return `${open}${url.replace(/&/g, "&amp;")}${close}`;
+  });
+  return { html: out, retagged };
+}
+
 /**
  * Reescreve o HTML da anual. Pura: não lê nem escreve arquivo — os callers
  * (`publish-annual-kit.ts`, `build-annual-page.ts`, testes) montam `destaques`/`posts` a partir do
@@ -166,12 +194,22 @@ export function relinkAnnualEditionHtml(
   sourceOverride?: string,
   opts?: BuildRelinkOptions,
   pageUrl?: (edition: string) => string | null,
-): RelinkResult & { ambiguous: { url: string; editions: string[] }[]; undecided: UndecidedDate[]; unmapped: string[] } {
+): RelinkResult & {
+  ambiguous: { url: string; editions: string[] }[];
+  undecided: UndecidedDate[];
+  unmapped: string[];
+  /** Links `diar.ia.br/p/` que já vinham prontos e receberam o UTM do canal (#18172). */
+  retagged: number;
+} {
   const { urlToEdition, ambiguous } = buildUrlToEdition([...destaques]);
   const undecided: UndecidedDate[] = [];
   const editionUrl = makeAnnualEditionUrlResolver(posts, destaques, (u) => undecided.push(u), pageUrl);
   // Sem seções de serviço na anual — todo link é elegível ao relink.
   const servicoUrls = new Set<string>();
   const r = buildRelink(html, { urlToEdition, servicoUrls, editionUrl }, campaignOverride, sourceOverride, opts);
-  return { ...r, ambiguous, undecided, unmapped: externalHrefs(r.html) };
+  // Sem `sourceOverride` não há canal a aplicar (o default do mensal é "clarice").
+  const tagged = sourceOverride
+    ? retagEditionPageLinks(r.html, { source: sourceOverride, medium: opts?.medium ?? "email", campaign: r.campaign })
+    : { html: r.html, retagged: 0 };
+  return { ...r, ...tagged, ambiguous, undecided, unmapped: externalHrefs(tagged.html) };
 }
