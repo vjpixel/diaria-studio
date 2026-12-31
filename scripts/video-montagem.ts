@@ -655,6 +655,7 @@ import {
   type Envelope,
   noiseFloorThreshold,
   noPausesWarning,
+  CUT_REFINE,
   maxDbIn,
   parseWavPcm16,
   snapClipEdges,
@@ -3351,7 +3352,10 @@ function cmdVerifyXml(ctx: Ctx, target: string | undefined, transcribe = true): 
     const provenTranscript = hasTranscript && transcriptIsFromAudio(ctx, audio);
     const staleWarning = "transcript.json sem prova de ser deste audio.wav (transcript.meta.json ausente ou de outro): bordas com SOM CORTADO não são rebaixadas; a prova só é gravada ao transcrever (transcribe --force, que põe a decupagem e o blocks.json de lado se o texto mudar, #11603) (#13742)";
     if (cut.length && hasTranscript && !provenTranscript && !edgeWarned.has(staleWarning)) (edgeWarned.add(staleWarning), console.error(`[aviso] verify-xml: ${staleWarning}`));
-    const cutWords = cutEdgeWordNotes(cut, edgeCtx.ctx.words, provenTranscript);
+    const cutWords = cutEdgeWordNotes(cut, edgeCtx.ctx.words, provenTranscript, {
+      retranscribed: (edge, atS) => edgeRetranscriptionAt(edgeWordsInput, edge, atS, pf.source.durationS),
+      levelDb: (a, b) => maxDbIn(edgeEnv, a, b),
+    });
     const judged = demoteNoiseEdges(edges, cutWords);
     const cutErrors = judged.filter((e) => e.cutIn || e.cutOut);
     for (const e of judged) console.log(edgeLine(e, clockTime));
@@ -4385,7 +4389,7 @@ export function openCutEdgesOfPlan(
     })),
     warnings: r.unresolved.map((u) =>
       u.error
-        ? `${u.block}: ${side(u.edge)} em ${u.atS.toFixed(2)} s do bruto com SOM CORTADO (${Math.round(u.db)} dB fora, limiar ${Math.round(u.thresholdDb)} dB${limiarNote(u.thresholdDb)}) sem silêncio antes do limite da abertura (${u.limit} em ${u.limitS.toFixed(2)} s): o verify-xml vai acusar (só [aviso] se não houver palavra transcrita a ${EDGE_WORD_NEAR_S} s, #13742); conferir no Premiere (#13194)`
+        ? `${u.block}: ${side(u.edge)} em ${u.atS.toFixed(2)} s do bruto com SOM CORTADO (${Math.round(u.db)} dB fora, limiar ${Math.round(u.thresholdDb)} dB${limiarNote(u.thresholdDb)}) sem silêncio antes do limite da abertura (${u.limit} em ${u.limitS.toFixed(2)} s): o verify-xml vai acusar (só [aviso] se não houver palavra transcrita a ${EDGE_WORD_NEAR_S} s, com a borda retranscrita e uma pausa entre a fala do clipe e o corte, #13742, #18085); conferir no Premiere (#13194)`
         : `${u.block}: ${side(u.edge)} em ${u.atS.toFixed(2)} s do bruto com ${Math.round(u.db)} dB fora (limiar ${Math.round(u.thresholdDb)} dB${limiarNote(u.thresholdDb)}): ${softReasonText({ reason: "sem-abertura", aboveMs: Math.round(u.aboveS * 1000), thresholdDb: u.thresholdDb, limit: u.limit, limitS: u.limitS }, (x) => `${x.toFixed(2)} s`)}; o verify-xml avisa (#13194)`,
     ),
   };
@@ -4471,10 +4475,34 @@ export function verifyEdgeWords(input: VerifyEdgeWordsInput & { planClips: Reado
   else if (!sameAudio(c.audio, input.audio).same) warnings.push("edge-retranscribe.json é de outro audio.wav: palavras da retranscrição das bordas não aplicadas; rode build de novo nesta máquina (#13194)");
   else {
     const keys = new Set(input.planClips.flatMap((x) => edgeWindowsFor(x, input.durationS).map((w) => w.key)));
-    for (const [k, ws] of Object.entries(c.windows)) if (keys.has(k) && Array.isArray(ws)) words.push(...ws.filter((w) => typeof w?.start === "number" && typeof w?.end === "number" && typeof w?.text === "string"));
+    for (const [k, ws] of Object.entries(c.windows)) if (keys.has(k) && Array.isArray(ws)) words.push(...ws.filter(isCachedWord));
   }
   return { words, warnings };
 }
+
+/**
+ * #18085: as palavras das janelas do `edge-retranscribe.json` (deste `audio.wav`) que cobrem a borda em `atS`;
+ * `null` = nenhuma. Cobrir é conter o corte e ir pelo menos metade de `edgeOutsideS` para fora dele: o build abre
+ * a janela `edgeOutsideS` para fora do corte ANTES do refino, e o corte ainda anda um pouco até o XML. Vale
+ * qualquer janela do cache, não só as chaves do plano atual.
+ */
+export function edgeRetranscriptionAt(input: Pick<VerifyEdgeWordsInput, "cache" | "audio">, edge: "in" | "out", atS: number, durationS: number): Word[] | null {
+  const c = input.cache;
+  if (!c?.windows || typeof c.windows !== "object" || !sameAudio(c.audio, input.audio).same) return null;
+  const margin = CUT_REFINE.edgeOutsideS / 2;
+  const lo = edge === "in" ? Math.max(0, atS - margin) : atS;
+  const hi = edge === "out" ? Math.min(durationS, atS + margin) : atS;
+  const tol = 0.005 + 1e-9; // a chave da janela tem 2 casas
+  let words: Word[] | null = null;
+  for (const [key, ws] of Object.entries(c.windows)) {
+    const k = /^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(key);
+    if (!k || !Array.isArray(ws) || Number(k[1]) > lo + tol || Number(k[2]) < hi - tol) continue;
+    (words ??= []).push(...ws.filter(isCachedWord));
+  }
+  return words;
+}
+
+const isCachedWord = (w: Word) => typeof w?.start === "number" && typeof w?.end === "number" && typeof w?.text === "string";
 
 /** Lê o que `verifyEdgeWords` precisa; arquivo ausente ou ilegível vira `null`, nunca erro (#13194). */
 function readVerifyEdgeWordsInput(ctx: Ctx, audio: string): VerifyEdgeWordsInput {
