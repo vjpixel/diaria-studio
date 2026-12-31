@@ -42,6 +42,23 @@ Cada pendente conferido sai com os dois comandos prontos em `comandos`, já com 
 
 Quem pediu lê a resposta com o mesmo `merge-requests` e, concedido, segue a ordem de sempre (`check-merge-grant`, `merge-lock-acquire --pr N`, merge, `merge-lock-release --pr N`). Entre máquinas o pedido viaja pelo sync do Drive, como o resto de `data/sessions/`.
 
+## Base andou: PR só de docs ou comentários (#18017)
+
+Decisão do editor em 31/12/2026. No merge de uma PR por vez, quando a base relida difere da `validated_base_sha`, conferir antes de repetir a atualização e a CI (só PR do studio):
+
+```bash
+npx tsx scripts/check-merge-without-ci-rerun.ts --pr N --head SHA40 --validated-base SHA40
+```
+
+`--head` é o HEAD cuja CI está verde e `--validated-base` é a `validated_base_sha` gravada antes de atualizar a branch. Exit 0: seguir para o merge sem atualizar a branch, com o mesmo `--match-head-commit`. Exit 1 (não dispensa) ou 2 (erro): repetir a atualização e a validação, como sempre. O motivo sai em `reasons`, na linha JSON.
+
+Dispensa só quando tudo vale: CI verde no HEAD informado; SHA validado ancestral do HEAD e da base atual; nenhum arquivo da PR mudou na base desde então (renomeação conta os dois nomes); todo arquivo da PR é doc ou código em que só comentário mudou.
+
+- **Doc:** `docs/**/*.md` e o `README.md` da raiz. `.claude/**`, `context/**`, `SKILL.md`, `CLAUDE.md` e `AGENTS.md` não contam, são prompt ou regra executada.
+- **Só comentário:** `.ts .mts .cts .js .mjs .cjs` modificado, comparado token a token com o parser do TypeScript. Espaço dentro da linha e linha em branco não contam; arquivo criado ou apagado, outra linguagem, quebra de linha nova entre tokens e diretiva ou marcador em comentário recusam.
+
+A ferramenta não mergeia e não afrouxa threads, PR retida, claims nem lock. Risco aceito pelo editor: um teste que lê docs ou texto-fonte quebrar na `master`.
+
 ## Razão adição:remoção (#7113, defeito 1 da #7292)
 
 A coordenadora é quem emite `round_diff_stats` desta rodada — é ela quem enxerga o começo e o fim, as demais sessões só têm a própria PR. Mesma proeminência que `/diaria-overnight`/`/diaria-develop` já dão a isso (ver as respectivas `SKILL.md`, seção "Razão adição:remoção"): antes desta seção existir, uma rodada coordenada de sessão interativa não emitia o evento — a série de 7d só via metade do trabalho real do repo (achado ao vivo: comentário 2 da #7292, rodada de 03/09/2026, 14 PRs/+5.042/−140, medida à mão porque não apareceu em nenhum `run-log.jsonl`).
