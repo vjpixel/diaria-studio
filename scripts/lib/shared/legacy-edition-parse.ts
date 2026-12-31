@@ -51,6 +51,13 @@
  * AI?" (só "A", "B" e o crédito da foto) idem. Nada disso precisa de
  * allowlist de seção, que envelheceria mal: as seções foram renomeadas
  * várias vezes ao longo do primeiro ano.
+ *
+ * ## Terceiro formato: título em heading (#18124)
+ *
+ * De ~fev a mai/2026 não há "Aprofunde": a categoria é `h5`/`h6`, o título é
+ * um `h1` com link e o "Por que isso importa" é um `h3` ou `h5`. Aqui o anchor
+ * é o `h1` com link (o `h1` do assunto não tem link). Os itens de lista não
+ * usam `h1`, então ficam de fora. Vale o formato que render mais destaques.
  */
 
 import { htmlToLines } from "./edition-html-convert.ts";
@@ -287,6 +294,70 @@ function parseSpan(
   };
 }
 
+const HEADING_RE = /<(h[1-6])\b[^>]*>([\s\S]*?)<\/\1>/gi;
+const HREF_RE = /<a\b[^>]*?\bhref=(["'])(https?:\/\/[^"']+)\1/i;
+
+/** Formato de título em heading (ver topo do módulo). */
+function parseHeadingFormat(html: string): LegacyDestaque[] {
+  // `<small>` é o crédito da imagem ("Criada com Gemini"), não corpo.
+  // O U+200B colado antes de "Por que isso importa" impede o `WHY_RE`.
+  const clean = html.replace(/<(style|script|svg|small)\b[\s\S]*?<\/\1>/gi, "").replace(/\u200B|&#8203;|&#x200b;/gi, "");
+  const headings = [...clean.matchAll(HEADING_RE)].map((m) => ({
+    level: m[1].toLowerCase(),
+    inner: m[2],
+    text: htmlToLines(`<p>${m[2].replace(/<\/?a\b[^>]*>/gi, "")}</p>`).join(" ").trim(),
+    start: m.index,
+    end: m.index + m[0].length,
+  }));
+
+  const out: LegacyDestaque[] = [];
+  let category = "";
+  for (let i = 0; i < headings.length; i++) {
+    const h = headings[i];
+    if (h.level === "h5" || h.level === "h6") {
+      if (!WHY_RE.test(h.text)) category = h.text;
+      continue;
+    }
+    const href = h.level === "h1" ? h.inner.match(HREF_RE) : null;
+    if (!href || !h.text) continue;
+
+    const chunk = (from: number, to: number | undefined) => htmlToLines(clean.slice(from, to));
+    let next = headings[i + 1];
+    let body = chunk(h.end, next?.start);
+    let why: string[] = [];
+    if (next && WHY_RE.test(next.text)) {
+      why = chunk(next.end, headings[i + 2]?.start);
+      next = headings[i + 2];
+    } else {
+      // Variante com o "porquê" em parágrafo comum.
+      const whyIdx = body.findIndex((l) => WHY_RE.test(l.trim()));
+      if (whyIdx !== -1) {
+        why = [body[whyIdx].trim().replace(WHY_RE, ""), ...body.slice(whyIdx + 1)];
+        body = body.slice(0, whyIdx);
+      }
+    }
+    const join = (ls: string[]) => ls.map((l) => l.trim()).filter(Boolean).join("\n");
+    if (!join(body) && !join(why)) continue;
+    out.push({
+      position: 0,
+      category: category || "SEM CATEGORIA",
+      title: h.text,
+      url: href[2].replace(/&amp;/g, "&"),
+      body: join(body),
+      why: join(why),
+    });
+  }
+  return out;
+}
+
+/** Cap de 3 + numeração, comum aos dois formatos. */
+function capDestaques(found: LegacyDestaque[], label: string, warnings: string[]): LegacyParseResult {
+  if (found.length > 3) {
+    warnings.push(`${label}: ${found.length} destaques encontrados (esperado 3) — usando os 3 primeiros`);
+  }
+  return { destaques: found.slice(0, 3).map((d, i) => ({ ...d, position: i + 1 })), warnings };
+}
+
 /**
  * Parseia os destaques de uma edição no formato antigo, a partir do HTML
  * publicado. Cap de 3 (o teto editorial de sempre); excedente vira warning,
@@ -297,8 +368,11 @@ export function parseLegacyEditionHtml(html: string, label = "edicao"): LegacyPa
   const lines = htmlToLines(html);
   const anchors = findAnchors(lines);
 
+  const headingFound = parseHeadingFormat(html);
+
   if (anchors.length === 0) {
-    warnings.push(`${label}: formato antigo não reconhecido — nenhum link "Aprofunde" na edição`);
+    if (headingFound.length > 0) return capDestaques(headingFound, label, warnings);
+    warnings.push(`${label}: formato antigo não reconhecido — nenhum link "Aprofunde" nem título em heading`);
     return { destaques: [], warnings };
   }
 
@@ -316,10 +390,7 @@ export function parseLegacyEditionHtml(html: string, label = "edicao"): LegacyPa
     start = anchorIdx + 1;
   }
 
-  if (found.length > 3) {
-    warnings.push(`${label}: ${found.length} blocos com "Aprofunde" (esperado 3) — usando os 3 primeiros`);
-  }
-
-  const destaques = found.slice(0, 3).map((d, i) => ({ ...d, position: i + 1 }));
-  return { destaques, warnings };
+  // Os avisos por trecho são do formato "Aprofunde": se ele perde, não valem.
+  if (headingFound.length > found.length) return capDestaques(headingFound, label, []);
+  return capDestaques(found, label, warnings);
 }
