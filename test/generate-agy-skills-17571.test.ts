@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { AGY_SKILLS, descriptionOf, renderAgySkill, staleAgySkills } from "../scripts/generate-agy-skills.ts";
+import { AGY_SKILLS, descriptionOf, isManualOnly, missingAgySkills, renderAgySkill, staleAgySkills } from "../scripts/generate-agy-skills.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -18,6 +18,19 @@ test("toda skill do escopo do épico #17569 tem versão -agy, e a referência a 
   for (const [name, skill] of Object.entries(AGY_SKILLS)) {
     for (const [, ref] of skill.notes.join(" ").matchAll(/(diaria-[a-z0-9-]+)-agy/g)) assert.ok(AGY_SKILLS[ref], `${name} cita ${ref}-agy`);
   }
+});
+
+test("toda skill de .claude/skills tem versão -agy (#18135)", () => {
+  assert.deepEqual(missingAgySkills(ROOT), [], "acrescente a entrada em scripts/agy-skills.json e rode: npx tsx scripts/generate-agy-skills.ts");
+});
+
+test("skill que só o editor inicia continua assim no agy (#18135)", () => {
+  const flag = "\ndisable-model-invocation: true\n---\n";
+  assert.ok(isManualOnly("---\r\nname: x\r\ndisable-model-invocation: true\r\n---\r\ncorpo"));
+  assert.ok(!isManualOnly("---\nname: x\n---\ndisable-model-invocation: true"));
+  assert.ok(renderAgySkill("x", "o.md", "d", ["n"], true).includes(flag));
+  assert.ok(!renderAgySkill("x", "o.md", "d", ["n"]).includes(flag));
+  for (const n of ["diaria-overnight", "diaria-develop", "diaria-stack"]) assert.ok(agySkill(n).includes(flag), n);
 });
 
 test("nome ganha o sufixo e a description sobrevive a dois-pontos e aspas", () => {

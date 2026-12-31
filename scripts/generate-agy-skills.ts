@@ -5,8 +5,9 @@
  * playbook original em vez de copiá-lo, então as duas não divergem.
  *
  * Uso: npx tsx scripts/generate-agy-skills.ts [--check]
- *   --check: não grava; exit 1 se algum arquivo estiver defasado ou se sobrar
- *   skill gerada sem entrada em `agy-skills.json` (roda na CI por teste).
+ *   --check: não grava; exit 1 se algum arquivo estiver defasado, se faltar
+ *   versão `-agy` de alguma skill ou se sobrar skill gerada sem entrada em
+ *   `agy-skills.json` (roda na CI por teste).
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -34,13 +35,19 @@ export function descriptionOf(skillMd: string): string {
   return d.replace(/^(["'])(.*)\1$/, "$2");
 }
 
-export function renderAgySkill(name: string, source: string, rawDescription: string, notes: readonly string[]): string {
+/** Skill que só o editor inicia. O `agy` 1.6.7 usa o mesmo campo nas skills embutidas, embora a documentação não o liste. */
+export function isManualOnly(skillMd: string): boolean {
+  const m = skillMd.replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---/);
+  return /^disable-model-invocation:\s*true\s*$/m.test(m?.[1] ?? "");
+}
+
+export function renderAgySkill(name: string, source: string, rawDescription: string, notes: readonly string[], manualOnly = false): string {
   // Só as skills portadas ganham sufixo: comando sem versão `-agy` continua sendo do Claude Code.
   const description = rawDescription.replace(/\/(diaria-[a-z0-9-]+)/g, (all, s) => (s in AGY_SKILLS ? `/${s}-agy` : all));
   return `---
 name: ${name}-agy
 description: ${JSON.stringify(description)}
----
+${manualOnly ? "disable-model-invocation: true\n" : ""}---
 
 ${MARKER}
 
@@ -49,7 +56,7 @@ ${MARKER}
 Versão de \`${name}\` para o Antigravity.
 
 1. Leia \`.agents/rules/diaria.md\` e aplique as trocas de ferramenta dele em tudo o que segue.
-2. Leia \`${source}\` inteiro e execute-o com os argumentos recebidos. \`$1\`, \`$2\` e \`$ARGUMENTS\` são esses argumentos, na ordem.
+2. Leia \`${source}\` inteiro e execute-o com os argumentos recebidos. \`$1\`, \`$2\` e \`$ARGUMENTS\` são esses argumentos, na ordem. Cada leitura devolve no máximo 800 linhas ou 45 KB: continue de onde parou até o fim do arquivo.
 3. Leia os outros arquivos só quando o playbook mandar.
 
 Onde o playbook e esta lista divergirem, vale a lista:
@@ -61,9 +68,16 @@ ${notes.map((n) => `- ${n}`).join("\n")}
 export function agySkillFiles(root: string): { path: string; content: string }[] {
   return Object.entries(AGY_SKILLS).map(([name, skill]) => {
     const source = skill.source ?? `${CONFIG.sourceDir}/${name}/SKILL.md`;
-    const description = skill.description ?? descriptionOf(readFileSync(join(root, source), "utf8"));
-    return { path: join(root, ".agents", "skills", `${name}-agy`, "SKILL.md"), content: renderAgySkill(name, source, description, skill.notes) };
+    const original = skill.source ? "" : readFileSync(join(root, source), "utf8");
+    const description = skill.description ?? descriptionOf(original);
+    return { path: join(root, ".agents", "skills", `${name}-agy`, "SKILL.md"), content: renderAgySkill(name, source, description, skill.notes, isManualOnly(original)) };
   });
+}
+
+/** Skills do Claude Code sem versão `-agy` (#18135). */
+export function missingAgySkills(root: string): string[] {
+  const dir = join(root, CONFIG.sourceDir);
+  return readdirSync(dir).filter((n) => existsSync(join(dir, n, "SKILL.md")) && !(n in AGY_SKILLS));
 }
 
 export function staleAgySkills(root: string): string[] {
@@ -89,9 +103,11 @@ function main(): number {
     const stale = staleAgySkills(ROOT);
     for (const p of stale) console.error(`defasado: ${p}`);
     if (stale.length) console.error("Rode: npx tsx scripts/generate-agy-skills.ts");
+    const missing = missingAgySkills(ROOT);
+    for (const n of missing) console.error(`sem versão -agy (acrescente a entrada em scripts/agy-skills.json): ${n}`);
     const orphans = orphanAgySkills(ROOT);
     for (const p of orphans) console.error(`órfã (apague a pasta ou volte a entrada em scripts/agy-skills.json): ${p}`);
-    return stale.length || orphans.length ? 1 : 0;
+    return stale.length || missing.length || orphans.length ? 1 : 0;
   }
   for (const f of agySkillFiles(ROOT)) {
     mkdirSync(dirname(f.path), { recursive: true });
