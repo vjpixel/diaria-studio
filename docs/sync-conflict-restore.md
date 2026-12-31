@@ -2,6 +2,12 @@
 
 O sync de `data/` (rclone bisync, `scripts/systemd/gdrive-data-bisync.sh`, que chama o `gdrive-bisync.sh`) roda com `--conflict-resolve newer --conflict-loser num`: quando um arquivo muda dos dois lados, a versão mais nova fica no nome original e a perdedora vira `{nome}.conflictN`. Quando o `newer` não decide (tamanhos diferentes com o mesmo mtime, o caso `sizes differ` do log), as DUAS versões são renomeadas e o original some. Na edição 261118 isso aconteceu com `02-reviewed.md`, `_internal/01-approved.json`, `06-public-images.json`, o sentinel do Stage 4 e imagens.
 
+## rclone mínimo no `300`: 1.76.0 (#14678)
+
+Até a 1.75.2, quando o conflito é vencido pelo Path2 (no `300`, a pasta local), o `rclone bisync` copia o vencedor e em seguida o tira das duas listagens. Na rodada seguinte o arquivo parece novo dos dois lados e, se já foi regravado, vira conflito outra vez: um registro de sessão viva ganhou 10 cópias em 10 rodadas seguidas (30/12/2026). Corrigido na 1.76.0 ("Fix conflict winner missing from listings when Path2 wins"). O `Diaria-Data-Conflict-Alarm` avisa no corpo da issue enquanto a versão instalada for menor.
+
+Atualizar no `300`, sem rclone em execução: `~/.local/bin/rclone selfupdate` e conferir com `~/.local/bin/rclone version`. O mesmo binário serve os dois bisyncs.
+
 ## Como o pipeline acusa
 
 Invariante `edition-sync-conflicts` (Stage 4, `error`): roda em `check-invariants.ts --stage 4` (passo 5 do §4b do playbook, depois do upload das imagens e do pré-render, antes do gate) e no `pipeline-sentinel.ts write --step 4` (fim, recusa o sentinel). Acusa:
