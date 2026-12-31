@@ -46,12 +46,12 @@ describe("#7658 — classifyRetrospectivaPath: mensal (/AAMM)", () => {
 });
 
 describe("#7658 — classifyRetrospectivaPath: anual (/AAAA)", () => {
-  it("2026 -> anual, gate de cadastro", () => {
+  it("2026 -> anual, gate de apoio (#18119)", () => {
     assert.deepEqual(classifyRetrospectivaPath("/2026"), {
       kind: "anual",
       ano: 2026,
       slug: "2026",
-      gate: "cadastro",
+      gate: "apoio-mantenedor",
     });
   });
 
@@ -78,6 +78,15 @@ describe("#7658 — a colisão /AAMM × /AAAA é resolvida por intervalo, e o cu
       const doisUltimos = ano % 100;
       if (doisUltimos >= 1 && doisUltimos <= 12) continue; // 2601..2612 são o caso acima
       assert.equal(classifyRetrospectivaPath(`/${ano}`)?.kind, "anual", `${ano} devia ser anual`);
+    }
+  });
+});
+
+describe("#18119 — trava da anual é por edição", () => {
+  it("só 2026 pede apoio; as outras anuais e /aniversario2026 ficam no cadastro", () => {
+    assert.equal(classifyRetrospectivaPath("/2026")?.gate, "apoio-mantenedor");
+    for (const p of ["/2025", "/2027", "/aniversario2026"]) {
+      assert.equal(classifyRetrospectivaPath(p)?.gate, "cadastro", p);
     }
   });
 });

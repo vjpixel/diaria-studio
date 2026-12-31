@@ -74,10 +74,10 @@ describe("#7658 — o gate vem do FORMATO do path, não de qual Worker atendeu",
     assert.equal(await res.text(), COMPLETO_MENSAL);
   });
 
-  it("/2026 (anual) usa o gate de CADASTRO: assinante ativo basta, allowlist vazia não atrapalha", async () => {
-    const env = makeEnv(new Map([["article:2026", COMPLETO_ANUAL]]), JSON.stringify([]), "key");
+  it("/2025 (anual fora de ANUAIS_SO_APOIO) usa o gate de CADASTRO: assinante ativo basta", async () => {
+    const env = makeEnv(new Map([["article:2025", COMPLETO_ANUAL]]), JSON.stringify([]), "key");
     const res = await handleGet(
-      new Request("https://retrospectiva.diar.ia.br/2026?email=assinante@x.com"),
+      new Request("https://retrospectiva.diar.ia.br/2025?email=assinante@x.com"),
       env,
       kitFetch(["assinante@x.com"]),
     );
@@ -96,7 +96,7 @@ describe("#7658 — o gate vem do FORMATO do path, não de qual Worker atendeu",
     assert.equal(await res.text(), COMPLETO_ANUAL);
   });
 
-  it("/2026 NÃO consulta a allowlist, e /2607 NÃO consulta o Kit", async () => {
+  it("/aniversario2026 NÃO consulta a allowlist, e /2607 NÃO consulta o Kit", async () => {
     // Cada gate toca só a sua fonte — se um dia trocarem de lugar, isto quebra
     // antes de virar vazamento.
     let allowlistLida = false;
@@ -112,7 +112,7 @@ describe("#7658 — o gate vem do FORMATO do path, não de qual Worker atendeu",
       return new Response(JSON.stringify({ subscribers: [{ email_address: email, state: "active" }] }), { status: 200 });
     }) as unknown as typeof fetch;
 
-    await handleGet(new Request("https://retrospectiva.diar.ia.br/2026?email=a@x.com"), env, kit);
+    await handleGet(new Request("https://retrospectiva.diar.ia.br/aniversario2026?email=a@x.com"), env, kit);
     assert.equal(allowlistLida, false, "gate de cadastro não deve ler a allowlist");
     assert.equal(kitConsultado, true);
 
@@ -141,8 +141,8 @@ describe("#7658 — fail-closed dos dois gates continua valendo depois da unific
   });
 
   it("KIT_API_KEY ausente → anual nunca sai, mesmo com e-mail que seria válido", async () => {
-    const env = makeEnv(new Map([["article:2026", COMPLETO_ANUAL]]), null);
-    const res = await handleGet(new Request("https://retrospectiva.diar.ia.br/2026?email=a@x.com"), env, kitFetch(["a@x.com"]));
+    const env = makeEnv(new Map([["article:aniversario2026", COMPLETO_ANUAL]]), null);
+    const res = await handleGet(new Request("https://retrospectiva.diar.ia.br/aniversario2026?email=a@x.com"), env, kitFetch(["a@x.com"]));
     assert.notEqual(await res.text(), COMPLETO_ANUAL);
   });
 });

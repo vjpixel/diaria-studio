@@ -26,7 +26,7 @@ import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { DIARIA_RETROSPECTIVA_URL } from "./lib/canonical-urls.ts";
 import { readRetrospectivaNamespaceId } from "./lib/shared/retrospectiva-kv-namespaces.ts";
-import { anualPathFromSlug } from "./lib/shared/retrospectiva-path.ts";
+import { anualPathFromSlug, classifyRetrospectivaPath } from "./lib/shared/retrospectiva-path.ts";
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dir, "..");
@@ -59,6 +59,14 @@ export function annualKvKey(slug: string): string {
 
 export function annualTeaserKvKey(slug: string): string {
   return `${annualKvKey(slug)}:teaser`;
+}
+
+/** Trava da página publicada e o `id` que a conferência no ar deve achar no trecho (#18119). */
+export function annualGateCheck(slug: string): { gate: "apoio" | "cadastro"; marcador: string } {
+  const apoio = classifyRetrospectivaPath(`/${anualPathFromSlug(slug)}`)?.gate === "apoio-mantenedor";
+  return apoio
+    ? { gate: "apoio", marcador: 'id="retrospectiva-paywall"' }
+    : { gate: "cadastro", marcador: 'id="retrospectiva-signup"' };
 }
 
 export async function main(argv: string[] = process.argv.slice(2), rootDir: string = REPO_ROOT): Promise<void> {
@@ -133,6 +141,8 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
       log(`AVISO: trecho NÃO publicado — ${e.message}. O completo foi publicado normalmente.`);
     }
     log(`push concluído. URL pública: ${DIARIA_RETROSPECTIVA_URL}/${anualPathFromSlug(slug)}`);
+    const { gate, marcador } = annualGateCheck(slug);
+    log(`trava: ${gate}. Conferir que a página sem credencial traz ${marcador}.`);
   } else if (!outPath) {
     log(`dry-run (default) — HTML gerado (${page.html.length} bytes), NENHUM push ao KV. Use --push para gravar.`);
   }
