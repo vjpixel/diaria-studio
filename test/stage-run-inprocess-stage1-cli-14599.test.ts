@@ -329,7 +329,9 @@ test("dedup-evergreen-buckets: in-process == spawn (remove, sem histórico, JSON
   const ok = equivalent(script, args, dir, files);
   assert.equal(ok.result.code, 0);
   assert.match(ok.result.stderr, /total removed=1/, "a fixture precisa exercitar a remoção");
-  assert.match(equivalent(script, args, dir, { "01-categorized.json": files["01-categorized.json"] }).result.stderr, /WARN/);
+  const noHistory = equivalent(script, args, dir, { "01-categorized.json": files["01-categorized.json"] });
+  assert.equal(noHistory.result.code, 0);
+  assert.match(noHistory.result.stderr, /WARN/);
   assert.equal(equivalentCrash(script, args, dir, { "01-categorized.json": "{" }, /SyntaxError/).code, 1);
   assert.equal(equivalentCrash(script, [], dir, {}, /Uso: dedup-evergreen-buckets/).code, 1);
 });
@@ -363,6 +365,23 @@ test("validate-stage-1-injection: in-process == spawn (ok, URL ausente, sem inbo
   assert.equal(equivalent(script, args, dir, { "_internal/tmp-articles-raw.json": "[]" }).result.code, 0);
   assert.equal(equivalent(script, args, dir, {}).result.code, 2);
   assert.equal(equivalent(script, [], dir, {}).result.code, 2);
+});
+
+test("validate-stage-1-injection na linha de comando, sem --editor, lê EDITOR_EMAIL do .env", (t) => {
+  const dir = tmp(t);
+  const sender = "sentinela-14599@example.com";
+  prepare(dir, {
+    "sentinel.env": `EDITOR_EMAIL=${sender}\n`,
+    "inbox.md": `## 2026-12-30T12:00:00Z\n- **from:** ${sender}\n- **subject:** link\n\nhttps://example.com/a\n`,
+    "_internal/tmp-articles-raw.json": "[]",
+  });
+  const env: NodeJS.ProcessEnv = { ...process.env, DOTENV_CONFIG_PATH: join(dir, "sentinel.env"), DOTENV_CONFIG_QUIET: "true" };
+  delete env.EDITOR_EMAIL;
+  const args = ["--import", "tsx", "scripts/validate-stage-1-injection.ts", "--edition-dir", dir, "--inbox-md", join(dir, "inbox.md")];
+  const r = spawnSync(process.execPath, args, { cwd: REPO, encoding: "utf8", env });
+  // Sem o `.env`, o editor seria o do platform.config.json: nenhuma URL do editor e exit 0.
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /https:\/\/example\.com\/a/);
 });
 
 // Só os CLIs da Etapa 1: o módulo de handlers inteiro ainda carrega o `.env` por
