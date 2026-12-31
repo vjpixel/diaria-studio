@@ -414,6 +414,14 @@ export function readClaudeHook(r, log = (m) => process.stderr.write(`guard do ag
 }
 
 /**
+ * -1073741502 (0xC0000142): o Git Bash nem inicia no sandbox do terminal do `agy`
+ * (o MSYS leva 0xC0000022). O evento do hook não diz se há sandbox, então o aviso
+ * sai do PowerShell, depois da falha (#18031). Só avisa; ASCII e sem aspas simples.
+ */
+const SANDBOX_HINT = "[diaria-guard] O Git Bash falhou ao iniciar (-1073741502), sinal do sandbox do terminal do agy. " +
+  "Pare e avise o editor: reabrir pelo CLI com agy --mode accept-edits (docs/antigravity-edicao.md).";
+
+/**
  * No Windows o shell do `agy` é o PowerShell 5, e os playbooks são bash: o
  * comando segue inteiro e legível para o Git Bash. O PowerShell 5 não escapa
  * aspas duplas ao chamar programa, daí as barras. Aspa simples tipográfica
@@ -423,7 +431,8 @@ export function readClaudeHook(r, log = (m) => process.stderr.write(`guard do ag
  */
 export function wrapForGitBash(command, bash) {
   const arg = command.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1").replace(/['\u2018-\u201b]/g, "$&$&");
-  return `& '${bash}' -c '${arg}'; exit $LASTEXITCODE`;
+  const hint = `if ($LASTEXITCODE -eq -1073741502) { Write-Output '${SANDBOX_HINT}' }`;
+  return `& '${bash}' -c '${arg}'; ${hint}; exit $LASTEXITCODE`;
 }
 
 export function findGitBash(platform = process.platform, exists = existsSync) {

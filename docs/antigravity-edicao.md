@@ -18,6 +18,14 @@ sandbox do terminal: lá não há rede e o Git Bash nem inicia (código
 -1073741502). Fora do sandbox, quem protege credenciais e aplica os hooks do
 projeto é o guard, então confira com `/hooks` que `diaria-guard` está ativo.
 
+No Windows, se o Git Bash falhar com esse código, o guard acrescenta à saída um
+aviso `[diaria-guard]` com o que fazer (#18031). Ele só avisa: não desliga nem
+contorna o sandbox. O evento do hook é igual com e sem sandbox (medido em
+31/12/2026, agy 1.6.7), por isso não há recusa antes da execução.
+
+No app, use o CLI para as skills `-agy`: pela [doc do sandbox](https://antigravity.google/docs/cli/sandbox),
+o preset padrão (Request Review) liga o sandbox quando ele está disponível.
+
 **No `300` o sandbox do terminal depende de um perfil do AppArmor** (agy 1.6.5,
 #17937). Sem o perfil (30/12/2026) ele não valia: o AppArmor barrava user
 namespaces e o `--sandbox` era ignorado. Com o perfil carregado (31/12/2026) ele
