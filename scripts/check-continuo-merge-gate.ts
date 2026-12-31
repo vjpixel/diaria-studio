@@ -65,6 +65,7 @@
  */
 
 import { checkContinuoPrSessionClaims } from "./lib/pr-session-claim-gate.ts";
+import { ghList } from "./check-continuo-update-branch.ts";
 import { resolveRepoRoot } from "./lib/session-registry.ts";
 import { spawnSync } from "node:child_process";
 import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
@@ -273,7 +274,7 @@ function run(): number {
   const baseRepo = (restPr.data as { base?: { repo?: { full_name?: unknown } } } | null)?.base?.repo?.full_name;
   const claims = checkContinuoPrSessionClaims(
     resolveRepoRoot, payload, typeof baseRepo === "string" ? baseRepo : null, undefined,
-    authorTrusted && isCrossRepository === false,
+    authorTrusted && isCrossRepository === false, ghList,
   );
   const isDraft = typeof payload.isDraft === "boolean" ? payload.isDraft : null;
   const bloqueioExecucao = Array.isArray(payload.labels) && payload.labels.every(
