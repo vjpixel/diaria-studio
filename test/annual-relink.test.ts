@@ -182,3 +182,64 @@ describe("#18127 — edição de origem Kit aponta pra diar.ia.br/p", () => {
     );
   });
 });
+
+describe("#18130 — data com 2 edições resolve pelo destaque", () => {
+  const date = unix("2026-02-13T12:00:00Z");
+  const edicao = (slug: string, title: string, href: string) =>
+    post({
+      slug,
+      title,
+      web_url: `https://diar.ia.br/p/${slug}`,
+      publish_date: date,
+      content: { free: { web: `<a href="${href}">x</a>` } },
+    });
+  const posts = [
+    edicao("onu-painel", "ONU cria painel", "https://exemplo.com/onu?utm_source=diar.ia.br&amp;utm_medium=email"),
+    edicao("ia-nao-reduz", "IA não reduz o trabalho", "https://exemplo.com/hbr?utm_source=diar.ia.br"),
+  ];
+
+  it("pela URL que o post linka, não pelo 1º da data", () => {
+    const r = relinkAnnualEditionHtml(
+      '<a href="https://exemplo.com/hbr">estudo</a> <a href="https://exemplo.com/onu">painel</a>',
+      [
+        { url: "https://exemplo.com/hbr", edition: "260213" },
+        { url: "https://exemplo.com/onu", edition: "260213" },
+      ],
+      posts,
+    );
+    assert.ok(r.html.includes("/p/ia-nao-reduz?"), r.html);
+    assert.ok(r.html.includes("/p/onu-painel?"), r.html);
+    assert.deepEqual(r.undecided, []);
+  });
+
+  it("pelo título do destaque quando nenhum post linka a URL", () => {
+    const r = relinkAnnualEditionHtml(
+      '<a href="https://exemplo.com/outra">estudo</a>',
+      [{ url: "https://exemplo.com/outra", edition: "260213", title: "IA não reduz o trabalho" }],
+      posts,
+    );
+    assert.ok(r.html.includes("/p/ia-nao-reduz?"), r.html);
+    assert.deepEqual(r.undecided, []);
+  });
+
+  it("sem decisão, usa a 1ª e avisa", () => {
+    const r = relinkAnnualEditionHtml(
+      '<a href="https://exemplo.com/outra">estudo</a>',
+      [{ url: "https://exemplo.com/outra", edition: "260213", title: "Título que não existe" }],
+      posts,
+    );
+    assert.ok(r.html.includes("/p/onu-painel?"), r.html);
+    assert.equal(r.undecided.length, 1);
+    assert.equal(r.undecided[0].edition, "260213");
+    assert.equal(r.undecided[0].candidates.length, 2);
+  });
+
+  it("a mesma edição nos dois caches (mesmo título) não conta como ambígua", () => {
+    const both = [
+      edicao("materia", "Matéria", "https://exemplo.com/m"),
+      post({ origin: "kit", slug: "materia-kit", title: "Matéria", web_url: "https://diariabr.kit.com/posts/materia-kit", publish_date: date }),
+    ];
+    const r = relinkAnnualEditionHtml('<a href="https://exemplo.com/x">x</a>', [{ url: "https://exemplo.com/x", edition: "260213" }], both);
+    assert.deepEqual(r.undecided, []);
+  });
+});

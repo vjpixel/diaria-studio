@@ -44,7 +44,7 @@ import {
 import { annualPaths, themeIndexFromImageFilename } from "./lib/anual/annual-paths.ts";
 import { parseAnnualDraft } from "./lib/anual/annual-parse.ts";
 import { renderAnnualEmail } from "./lib/anual/annual-render.ts";
-import { relinkAnnualEditionHtml } from "./lib/anual/annual-relink.ts";
+import { formatUndecidedDates, relinkAnnualEditionHtml } from "./lib/anual/annual-relink.ts";
 import { filterPublicEditionsWithWarning, loadUnifiedEditionCache } from "./lib/shared/edition-cache-reader.ts";
 import { lintAnnualDraft } from "./lint-annual-draft.ts";
 import { tipoFromSlug, type AnnualTipo } from "./lib/anual/annual-window.ts";
@@ -203,6 +203,8 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
         `relink: ${relinked.relinked} link(s) reescrito(s) pra edição diária, ` +
           `${relinked.naoMapeado} sem mapeamento.`,
       );
+      const undecided = formatUndecidedDates(relinked.undecided);
+      if (undecided) log(undecided);
       if (relinked.ambiguous.length > 0) {
         log(
           `aviso: ${relinked.ambiguous.length} URL(s) aparecem em mais de uma edição — usada a 1ª: ` +

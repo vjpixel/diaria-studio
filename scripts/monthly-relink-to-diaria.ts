@@ -137,8 +137,9 @@ export interface RelinkMaps {
   urlToEdition: Map<string, string>;
   /** URLs de Use Melhor/Radar — seções de serviço, nunca reescritas. */
   servicoUrls: Set<string>;
-  /** edição AAMMDD → URL canônica do post diário (ou null se não achou). */
-  editionUrl: (edition: string) => string | null;
+  /** edição AAMMDD → URL canônica do post diário (ou null se não achou).
+   *  `urlKey` = `normUrl` do link sendo reescrito, para a data com 2 edições (#18130). */
+  editionUrl: (edition: string, urlKey?: string) => string | null;
 }
 
 export interface BuildRelinkOptions {
@@ -225,7 +226,7 @@ export function buildRelink(
       if (maps.servicoUrls.has(key)) { servico++; skipped.push(`serviço  ${host}`); return full; }
 
       const ed = maps.urlToEdition.get(key);
-      const base = ed ? maps.editionUrl(ed) : null;
+      const base = ed ? maps.editionUrl(ed, key) : null;
       if (!ed || !base) {
         naoMapeado++;
         skipped.push(`sem mapa ${host}`);

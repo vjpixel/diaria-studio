@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { main } from "../scripts/build-annual-page.ts";
+import { main, prepareAnnualPages, relinkPushBlockers, renderAnnualPages } from "../scripts/build-annual-page.ts";
 
 describe("build-annual-page — relink pra edição diária", () => {
   it("troca o link da fonte pela edição Kit, com UTM de página", async () => {
@@ -54,5 +54,112 @@ describe("build-annual-page — relink pra edição diária", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("renderAnnualPages — completo e trecho passam pelo relink (#18127)", () => {
+  const opts = { windowLabel: "2026", tipo: "janeiro" as const, images: {} };
+  const draft = [
+    "**INTRO**",
+    "",
+    "Ano.",
+    "",
+    "**TEMA 1 | ENERGIA**",
+    "",
+    "Título",
+    "",
+    `Leia [a matéria](https://exemplo.com/materia-x). ${"Texto do tema um. ".repeat(40)}`,
+    "",
+    "**TEMA 2 | CHIPS**",
+    "",
+    "Outro",
+    "",
+    "Corpo.",
+    "",
+  ].join("\n");
+  const relink = (html: string) => html.replaceAll("https://exemplo.com/materia-x", "https://diar.ia.br/p/edicao-x");
+
+  it("o trecho, aberto sem trava, sai com o link da edição", () => {
+    const pages = renderAnnualPages(draft, "2026-janeiro", opts, relink);
+    assert.equal(pages.trechoErro, null);
+    for (const html of [pages.completo, pages.trecho ?? ""]) {
+      assert.ok(html.includes("https://diar.ia.br/p/edicao-x"));
+      assert.ok(!html.includes("exemplo.com/materia-x"));
+    }
+  });
+
+  it("draft sem corte possível devolve só o completo, com o motivo", () => {
+    const pages = renderAnnualPages(draft.split("**TEMA 2")[0], "2026-janeiro", opts, relink);
+    assert.equal(pages.trecho, null);
+    assert.match(pages.trechoErro ?? "", /trecho/);
+  });
+});
+
+describe("relinkPushBlockers — relink degradado sem exceção recusa o --push (#18127)", () => {
+  const ok = { relinked: 3, naoMapeado: 1, semUrlEdicao: 0, edicoesSemUrl: [] as string[] };
+  const draft = "Leia [x](https://exemplo.com/x).";
+
+  it("relink saudável não bloqueia", () => {
+    assert.deepEqual(relinkPushBlockers(ok, 10, draft), []);
+  });
+
+  it("raw-destaques vazio bloqueia", () => {
+    assert.equal(relinkPushBlockers(ok, 0, draft).length, 1);
+  });
+
+  it("edição sem URL pública bloqueia e é nomeada", () => {
+    const r = relinkPushBlockers({ ...ok, semUrlEdicao: 2, edicoesSemUrl: ["261105"] }, 10, draft);
+    assert.match(r.join(), /261105/);
+  });
+
+  it("nada reescrito bloqueia, salvo draft já com links das edições", () => {
+    const zero = { ...ok, relinked: 0 };
+    assert.equal(relinkPushBlockers(zero, 10, draft).length, 1);
+    assert.deepEqual(relinkPushBlockers(zero, 10, `${draft} [y](https://diar.ia.br/p/y)`), []);
+  });
+});
+
+describe("prepareAnnualPages — o que recusa o --push (#18127, #18133)", () => {
+  function comDraft(extra: string[], raw: unknown, run: (blockers: string[], logs: string) => void): void {
+    const root = mkdtempSync(join(tmpdir(), "anual-page-18133-"));
+    try {
+      const annual = join(root, "data/annual/2026-janeiro");
+      for (const d of [join(annual, "_internal"), join(root, "data/beehiiv-cache/posts")]) mkdirSync(d, { recursive: true });
+      const temas = [1, 2, 3].flatMap((n) => [`**TEMA ${n} | T${n}**`, "", "Título", "", "Corpo.", ""]);
+      writeFileSync(join(annual, "draft.md"), ["**INTRO**", "", "Ano.", "", ...temas, ...extra].join("\n"));
+      if (raw !== undefined) writeFileSync(join(annual, "_internal/raw-destaques.json"), JSON.stringify(raw));
+      const logs: string[] = [];
+      const r = prepareAnnualPages("2026-janeiro", root, (m) => logs.push(m));
+      assert.ok(r);
+      run(r.blockers, logs.join("\n"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+  const raw = { destaques: [{ url: "https://exemplo.com/x", edition: "261105" }] };
+
+  it("draft íntegro não bloqueia", () => {
+    comDraft([], raw, (blockers) => assert.deepEqual(blockers, []));
+  });
+
+  it("seção desconhecida bloqueia e é nomeada no log", () => {
+    comDraft(["**BASTIDORES**", "", "Sumiria do HTML.", ""], raw, (blockers, logs) => {
+      assert.match(blockers.join(), /lint reprovado/);
+      assert.match(logs, /BASTIDORES/);
+    });
+  });
+
+  it("seção proibida bloqueia", () => {
+    comDraft(["**RADAR**", "", "Item.", ""], raw, (blockers) => assert.match(blockers.join(), /lint reprovado/));
+  });
+
+  it("sem raw-destaques.json bloqueia", () => {
+    comDraft([], undefined, (blockers) => assert.match(blockers.join(), /relink pulado/));
+  });
+
+  it("destaque de edição sem URL pública bloqueia", () => {
+    comDraft(["**PARA ENCERRAR**", "", "Ver [x](https://exemplo.com/x).", ""], raw, (blockers) =>
+      assert.match(blockers.join(), /261105/),
+    );
   });
 });
