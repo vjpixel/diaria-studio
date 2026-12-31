@@ -53,7 +53,7 @@ import { runCli } from "./lib/cli-exit.ts";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { extractDestaqueBlock, extractSection } from "./lib/extract-section.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
-import { portraitWarnings } from "./lib/retrato-publico.ts";
+import { PORTRAIT_PHOTO, portraitFromPhoto, portraitWarnings } from "./lib/retrato-publico.ts";
 import { approvedUrls, NARRATIVE_MANIFEST, parseNarrativeSpec, readNarrativeManifest, type NarrativeScene, type NarrativeSpec } from "./lib/narrative-carousel.ts";
 import { META_GRAPH_HOST, META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts";
 import { esc } from "./lib/social-card-4x5.ts";
@@ -392,7 +392,14 @@ export async function reviewStoryboards(dir: string, formato: CarouselFormat, { 
     }
     const bad = verdict.filter((v) => !v.ok);
     for (const v of bad) {
-      spec.cenas[v.n - 1] = { ...spec.cenas[v.n - 1], cena: v.cena!, elenco: v.elenco?.trim() || spec.cenas[v.n - 1].elenco };
+      const next = { ...spec.cenas[v.n - 1], cena: v.cena!, elenco: v.elenco?.trim() || spec.cenas[v.n - 1].elenco };
+      try {
+        // Spec que o `parseNarrativeSpec` recusa (o nome da pessoa na cena) travaria a retomada.
+        parseNarrativeSpec({ ...spec, cenas: spec.cenas.map((c, k) => (k === v.n - 1 ? next : c)) });
+        spec.cenas[v.n - 1] = next;
+      } catch (e) {
+        console.warn(`[aviso] cena ${v.n}: reescrita do revisor descartada, fica a descrição anterior (${(e as Error).message})`);
+      }
       rmSync(join(dir, `roteiro-${v.n}.jpg`), { force: true });
     }
     if (bad.length) writeJson(specFile, spec);
@@ -579,7 +586,13 @@ export function preview(ed: string): number {
     const collected = collectSlides(i.dir, spec.cenas, true, spec.formato);
     const stale = coverTitleProblem(ed, i);
     if (stale) console.warn(`[aviso] ${stale}`);
-    const head = `<h2>${i.destaque.toUpperCase()}: ${FORMAT_LABELS[i.formato]}</h2><p>${esc(spec.cenas[0].titulo)}</p>` + [...(stale ? [stale] : []), ...slideWarnings(i.dir)].map((a) => `<p><strong>Atenção:</strong> ${esc(a)}</p>`).join("");
+    const warnings = [...(stale ? [stale] : []), ...slideWarnings(i.dir)].map((a) => `<p><strong>Atenção:</strong> ${esc(a)}</p>`).join("");
+    // #18009: a foto de referência vai junto, para o editor conferir a identidade.
+    const photo = join(i.dir, PORTRAIT_PHOTO);
+    const reference = portraitFromPhoto(i.dir) && existsSync(photo)
+      ? `<p>Foto de referência:</p><img src="${put(photo, `${i.id}-foto-referencia.jpg`)}" alt="Foto de referência do retrato" style="max-width:220px;aspect-ratio:auto">`
+      : "";
+    const head = `<h2>${i.destaque.toUpperCase()}: ${FORMAT_LABELS[i.formato]}</h2><p>${esc(spec.cenas[0].titulo)}</p>` + warnings + reference;
     const hashes: Record<string, string> = {};
     // Hash da cópia: é o que a prévia mostra.
     const show = (src: string, name: string) => {

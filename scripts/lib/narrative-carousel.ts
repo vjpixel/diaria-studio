@@ -57,9 +57,11 @@ export interface NarrativeSpec {
 export interface PublicFigure {
   /** Nome do artigo da Wikipedia. Fica fora de `personagens` e das cenas. */
   nome: string;
+  /** Organizações ligadas a ela na notícia ("Meta; Scale AI"): o artigo da foto tem de citar uma. */
+  organizacao: string;
   /** Rótulo dela em `personagens` (SPEAKER). */
   personagem: string;
-  /** O elenco inteiro sem retrato dela (figura inventada no mesmo rótulo): vale sem foto ou com recusa. */
+  /** O elenco inteiro sem retrato dela (figura anônima ou símbolo no mesmo rótulo): vale sem foto ou com recusa. */
   sem_retrato: string;
 }
 
@@ -104,18 +106,49 @@ export function parseNarrativeSpec(raw: unknown): NarrativeSpec {
   return { ...s, pessoa_publica: pessoa, cenas: cenas.map((c, i) => (i === 0 ? { ...c, texto: c.texto ?? "" } : c)) } as NarrativeSpec;
 }
 
-/** O nome vai à busca da foto, nunca à descrição: a recusa do gerador cai na mesma descrição sem ele. */
+/** Partes de nome que não identificam ninguém. */
+const PARTICLES = new Set(["da", "de", "do", "das", "dos", "van", "von", "der", "den", "del", "di", "la", "le", "al", "el", "bin", "ibn", "jr", "sr", "ii", "iii", "junior", "filho", "neto"]);
+/** Prenomes que são palavra comum: sozinhos não bloqueiam (o nome completo e o sobrenome, sim). */
+const COMMON_WORDS = new Set(["will", "may", "mark", "bill", "grace", "hope", "rich", "frank", "art"]);
+
+/** Nome sem o desambiguador do título da Wikipedia ("(scientist)"). */
+export const publicName = (nome: string) => nome.replace(/\s*\([^)]*\)/g, "").trim();
+
+const unaccented = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "");
+const word = (s: string, flags: string) => new RegExp(`(?<![\\p{L}])(?:${s})(?![\\p{L}])`, flags);
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function namesPerson(nome: string, texts: string[]): boolean {
+  const full = unaccented(publicName(nome));
+  const parts = full.split(/[\s-]+/).map((p) => p.replace(/[.,]/g, "")).filter((p) => p.length > 1 && !PARTICLES.has(p.toLowerCase()));
+  // Parte com a inicial maiúscula ou toda em caixa alta: "a cook" não é o Tim Cook.
+  const distinct = parts.filter((p, i) => i === parts.length - 1 || !COMMON_WORDS.has(p.toLowerCase())).map((p) => `${escaped(p)}|${escaped(p.toUpperCase())}`);
+  const patterns = [word(escaped(full), "iu"), ...(distinct.length ? [word(distinct.join("|"), "u")] : [])];
+  return texts.some((t) => patterns.some((re) => re.test(unaccented(t))));
+}
+
+/** O nome vai à busca da foto e ao pedido com a foto anexa, nunca à descrição. */
 function publicFigureProblems(p: Partial<PublicFigure>, personagens: unknown, cenas: NarrativeScene[]): string[] {
-  if (!nonEmpty(p.nome) || !nonEmpty(p.personagem) || !nonEmpty(p.sem_retrato)) return ["pessoa_publica: nome, personagem e sem_retrato"];
+  if (!nonEmpty(p.nome) || !nonEmpty(p.organizacao) || !nonEmpty(p.personagem) || !nonEmpty(p.sem_retrato)) return ["pessoa_publica: nome, organizacao, personagem e sem_retrato"];
   const out: string[] = [];
   const tag = p.personagem;
   if (!String(personagens).includes(tag) || !p.sem_retrato.includes(tag)) out.push(`pessoa_publica.personagem: "${tag}" tem de aparecer em personagens e em sem_retrato`);
-  const last = p.nome.trim().split(/\s+/).at(-1)!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // Sobrenome com a inicial maiúscula ou todo em caixa alta: "a cook" não é o Tim Cook.
-  const named = new RegExp(`(?<![\\p{L}])(${last}|${last.toUpperCase()})(?![\\p{L}])`, "u");
   const texts = [String(personagens), p.sem_retrato, ...cenas.flatMap((c) => [String(c?.cena), String(c?.elenco)])];
-  if (texts.some((t) => named.test(t))) out.push("pessoa_publica.nome não pode aparecer em personagens, sem_retrato, elenco nem cena");
+  if (namesPerson(p.nome, texts)) out.push("pessoa_publica.nome não pode aparecer em personagens, sem_retrato, elenco nem cena");
   return out;
+}
+
+/** A spec sem retrato: o elenco anônimo, e o rosto fora de cada cena em que ele aparece. */
+export function anonymizeSpec(spec: NarrativeSpec): NarrativeSpec {
+  const p = spec.pessoa_publica!;
+  const hidden = `${p.personagem} is anonymous, never a portrait: face never visible, only seen from behind or as a silhouette in deep shadow`;
+  const cast = (s: string) => s.toLowerCase().includes(p.personagem.toLowerCase());
+  return {
+    ...spec,
+    pessoa_publica: undefined,
+    personagens: `${p.sem_retrato}. ${hidden}, also on the reference sheet.`,
+    cenas: spec.cenas.map((c) => (cast(c.elenco) || cast(c.cena) ? { ...c, elenco: `${c.elenco} (${hidden})`, cena: `${c.cena} ${hidden}.` } : c)),
+  };
 }
 
 const NEVER = "No letters, digits or symbols, no swirling sky, no moon or stars. Do not draw or edit with code. Do not run commands, read files or copy the image: generating it is the whole task.";
@@ -146,7 +179,7 @@ export function buildCastPrompt(spec: NarrativeSpec, portrait?: Pick<PublicFigur
     // #18009: a foto anexada é a única referência de rosto.
     ...(portrait
       ? [
-          `The attached photo shows ${portrait.nome}. Paint ${portrait.personagem} as a recognizable likeness of this real public person: same face shape, eyes, nose, mouth, hair, skin tone and apparent age. Use the photo only for face and hair: ignore its background, other people, clothes and pose; ${portrait.personagem} wears the clothes described in CHARACTERS. Dignified, neutral portrayal.`,
+          `The attached photo shows ${publicName(portrait.nome)}. Paint ${portrait.personagem} as a recognizable likeness of this real public person: same face shape, eyes, nose, mouth, hair, skin tone and apparent age. Use the photo only for face and hair: ignore its background, other people, clothes and pose; ${portrait.personagem} wears the clothes described in CHARACTERS. Dignified, neutral portrayal. It stays an oil painting, with visible impasto brushstrokes on the face too: never a photograph or a photorealistic rendering.`,
         ]
       : []),
     NEVER,

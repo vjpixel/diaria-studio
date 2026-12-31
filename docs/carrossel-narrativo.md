@@ -8,15 +8,18 @@ Visual aprovado pelo editor na 261224: pintura em tela cheia (4:5), texto claro 
 
 Só o protagonista da notícia, quando é figura pública adulta, é retratado de forma reconhecível. Os papéis anônimos seguem inventados; pessoa privada, menor e vítima aparecem só no texto. A cena mostra apenas o que os fatos sustentam (roteirista e revisor).
 
-O `carrossel-roteirista` marca a figura em `pessoa_publica` (`nome`, `personagem`, `sem_retrato`). No passo `personagens`, o script busca a foto pela API da Wikipedia e do Wikimedia Commons (`scripts/lib/retrato-publico.ts`) e a passa como referência ao gerador; as cenas usam só a folha de personagens. Vale licença em domínio público, CC0, CC BY ou CC BY-SA. Origem, autor, licença e exigência de crédito ficam em `retrato.json`, ao lado de `foto-referencia.jpg`, na pasta do carrossel.
+O `carrossel-roteirista` marca a figura em `pessoa_publica` (`nome`, `organizacao`, `personagem`, `sem_retrato`). No passo `personagens`, o script busca a foto pela API da Wikipedia, da Wikidata e do Wikimedia Commons (`scripts/lib/retrato-publico.ts`) e a passa como referência ao gerador; as cenas usam só a folha de personagens. A foto só vale quando o artigo cita uma das organizações (trava de homônimo), é de uma pessoa com data de nascimento na Wikidata e adulta, e o arquivo está no Commons em domínio público, CC0, CC BY ou CC BY-SA. A origem (URL do arquivo, autor, licença e URL da licença) fica em `retrato.json`, ao lado de `foto-referencia.jpg`, na pasta do carrossel, como registro interno.
 
 | Situação | O que sai | Aviso no `status` e na prévia |
 |---|---|---|
-| foto livre aceita | retrato pela foto | conferir a pessoa; crédito, se a licença exige |
-| o gerador recusa a foto | retrato pela descrição, sem nome | pode não parecer |
-| recusa de novo, ou sem foto livre | figura inventada (`sem_retrato`) | a pessoa não foi retratada |
+| foto livre aceita | retrato pela foto | conferir a pessoa (a prévia mostra a foto, o título e a descrição do artigo) |
+| sem foto livre | figura anônima, sem rosto em destaque, ou símbolo | a pessoa não foi retratada |
+| o gerador recusa, ou termina sem imagem | figura anônima (o pedido não é reescrito para tentar de novo) | a pessoa não foi retratada, com o motivo |
+| falha técnica (Wikimedia ou gerador: 429, 5xx, timeout, rede, cota sem outro gerador) | o item falha; a retomada tenta de novo | nenhum |
 
-O crédito da foto **não** entra sozinho no post nem nos slides. Para tentar o retrato de novo depois de cair na figura inventada, apague `spec.json` e `personagens.jpg` do item e rode `produzir`.
+**O post não leva crédito da foto** (decisão do editor de 31/12/2026, na #18009): "não precisamos dar crédito, pois é só inspiração e a imagem é de uma figura pública com imagem amplamente divulgada". O filtro de licença livre continua.
+
+Para tentar o retrato de novo depois de cair na figura anônima, apague `spec.json` e `personagens.jpg` do item e rode `produzir`.
 
 ## Teste de formatos (desde a 261224)
 

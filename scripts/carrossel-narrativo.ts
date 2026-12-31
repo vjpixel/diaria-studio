@@ -58,6 +58,7 @@ import { runCli } from "./lib/cli-exit.ts";
 import { loadInstagramApiMaxSeconds } from "./lib/diaria/short-video.ts";
 import { resolveVideoPython } from "./lib/diaria/video-montage-env.ts";
 import {
+  anonymizeSpec,
   approvedUrls,
   buildCastPrompt,
   buildStillPrompt,
@@ -73,7 +74,7 @@ import {
   type NarrativeScene,
   type NarrativeSpec,
 } from "./lib/narrative-carousel.ts";
-import { fetchFreePortrait, isGeneratorRefusal, PORTRAIT_PHOTO, PORTRAIT_RECORD, writePortraitRecord } from "./lib/retrato-publico.ts";
+import { fetchFreePortrait, PORTRAIT_PHOTO, PORTRAIT_RECORD, portraitRefusal, writePortraitRecord, type PortraitArticle } from "./lib/retrato-publico.ts";
 import { loadR2UploadConfig, reuseOrUploadToR2 } from "./lib/r2-object-upload.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
 import { COLORS } from "./lib/shared/design-tokens.ts";
@@ -397,10 +398,10 @@ export interface CastDeps {
 }
 
 /**
- * Folha de referência dos personagens. Com `pessoa_publica` (#18009): foto de licença livre;
- * gerador recusando, a mesma descrição sem foto nem nome; recusando de novo, ou sem foto, a
- * figura inventada de `sem_retrato`. O resultado fica em `retrato.json` e vira aviso na prévia;
- * a spec é regravada quando a pessoa deixa de ser retratada. Outra falha do gerador sobe.
+ * Folha de referência dos personagens. Com `pessoa_publica` (#18009): foto de licença livre como
+ * referência; sem foto, ou com o gerador recusando, a figura anônima (`anonymizeSpec`), e a spec é
+ * regravada. O pedido recusado nunca é reescrito para tentar de novo. O resultado fica em
+ * `retrato.json`, gravado antes da imagem. Falha técnica (da consulta ou do gerador) sobe.
  */
 export async function generateCast(dir: string, spec: NarrativeSpec, ref: string, use: CarouselImageUse, deps: CastDeps = {}): Promise<void> {
   const generate = deps.generate ?? ((prompt, out, refs) => generateCarouselImage(prompt, out, refs, [2160, 1600], dir, { use }));
@@ -412,33 +413,28 @@ export async function generateCast(dir: string, spec: NarrativeSpec, ref: string
     return generate(buildCastPrompt(spec), ref, []);
   }
   const { nome } = pessoa;
-  const found = await (deps.portrait ?? fetchFreePortrait)(nome);
+  const found = await (deps.portrait ?? fetchFreePortrait)(nome, pessoa.organizacao);
   let motivo: string;
+  let artigo: PortraitArticle | undefined;
   if (found.ok) {
+    artigo = found.artigo;
     const photo = join(dir, PORTRAIT_PHOTO);
     writeFileSync(photo, found.bytes);
+    writePortraitRecord(dir, { nome, resultado: "foto", foto: found.foto, artigo });
     try {
-      await generate(buildCastPrompt(spec, pessoa), ref, [photo]);
-      writePortraitRecord(dir, { nome, resultado: "foto", foto: found.foto });
-      return;
+      return await generate(buildCastPrompt(spec, pessoa), ref, [photo]);
     } catch (e) {
-      if (!isGeneratorRefusal(e)) throw e;
-      console.warn(`[aviso] o gerador recusou o retrato de ${nome} com foto: ${(e as Error).message}; tentando só a descrição`);
-    }
-    try {
-      await generate(buildCastPrompt(spec), ref, []);
-      writePortraitRecord(dir, { nome, resultado: "descricao", motivo: "o gerador recusou a foto", foto: found.foto });
-      return;
-    } catch (e) {
-      if (!isGeneratorRefusal(e)) throw e;
-      motivo = "o gerador recusou a foto e a descrição";
+      const kind = portraitRefusal(e);
+      if (!kind) throw e;
+      console.warn(`[aviso] ${(e as Error).message}`);
+      motivo = kind === "recusa" ? "o gerador recusou o retrato" : "o gerador terminou sem imagem";
     }
   } else motivo = found.motivo;
-  console.warn(`[aviso] ${nome} não será retratado (${motivo}): figura inventada`);
-  const invented: NarrativeSpec = { ...spec, personagens: pessoa.sem_retrato, pessoa_publica: undefined };
-  writePortraitRecord(dir, { nome, resultado: "figura", motivo });
-  writeFileSync(join(dir, "spec.json"), JSON.stringify(invented, null, 2) + "\n");
-  await generate(buildCastPrompt(invented), ref, []);
+  console.warn(`[aviso] ${nome} não será retratado (${motivo}): figura anônima`);
+  const anonymous = anonymizeSpec(spec);
+  writePortraitRecord(dir, { nome, resultado: "figura", motivo, artigo });
+  writeFileSync(join(dir, "spec.json"), JSON.stringify(anonymous, null, 2) + "\n");
+  await generate(buildCastPrompt(anonymous), ref, []);
 }
 
 function report(failures: Array<{ item: unknown; error: Error }>): number {
