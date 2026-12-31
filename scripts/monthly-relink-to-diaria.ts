@@ -137,13 +137,16 @@ export interface RelinkMaps {
   urlToEdition: Map<string, string>;
   /** URLs de Use Melhor/Radar — seções de serviço, nunca reescritas. */
   servicoUrls: Set<string>;
-  /** edição AAMMDD → URL canônica do post diário (ou null se não achou). */
-  editionUrl: (edition: string) => string | null;
+  /** edição AAMMDD → URL canônica do post diário (ou null se não achou).
+   *  `urlKey` = `normUrl` do link sendo reescrito, para a data com 2 edições (#18130). */
+  editionUrl: (edition: string, urlKey?: string) => string | null;
 }
 
 export interface BuildRelinkOptions {
   /** #16289: troca só o `href` dos destaques, sem as normalizações do render. */
   hrefOnly?: boolean;
+  /** #18127: `utm_medium` do link reescrito (default `email`; página web passa outro). */
+  medium?: string;
 }
 
 export interface RelinkResult {
@@ -223,7 +226,7 @@ export function buildRelink(
       if (maps.servicoUrls.has(key)) { servico++; skipped.push(`serviço  ${host}`); return full; }
 
       const ed = maps.urlToEdition.get(key);
-      const base = ed ? maps.editionUrl(ed) : null;
+      const base = ed ? maps.editionUrl(ed, key) : null;
       if (!ed || !base) {
         naoMapeado++;
         skipped.push(`sem mapa ${host}`);
@@ -240,7 +243,7 @@ export function buildRelink(
       if (termsUsed.has(term)) term = `${term}-${ed}`;
       termsUsed.add(term);
 
-      const url = `${base}?utm_source=${source}&utm_medium=email&utm_campaign=${campaign}&utm_term=${term}`;
+      const url = `${base}?utm_source=${source}&utm_medium=${opts.medium ?? "email"}&utm_campaign=${campaign}&utm_term=${term}`;
       relinked++;
       log.push(`  ${term.padEnd(46)} ← "${anchor.slice(0, 40)}…"  (ed ${ed})`);
       return `<a ${pre}href="${url.replace(/&/g, "&amp;")}"${post}>${inner}</a>`;

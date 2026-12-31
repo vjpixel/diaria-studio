@@ -403,6 +403,8 @@ export const RETROSPECTIVA_MENSAL_CADASTRO_UTM_CONTENT = "cadastro-diaria";
  */
 export const RETROSPECTIVA_ANUAL_UTM_SOURCE = "retrospectiva-anual";
 export const RETROSPECTIVA_ANUAL_UTM_MEDIUM = "web";
+/** #18127: links da página anual para as edições diárias (`campaign` = `anual-{slug}`, igual ao e-mail). */
+export const RETROSPECTIVA_ANUAL_EDICOES_UTM_SOURCE = "retrospectiva-anual-edicoes";
 
 /**
  * `utm_campaign` da retrospectiva anual/aniversário —
@@ -1564,6 +1566,16 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
       "domínio, outro produto/público/objetivo — não misturar as duas séries). A anual só de " +
       "apoiadores (`/2026`, #18119) emite o mesmo triplo nos CTAs de apoio e de /assinar, por " +
       "`render-mensal.ts`.",
+    status: "ativo",
+  },
+  {
+    id: "retrospectiva-anual-edicoes",
+    label: "Retrospectiva anual (links para as edições, web)",
+    source: RETROSPECTIVA_ANUAL_EDICOES_UTM_SOURCE,
+    medium: RETROSPECTIVA_ANUAL_UTM_MEDIUM,
+    campaignPattern: "anual-{slug}",
+    originFile: "scripts/build-annual-page.ts",
+    description: "Links da página web da retrospectiva anual para as edições diárias (#18127).",
     status: "ativo",
   },
   {
