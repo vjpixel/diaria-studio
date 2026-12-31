@@ -50,6 +50,17 @@ export interface NarrativeSpec {
   /** Imagem de referência dos personagens, relativa à pasta do carrossel. */
   referencia?: string;
   cenas: NarrativeScene[];
+  /** #18009: figura pública que protagoniza a notícia e é retratada a partir de foto livre. */
+  pessoa_publica?: PublicFigure;
+}
+
+export interface PublicFigure {
+  /** Nome do artigo da Wikipedia. Fica fora de `personagens` e das cenas. */
+  nome: string;
+  /** Rótulo dela em `personagens` (SPEAKER). */
+  personagem: string;
+  /** O elenco inteiro sem retrato dela (figura inventada no mesmo rótulo): vale sem foto ou com recusa. */
+  sem_retrato: string;
 }
 
 export interface NarrativeMediaItem {
@@ -85,9 +96,26 @@ export function parseNarrativeSpec(raw: unknown): NarrativeSpec {
     // A capa não mostra texto de apoio: vazio vale (#16773).
     for (const k of ["titulo", "texto", "elenco", "cena"] as const) if (!(i === 0 && k === "texto") && !nonEmpty(c?.[k])) errors.push(`cenas[${i + 1}].${k} vazio`);
   });
+  // `null` é o roteirista dizendo que não há pessoa a retratar.
+  const pessoa = s.pessoa_publica ?? undefined;
+  if (pessoa !== undefined) errors.push(...publicFigureProblems(pessoa, s.personagens, cenas));
   if (errors.length) throw new Error(`spec inválida:\n- ${errors.join("\n- ")}`);
   // Capa sem `texto` vira "": o hash do slide e a validação do texto contam com a string.
-  return { ...s, cenas: cenas.map((c, i) => (i === 0 ? { ...c, texto: c.texto ?? "" } : c)) } as NarrativeSpec;
+  return { ...s, pessoa_publica: pessoa, cenas: cenas.map((c, i) => (i === 0 ? { ...c, texto: c.texto ?? "" } : c)) } as NarrativeSpec;
+}
+
+/** O nome vai à busca da foto, nunca à descrição: a recusa do gerador cai na mesma descrição sem ele. */
+function publicFigureProblems(p: Partial<PublicFigure>, personagens: unknown, cenas: NarrativeScene[]): string[] {
+  if (!nonEmpty(p.nome) || !nonEmpty(p.personagem) || !nonEmpty(p.sem_retrato)) return ["pessoa_publica: nome, personagem e sem_retrato"];
+  const out: string[] = [];
+  const tag = p.personagem;
+  if (!String(personagens).includes(tag) || !p.sem_retrato.includes(tag)) out.push(`pessoa_publica.personagem: "${tag}" tem de aparecer em personagens e em sem_retrato`);
+  const last = p.nome.trim().split(/\s+/).at(-1)!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Sobrenome com a inicial maiúscula ou todo em caixa alta: "a cook" não é o Tim Cook.
+  const named = new RegExp(`(?<![\\p{L}])(${last}|${last.toUpperCase()})(?![\\p{L}])`, "u");
+  const texts = [String(personagens), p.sem_retrato, ...cenas.flatMap((c) => [String(c?.cena), String(c?.elenco)])];
+  if (texts.some((t) => named.test(t))) out.push("pessoa_publica.nome não pode aparecer em personagens, sem_retrato, elenco nem cena");
+  return out;
 }
 
 const NEVER = "No letters, digits or symbols, no swirling sky, no moon or stars. Do not draw or edit with code. Do not run commands, read files or copy the image: generating it is the whole task.";
@@ -111,10 +139,16 @@ export function buildStoryboardPrompt(spec: NarrativeSpec, scene: NarrativeScene
 const PAINTED = "hand-painted oil on canvas, in the manner of Van Gogh, thick directional impasto, realistic expressive faces";
 
 /** Folha de referência: cada personagem uma vez, para o rosto e a roupa não mudarem entre as cenas. */
-export function buildCastPrompt(spec: NarrativeSpec): string {
+export function buildCastPrompt(spec: NarrativeSpec, portrait?: Pick<PublicFigure, "nome" | "personagem">): string {
   return [
     `Use the built-in image generation tool exactly once. Produce ONE landscape 4:3 image: a character reference sheet, ${PAINTED}. Each character from CHARACTERS appears exactly once, side by side, full figure, facing the viewer, neutral pose, on a plain dark blue background.`,
     `CHARACTERS: ${spec.personagens}`,
+    // #18009: a foto anexada é a única referência de rosto.
+    ...(portrait
+      ? [
+          `The attached photo shows ${portrait.nome}. Paint ${portrait.personagem} as a recognizable likeness of this real public person: same face shape, eyes, nose, mouth, hair, skin tone and apparent age. Use the photo only for face and hair: ignore its background, other people, clothes and pose; ${portrait.personagem} wears the clothes described in CHARACTERS. Dignified, neutral portrayal.`,
+        ]
+      : []),
     NEVER,
   ].join("\n");
 }
