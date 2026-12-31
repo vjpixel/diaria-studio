@@ -57,9 +57,11 @@ import { readShareCue, shareTimeInPlan, SHARE_FILE } from "./lib/diaria/video-sh
  *       [aviso] `curta` (estalo, respiro, ruído) ou `sem-abertura` (provável fala cortada,
  *       com o limite: palavra vizinha, clipe vizinho ou teto), gravado em `softEdges` no
  *       verify-xml.json, para o editor conferir no Premiere junto com a prévia
- *       (#13742) SOM CORTADO sem nenhuma palavra transcrita a 0,6 s do lado de fora
- *       vira [aviso] e não entra no exit 1 (sem transcrição, ou sem prova em
- *       `transcript.meta.json` de que ela é do `audio.wav` atual, segue erro).
+ *       (#13742, #18085) SOM CORTADO sem nenhuma palavra transcrita a 0,6 s do lado de fora,
+ *       com a borda retranscrita sem VAD (`edge-retranscribe.json`) e uma pausa de 60 ms
+ *       entre a palavra do clipe e o corte, vira [aviso] e não entra no exit 1 (sem uma
+ *       dessas provas, sem transcrição, ou sem prova em `transcript.meta.json` de que ela
+ *       é do `audio.wav` atual, segue erro).
  *       (#13372) 2º leitor independente: o adapter FCP7 do OpenTimelineIO lê o mesmo XML
  *       e confere clipes de áudio, in/out e duração contra o leitor próprio. Opcional
  *       (scripts/video/otio-requirements.txt, Python em DIARIA_OTIO_PYTHON ou o da
