@@ -72,6 +72,7 @@ import { fileURLToPath } from "node:url";
 
 import { isMainModule, hasFlag, applyCliAction, type CliSpec, getArg } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+import { wranglerFailureDetail } from "./lib/poll-kv.ts";
 import { sha256Hex, subscriberKvKey } from "./lib/shared/subscriber-verify.ts";
 import {
   resolveNewsletterSubscriberBackend,
@@ -202,7 +203,7 @@ function wranglerKvBulkPut(entries: KvBulkEntry[], namespaceId: string, accountI
       stdio: ["ignore", "pipe", "pipe"],
     });
     if (r.status !== 0) {
-      throw new Error(`wrangler kv bulk put falhou (exit ${r.status}):\n${r.stderr?.slice(0, 500)}`);
+      throw new Error(`wrangler kv bulk put falhou (exit ${r.status}):\n${wranglerFailureDetail(r.stderr, r.stdout)}`);
     }
   } finally {
     try {
@@ -238,7 +239,7 @@ function wranglerKvKeyListSubscribers(namespaceId: string, accountId: string): s
     stdio: ["ignore", "pipe", "pipe"],
   });
   if (r.status !== 0) {
-    throw new Error(`wrangler kv key list falhou (exit ${r.status}):\n${r.stderr?.slice(0, 500)}`);
+    throw new Error(`wrangler kv key list falhou (exit ${r.status}):\n${wranglerFailureDetail(r.stderr, r.stdout)}`);
   }
   const parsed = JSON.parse(r.stdout) as Array<{ name: string }>;
   return parsed.map((k) => k.name);
@@ -292,7 +293,7 @@ function wranglerKvBulkDelete(keys: string[], namespaceId: string, accountId: st
       stdio: ["ignore", "pipe", "pipe"],
     });
     if (r.status !== 0) {
-      throw new Error(`wrangler kv bulk delete falhou (exit ${r.status}):\n${r.stderr?.slice(0, 500)}`);
+      throw new Error(`wrangler kv bulk delete falhou (exit ${r.status}):\n${wranglerFailureDetail(r.stderr, r.stdout)}`);
     }
   } finally {
     try {

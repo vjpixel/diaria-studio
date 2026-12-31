@@ -130,6 +130,9 @@ O `generate_image` lê arquivo de imagem local apesar do `deny`
   ferramenta ou o campo `tool_calls`, a conferência passa sem aviso: repetir a
   medição depois de atualizar o CLI.
 
+O agrupamento por assunto (`scripts/lib/topic-agy.ts`, #18053) usa as mesmas
+duas camadas: o hook no HOME isolado e a conferência do registro.
+
 Não foi medido se o parâmetro aceita arquivo que não é imagem (cota de imagem
 esgotada na medição).
 

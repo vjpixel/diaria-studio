@@ -4,9 +4,9 @@
  * agente do projeto: um hook no HOME isolado nega `generate_image` (hook que
  * quebra no `agy` LIBERA a ação), e o registro das conversas é conferido depois.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import { agyBrainDir, isWithinDirs, KNOWN_IMAGE_ARGS, localPath, scanGeneratorLog } from "./agy-generator-log.js";
 
 /**
  * Hook global do `agy` (`~/.gemini/config/hooks.json`,
@@ -37,82 +37,38 @@ export interface GeneratorCheck {
   unverified?: string;
 }
 
-const CONVERSATION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const KNOWN_IMAGE_ARGS = ["AspectRatio", "ImageName", "ImagePaths", "Prompt"];
+/** Texto de cada problema de `scanGeneratorLog`; `logs_dir_without_file` não vira aviso. */
+const PROBLEM_TEXT: Record<string, string> = {
+  brain_missing: "registro ausente",
+  conversation_without_log: "conversa sem registro",
+  unreadable: "registro ilegível",
+  empty: "registro vazio",
+  bad_line: "registro com linha ilegível",
+};
 
-/**
- * Argumentos de cada `generate_image` em todas as conversas, subagentes inclusive.
- * Mesma leitura de `scanGeneratorCalls` (`antigravity-image.js`, que `lib/` não
- * pode importar, #14001), mas aqui o normal é não haver chamada nenhuma.
- */
-function scanLogs(brain: string): { problem?: string; args: unknown[] } {
-  const problems = new Set<string>();
-  let lines = 0;
-  const args: unknown[] = [];
-  let dirs: string[] = [];
-  try { dirs = readdirSync(brain); } catch { return { problem: "registro ausente", args }; }
-  for (const dir of dirs) {
-    const file = join(brain, dir, ".system_generated", "logs", "transcript_full.jsonl");
-    if (!existsSync(file)) {
-      if (CONVERSATION_ID.test(dir)) problems.add("conversa sem registro");
-      continue;
-    }
-    let text: string;
-    try { text = readFileSync(file, "utf8"); } catch { problems.add("registro ilegível"); continue; }
-    if (!text.trim()) problems.add("registro vazio");
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const entry = JSON.parse(line) as { tool_calls?: { name?: string; args?: unknown }[] };
-        if (Array.isArray(entry?.tool_calls)) {
-          for (const call of entry.tool_calls) if (call?.name === "generate_image") args.push(call.args);
-        }
-        lines++;
-      } catch { problems.add("registro com linha ilegível"); }
-    }
-  }
-  if (!lines && !problems.size) problems.add("registro ausente");
-  return { problem: [...problems].join("; ") || undefined, args };
+/** Como em `antigravity-image.js`, mas aqui o normal é não haver chamada nenhuma. */
+function scanLogs(home: string): { problem?: string; args: unknown[] } {
+  const { args, problems, lines } = scanGeneratorLog(home);
+  const texts = [...problems].flatMap((p) => PROBLEM_TEXT[p] ?? []);
+  if (!lines && !texts.length) texts.push("registro ausente");
+  return { problem: texts.join("; ") || undefined, args };
 }
 
 type Realpath = (p: string) => string;
 
-/** Forma literal e resolvida das raízes, que são nossas. */
-function forms(p: string, realpath: Realpath): string[] {
-  const out = [resolve(p)];
-  try { out.push(realpath(p)); } catch { /* pasta já não existe */ }
-  return out;
-}
-
-const within = (roots: readonly string[], form: string) => roots.some((root) => {
-  const rel = relative(root, form);
-  return rel !== "" && rel.split(sep)[0] !== ".." && !isAbsolute(rel);
-});
-
-/**
- * A forma literal é comparada antes de qualquer `realpath`: resolver um caminho
- * de fora (UNC vindo do modelo) faria o nosso processo ir à rede. Relativo vale
- * contra o `cwd` e só se o arquivo existir (`~/x` e `%VAR%\x` não passam).
- */
+/** Relativo vale contra o `cwd` e só se o arquivo existir (`~/x` e `%VAR%\x` não passam). */
 function isInside(file: unknown, cwd: string, dirs: readonly string[], realpath: Realpath): boolean {
-  let p = file;
-  if (typeof p === "string" && /^file:/i.test(p)) {
-    try { p = fileURLToPath(p); } catch { return false; }
-  }
+  const p = localPath(file);
   if (typeof p !== "string") return false;
   const relativeName = !isAbsolute(p);
-  const full = relativeName ? resolve(cwd, p) : p;
-  const roots = dirs.flatMap((d) => forms(d, realpath));
-  if (!within(roots, resolve(full))) return false;
-  // Link que aponta para fora não passa.
-  try { return within(roots, realpath(full)); } catch { return !relativeName; }
+  return isWithinDirs(relativeName ? resolve(cwd, p) : p, dirs, { missingOk: !relativeName, realpath });
 }
 
 /** Permitido: a pasta de trabalho (cópias de `--image`) e o que a própria execução gravou no `brain/`. */
 export function checkGeneratorCalls(home: string, cwd: string, realpath: Realpath = realpathSync.native): GeneratorCheck {
-  const brain = join(home, ".gemini", "antigravity-cli", "brain");
+  const brain = agyBrainDir(home);
   try {
-    const { problem, args } = scanLogs(brain);
+    const { problem, args } = scanLogs(home);
     const foreign: string[] = [];
     let unknown = false;
     for (const a of args) {
