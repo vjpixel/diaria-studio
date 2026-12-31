@@ -443,8 +443,14 @@ da PR com o `HEAD` do checkout da PR (`--worktree DIR`, default cwd) e sai
 `exit 1` se a branch for a mesma e o commit não. Checkout em outra branch ou
 fora do git só gera aviso. No `exit 1` por commit: fechar a PR, criar branch
 de nome novo (sufixo `-2`) e reabrir; nunca force-push sobre a branch velha.
-Para não cair nisso, antes do 1º push conferir `git ls-remote --heads origin
-{branch}`: se a branch já existe no remoto, usar outro nome.
+Para não cair nisso, antes do 1º push conferir `npx tsx
+scripts/gh-pr-review-api.ts ref-sha --branch {branch} [--repo owner/name]`
+(standalone; #18035, o `git ls-remote` é negado no modo agendado): `exit 0`
+(imprime o SHA) = a branch já existe no remoto, usar outro nome; `exit 3` = o
+nome está livre; `exit 1` = a consulta falhou. A conferência é dispensável: se
+for negada ou falhar, seguir com a implementação e o push, sem devolver a
+unidade; o `--verify-body` acima ainda pega o commit errado. No worktree do
+design (item 32) o script não existe: pular.
 
 A parte do coordenador deste item (status ao editor: PR mergeado com `REFS` não é issue fechada, #5327 item 2) está no item 9 de `context/overnight-coordinator-rules.md`.
 

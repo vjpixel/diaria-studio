@@ -100,7 +100,13 @@ import {
 import { assessGithubClaims, endedSessionsFromLifecycle, isClaimLifecycleComment } from "./lib/github-claim-marker.ts";
 import { readSessionLifecycleEvents } from "./lib/session-registry.ts";
 import { readIssueThread, type IssueThread } from "./read-issue-thread.ts";
-import { defaultClaimRegistry, routeIssue, type ClaimRegistryPort, type GhRunFn } from "./route-issue.ts";
+import {
+  clearDecisionLabelError,
+  defaultClaimRegistry,
+  routeIssue,
+  type ClaimRegistryPort,
+  type GhRunFn,
+} from "./route-issue.ts";
 
 export type ApplyAction = "decisao" | "adiamento" | "comentario" | "rotear";
 
@@ -199,6 +205,8 @@ export function parsePlan(raw: unknown): { plan: ApplyPlan } | { errors: string[
     if (!(ROUTE_TRACKS as string[]).includes(item.track)) fail(`\`track\` precisa ser um de: ${ROUTE_TRACKS.join(", ")}`);
     const motivoError = motivoValidationError(item.motivo);
     if (motivoError) fail(motivoError);
+    const clearLabelError = clearDecisionLabelError(item.track, item.clearDecisionLabel);
+    if (clearLabelError) fail(clearLabelError);
     if ((item.track === "agendada" || item.track === "bloqueada") && !filled(item.reason)) fail(`${item.track} exige \`reason\``);
     if ((item.track === "agendada") !== (item.until !== undefined)) fail("`until` é obrigatório com agendada e só com ela");
     if (item.origem !== undefined && !(ROUTE_ORIGENS as readonly string[]).includes(item.origem)) fail("`origem` inválida");
