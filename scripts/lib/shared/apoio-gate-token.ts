@@ -45,6 +45,7 @@
  * #2747). Roda igual no Node (script de tokens, publisher) e no Worker.
  */
 import type { ApoioNivel } from "./apoio-nivel-types.ts";
+import { classifyRetrospectivaPath } from "./retrospectiva-path.ts";
 
 /** Parâmetro de query que leva o token no link. */
 export const APOIO_GATE_TOKEN_QUERY_PARAM = "t";
@@ -168,17 +169,14 @@ export function apoioGateMagicLink(url: string, mergeTag: string = APOIO_GATE_TO
 }
 
 /** `true` quando o path de `url` é de um produto atrás do gate de APOIO:
- *  `/AAMM` (Retrospectiva do Mês, os 2 últimos dígitos entre 01 e 12, mesma
- *  regra de `classifyRetrospectivaPath`) ou `/manual-de-bolso/...`. As
- *  retrospectivas de cadastro grátis (`/AAAA`, `/aniversarioAAAA`), o índice e
- *  o resto do host ficam de fora: lá o token não muda nada. */
+ *  retrospectiva com trava de apoio em `classifyRetrospectivaPath` (`/AAMM` e
+ *  as anuais só de apoiadores, #18119) ou `/manual-de-bolso/...`. As
+ *  retrospectivas de cadastro grátis, o índice e o resto do host ficam de
+ *  fora: lá o token não muda nada. */
 export function isApoioGatedPath(pathname: string): boolean {
   const p = pathname.replace(/^\/+/, "").replace(/\/+$/, "").toLowerCase();
   if (p.startsWith("manual-de-bolso/")) return true;
-  const m = /^(\d{2})(\d{2})$/.exec(p);
-  if (!m) return false;
-  const mes = Number(m[2]);
-  return mes >= 1 && mes <= 12;
+  return classifyRetrospectivaPath(p)?.gate === "apoio-mantenedor";
 }
 
 /**

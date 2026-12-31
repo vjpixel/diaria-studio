@@ -22,7 +22,11 @@ import {
   RETROSPECTIVA_MENSAL_UTM_MEDIUM,
   buildRetrospectivaMensalCampaign,
   RETROSPECTIVA_MENSAL_CADASTRO_UTM_CONTENT,
+  RETROSPECTIVA_ANUAL_UTM_SOURCE,
+  RETROSPECTIVA_ANUAL_UTM_MEDIUM,
+  buildRetrospectivaAnualCampaign,
 } from "../../../scripts/lib/shared/utm-registry.ts"; // #7715, #9499
+import { classifyRetrospectivaPath } from "../../../scripts/lib/shared/retrospectiva-path.ts"; // #18119
 
 const INK = "#171411";
 const TEAL = "#00A0A0";
@@ -32,6 +36,31 @@ const BEGE = "#EBE5D0";
 /** URL canônica de apoio (espelha `DIARIA_APOIASE_URL`, `scripts/lib/canonical-urls.ts`). */
 const APOIASE_URL = "https://apoia.se/diaria";
 
+/** A anual só de apoiadores (#18119) usa as mesmas telas, com nome e UTM dela. */
+function produtoDoPath(path: string): { anual: boolean; nome: string; utm: Record<string, string> } {
+  const c = classifyRetrospectivaPath(path);
+  if (c?.kind === "anual") {
+    return {
+      anual: true,
+      nome: `A Retrospectiva ${c.ano}`,
+      utm: {
+        utm_source: RETROSPECTIVA_ANUAL_UTM_SOURCE,
+        utm_medium: RETROSPECTIVA_ANUAL_UTM_MEDIUM,
+        utm_campaign: buildRetrospectivaAnualCampaign(path),
+      },
+    };
+  }
+  return {
+    anual: false,
+    nome: "A Retrospectiva do Mês",
+    utm: {
+      utm_source: RETROSPECTIVA_MENSAL_UTM_SOURCE,
+      utm_medium: RETROSPECTIVA_MENSAL_UTM_MEDIUM,
+      utm_campaign: buildRetrospectivaMensalCampaign(path),
+    },
+  };
+}
+
 /**
  * URL de apoio com UTM próprio (#7715) — `path` é o path público da página
  * (`AAMM`, ex: `2607`), o mesmo que `classifyRetrospectivaPath` resolve no
@@ -40,11 +69,7 @@ const APOIASE_URL = "https://apoia.se/diaria";
  * este helper em vez de `APOIASE_URL` cru.
  */
 function apoiaseUrlComUtm(path: string): string {
-  const params = new URLSearchParams({
-    utm_source: RETROSPECTIVA_MENSAL_UTM_SOURCE,
-    utm_medium: RETROSPECTIVA_MENSAL_UTM_MEDIUM,
-    utm_campaign: buildRetrospectivaMensalCampaign(path),
-  });
+  const params = new URLSearchParams(produtoDoPath(path).utm);
   return `${APOIASE_URL}?${params.toString()}`;
 }
 
@@ -134,7 +159,7 @@ export function renderEmailForm(cycle: string, enviaLink = false): string {
   const action = `/${encodeURIComponent(cycle)}`;
   const body = `
     <h1>Artigo exclusivo para apoiadores</h1>
-    <p>A Retrospectiva do Mês faz parte dos benefícios de quem apoia a diar.ia.br a partir do Clube, de R$10/mês. Digite o e-mail que você usa para apoiar${enviaLink ? " e mandamos o link de acesso para ele" : ""}:</p>
+    <p>${produtoDoPath(cycle).nome} faz parte dos benefícios de quem apoia a diar.ia.br a partir do Clube, de R$10/mês. Digite o e-mail que você usa para apoiar${enviaLink ? " e mandamos o link de acesso para ele" : ""}:</p>
     <form method="${enviaLink ? "POST" : "GET"}" action="${escHtml(action)}">
       <input type="email" name="email" placeholder="seu@email.com" required />
       <button class="button" type="submit">${enviaLink ? "Receber o link" : "Acessar artigo"}</button>
@@ -152,7 +177,7 @@ export function renderEmailForm(cycle: string, enviaLink = false): string {
 export function renderUseEmailLink(cycle: string): string {
   const body = `
     <h1>Artigo exclusivo para apoiadores</h1>
-    <p>A Retrospectiva do Mês faz parte dos benefícios de quem apoia a diar.ia.br a partir do Clube, de R$10/mês. Para abrir, use o link do e-mail que a diar.ia.br mandou para você: ele já identifica o seu apoio, sem senha.</p>
+    <p>${produtoDoPath(cycle).nome} faz parte dos benefícios de quem apoia a diar.ia.br a partir do Clube, de R$10/mês. Para abrir, use o link do e-mail que a diar.ia.br mandou para você: ele já identifica o seu apoio, sem senha.</p>
     <p class="muted">Ainda não apoia? <a href="${escHtml(apoiaseUrlComUtm(cycle))}">Conheça o Apoia.se da diar.ia.br</a>.</p>
   `;
   return shell("diar.ia.br — Artigo exclusivo para apoiadores", body);
@@ -172,7 +197,7 @@ export function renderUseEmailLink(cycle: string): string {
 export function renderPaywall(path: string): string {
   const body = `
     <h1>Este artigo é exclusivo para apoiadores da diar.ia.br</h1>
-    <p>A Retrospectiva do Mês faz parte da recompensa do Clube, a partir de R$10/mês — não encontramos um apoio ativo nesse nível para esse e-mail neste mês.</p>
+    <p>${produtoDoPath(path).nome} faz parte da recompensa do Clube, a partir de R$10/mês — não encontramos um apoio ativo nesse nível para esse e-mail neste mês.</p>
     <p><a class="button" href="${escHtml(apoiaseUrlComUtm(path))}">Apoiar a diar.ia.br</a></p>
     <p class="muted">Já apoia e acha que isso é um erro? <a href="?entrar=1">Entre com seu e-mail</a>.</p>
   `;
@@ -219,9 +244,7 @@ const ASSINAR_URL = "https://diar.ia.br/assinar";
  */
 function assinarUrlComUtm(path: string): string {
   const params = new URLSearchParams({
-    utm_source: RETROSPECTIVA_MENSAL_UTM_SOURCE,
-    utm_medium: RETROSPECTIVA_MENSAL_UTM_MEDIUM,
-    utm_campaign: buildRetrospectivaMensalCampaign(path),
+    ...produtoDoPath(path).utm,
     utm_content: RETROSPECTIVA_MENSAL_CADASTRO_UTM_CONTENT,
   });
   return `${ASSINAR_URL}?${params.toString()}`;
@@ -291,17 +314,21 @@ export function renderTeaserWithPaywall(teaserHtml: string, path: string): strin
   // `hasPart.cssSelector` no JSON-LD de paywall (o texto pago em si nunca chega
   // aqui, ver docstring de `retrospectiva-seo.ts`) E, desde o #9492, alvo do CSS
   // de celular (`teaserBlockMobileCss`). Renomear quebra os dois.
+  const produto = produtoDoPath(path);
+  const restante = produto.anual
+    ? `lê ${produto.nome.replace(/^A /, "a ")} completa: os outros temas, as previsões e o fechamento.`
+    : `lê a Retrospectiva do Mês completa — os outros dois
+      destaques, as recomendações e o fechamento.`;
   const bloco = `
 ${teaserBlockMobileCss("retrospectiva-paywall")}
 <div style="position:relative;margin-top:-120px;height:120px;background:linear-gradient(to bottom, rgba(255,255,255,0), ${PAPER});pointer-events:none;"></div>
 <div id="retrospectiva-paywall" style="background:${BEGE};padding:40px 20px;font-family:-apple-system,Helvetica,Arial,sans-serif;">
   <div style="max-width:520px;margin:0 auto;background:${PAPER};border-radius:12px;padding:32px 28px;box-sizing:border-box;">
     <h2 style="font-family:Georgia,'Times New Roman',serif;font-size:22px;line-height:1.3;margin:0 0 12px;color:${INK};">
-      O resto deste artigo é para quem apoia a diar.ia.br
+      O resto ${produto.anual ? "desta retrospectiva" : "deste artigo"} é para quem apoia a diar.ia.br
     </h2>
     <p style="font-size:16px;line-height:1.6;margin:0 0 20px;color:${INK};opacity:.85;">
-      Quem apoia a partir de R$&nbsp;10/mês (Clube, Conselho e Núcleo) lê a Retrospectiva do Mês completa — os outros dois
-      destaques, as recomendações e o fechamento.
+      Quem apoia a partir de R$&nbsp;10/mês (Clube, Conselho e Núcleo) ${restante}
     </p>
     <p style="margin:0 0 20px;">
       <a class="retrospectiva-cta" href="${escHtml(apoiaseUrlComUtm(path))}" style="display:inline-block;background:${TEAL};color:#fff;text-decoration:none;font-weight:bold;padding:14px 28px;border-radius:8px;font-size:16px;">Apoiar a diar.ia.br</a>

@@ -326,7 +326,7 @@ describe("fetch handler — método != GET → 405 (#3940)", () => {
     const worker = (await import("../workers/retrospectiva/src/index.ts")).default;
     const articles: MockKV = new Map([[`article:${CYCLE}`, ARTICLE_HTML]]);
     const env = makeEnv(articles, JSON.stringify(["apoiador10@x.com"]));
-    for (const [path, method] of [[CYCLE, "PUT"], ["2026", "POST"]]) {
+    for (const [path, method] of [[CYCLE, "PUT"], ["aniversario2026", "POST"]]) {
       const res = await worker.fetch(new Request(`https://retrospectiva.diar.ia.br/${path}`, { method }), env);
       assert.equal(res.status, 405, `${method} /${path}`);
     }

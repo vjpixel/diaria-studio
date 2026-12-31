@@ -245,7 +245,7 @@ export function manualDeBolsoRotulo(
  * token de CONTEÚDO do apoiador (#16024: só leitura, nunca o de escrita, porque
  * o link é encaminhável; o gate de `retrospectiva.diar.ia.br` aceita os dois).
  * O arquivo da Retrospectiva é a lista de mensais publicados
- * (`RETROSPECTIVAS_PUBLICADAS`, sem as de cadastro grátis); o do Manual de Bolso
+ * (`RETROSPECTIVAS_PUBLICADAS`, só as com trava de apoio); o do Manual de Bolso
  * é `MANUAL_DE_BOLSO_PUBLICADOS`; o dos semanais vem em `semanais` (#16298).
  */
 export function arquivoDoBeneficio(id: BeneficioId, token: string, semanais: SemanaisIndice = {}): ArquivoLink[] {
@@ -257,7 +257,7 @@ export function arquivoDoBeneficio(id: BeneficioId, token: string, semanais: Sem
     }));
   }
   if (id === "retrospectiva") {
-    return RETROSPECTIVAS_PUBLICADAS.filter((p) => classifyRetrospectivaPath(p)?.kind === "mensal").flatMap((p) => {
+    return RETROSPECTIVAS_PUBLICADAS.filter((p) => classifyRetrospectivaPath(p)?.gate === "apoio-mantenedor").flatMap((p) => {
       const rotulo = retrospectivaLabel(p);
       return rotulo ? [{ rotulo, url: comToken(retrospectivaUrl(p), token) }] : [];
     });

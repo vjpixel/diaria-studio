@@ -266,16 +266,18 @@ describe("#14576 — links do e-mail de entrega levam o token", () => {
       `<a href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612">guia</a>`,
       `<a href='https://retrospectiva.diar.ia.br/manual-de-bolso/2612.pdf?email=a@b.c&amp;utm_source=kit'>pdf</a>`,
       `<a href="https://retrospectiva.diar.ia.br/2611?email=a@b.c">retro</a>`,
-      `<a href="https://retrospectiva.diar.ia.br/2026">anual (cadastro grátis)</a>`,
+      `<a href="https://retrospectiva.diar.ia.br/2026">anual de apoiadores (#18119)</a>`,
+      `<a href="https://retrospectiva.diar.ia.br/aniversario2026">anual (cadastro grátis)</a>`,
       `<a href="https://retrospectiva.diar.ia.br/">índice</a>`,
       `<a href="https://apoia.se/diaria">apoia.se</a>`,
     ].join("\n");
     const { html, rewritten } = withApoioGateTokenLinks(corpo);
-    assert.equal(rewritten, 3);
+    assert.equal(rewritten, 4);
     assert.ok(html.includes(`href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612?t=${APOIO_GATE_TOKEN_MERGE_TAG}"`));
     assert.ok(html.includes(`href='https://retrospectiva.diar.ia.br/manual-de-bolso/2612.pdf?utm_source=kit&amp;t=${APOIO_GATE_TOKEN_MERGE_TAG}'`));
     assert.ok(html.includes(`href="https://retrospectiva.diar.ia.br/2611?t=${APOIO_GATE_TOKEN_MERGE_TAG}"`));
-    assert.ok(html.includes(`href="https://retrospectiva.diar.ia.br/2026"`));
+    assert.ok(html.includes(`href="https://retrospectiva.diar.ia.br/2026?t=${APOIO_GATE_TOKEN_MERGE_TAG}"`));
+    assert.ok(html.includes(`href="https://retrospectiva.diar.ia.br/aniversario2026"`));
     assert.ok(html.includes(`href="https://retrospectiva.diar.ia.br/"`));
     assert.doesNotMatch(html, /email=a@b\.c/);
     const again = withApoioGateTokenLinks(html);

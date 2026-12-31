@@ -1561,7 +1561,9 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
       "CTA de cadastro (form + submit por fetch) no bloco de conversão do trecho e na página de " +
       "paywall seco de `retrospectiva.diar.ia.br/AAAA`|`/aniversarioAAAA` (#7715) — quem não passou no " +
       "gate de cadastro grátis. `utm_source` próprio, distinto de `retrospectiva-mensal` acima (mesmo " +
-      "domínio, outro produto/público/objetivo — não misturar as duas séries).",
+      "domínio, outro produto/público/objetivo — não misturar as duas séries). A anual só de " +
+      "apoiadores (`/2026`, #18119) emite o mesmo triplo nos CTAs de apoio e de /assinar, por " +
+      "`render-mensal.ts`.",
     status: "ativo",
   },
   {
