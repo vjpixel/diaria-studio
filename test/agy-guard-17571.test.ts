@@ -91,7 +91,7 @@ test("comando bash atravessa o PowerShell sem perder aspas", { skip: !findGitBas
 
 test("aspa simples tipográfica não fecha a string do PowerShell (#17652)", () => {
   for (const q of ["'", "\u2018", "\u2019", "\u201a", "\u201b"]) {
-    assert.equal(wrapForGitBash(`echo a${q}b`, "bash"), `& 'bash' -c 'echo a${q}${q}b'; exit $LASTEXITCODE`);
+    assert.ok(wrapForGitBash(`echo a${q}b`, "bash").startsWith(`& 'bash' -c 'echo a${q}${q}b'; if (`));
   }
 });
 
@@ -100,6 +100,18 @@ test("no Windows, texto depois da aspa tipográfica não roda como comando", { s
   const r = spawnSync("powershell.exe", ["-NoProfile", "-EncodedCommand", Buffer.from(wrapped, "utf16le").toString("base64")], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim().split(/\r?\n/).length, 1, r.stdout);
+});
+
+test("Git Bash que não inicia no sandbox acrescenta o aviso e mantém o código (#18031)", { skip: process.platform !== "win32" }, () => {
+  // O próprio PowerShell faz o papel do bash (`-c` é `-Command`) para forçar o código de saída.
+  const run = (code: number) => spawnSync("powershell.exe", ["-NoProfile", "-EncodedCommand",
+    Buffer.from(wrapForGitBash(`exit ${code}`, "powershell.exe"), "utf16le").toString("base64")], { encoding: "utf8" });
+  const blocked = run(-1073741502);
+  assert.equal(blocked.status! >>> 0, -1073741502 >>> 0);
+  assert.match(blocked.stdout, /\[diaria-guard\].*agy --mode accept-edits/);
+  const failed = run(1);
+  assert.equal(failed.status, 1);
+  assert.equal(failed.stdout, "");
 });
 
 test("formas de shell que alcançam o .env são negadas", () => {

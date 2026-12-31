@@ -262,6 +262,12 @@ export async function retryOnce(
   }
 }
 
+/** Pendura no erro lançado a causa de cada gerador que falhou (`generatorErrors`), sem mudar a mensagem. */
+function withGeneratorErrors<E>(e: E, errors: Array<{ generator: string; error: unknown }>): E {
+  if (e !== null && typeof e === "object") Object.defineProperty(e, "generatorErrors", { value: errors, configurable: true });
+  return e;
+}
+
 /**
  * #16125: roda o gerador do uso e, se falhar, o fallback; devolve o backend
  * que de fato gerou. Falha do primário sem fallback relança o erro do
@@ -286,6 +292,7 @@ export async function runWithImageFallback(opts: {
   onLastResort?: (causes: string[]) => void | Promise<void>;
 }): Promise<{ backend: string; fellBack: boolean; primaryError?: unknown }> {
   const causes: string[] = [];
+  const errors: Array<{ generator: string; error: unknown }> = [];
   let primaryError: unknown;
   let lastError: unknown;
   let blocked = false;
@@ -296,6 +303,7 @@ export async function runWithImageFallback(opts: {
     primaryError = lastError = e;
     blocked = blocksLastResort(e);
     causes.push(`${opts.generator}: ${causeOf(e)}`);
+    errors.push({ generator: opts.generator, error: e });
   }
   if (opts.fallback && opts.runFallback) {
     await opts.onFallback?.(opts.fallback, primaryError);
@@ -309,18 +317,21 @@ export async function runWithImageFallback(opts: {
       lastError = fallbackError;
       blocked ||= blocksLastResort(fallbackError);
       causes.push(`${opts.fallback}: ${causeOf(fallbackError)}`);
+      errors.push({ generator: opts.fallback, error: fallbackError });
     }
   }
-  if (!opts.lastResort || !opts.runLastResort || blocked) throw lastError;
+  if (!opts.lastResort || !opts.runLastResort || blocked) throw withGeneratorErrors(lastError, errors);
   await opts.onLastResort?.(causes);
   try {
     await opts.runLastResort();
   } catch (e) {
     causes.push(`${opts.lastResort}: ${causeOf(e)}`);
-    throw Object.assign(new Error(`todos os geradores de imagem falharam. ${causes.join(" | ")}`), {
+    errors.push({ generator: opts.lastResort, error: e });
+    const all = Object.assign(new Error(`todos os geradores de imagem falharam. ${causes.join(" | ")}`), {
       status: (e as { status?: number }).status,
       cause: primaryError,
     });
+    throw withGeneratorErrors(all, errors);
   }
   return { backend: opts.lastResort, fellBack: true, primaryError };
 }

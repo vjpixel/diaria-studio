@@ -149,6 +149,20 @@ export function trackTempDir(dir, { rm, retryMs = 2000 } = {}) {
   return cleanup;
 }
 
+/**
+ * Onde fica a pasta de trabalho do agente com imagem, ou `undefined` onde a
+ * restrição de leitura não foi medida. Precisa de poucos irmãos em cada nível
+ * (a lista de `denyAllBut` cabe num argumento) e de ficar fora das pastas que
+ * ganham arquivo novo durante a chamada, porque o que nasce depois das regras
+ * fica legível. No Windows, `Public` deixa o perfil e o `%TEMP%` (com a cópia
+ * da credencial) negados por inteiro (#18006).
+ */
+export function agyImageCwdBase(platform = process.platform, env = process.env) {
+  if (platform === 'linux') return '/dev/shm';
+  if (platform === 'win32') return path.win32.join(env.PUBLIC || 'C:\\Users\\Public', 'diaria-agy-img');
+  return undefined;
+}
+
 const HOME_PREFIX = 'agy-home-';
 /** Valor local, só para o `agy` se achar em SSH (#17753). */
 export const AGY_FAKE_SSH_CONNECTION = '127.0.0.1 1 127.0.0.1 22';
@@ -185,8 +199,9 @@ export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs,
   // A suíte não apaga nada da pasta temporária real; o teste passa a sua.
   if (tmpDir || !(process.env.NODE_TEST_CONTEXT || process.env.DIARIA_TEST_SUITE)) {
     sweepStaleHomes({ tmpDir });
-    // O agente com imagem trabalha em /dev/shm, só no Linux.
-    if (!tmpDir && process.platform === 'linux') sweepStaleHomes({ tmpDir: '/dev/shm' });
+    // O agente com imagem trabalha fora da pasta temporária.
+    const imageBase = agyImageCwdBase();
+    if (!tmpDir && imageBase) sweepStaleHomes({ tmpDir: imageBase });
   }
   const home = fs.mkdtempSync(path.join(tmpDir ?? os.tmpdir(), HOME_PREFIX));
   const cleanup = trackTempDir(home, { rm, retryMs });

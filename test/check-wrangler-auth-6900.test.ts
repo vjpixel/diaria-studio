@@ -61,6 +61,15 @@ describe("#6900 checkWranglerAuth valida a MESMA auth que purge-leaderboard.ts u
     assert.equal(capturedEnv?.CLOUDFLARE_ACCOUNT_ID, undefined);
   });
 
+  it("REGRESSÃO #18034: whoami roda com WRANGLER_HIDE_BANNER=true", () => {
+    let capturedEnv: NodeJS.ProcessEnv | undefined;
+    checkWranglerAuth(((_cmd, _args, options) => {
+      capturedEnv = options.env;
+      return "you are logged in\n";
+    }) as ExecFn, {});
+    assert.equal(capturedEnv?.WRANGLER_HIDE_BANNER, "true");
+  });
+
   it("REGRESSÃO #6900: OAuth expirado (a auth real que purge-leaderboard.ts usa) falha mesmo com API Token presente no env do pai", () => {
     // Reproduz o achado ao vivo 260901: `npx wrangler whoami` cru passava
     // (via API Token do ambiente normal), mas a sessão OAuth — que

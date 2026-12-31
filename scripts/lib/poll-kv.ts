@@ -55,6 +55,16 @@ export function stripWranglerNotice(stdout: string): string {
     .trim();
 }
 
+/**
+ * Linha `[ERROR]` da saída do wrangler, sem ANSI (`undefined` se não houver).
+ * Nunca usar a 1ª linha do stderr: antes do erro podem vir avisos, como o
+ * anúncio do CLI `cf` (#18034).
+ */
+export function wranglerErrorLine(output: string): string | undefined {
+  const line = output.replace(ANSI_RE, "").split(/\r?\n/).find((l) => l.includes("ERROR"));
+  return line?.trim().slice(0, 300);
+}
+
 /** Leitura do KV que FALHOU (auth, rede, 5xx, wrangler quebrado). Nunca é o
  *  mesmo que "a chave não existe": quem ia gravar precisa parar (#16428). */
 export class KvReadError extends Error {
@@ -98,8 +108,8 @@ export function interpretKvGet(key: string, r: KvGetOutput, kv?: string): string
   const output = `${r.stderr ?? ""}\n${r.stdout ?? ""}`.replace(ANSI_RE, "");
   const escapedKey = encodeURIComponent(key).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (new RegExp(`/storage/kv/namespaces/[^/\\s]+/values/${escapedKey} - 404\\b`).test(output)) return null;
-  const errorLine = output.split(/\r?\n/).find((l) => l.includes("ERROR"))?.trim();
-  throw new KvReadError(key, `exit ${r.status}${errorLine ? `: ${errorLine.slice(0, 300)}` : ""}`, kv);
+  const errorLine = wranglerErrorLine(output);
+  throw new KvReadError(key, `exit ${r.status}${errorLine ? `: ${errorLine}` : ""}`, kv);
 }
 
 /** Teto da leitura: um wrangler pendurado não pode travar o chamador. */
