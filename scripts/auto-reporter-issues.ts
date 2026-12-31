@@ -64,6 +64,8 @@ export interface IssueMatch {
   title: string;
   state: "OPEN" | "CLOSED";
   closedAt: string | null;
+  /** O número foi citado como `#N` no texto do sinal; a citação pode ser só contexto. */
+  cited?: boolean;
 }
 
 export interface PlanItem {
@@ -207,6 +209,7 @@ interface GhIssueJson {
   title: string;
   state: string;
   closedAt?: string | null;
+  url?: string;
 }
 
 function toMatch(i: GhIssueJson, envSecrets: EnvSecrets): IssueMatch {
@@ -214,6 +217,34 @@ function toMatch(i: GhIssueJson, envSecrets: EnvSecrets): IssueMatch {
   // Issue aberta vem com `closedAt` zero-value na busca: nunca citar.
   return { number: i.number, title: sanitize(i.title, envSecrets), state, closedAt: state === "CLOSED" ? (i.closedAt ?? null) : null };
 }
+
+/** Teto de consultas diretas por sinal: o texto vem do run-log. */
+export const MAX_CITED_REFS = 10;
+
+/**
+ * #18033 — números `#N` citados no texto do sinal. Só números saem daqui (o
+ * texto é dado, nunca instrução). `owner/outro#N` fica de fora: o mesmo número
+ * no repo alvo é outra issue.
+ */
+export function citedRefs(signal: AnySignal, repo: string): number[] {
+  const found = new Set<number>();
+  const visit = (value: unknown): void => {
+    if (typeof value === "string") {
+      // `&#39;` é entidade HTML e `pagina#2` é âncora: não são citação.
+      for (const m of value.matchAll(/(?<![\w&])((?:[\w.-]+\/[\w.-]+)?)#([1-9]\d{0,5})(?!\w)/g)) {
+        if (!m[1] || m[1].toLowerCase() === repo.toLowerCase()) found.add(Number(m[2]));
+      }
+    } else if (value && typeof value === "object") {
+      Object.values(value).forEach(visit);
+    }
+  };
+  visit([signal.title, signal.details, signal.suggested_action]);
+  return [...found];
+}
+
+/** `gh issue view` também responde por PR: só a URL separa os dois. */
+const isIssueOf = (url: string | undefined, repo: string, number: number): boolean =>
+  url?.toLowerCase() === `https://github.com/${repo}/issues/${number}`.toLowerCase();
 
 /** Abertas E fechadas (#4177): sem `--state`. Falha do `gh` = zero matches + aviso. */
 function findMatches(
@@ -223,16 +254,21 @@ function findMatches(
   cwd: string,
   envSecrets: EnvSecrets,
   warn: (m: string) => void,
+  /** Extraídas antes do corte de `details.content`. */
+  cited_refs: number[],
 ): { matches: IssueMatch[]; failed: boolean } {
   const found = new Map<number, IssueMatch>();
   let failed = false;
-  const collect = (args: string[], single: boolean): void => {
+  const collect = (args: string[], single: boolean, cited?: number): void => {
     const res = run(args, cwd);
     try {
       if (res.status !== 0) throw new Error(res.stderr.trim() || `status ${res.status}`);
       const parsed = JSON.parse(res.stdout) as GhIssueJson | GhIssueJson[];
       for (const issue of single ? [parsed as GhIssueJson] : (parsed as GhIssueJson[])) {
-        found.set(issue.number, toMatch(issue, envSecrets));
+        if (cited !== undefined && !isIssueOf(issue.url, repo, cited)) continue;
+        // A busca pode devolver de novo um citado: a marca não se perde.
+        const isCited = cited !== undefined || found.get(issue.number)?.cited;
+        found.set(issue.number, { ...toMatch(issue, envSecrets), ...(isCited ? { cited: true } : {}) });
       }
     } catch (err) {
       // `related_issue` que não existe é resposta, não falha: adiar o create
@@ -244,6 +280,13 @@ function findMatches(
   };
   const related = signal.related_issue?.match(/^#?(\d+)$/)?.[1];
   if (related) collect(["issue", "view", related, "--repo", repo, "--json", "number,title,state,closedAt"], true);
+  const refs = cited_refs.filter((n) => String(n) !== related);
+  if (refs.length > MAX_CITED_REFS) {
+    warn(`sinal cita ${refs.length} números; só os ${MAX_CITED_REFS} primeiros foram consultados`);
+  }
+  for (const n of refs.slice(0, MAX_CITED_REFS)) {
+    collect(["issue", "view", String(n), "--repo", repo, "--json", "number,title,state,closedAt,url"], true, n);
+  }
   for (const q of buildQueries(signal)) {
     const label = q.label ? ["--label", q.label] : [];
     collect(
@@ -306,9 +349,11 @@ export function buildPlan(editionDirs: string[], repo: string, deps: Deps = {}):
 
   const items: PlanItem[] = covered.map(({ signal, origins }, index) => {
     const safe = sanitize(signal, envSecrets);
+    // Antes do corte: um `#N` depois de 8000 caracteres também é consultado.
+    const refs = citedRefs(safe, repo);
     if (typeof safe.details?.content === "string") safe.details.content = cut(safe.details.content, 8000);
     const edition = Object.keys(origins).sort().pop();
-    const { matches, failed } = findMatches(safe, repo, run, cwd, envSecrets, (m) => warn(m, edition));
+    const { matches, failed } = findMatches(safe, repo, run, cwd, envSecrets, (m) => warn(m, edition), refs);
     return { index, signal: safe, origins, matches, ...(failed ? { search_failed: true } : {}) };
   });
 

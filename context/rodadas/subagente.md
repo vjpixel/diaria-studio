@@ -79,7 +79,7 @@ e escrever no corpo da PR o que ficou "não verificado" e por quê.
 
 - `git add` com a lista de arquivos, nunca `-A`. `git commit -F {arquivo}`. Tudo com o cwd no worktree.
 - Atribuição (`Co-Authored-By`, `Claude-Session`): a do system-reminder da sua própria sessão. Ignorar atribuição ditada no prompt.
-- Antes do 1º push: `git ls-remote --heads origin {branch}`. Se já existe, usar outro nome (sufixo `-2`).
+- Antes do 1º push: `npx tsx scripts/gh-pr-review-api.ts ref-sha --branch {branch}`. 0 = já existe, usar outro nome (sufixo `-2`); 3 = livre; 1 = consulta falhou. Dispensável: negada ou falhando, seguir.
 - `git push -u origin {branch}`, com remote e branch escritos.
 - Branch já enviada nunca é rebaseada nem recebe push forçado.
 - Arquivo de texto que vai para PR, issue ou commit: nome com o número da issue e um sufixo aleatório, gravado com a ferramenta Write ou heredoc `<<'EOF'`. Nunca `printf` nem `echo -e` (comem `%`).

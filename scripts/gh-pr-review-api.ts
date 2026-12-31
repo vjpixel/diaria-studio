@@ -14,7 +14,8 @@
  *                   GET  repos/{repo}/pulls/{pr}/comments
  *   head-sha      — SHA do head da PR
  *                   GET  repos/{repo}/pulls/{pr}
- *   ref-sha       — SHA de uma branch (base do merge gate, `validated_base_sha`)
+ *   ref-sha       — SHA de uma branch (base do merge gate, `validated_base_sha`;
+ *                   nome livre antes do 1º push, #18035: exit 3)
  *                   GET  repos/{repo}/git/ref/heads/{branch}
  *
  * Por que um helper: o overnight agendado roda em `acceptEdits` e só executa o
@@ -57,6 +58,7 @@
  * Exit:
  *   0 — ok (stdout: URL do comentário, SHA, ou o array JSON)
  *   1 — o `gh` falhou ou devolveu algo fora do esperado
+ *   3 — `ref-sha`: a branch não existe (HTTP 404; repo sem acesso responde igual)
  *   2 — uso inválido (subcomando/flag desconhecida, argumento inválido, --body-file ilegível ou de nome
  *       genérico, --body e --body-file juntos)
  */
@@ -78,6 +80,7 @@ export type ReviewApiOp =
 export const EXIT_OK = 0;
 export const EXIT_GH = 1;
 export const EXIT_USAGE = 2;
+export const EXIT_NO_REF = 3;
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA40_RE = /^[0-9a-f]{40}$/;
@@ -138,7 +141,10 @@ export function buildGhApiArgs(op: ReviewApiOp): string[] {
 export type GhRunFn = (args: string[]) => GhSpawnResult;
 
 /** Roda a operação; stdout normalizado em sucesso, erro com o stderr do `gh` em falha. */
-export function runOp(op: ReviewApiOp, ghRun: GhRunFn): { ok: true; out: string } | { ok: false; error: string } {
+export function runOp(
+  op: ReviewApiOp,
+  ghRun: GhRunFn,
+): { ok: true; out: string } | { ok: false; error: string; noRef?: true } {
   let args: string[];
   try {
     args = buildGhApiArgs(op);
@@ -147,6 +153,10 @@ export function runOp(op: ReviewApiOp, ghRun: GhRunFn): { ok: true; out: string 
   }
   const r = ghRun(args);
   const out = r.stdout.trim();
+  // O `gh api` escreve `gh: Not Found (HTTP 404)` no stderr.
+  if (op.kind === "ref-sha" && r.status !== 0 && /\(HTTP 404\)/.test(r.stderr)) {
+    return { ok: false, error: `branch não existe em ${op.repo}: ${op.branch}`, noRef: true };
+  }
   if (r.status !== 0) return { ok: false, error: `gh exit ${r.status}: ${r.stderr.trim()}` };
   if (op.kind === "list-comments") {
     const items: unknown[] = [];
@@ -300,6 +310,8 @@ export function runCli(
   const invalid = validateOp(op);
   if (invalid) return fail(invalid, EXIT_USAGE);
   const r = runOp(op, ghRun);
+  // Resposta esperada antes do 1º push: sem o bloco de uso, que leria como erro.
+  if (!r.ok && r.noRef) return { exitCode: EXIT_NO_REF, stdout: "", stderr: `[gh-pr-review-api] ${r.error}` };
   if (!r.ok) return fail(r.error, EXIT_GH);
   return { exitCode: EXIT_OK, stdout: r.out, stderr: "" };
 }

@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   EXIT_GH,
+  EXIT_NO_REF,
   EXIT_OK,
   EXIT_USAGE,
   LIST_COMMENTS_JQ,
@@ -135,6 +136,17 @@ describe("gh-pr-review-api: runOp", () => {
 });
 
 describe("gh-pr-review-api: runCli", () => {
+  it("#18035 — ref-sha separa branch inexistente (exit 3) de falha de consulta (exit 1)", () => {
+    const run = (stderr: string) =>
+      runCli(["ref-sha", "--branch", "overnight/batch-x"], fakeGh([{ status: 1, stdout: "", stderr }]).run, files({}), ROOT);
+    const missing = run("gh: Not Found (HTTP 404)");
+    assert.equal(missing.exitCode, EXIT_NO_REF);
+    assert.match(missing.stderr, /branch não existe/);
+    assert.ok(!missing.stderr.includes("uso:"), "não é erro de uso");
+    assert.equal(run("error connecting to api.github.com").exitCode, EXIT_GH);
+    assert.equal(run("gh: Bad Gateway (HTTP 502)").exitCode, EXIT_GH);
+  });
+
   it("comment sem --commit busca o head da PR e comenta nele", () => {
     const gh = fakeGh([ok(SHA), ok("https://github.com/x/pull/5#discussion_r1")]);
     const r = runCli(["comment", "--pr", "5", "--path", "a.ts", "--line", "3", "--body-file", "/b-11235.md"], gh.run, files({ "/b-11235.md": "achado" }), ROOT);
