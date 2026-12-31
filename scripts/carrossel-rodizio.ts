@@ -53,7 +53,7 @@ import { runCli } from "./lib/cli-exit.ts";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { extractDestaqueBlock, extractSection } from "./lib/extract-section.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
-import { PORTRAIT_PHOTO, PORTRAIT_RECORD, portraitFromPhoto, portraitWarnings, refusedInOutput } from "./lib/retrato-publico.ts";
+import { PORTRAIT_PHOTO, PORTRAIT_RECORD, portraitFromPhoto, portraitWarnings } from "./lib/retrato-publico.ts";
 import { approvedUrls, NARRATIVE_MANIFEST, NARRATIVE_MAX_SLIDES, parseNarrativeSpec, readNarrativeManifest, type NarrativeScene, type NarrativeSpec } from "./lib/narrative-carousel.ts";
 import { META_GRAPH_HOST, META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts";
 import { esc } from "./lib/social-card-4x5.ts";
@@ -330,27 +330,22 @@ export function parseReview(reply: ReviewReply, asked: readonly number[]): Revie
 
 /** Imagens ao mesmo tempo em cada carrossel; são dois por edição, então o dobro no total. */
 const PARALLEL = "4";
-/**
- * Passo que gera imagem: retoma uma vez o que faltou (o que ficou pronto é pulado). Com recusa na
- * saída não retoma: repetir a cadeia na hora é outra chamada, talvez paga, para o mesmo pedido.
- */
-export function paintStep(run: (...args: string[]) => unknown, ...args: string[]): void {
+/** Passo que gera imagem: retoma uma vez o que faltou (o que ficou pronto é pulado). */
+function paint(...args: string[]): void {
   const full = [...args, "--paralelo", PARALLEL];
   try {
-    run(...full);
+    narrativo(...full);
   } catch (e) {
-    if (refusedInOutput((e as { output?: string }).output ?? (e as Error).message)) throw e;
     console.warn(`${(e as Error).message}\nretomando o que faltou`);
-    run(...full);
+    narrativo(...full);
   }
 }
-const paint = (...args: string[]) => paintStep(narrativo, ...args);
 
 function narrativo(...args: string[]): string {
   const r = spawnSync(process.execPath, ["--import", "tsx", join(ROOT, "scripts/carrossel-narrativo.ts"), ...args], { cwd: ROOT, encoding: "utf8", windowsHide: true, maxBuffer: 32e6 });
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim();
   console.log(out);
-  if (r.status !== 0) throw Object.assign(new Error(`${args[0]}: ${out.slice(-400) || r.error?.message || `exit ${r.status}`}`), { output: out });
+  if (r.status !== 0) throw new Error(`${args[0]}: ${out.slice(-400) || r.error?.message || `exit ${r.status}`}`);
   return out;
 }
 

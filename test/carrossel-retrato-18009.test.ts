@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { describe, it } from "node:test";
 import sharp from "sharp";
 import { generateCast } from "../scripts/carrossel-narrativo.ts";
-import { paintStep, reviewStoryboards, saveStory } from "../scripts/carrossel-rodizio.ts";
+import { reviewStoryboards, saveStory } from "../scripts/carrossel-rodizio.ts";
 import { runWithImageFallback } from "../scripts/lib/image-backends.ts";
 import { anonymizeSpec, buildCastPrompt, parseNarrativeSpec } from "../scripts/lib/narrative-carousel.ts";
 import { fetchFreePortrait, isFreeLicense, PORTRAIT_PHOTO, portraitRefusal, portraitWarnings, refusalDetail, WIKIMEDIA_USER_AGENT, type PortraitResult } from "../scripts/lib/retrato-publico.ts";
@@ -209,7 +209,7 @@ describe("#18009 rótulo por palavra inteira", () => {
   });
 });
 
-describe("#18009 história nova e retomada do paint", () => {
+describe("#18009 história nova", () => {
   it("a história nova apaga os derivados da anterior e só eles", () => {
     const dir = temp();
     mkdirSync(join(dir, "pintura"));
@@ -219,20 +219,6 @@ describe("#18009 história nova e retomada do paint", () => {
     saveStory(dir, { spec, sentido: { divergencias: [], nao_conferido: null } });
     for (const f of derived) assert.equal(existsSync(join(dir, f)), false, f);
     for (const f of kept) assert.ok(existsSync(join(dir, f)), f);
-  });
-
-  it("com recusa na saída não repete a cadeia; falha técnica repete 1 vez", (t) => {
-    t.mock.method(console, "warn", () => {});
-    const calls = (output: string) => {
-      let n = 0;
-      assert.throws(() => paintStep(() => {
-        n++;
-        throw Object.assign(new Error("roteiro: falhou"), { output });
-      }, "roteiro"));
-      return n;
-    };
-    assert.equal(calls("cena 1: antigravity falhou (content policy); indo para o codex\nFALHOU 1: CODEX_TIMEOUT"), 1);
-    assert.equal(calls("FALHOU 1: CODEX_TIMEOUT após 600s"), 2);
   });
 });
 

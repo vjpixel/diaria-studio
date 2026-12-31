@@ -222,9 +222,6 @@ function causeKind(e: unknown): CauseKind {
 const causesOf = (e: unknown): Array<{ generator?: string; error: unknown }> =>
   (e as { generatorErrors?: Array<{ generator: string; error: unknown }> } | null)?.generatorErrors ?? [{ error: e }];
 
-/** Alguma linha da saída de um passo que falhou é recusa de gerador? */
-export const refusedInOutput = (out: string): boolean => out.split("\n").some((l) => causeKind(l) === "recusa");
-
 /** Trecho do erro de cada gerador, para quem aprova distinguir recusa de pane. Segredo mascarado antes do corte. */
 export function refusalDetail(e: unknown): string {
   return causesOf(e)
