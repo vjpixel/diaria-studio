@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import sharp from "sharp";
 import { generateCast } from "../scripts/carrossel-narrativo.ts";
 import { reviewStoryboards, saveStory } from "../scripts/carrossel-rodizio.ts";
-import { runWithImageFallback } from "../scripts/lib/image-backends.ts";
+import { agyReferenceTag, runWithImageFallback } from "../scripts/lib/image-backends.ts";
 import { anonymizeSpec, buildCastPrompt, parseNarrativeSpec } from "../scripts/lib/narrative-carousel.ts";
 import { fetchFreePortrait, isFreeLicense, PORTRAIT_PHOTO, portraitRefusal, portraitWarnings, refusalDetail, WIKIMEDIA_USER_AGENT, type PortraitResult } from "../scripts/lib/retrato-publico.ts";
 
@@ -116,6 +116,10 @@ describe("#18009 portraitRefusal", () => {
     assert.equal(portraitRefusal(new Error(`${head} REFERENCE_FAILED: blocked by content policy`)), "recusa");
     assert.equal(portraitRefusal(new Error(`${head} a […] b [agy_referencia=recusa]`)), "recusa");
     assert.equal(portraitRefusal(new Error(`${head} a […] b [agy_referencia=falhou]`)), null);
+    // A marca sai da resposta inteira do agy.
+    assert.equal(agyReferenceTag("REFERENCE_FAILED: could not read the file"), "[agy_referencia=falhou]");
+    assert.equal(agyReferenceTag("REFERENCE_FAILED: blocked by content policy"), "[agy_referencia=recusa]");
+    assert.equal(agyReferenceTag("The image was generated."), undefined);
   });
 
   it("sem imagem não é chamado de recusa", async () => {
