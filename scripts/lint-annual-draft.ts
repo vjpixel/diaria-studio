@@ -49,7 +49,6 @@ export const LIMITS = {
   // 1.500 = o teto do D1 da mensal (decisão do editor, 12/09/2026): o tema
   // anual cobre mais tempo, mas não precisa de mais texto pra ser lido.
   theme: 1500,
-  whatChanged: 1800,
   predictions: 2000,
   anniversary: 1500,
 } as const;
@@ -147,10 +146,6 @@ export function lintAnnualDraft(
   // sem ele, o relink (#7587 item 2) infla a contagem só pelo comprimento
   // das URLs, que ninguém lê (medido na 1ª rodada: 3.670 chars pós-relink
   // contra 2.705 antes, mesmo texto).
-  const whatChangedChars = textCharCount(draft.whatChanged);
-  if (whatChangedChars > LIMITS.whatChanged) {
-    warnings.push(`O QUE MUDOU: ${whatChangedChars} chars (teto ${LIMITS.whatChanged})`);
-  }
   const predictionsChars = textCharCount(draft.predictions);
   if (predictionsChars > LIMITS.predictions) {
     warnings.push(`PREVISÕES: ${predictionsChars} chars (teto ${LIMITS.predictions})`);
@@ -160,7 +155,6 @@ export function lintAnnualDraft(
   }
 
   // ── Advisory: blocos vazios que o template pede ─────────────────────
-  if (!draft.whatChanged) warnings.push('seção "O QUE MUDOU" ausente ou vazia');
   if (!draft.predictions) warnings.push('seção "PREVISÕES" ausente ou vazia');
   if (draft.subjects.length < 3) warnings.push(`ASSUNTO com ${draft.subjects.length} opção(ões) — o template pede 3`);
 

@@ -61,10 +61,6 @@ function draftMd(opts: { withThemes?: boolean } = {}) {
           "",
         ]
       : []),
-    "**O QUE MUDOU**",
-    "",
-    "No começo era uma coisa; no fim, outra — NUNCA deve aparecer no trecho.",
-    "",
     "**PREVISÕES**",
     "",
     "Estas previsões saem da leitura do próprio período — NUNCA no trecho.",
@@ -107,7 +103,7 @@ describe("buildAnnualTeaserHtml — fail-closed: NUNCA vaza conteúdo pago (#758
     assert.ok(page.html.includes("Título do primeiro tema"));
   });
 
-  it("trecho NUNCA contém texto exclusivo do TEMA 2/3, nem O QUE MUDOU/PREVISÕES/PARA ENCERRAR", () => {
+  it("trecho NUNCA contém texto exclusivo do TEMA 2/3, nem PREVISÕES/PARA ENCERRAR", () => {
     const page = buildAnnualTeaserHtml(draftMd(), "2026-aniversario", OPTS);
     assert.ok(!page.html.includes("Parágrafo exclusivo e secreto do tema 2"));
     assert.ok(!page.html.includes("Parágrafo exclusivo e secreto do tema 3"));

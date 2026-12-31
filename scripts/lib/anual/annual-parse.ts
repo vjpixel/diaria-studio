@@ -35,7 +35,6 @@ export interface AnnualDraft {
   /** Presente só na rodada de aniversário. */
   anniversary?: string;
   themes: AnnualTheme[];
-  whatChanged: string;
   predictions: string;
   closing: string;
   /** Labels encontrados no draft, na ordem — usado pelo lint. */
@@ -48,7 +47,7 @@ const LABEL_RE = /^\*\*(.+?)\*\*$/;
 const THEME_LABEL_RE = /^TEMA\s+(\d+)\s*(?:\|\s*(.*))?$/i;
 const FIO_RE = /^O fio condutor:\s*$/i;
 /** Seções que não podem existir numa edição anual (decisão do editor). */
-export const FORBIDDEN_LABELS = ["USE MELHOR", "RADAR", "É IA?", "E IA?", "É AI?", "E AI?"];
+export const FORBIDDEN_LABELS = ["USE MELHOR", "RADAR", "É IA?", "E IA?", "É AI?", "E AI?", "O QUE MUDOU"];
 
 /** Nomes de seção aceitos fora de caixa alta dentro de PREVISÕES (#17106). */
 const KNOWN_SECTION_RE =
@@ -124,7 +123,6 @@ export function parseAnnualDraft(md: string): AnnualDraft {
     preview: "",
     intro: "",
     themes: [],
-    whatChanged: "",
     predictions: "",
     closing: "",
     labels,
@@ -159,10 +157,6 @@ export function parseAnnualDraft(md: string): AnnualDraft {
       draft.anniversary = joinBlock(block.lines);
       continue;
     }
-    if (label.startsWith("O QUE MUDOU")) {
-      draft.whatChanged = joinBlock(block.lines);
-      continue;
-    }
     if (label.startsWith("PREVIS")) {
       draft.predictions = joinBlock(block.lines);
       continue;
@@ -186,7 +180,7 @@ export function parseAnnualDraft(md: string): AnnualDraft {
  * Conta caracteres de um bloco de markdown, descontando as URLs dos links
  * ancorados — `[âncora](url)` conta só a âncora, porque a URL não é texto
  * que o leitor lê. Usado por qualquer bloco de prosa livre do draft (temas,
- * "O que mudou", "Previsões") para que o lint meça o que o leitor vê, não o
+ * "Previsões") para que o lint meça o que o leitor vê, não o
  * tamanho do markdown cru.
  */
 export function textCharCount(text: string): number {

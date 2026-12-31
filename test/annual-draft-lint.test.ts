@@ -60,10 +60,6 @@ function draft(opts: { themes?: number; tipo?: "aniversario" | "janeiro"; extra?
         ]
       : []),
     ...Array.from({ length: n }, (_, i) => theme(i + 1)),
-    "**O QUE MUDOU**",
-    "",
-    "No começo da janela o assunto era um; no fim, outro.",
-    "",
     "**PREVISÕES**",
     "",
     "Estas previsões saem da leitura do próprio período.",
@@ -110,12 +106,12 @@ describe("N de temas é variável", () => {
 
 describe("guardrail de render", () => {
   it("label sem negrito reprova antes de a edição sair", () => {
-    const md = draft().replace("**O QUE MUDOU**", "O QUE MUDOU");
+    const md = draft().replace("**PREVISÕES**", "PREVISÕES");
     const r = lintAnnualDraft(md, "aniversario");
     // Sem o negrito, o texto da seção é absorvido pelo tema anterior — o que
     // o lint vê é a seção desaparecida, não um label desconhecido.
     assert.ok(
-      r.warnings.some((w) => w.includes("O QUE MUDOU")) || r.errors.length > 0,
+      r.warnings.some((w) => w.includes("PREVISÕES")) || r.errors.length > 0,
       "a seção perdida precisa aparecer em algum lugar do relatório",
     );
   });
@@ -220,20 +216,36 @@ describe("contagem de caracteres", () => {
     assert.ok(r.warnings.some((w) => w.includes("TEMA 1") && w.includes("teto")), r.warnings.join("; "));
   });
 
-  it("O QUE MUDOU e PREVISÕES também descontam a URL do relink (#7587 item 3)", () => {
+  it("PREVISÕES também desconta a URL do relink (#7587 item 3)", () => {
     // Só a URL cresce (relink coloca uma URL longa cheia de UTM) — sem o
     // desconto, o mesmo texto passaria a acusar teto estourado só por causa
     // do comprimento do link, não do que o leitor lê.
     const urlLonga = "https://diar.ia.br/p/edicao-de-origem?utm_source=diaria&utm_medium=email&utm_campaign=anual-2026-aniversario&utm_term=algum-fato-ancorado-bem-especifico";
     const comLink = draft().replace(
-      "No começo da janela o assunto era um; no fim, outro.",
-      `No começo da janela o [assunto](${urlLonga}) era um; no fim, outro.`,
+      "Estas previsões saem da leitura do próprio período.",
+      `Estas [previsões](${urlLonga}) saem da leitura do próprio período. ${"x".repeat(1900)}`,
     );
     const r = lintAnnualDraft(comLink, "aniversario");
     assert.ok(
-      !r.warnings.some((w) => w.startsWith("O QUE MUDOU")),
+      !r.warnings.some((w) => w.startsWith("PREVISÕES")),
       `não devia acusar teto só pela URL: ${r.warnings.join("; ")}`,
     );
+  });
+});
+
+describe("#18125: a seção O que mudou foi cortada", () => {
+  const com = draft().replace("**PREVISÕES**", "**O QUE MUDOU**\n\nContraste.\n\n**PREVISÕES**");
+
+  it("draft com a seção reprova", () => {
+    const r = lintAnnualDraft(com, "aniversario");
+    assert.equal(r.ok, false);
+    assert.ok(r.errors.some((e) => e.includes('"O QUE MUDOU" não existe')), r.errors.join("; "));
+  });
+
+  it("draft sem a seção passa sem aviso sobre ela", () => {
+    const r = lintAnnualDraft(draft(), "aniversario");
+    assert.equal(r.ok, true);
+    assert.ok(!r.warnings.some((w) => /o que mudou/i.test(w)), r.warnings.join("; "));
   });
 });
 

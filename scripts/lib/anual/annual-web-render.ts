@@ -153,7 +153,6 @@ export function renderAnnualWebPage(draft: AnnualDraft, opts: AnnualWebRenderOpt
     body.push(renderTheme(theme, url));
   }
 
-  body.push(renderProse("O que mudou", draft.whatChanged));
   body.push(renderProse("Previsões", draft.predictions));
   body.push(renderProse(null, draft.closing));
 

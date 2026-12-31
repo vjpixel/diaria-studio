@@ -4,7 +4,7 @@ Formato exato da retrospectiva anual (#7569). Sai **duas vezes por ano**: no ani
 
 Cada tema é uma narrativa que atravessa vários meses, não a notícia de um mês. O número de temas é **variável (3 a 7)** — o `analyst-anual` propõe e justifica, o editor confirma no gate da Etapa 4.
 
-**A anual não tem Use Melhor, não tem Radar e não tem "É IA?".** Se alguma dessas seções aparecer no draft, o lint reprova.
+**A anual não tem Use Melhor, não tem Radar, não tem "É IA?" e não tem "O que mudou".** Se alguma dessas seções aparecer no draft, o lint reprova.
 
 **Todo label de seção (linha isolada tipo `ASSUNTO`, `TEMA 1 | X`, `INTRO`) DEVE sair envolto em `**negrito**`** — é o sinal que o render usa para separar as seções. Label em texto plano faz o draft colapsar num bloco só de prosa: zero imagens, zero seções (mesma causa raiz do #2794 no mensal).
 
@@ -75,15 +75,6 @@ O fio condutor:
 
 ---
 
-**O QUE MUDOU**
-
-[4-6 parágrafos curtos contrastando os dois extremos da janela: o que era
-assunto no começo e não é mais, o que não existia e virou rotina, que suposição
-do início o fim desmentiu. Cada contraste ancorado numa edição real dos dois
-extremos.]
-
----
-
 **PREVISÕES**
 
 Estas previsões saem da leitura do próprio período — do que a diar.ia.br
@@ -123,7 +114,6 @@ mensal, é a base própria da anual.]
 | Bloco | Teto | Nota |
 |---|---|---|
 | Cada tema | 1.500 chars | Mesmo teto do D1 da mensal (decisão do editor, 12/09/2026). Era 2.000 na 1ª edição, e 3 dos 6 temas passaram de 1.500 — enxugados sem perder o arco. Conta título + parágrafos + fio condutor, sem URL. |
-| O que mudou | 1.800 chars | |
 | Previsões | 2.000 chars | incluindo o parágrafo de ressalva |
 | Aniversário | 1.500 chars | |
 
