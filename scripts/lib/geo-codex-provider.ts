@@ -41,6 +41,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CODEX_LOGIN_MODE_REFUSAL_RE } from "./codex-login-refusal.ts";
 import {
   detectCitation,
   GEO_TARGET_DOMAIN,
@@ -205,7 +206,7 @@ export function parseCodexExecJsonl(stdout: string): CodexExecEvents {
  * discovery unauthorized (401)`): o token do `auth.json` deixou de valer e só
  * um `codex login` na máquina resolve. */
 const CODEX_AUTH_FAILURE_RE =
-  /unauthorized|\b401\b|not logged in|please (?:run )?[`'"]?codex login|re-?login|log in again|sign in again|refresh[\s_-]*token|token[\s_-]*(?:has[\s_-]*)?expired|chatgpt login is disabled|api key login is disabled/i;
+  /unauthorized|\b401\b|not logged in|please (?:run )?[`'"]?codex login|re-?login|log in again|sign in again|refresh[\s_-]*token|token[\s_-]*(?:has[\s_-]*)?expired/i;
 
 /** Pure: cota/limite do plano ChatGPT esgotado vira `"quota"` (#13634);
  * login ChatGPT recusado vira `"auth"` (#14555, também permanente, alarma
@@ -213,7 +214,7 @@ const CODEX_AUTH_FAILURE_RE =
  * `"provider"`. Cota vem antes: o texto de cota não traz 401. */
 export function classifyCodexFailure(text: string): "quota" | "auth" | "provider" {
   if (/usage[\s_-]*limit|insufficient[\s_-]*quota|quota[\s_-]*exceeded|limite de uso/i.test(text)) return "quota";
-  if (CODEX_AUTH_FAILURE_RE.test(text)) return "auth";
+  if (CODEX_AUTH_FAILURE_RE.test(text) || CODEX_LOGIN_MODE_REFUSAL_RE.test(text)) return "auth";
   return "provider";
 }
 

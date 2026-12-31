@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { closeAlarmIssue, type GhRunFn } from "./alarm-issues.ts";
+import { CODEX_LOGIN_MODE_REFUSAL_RE } from "./codex-login-refusal.ts";
 import { notifyEditor, type NotifyEditorDeps, type NotifyEditorResult, type NotifyEditorFinding } from "./editor-notify.ts";
 import {
   classifyCodexFailure,
@@ -56,7 +57,7 @@ export function redactFailureDetail(text: string): string {
 
 /** Recusa dita pelo servidor ou pelo CLI: vale mesmo com ruído de rede junto. */
 const DEFINITIVE_REFUSAL_RE =
-  /already (?:been )?used|\b401\b|unauthorized|not logged in|log ?in again|sign ?in again|codex login|token[\s\S]{0,40}(?:revoked|invalidated)|(?:api key|chatgpt) login is disabled/i;
+  /already (?:been )?used|\b401\b|unauthorized|not logged in|log ?in again|sign ?in again|codex login|token[\s\S]{0,40}(?:revoked|invalidated)/i;
 
 const NETWORK_RE =
   /error sending request|stream disconnected|timed? ?out|connection (?:refused|reset|closed|error)|dns|network|ENOTFOUND|ECONN|EAI_AGAIN|\b50[234]\b/i;
@@ -78,7 +79,8 @@ export function classifyLoginProbe(r: CodexRunResult): LoginProbe {
   // Saída 0 sem resposta não é recusa nem prova de login.
   if (r.status === 0) return { status: "unverified", detail };
   const kind = classifyCodexFailure(failure);
-  const refused = kind === "auth" && (DEFINITIVE_REFUSAL_RE.test(failure) || !NETWORK_RE.test(failure));
+  const definitive = DEFINITIVE_REFUSAL_RE.test(failure) || CODEX_LOGIN_MODE_REFUSAL_RE.test(failure);
+  const refused = kind === "auth" && (definitive || !NETWORK_RE.test(failure));
   return { status: refused ? "refused" : "unverified", detail };
 }
 
