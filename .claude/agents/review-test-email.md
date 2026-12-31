@@ -64,7 +64,7 @@ Checar os seguintes itens no conteúdo do email:
 
 3. **Seções Clarice presentes.** Devem aparecer as duas seções da Clarice: a divulgação (texto fixo com os cupons NEWS25/NEWS65, #11788) e o tutorial (placeholder ou o tutorial do ciclo já preenchido). Se ausentes — indica que o HTML não foi renderizado corretamente: `"email:clarice_section_missing: seções CLARICE não encontradas — verificar HTML da campanha"`.
 
-4. **OUTRAS NOTÍCIAS presentes.** Deve haver referência a "Outras Notícias" no email. Se ausente: `"email:section_missing: seção 'Outras Notícias' não encontrada"`.
+4. **Use Melhor e Radar presentes.** Devem aparecer os rótulos "Use Melhor" e "Radar" (o render os mostra em caixa alta: comparar sem diferenciar maiúsculas). Se algum ausente: `"email:section_missing: seção '{Use Melhor|Radar}' não encontrada no email"`. Não cobrar "Vídeo do mês" (opcional: mês sem vídeo não tem a seção) nem "Outras Notícias" (o mensal não usa mais essa seção).
 
 5. **Encerramento presente.** Verificar se há um parágrafo final de fechamento com chamada para interação (ex: contém "Responda este e-mail", "Leio cada um", "compartilhe", "colega" ou equivalente). O parágrafo de encerramento **não** usa o cabeçalho "ENCERRAMENTO" no HTML — é renderizado como parágrafo simples. Se completamente ausente: `"email:section_missing: parágrafo de encerramento não encontrado — verificar se seção ENCERRAMENTO do draft.md tem conteúdo"`.
 

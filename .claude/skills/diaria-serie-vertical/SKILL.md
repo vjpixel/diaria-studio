@@ -294,12 +294,12 @@ cada vídeo, #11912) e:
   reference (seção "X"), com o `results[].buffer` do item `x` do `--publish`:
   `upload_asset` com a `videoUrl` do R2 e o `organizationId` do canal, depois
   `create_post` no canal do X com o `text`, `schedulingType: "automatic"`,
-  `assets: [{ video: { id, metadata: { thumbnailOffset } } }]` e
+  `assets: [{ video: { id } }]` (sem `thumbnailOffset`, o X ignora o campo, #15734) e
   `mode: "customScheduled"` + `dueAt` (com `dueAt` null, `shareNow`).
   Registrar no corte:
 
   ```bash
-  npx tsx scripts/publish-shorts.ts --corte {slug} --mark x=buffer:{id do post} --scheduled-at {dueAt} [--thumbnail-offset {ms}]
+  npx tsx scripts/publish-shorts.ts --corte {slug} --mark x=buffer:{id do post} --scheduled-at {dueAt}
   ```
 
   Depois do horário, `get_post` com o id do Buffer: `sent` com o
@@ -309,15 +309,14 @@ cada vídeo, #11912) e:
   motivo e seguir, o X não bloqueia os outros destinos. Sem a confirmação
   ainda, o Passo 6 relata o X como agendado.
 - **X pessoal** (`x_profile`, @vjpixel, #15519): igual ao X acima, com o
-  `results[].buffer` do item `x_profile` (`text`, `dueAt`, `videoUrl`,
-  `thumbnailOffset`). Esse item não traz canal: o handle (`vjpixel`) está no
+  `results[].buffer` do item `x_profile` (`text`, `dueAt`, `videoUrl`).
+  Esse item não traz canal: o handle (`vjpixel`) está no
   item do plano do dry-run e em `publishing.shorts.x_profile_handle`; resolver
   o canal com `list_channels` da Buffer por ele. **Canal ausente (o editor
   ainda não conectou o @vjpixel por OAuth): parar esse destino com erro
   explícito no relatório**, nunca Chrome nem post manual, e seguir com os
   demais. Registrar com `npx tsx scripts/publish-shorts.ts --corte {slug}
-  --mark x_profile=buffer:{id} --scheduled-at {dueAt} [--thumbnail-offset
-  {ms}]` e confirmar depois do horário como o X (`--corte {slug} --mark
+  --mark x_profile=buffer:{id} --scheduled-at {dueAt}` e confirmar depois do horário como o X (`--corte {slug} --mark
   x_profile={URL}`).
 - **TikTok** (@diar.ia.br, pela Buffer, #15519): mesmo `create_post` do X,
   com o `results[].buffer` do item `tiktok` (`channelId`, `metadata.tiktok`
@@ -503,8 +502,9 @@ versão do vídeo e grava na pasta do corte: o do `--video` (versão TikTok) em
 frame da própria versão, nunca o de outra: Instagram (`cover_url`), Facebook
 (`/thumbnails`), LinkedIn (`uploadThumbnail`) e YouTube (`thumbnails.set`,
 só a miniatura 16:9; a vertical do feed, no bloco do YouTube abaixo).
-X, X pessoal e TikTok pela Buffer não aceitam imagem: vão com `thumbnailOffset: 0`, que
-é o 1º frame. O registro de cada destino traz `cover.origin: "first_frame"`.
+X, X pessoal e TikTok pela Buffer não aceitam imagem. O TikTok vai com
+`thumbnailOffset: 0`, que é o 1º frame; o X ignora o campo e a capa não se controla
+(#15734). O registro de cada destino com capa traz `cover.origin: "first_frame"`.
 
 ### YouTube: a capa também sobe pelo Studio web (#15647)
 

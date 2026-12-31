@@ -541,7 +541,8 @@ Com o "aprovar":
      `publish-weekly-social.ts --saturday {S} --mode clicked --shared-selection {arquivo} --schedule`,
      porque `--time` com `--mode both` moveria também o clicked de `{D}` e
      `--day-offset` com `--mode both` é recusado)
-     (Passo 4 de `/diaria-retro-semanal`; recusa com exit 2 se o replay da
+     (Passo 4 de `/diaria-retro-semanal`, cujo trecho `passo-4` traz também o
+     TikTok pela Buffer, Passo 4b: rodá-lo depois do `--schedule`; recusa com exit 2 se o replay da
      seleção com o cache de agora der outra seleção, se as URLs não baterem
      com o hash da aprovação, se o empate do clicked ainda for só
      sugestão, ou se o arquivo não tiver aprovação gravada (`--pick`/`--swap`

@@ -393,12 +393,12 @@ LinkedIn perfil (MANUAL, 1 post só, agenda {perfil}):
 Posts públicos (preview com textos, horários por rede e imagens): {link do artefato Social Preview, #11800}
 Posts por história (3 × 5 = 15, dia {D+1}, horários do planner por rede; slides em divulgacao/04-d{N}-*.jpg):
   Edição diária em {D+1}: {nenhuma (fim de semana) | aviso de warnings}
-  História 1 — {título do DESTAQUE 1} — 18:00:
+  História 1 — {título do DESTAQUE 1} — 12:00:
     LinkedIn página + Facebook (capa) + Instagram (carrossel 5):
       {d1.md + linha longa de CTA}
     Threads (carrossel 5) + X via Buffer (capa + 3 slides):
       {d1-curto.md}
-  História 2 — {título} — 12:00, mesmo formato ({d2.md} / {d2-curto.md})
+  História 2 — {título} — 18:00, mesmo formato ({d2.md} / {d2-curto.md})
   História 3 — {título} — 21:00, mesmo formato ({d3.md} / {d3-curto.md})
   Post único legado da página: {cancelar e substituir (--replace-linkedin-single) | nenhum}
 

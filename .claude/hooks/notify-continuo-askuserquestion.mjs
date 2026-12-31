@@ -16,7 +16,8 @@
 // #5341 (15/08/2026, decisão do editor): canal padronizado em e-mail via
 // Gmail API, em vez de exigir a instalação de um app de mensagens novo — o
 // canal anterior era um no-op silencioso sem credenciais configuradas. Reusa
-// a MESMA credencial OAuth (`data/.credentials.json`) que `google-auth.ts`
+// a MESMA credencial OAuth (`~/.config/diaria/.credentials.json`, ou o
+// `data/.credentials.json` antigo, #16377) que `google-auth.ts`
 // (Drive/inbox-drain/imagens sociais) e `scripts/lib/gmail-send.ts` (17
 // alarmes agendados) já usam — mas **reimplementada aqui**, não importada
 // (ver racional "Self-contained" abaixo): um refresh OAuth + envio via Gmail
@@ -86,9 +87,9 @@ const GMAIL_IO_TIMEOUT_MS = 4_000;
 /** Mesmo nome de env var de `scripts/google-auth.ts`
  * (`CREDENTIALS_PATH_TEST_OVERRIDE_ENV`) — permite que
  * `test/notify-continuo-askuserquestion.test.ts` force um path de
- * credenciais FAKE sem depender de `data/.credentials.json` real (que pode
- * existir de verdade na máquina que roda a suíte, via link `data/`). Nunca
- * setar fora de testes. */
+ * credenciais FAKE sem depender da `.credentials.json` real
+ * (`~/.config/diaria/` ou `data/`, #16377), que pode existir de verdade na
+ * máquina que roda a suíte. Nunca setar fora de testes. */
 const CREDENTIALS_PATH_TEST_OVERRIDE_ENV = "DIARIA_TEST_CREDENTIALS_PATH";
 
 const GMAIL_TOKEN_URL = "https://oauth2.googleapis.com/token";

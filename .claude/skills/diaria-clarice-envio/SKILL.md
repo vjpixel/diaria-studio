@@ -126,9 +126,8 @@ decisão automática (a maioria PARA limpo com `exit 0`; só uma minoria é erro
 | `brevoCredits === null` | crédito não consultado. | `1` |
 | Assunto do ciclo | vazio (o ciclo sem assunto nem chega a "pronto"; se chegar, a rodada aborta em vez de herdar ou inventar). | `1` |
 | Fila insuficiente pós-MV | mesmo após MV sob demanda, fila não cobre o volume desejado — nunca troca de público, nunca envia menos sem avisar antes. | `0` |
-| Agendamento incerto | POST aceito, GET-verify não confirma em ≥1 célula. | `2` |
+| Agendamento incerto | POST aceito, GET-verify não confirma em ≥1 célula (não é erro nem sucesso; reconciliável na próxima rodada). | `2` |
 | Onda parcialmente montada | falha no meio do loop de células (teste de horário ou A/B de conteúdo) — as já confirmadas SÃO campanhas reais e disparam; relatório torna isso explícito. | `1` |
-| Agendamento incerto | POST aceito, GET-verify não confirma → `exit 2` (não é erro nem sucesso; reconciliável na próxima rodada). |
 
 **Zero volume final** (base ≤ 0, ou freio `stop` — **#6793 item 2, 01/09/2026:
 `decideBrake` nunca mais produz `stop` sozinho**, então este caso hoje só
