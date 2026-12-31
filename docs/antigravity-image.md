@@ -126,6 +126,16 @@ execução depois de 24 h apagá-las (#17721). No Linux, o sinal não mata o
 `agy` filho, que pode seguir vivo depois do script. Se o `agy usage` do preflight passar a falhar numa máquina
 logada, conferir onde o `agy` gravou o token. A falha cai no Codex.
 
+### Chamadas ao gerador por imagem (#17804)
+
+Cada execução que chega a rodar o `agy` acrescenta uma linha em
+`_internal/agy-image-calls.jsonl` da pasta da imagem (edição, ciclo ou rodada
+avulsa; sem `_internal/` por perto, nada é gravado): `ts`, `image`, `calls`,
+`calls_seen` e `ok`. `calls` é o número de `generate_image` vistos no registro do
+`agy`; `null` quer dizer desconhecido (registro incompleto, execução
+interrompida ou nenhuma chamada visível), e aí `calls_seen` é só o piso. Falha
+ao gravar vira aviso no stderr, sem derrubar a geração.
+
 ## Permissões (#16382)
 
 O script não usa `--dangerously-skip-permissions`. Ele passa `--settings` com
