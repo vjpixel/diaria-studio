@@ -341,9 +341,9 @@ test("validate-stage-1-completeness: in-process == spawn (ok, incompleto, rss-on
   const results = (methods: string[]) => ({
     "_internal/researcher-results.json": JSON.stringify(methods.map((method, i) => ({ source: `f${i}`, method, outcome: "ok" }))),
   });
-  equivalent(script, args, dir, results(["rss", "websearch"]));
-  equivalent(script, args, dir, results(["rss"]));
-  equivalent(script, [...args, "--allow-rss-only"], dir, results(["rss"]));
+  assert.equal(equivalent(script, args, dir, results(["rss", "websearch"])).result.code, 0);
+  assert.equal(equivalent(script, args, dir, results(["rss"])).result.code, 1);
+  assert.equal(equivalent(script, [...args, "--allow-rss-only"], dir, results(["rss"])).result.code, 0);
   assert.equal(equivalent(script, args, dir, {}).result.code, 1);
   assert.equal(equivalent(script, [...args, "--allow-rss-only"], dir, {}).result.code, 0);
   assert.equal(equivalent(script, args, dir, { "_internal/researcher-results.json": "{" }).result.code, 2);
@@ -363,4 +363,23 @@ test("validate-stage-1-injection: in-process == spawn (ok, URL ausente, sem inbo
   assert.equal(equivalent(script, args, dir, { "_internal/tmp-articles-raw.json": "[]" }).result.code, 0);
   assert.equal(equivalent(script, args, dir, {}).result.code, 2);
   assert.equal(equivalent(script, [], dir, {}).result.code, 2);
+});
+
+// Só os CLIs da Etapa 1: o módulo de handlers inteiro ainda carrega o `.env` por
+// CLIs da Etapa 2 já na master (ex.: sync-coverage-line -> newsletter-parse -> eia-compose).
+test("importar os CLIs da Etapa 1 dos handlers não carrega o .env no processo do runner", (t) => {
+  const dir = tmp(t);
+  const envFile = join(dir, "sentinel.env");
+  writeFileSync(envFile, "DIARIA_DOTENV_SENTINEL_14599=carregado\n", "utf8");
+  const env: NodeJS.ProcessEnv = { ...process.env, DOTENV_CONFIG_PATH: envFile, DOTENV_CONFIG_QUIET: "true" };
+  delete env.DIARIA_DOTENV_SENTINEL_14599;
+  const probe = (...specifiers: string[]) => {
+    const imports = specifiers.map((s) => `await import(${JSON.stringify(s)});`).join("");
+    const code = `${imports} process.stdout.write(process.env.DIARIA_DOTENV_SENTINEL_14599 ?? "ausente");`;
+    const r = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code], { cwd: REPO, encoding: "utf8", env });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  assert.equal(probe("dotenv/config"), "carregado", "controle: a sonda enxerga o carregamento");
+  assert.equal(probe(...Object.keys(STAGE1_LOCAL_CLIS).map((s) => `./${s}`), "./scripts/inject-inbox-urls.ts"), "ausente");
 });
