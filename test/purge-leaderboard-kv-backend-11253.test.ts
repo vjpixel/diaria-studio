@@ -275,6 +275,27 @@ describe("resolvePurgeKvBackend (#11253)", () => {
     }
   });
 
+  it("REGRESSÃO #18034: o motivo é a linha [ERROR], sem ANSI, não o anúncio do CLI cf", () => {
+    // stderr real do `wrangler whoami` 4.176.2 com OAuth expirado, sem banner oculto (encurtado).
+    const stderr = [
+      "\u001b[33m\u25b2 \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mUSE `cf`, THE CLOUDFLARE CLI\u001b[0m",
+      "",
+      "  `cf` 1.0 is now Cloudflare's recommended default CLI.",
+      "  Set WRANGLER_HIDE_BANNER=true to hide the Wrangler banner.",
+      "",
+      "\u001b[31mX \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mNot logged in. Your auth token has expired and could not be refreshed, and the environment is non-interactive. Run `wrangler login` in an interactive terminal or set a CLOUDFLARE_API_TOKEN.\u001b[0m",
+      "",
+      "  Run `wrangler whoami` to check your current authentication status.",
+      "",
+    ].join("\n");
+    const r = resolvePurgeKvBackend({ env: tokenEnv, checkWrangler: () => ({ ok: false, stderr }) });
+    assert.ok(r.backend === "rest" && r.fallbackWarning);
+    for (const msg of [r.reason, r.fallbackWarning]) {
+      assert.match(msg, /Not logged in\. Your auth token has expired/);
+      assert.doesNotMatch(msg, /THE CLOUDFLARE CLI|\u001b/);
+    }
+  });
+
   it("--kv-backend rest forçado não emite fallbackWarning", () => {
     const r = resolvePurgeKvBackend({ env: tokenEnv, checkWrangler: () => notLogged, override: "rest" });
     assert.ok(r.backend === "rest" && r.fallbackWarning === undefined);

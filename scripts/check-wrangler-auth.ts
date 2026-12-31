@@ -127,7 +127,8 @@ export function checkWranglerAuth(
   try {
     const stdout = exec(process.execPath, [wranglerBin, "whoami"], {
       cwd: POLL_DIR,
-      env: sanitizedCloudflareOAuthEnv(env),
+      // Sem o banner, o anúncio do CLI `cf` não polui o stderr (#18034).
+      env: { ...sanitizedCloudflareOAuthEnv(env), WRANGLER_HIDE_BANNER: "true" },
       encoding: "utf8",
       timeout: WRANGLER_WHOAMI_TIMEOUT_MS,
       stdio: ["ignore", "pipe", "pipe"],
