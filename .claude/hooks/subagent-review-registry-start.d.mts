@@ -20,6 +20,11 @@ export declare function registryDir(repoRoot: string): string;
 
 export declare function resolveRepoRoot(execFn?: (...args: unknown[]) => string): string;
 
+export declare function resolveRegistryRoot(
+  repoRoot: string,
+  execFn?: (...args: unknown[]) => string,
+): string;
+
 export declare function resolveHeadSha(
   repoRoot: string,
   execFn?: (...args: unknown[]) => string,
