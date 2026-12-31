@@ -144,7 +144,7 @@ import { SHORT_COVER_SOURCE_FILE, buildShortCoverSource } from "./lib/diaria/sho
 
 /**
  * #11547: grava qual Still virou `04-youtube-short-capa.jpg` (o nome traz o
- * timecode que vira o `thumbnailOffset` da Buffer). Opcional: falha só avisa.
+ * timecode que vira o `thumbnailOffset` do TikTok na Buffer). Opcional: falha só avisa.
  */
 export function writeShortCoverSourceSidecar(editionDir: string, stillName: string, bytes: number, log: (line: string) => void): void {
   const path = join(editionDir, SHORT_COVER_SOURCE_FILE);
@@ -152,7 +152,7 @@ export function writeShortCoverSourceSidecar(editionDir: string, stillName: stri
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, `${JSON.stringify(buildShortCoverSource(stillName, bytes))}\n`);
   } catch (e) {
-    log(`[aviso] origem da capa não registrada (${(e as Error).message}); o X sai sem thumbnailOffset`);
+    log(`[aviso] origem da capa não registrada (${(e as Error).message}); o TikTok sai sem thumbnailOffset`);
   }
 }
 
