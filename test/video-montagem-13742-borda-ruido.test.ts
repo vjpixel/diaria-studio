@@ -1,20 +1,24 @@
 /**
  * #13742: na 261119 o verify-xml acusou 25 bordas com SOM CORTADO e o relato
  * do Gate 2 não separava as de ruído de fundo (nenhuma palavra transcrita perto)
- * das de fala cortada (palavra colada no corte). O veredito não muda (#13194:
- * borda duvidosa é fala cortada); cada borda acusada passa a sair com a palavra
- * mais perto do lado de fora, e a sem palavra no raio vira "provável ruído".
+ * das de fala cortada (palavra colada no corte). Cada borda acusada sai com a
+ * palavra mais perto do lado de fora; a sem palavra no raio vira "provável
+ * ruído" e, por decisão do editor de 31/12, só [aviso] (fora do exit 1). Com
+ * palavra no raio ou sem transcrição, segue erro (#13194).
  *
  * Os tempos abaixo são os da 261119 (`verify-xml.json` e `transcript.json`).
  */
 import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { energyEnvelope, maxDbIn } from "../scripts/lib/diaria/video-cut-refine.ts";
 import {
   cutEdgeWordNotes,
   cutEdgeWordNoteText,
+  demoteNoiseEdges,
   EDGE_WORD_NEAR_S,
   edgeFindings,
+  edgeLine,
   nearestOutsideWord,
   type EdgeFinding,
 } from "../scripts/lib/diaria/video-xml-verify.ts";
@@ -98,12 +102,13 @@ describe("#13742 cutEdgeWordNotes: as bordas da 261119", () => {
     assert.equal(n.noise, true);
   });
 
-  it("o texto diz que o veredito não muda, e nomeia a palavra mais perto", () => {
+  it("o texto diz que o ruído não conta como erro, e nomeia a palavra mais perto", () => {
     const [ruido, fala] = cutEdgeWordNotes([edge(3, 204.2, 209.53, { out: true }, -33.6), edge(7, 1474.4, 1480.77, { in: true })], words)!;
     const t1 = cutEdgeWordNoteText(ruido, clock);
     assert.match(t1, /clipe 3: saída em 209\.53 s com -34 dB fora/);
     assert.match(t1, /provável ruído de fundo/);
-    assert.match(t1, /segue SOM CORTADO/);
+    assert.match(t1, /\[aviso\], não conta como erro/);
+    assert.doesNotMatch(t1, /SOM CORTADO/);
     assert.match(t1, /"Oi," a 5\.01 s/);
     const t2 = cutEdgeWordNoteText(fala, clock);
     assert.match(t2, /"Pode" cruza o corte/);
@@ -111,8 +116,46 @@ describe("#13742 cutEdgeWordNotes: as bordas da 261119", () => {
   });
 });
 
-describe("#13742 ruído de sala acima do limiar fixo: o veredito segue SOM CORTADO, o relato diz ruído", () => {
-  it("energia sustentada sem palavra transcrita: cutOut continua true e a nota marca noise", () => {
+describe("#13742 demoteNoiseEdges: borda sem palavra no raio vira [aviso]", () => {
+  const words = [w("Pode", 1474.26, 1475.06), w("Oi,", 214.54, 214.78)];
+  const isError = (e: EdgeFinding) => e.cutIn || e.cutOut;
+  const run = (edges: EdgeFinding[], notes = cutEdgeWordNotes(edges, words)) => demoteNoiseEdges(edges, notes);
+
+  it("sem palavra a 0,6 s deixa de ser erro; com palavra no raio segue erro", () => {
+    const edges = [edge(3, 204.2, 209.53, { out: true }), edge(7, 1474.4, 1480.77, { in: true })];
+    const judged = run(edges);
+    assert.deepEqual(judged.filter(isError).map((e) => e.clip), [7]);
+    assert.equal(judged[0].noiseOut, true);
+    assert.match(edgeLine(judged[0], clock), /\[aviso\] sem palavra transcrita a 0\.6 s/);
+    assert.doesNotMatch(edgeLine(judged[0], clock), /SOM CORTADO/);
+    assert.match(edgeLine(judged[1], clock), /SOM CORTADO/);
+    assert.equal(edges[0].cutOut, true, "a entrada não é alterada");
+  });
+
+  it("clipe com uma borda de ruído e outra com palavra segue erro pela segunda", () => {
+    const [e] = run([edge(7, 1474.4, 1600, { in: true, out: true })]);
+    assert.equal(e.cutIn, true);
+    assert.equal(e.cutOut, false);
+    assert.equal(e.noiseOut, true);
+  });
+
+  it("sem transcrição (notas null), segue erro", () => {
+    const edges = [edge(3, 204.2, 209.53, { out: true })];
+    assert.equal(run(edges, cutEdgeWordNotes(edges, [])).filter(isError).length, 1);
+    assert.equal(run(edges, cutEdgeWordNotes(edges, words, false)).filter(isError).length, 1);
+  });
+
+  it("o cmdVerifyXml conta só as bordas que sobraram como erro", () => {
+    const src = readFileSync(new URL("../scripts/video-montagem.ts", import.meta.url), "utf8");
+    const body = src.slice(src.indexOf("function cmdVerifyXml("), src.indexOf("// ── Rosto automático"));
+    assert.ok(body.includes("demoteNoiseEdges(edges, cutWords)"));
+    assert.ok(body.includes("bad += issues.length + cutErrors.length + findings.length;"));
+    assert.ok(body.includes("cutTotal += cutErrors.length;"));
+  });
+});
+
+describe("#13742 ruído de sala acima do limiar fixo: sem palavra transcrita, vira [aviso]", () => {
+  it("energia sustentada sem palavra transcrita: o build segue vendo cutOut, o verify rebaixa", () => {
     const SR = 16000;
     const FPS = 30;
     const dur = 12;
@@ -128,10 +171,11 @@ describe("#13742 ruído de sala acima do limiar fixo: o veredito segue SOM CORTA
     const clips = [{ start: 0, end: 0, in: Math.round(1.9 * FPS), out: Math.round(5.5 * FPS), fileId: "file-1", gIn: Math.round(1.9 * FPS), gOut: Math.round(5.5 * FPS) }];
     const words = [w("fala", 2, 4.9)];
     const edges = edgeFindings(clips, FPS, level, -40, { words, durationS: dur });
-    assert.equal(edges[0].cutOut, true, "pré-condição: o ruído acima do fixo segue SOM CORTADO (#13194)");
+    assert.equal(edges[0].cutOut, true, "pré-condição: o ruído acima do fixo sai acusado do edgeFindings (#13194)");
     const notes = cutEdgeWordNotes(edges, words);
     assert.equal(notes?.length, 1);
     assert.equal(notes![0].noise, true);
     assert.equal(notes![0].word, null);
+    assert.equal(demoteNoiseEdges(edges, notes)[0].cutOut, false);
   });
 });

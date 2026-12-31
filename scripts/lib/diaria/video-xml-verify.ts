@@ -176,6 +176,9 @@ export interface EdgeFinding {
   softOut: boolean;
   softReasonIn?: SoftEdgeReason;
   softReasonOut?: SoftEdgeReason;
+  /** SOM CORTADO rebaixado a [aviso] pelo `demoteNoiseEdges` (#13742). */
+  noiseIn?: boolean;
+  noiseOut?: boolean;
   /** No `sem-abertura`: o que segurou a abertura e onde (s globais). */
   limitIn?: EdgeLimitKind;
   limitOut?: EdgeLimitKind;
@@ -715,10 +718,11 @@ export function softEdgeWarnings(edges: readonly EdgeFinding[], clock: (s: numbe
  * menos de 0,3 s dela) e em 3 nenhuma palavra a 0,6 s do lado de fora (a mais
  * perto a 5 e a 9 s): energia de ruído de fundo acima do limiar fixo do bruto.
  * Nível sozinho não separa os dois casos (ruído de sala a -33 dBFS, como a fala
- * baixa), então o veredito NÃO muda (#13194, decisão do editor de 15/11: borda
- * duvidosa é fala cortada). Muda o relato: cada borda acusada sai com a palavra
- * mais perto do lado de fora, e a sem palavra até `EDGE_WORD_NEAR_S` vira
- * "provável ruído de fundo", para o editor ouvir essa primeiro.
+ * baixa). Quem separa é a transcrição: cada borda acusada sai com a palavra mais
+ * perto do lado de fora, e a sem palavra até `EDGE_WORD_NEAR_S` é "provável
+ * ruído de fundo" e vira [aviso] no verify-xml (decisão do editor de 31/12, após
+ * a escuta das bordas da 261119; `demoteNoiseEdges`). Com palavra no raio, ou
+ * sem transcrição, segue erro (#13194: borda duvidosa é fala cortada).
  *
  * O raio é o teto da abertura do build (`CUT_EDGE_OPEN.maxS`): palavra mais
  * longe que isso o build nem alcançaria.
@@ -764,7 +768,7 @@ export interface CutEdgeWordNote {
   db: number;
   /** A palavra mais perto do lado de fora, em qualquer distância; `null` quando não há nenhuma desse lado. */
   word: EdgeOutsideWord | null;
-  /** Nenhuma palavra transcrita a `EDGE_WORD_NEAR_S` do lado de fora: provável ruído de fundo. O veredito continua SOM CORTADO. */
+  /** Nenhuma palavra transcrita a `EDGE_WORD_NEAR_S` do lado de fora: provável ruído de fundo, só [aviso] no verify-xml. */
   noise: boolean;
 }
 
@@ -798,22 +802,40 @@ export function cutEdgeWordNoteText(n: CutEdgeWordNote, clock: (s: number) => st
   const where = (w: EdgeOutsideWord) => (w.gapS <= 1e-9 ? `"${w.text}" cruza o corte` : `"${w.text}" a ${w.gapS.toFixed(2)} s do lado de fora`);
   if (n.noise) {
     const nearest = n.word ? `; a mais perto, ${where(n.word)}` : "";
-    return `${head}: nenhuma palavra transcrita a ${EDGE_WORD_NEAR_S} s do lado de fora${nearest}: provável ruído de fundo, ouvir primeiro; segue SOM CORTADO (#13194, #13742)`;
+    return `${head}: nenhuma palavra transcrita a ${EDGE_WORD_NEAR_S} s do lado de fora${nearest}: provável ruído de fundo; [aviso], não conta como erro (#13742)`;
   }
   return `${head}: palavra transcrita ${where(n.word!)}: provável fala cortada (#13742)`;
 }
 
-const edgeMark = (cut: boolean, soft: boolean, thr: number, aboveS: number, reason: SoftEdgeReason | undefined) =>
+/**
+ * As bordas do verify-xml com o SOM CORTADO sem palavra no raio (`noise` em
+ * `notes`) rebaixado para [aviso]: `cutIn`/`cutOut` saem e `noiseIn`/`noiseOut`
+ * entram. `notes` `null` (sem transcrição) não rebaixa nada. Só o verify usa: o
+ * build segue abrindo essas bordas. Puro, não altera a entrada.
+ */
+export function demoteNoiseEdges(edges: readonly EdgeFinding[], notes: readonly CutEdgeWordNote[] | null): EdgeFinding[] {
+  const noise = new Set((notes ?? []).filter((n) => n.noise).map((n) => `${n.clip}:${n.edge}`));
+  return edges.map((e) => {
+    const i = e.cutIn && noise.has(`${e.clip}:in`);
+    const o = e.cutOut && noise.has(`${e.clip}:out`);
+    if (!i && !o) return e;
+    return { ...e, ...(i ? { cutIn: false, noiseIn: true } : {}), ...(o ? { cutOut: false, noiseOut: true } : {}) };
+  });
+}
+
+const edgeMark = (cut: boolean, soft: boolean, noise: boolean | undefined, thr: number, aboveS: number, reason: SoftEdgeReason | undefined) =>
   cut
     ? ` ← SOM CORTADO (limiar ${thr.toFixed(0)} dB)`
-    : soft
+    : noise
+      ? ` ← [aviso] sem palavra transcrita a ${EDGE_WORD_NEAR_S} s, acima do limiar ${thr.toFixed(0)} dB`
+      : soft
       ? ` ← [aviso] ${reason ?? "curta"}, ${Math.round(aboveS * 1000)} ms acima do limiar ${thr.toFixed(0)} dB`
       : "";
 
 export function edgeLine(e: EdgeFinding, clock: (s: number) => string): string {
   return (
-    `${String(e.clip).padStart(2)}  ${clock(e.inS)}–${clock(e.outS)}  antes da entrada ${e.beforeDb.toFixed(0)} dB${edgeMark(e.cutIn, e.softIn, e.thrInDb, e.aboveInS, e.softReasonIn)}` +
-    `  depois da saída ${e.afterDb.toFixed(0)} dB${edgeMark(e.cutOut, e.softOut, e.thrOutDb, e.aboveOutS, e.softReasonOut)}`
+    `${String(e.clip).padStart(2)}  ${clock(e.inS)}–${clock(e.outS)}  antes da entrada ${e.beforeDb.toFixed(0)} dB${edgeMark(e.cutIn, e.softIn, e.noiseIn, e.thrInDb, e.aboveInS, e.softReasonIn)}` +
+    `  depois da saída ${e.afterDb.toFixed(0)} dB${edgeMark(e.cutOut, e.softOut, e.noiseOut, e.thrOutDb, e.aboveOutS, e.softReasonOut)}`
   );
 }
 
