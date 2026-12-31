@@ -5,7 +5,8 @@ Serve as **três retrospectivas** da diar.ia.br num domínio só — `retrospect
 | path | conteúdo | gate | fonte da decisão |
 |---|---|---|---|
 | `/AAMM` | Retrospectiva do Mês | apoio **R$10+** (Clube, desde o #12613) | allowlist de e-mails no KV `ALLOWLIST` |
-| `/AAAA` | retrospectiva anual (janeiro, ano civil) | cadastro grátis | assinante `active` no Kit |
+| `/2026` (#18119) | Retrospectiva 2026 | apoio **R$10+**, como as mensais | allowlist de e-mails no KV `ALLOWLIST` (chave `emails`) |
+| `/AAAA` (demais anos) | retrospectiva anual (janeiro, ano civil) | cadastro grátis | assinante `active` no Kit |
 | `/aniversarioAAAA` | retrospectiva de aniversário (agosto) | cadastro grátis | assinante `active` no Kit |
 
 Também moram aqui o Manual de Bolso (`/manual-de-bolso/AAMM`, #14545) e os semanais do apoio (#16298): `/atualiza-ai/AAMMDD` (Clube para cima, allowlist `emails`) e `/claude-em-dia/AAMMDD` (Conselho e Núcleo, allowlist `emails-manual-de-bolso`), com o HTML em `semanal:{produto}:AAMMDD` no KV `ARTICLES`, copiado do broadcast enviado por `scripts/sync-semanais-apoio.ts`. Sem trecho público e `noindex`.
@@ -28,11 +29,11 @@ Qualquer ambiguidade — KV fora do ar, Kit indisponível, allowlist ausente ou 
 
 ## Link mágico nos gates de apoio (#14576)
 
-Os gates de APOIO (`/AAMM` e `/manual-de-bolso/AAMM[.pdf]`) aceitam `?t=TOKEN`, o **link mágico** do e-mail de entrega (decisão do editor no briefing overnight 261202). O token é `HMAC-SHA256(POLL_SECRET, "apoiogate:v1:" + e-mail)` em 32 hex, gerado por `scripts/apoio-gate-tokens.ts --push`, que grava a entrada reversa `apoiotoken:{token}` → e-mail no KV `ALLOWLIST` e o custom field `apoio_token` no Kit. O link usa a merge tag `{{ subscriber.apoio_token }}`; `publish-manual-de-bolso-kit.ts` reescreve sozinho os links do corpo (`withApoioGateTokenLinks`, `scripts/lib/shared/apoio-gate-token.ts`).
+Os gates de APOIO (`/AAMM`, `/2026` e `/manual-de-bolso/AAMM[.pdf]`) aceitam `?t=TOKEN`, o **link mágico** do e-mail de entrega (decisão do editor no briefing overnight 261202). O token é `HMAC-SHA256(POLL_SECRET, "apoiogate:v1:" + e-mail)` em 32 hex, gerado por `scripts/apoio-gate-tokens.ts --push`, que grava a entrada reversa `apoiotoken:{token}` → e-mail no KV `ALLOWLIST` e o custom field `apoio_token` no Kit. O link usa a merge tag `{{ subscriber.apoio_token }}`; `publish-manual-de-bolso-kit.ts` reescreve sozinho os links do corpo (`withApoioGateTokenLinks`, `scripts/lib/shared/apoio-gate-token.ts`).
 
 O Worker resolve o token pela entrada reversa e passa o e-mail pela **mesma allowlist** de antes: o token prova que o link saiu do nosso e-mail, a allowlist decide o nível. Token malformado, desconhecido ou com KV fora do ar não identifica ninguém (fail-closed). O Worker não calcula HMAC, então **não ganhou secret novo**; o segredo fica no script.
 
-**`?email=` desligado (#16508):** a var `APOIO_GATE_ACCEPT_EMAIL` (`[vars]` no `wrangler.toml`) vale `"false"`: nos gates de apoio o `?email=` é ignorado e só o `?t=` abre. Voltar para `"true"` e deployar religa o caminho antigo; valor ilegível conta como `"false"`, mas var ausente conta como `"true"` (não apagar a linha). Link antigo com `?email=` é redirecionado para a URL sem o parâmetro. Sem o envio do link configurado, o `?entrar=1` mostra "abra pelo link do e-mail" no lugar do form. O gate de CADASTRO (`/AAAA`, `/aniversarioAAAA`) não muda.
+**`?email=` desligado (#16508):** a var `APOIO_GATE_ACCEPT_EMAIL` (`[vars]` no `wrangler.toml`) vale `"false"`: nos gates de apoio o `?email=` é ignorado e só o `?t=` abre. Voltar para `"true"` e deployar religa o caminho antigo; valor ilegível conta como `"false"`, mas var ausente conta como `"true"` (não apagar a linha). Link antigo com `?email=` é redirecionado para a URL sem o parâmetro. Sem o envio do link configurado, o `?entrar=1` mostra "abra pelo link do e-mail" no lugar do form. O gate de CADASTRO (`/aniversarioAAAA` e anuais fora da lista de apoio) não muda.
 
 **Limite do `?email=` (#16373), só com a var em `"true"`:** nos gates de apoio, cada IP pode usar 8 e-mails diferentes por hora (chave comum, guardada como hash no KV `RATE_LIMIT`); acima disso, ou com o KV em erro, a resposta é 429. O link com `?t=` não passa pelo limite.
 
@@ -87,7 +88,7 @@ Nunca deploye este Worker com rota comentada esperando que isso "adie" alguma co
 | binding | uso |
 |---|---|
 | `ARTICLES` | HTML pré-renderizado, `article:{path}` (completo) e `article:{path}:teaser` (trecho). Namespace **único** — a chave já distingue mensal de anual pelo formato do path. |
-| `ALLOWLIST` | `apoiadorconteudo:{token}` → e-mail (token de CONTEÚDO, só leitura, #16024), `apoiadortoken:{token}` (token único de escrita, aceito só na janela de compatibilidade) e `apoiotoken:{token}` → e-mail (entrada reversa do link mágico, #14576, gravada por `scripts/apoio-gate-tokens.ts --push`); `emails` (JSON array) — apoio Clube/Conselho/Núcleo (#12613) + e-mails de editor/QA de `platform.config.json` → `apoio_gate_editor_emails` (#9491), populada por `scripts/build-apoiador-allowlist.ts --push`. Só `/AAMM` consulta. |
+| `ALLOWLIST` | `apoiadorconteudo:{token}` → e-mail (token de CONTEÚDO, só leitura, #16024), `apoiadortoken:{token}` (token único de escrita, aceito só na janela de compatibilidade) e `apoiotoken:{token}` → e-mail (entrada reversa do link mágico, #14576, gravada por `scripts/apoio-gate-tokens.ts --push`); `emails` (JSON array) — apoio Clube/Conselho/Núcleo (#12613) + e-mails de editor/QA de `platform.config.json` → `apoio_gate_editor_emails` (#9491), populada por `scripts/build-apoiador-allowlist.ts --push`. Consultada por `/AAMM` e `/2026`. |
 | `RATE_LIMIT` | contadores do rate-limit por IP dos gates (e-mails diferentes; no de cadastro, também o teto de 60 consultas ao Kit por hora, #16895) e do pedido de link. |
 
 Os ids vivem no `wrangler.toml` e são lidos pelos publishers via `scripts/lib/shared/retrospectiva-kv-namespaces.ts` — uma fonte só, a mesma que o `wrangler deploy` consome.

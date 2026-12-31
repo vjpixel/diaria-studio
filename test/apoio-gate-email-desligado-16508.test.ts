@@ -39,7 +39,7 @@ describe("#16508 — cookie comum aos dois gates, com o ?email= desligado", () =
     const { get } = await cenario();
     const apoio = await get(`/2611?t=${TOKEN}`);
     assert.equal(apoio.status, 303);
-    const cadastro = await get(`/2026?email=${encodeURIComponent(EMAIL)}`, par(apoio));
+    const cadastro = await get(`/aniversario2026?email=${encodeURIComponent(EMAIL)}`, par(apoio));
     assert.equal(cadastro.status, 303);
     const guardado = new URLSearchParams(decodeURIComponent(par(cadastro).slice(RETRO_ID_COOKIE.length + 1)));
     assert.deepEqual([guardado.get("t"), guardado.get("email")], [TOKEN, EMAIL]);

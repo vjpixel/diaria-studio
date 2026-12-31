@@ -214,7 +214,8 @@ import { readShareCue, shareTimeInPlan, SHARE_FILE } from "./lib/diaria/video-sh
  *       Clipes contíguos no bruto viram um só e o zoom alterna só nos cortes (#11503). Os cortes
  *       são refinados pelo áudio do bruto (#11500, `lib/diaria/video-cut-refine.ts`): vale de
  *       energia a ±0,4 s, som fora do roteiro na borda (bordas retranscritas sem VAD, cache em
- *       `edge-retranscribe.json`), corte ainda em plena fala vira [aviso]; cada ajuste sai no
+ *       `edge-retranscribe.json`; borda final que ficou fora dessas janelas ganha outra no fim,
+ *       #18104), corte ainda em plena fala vira [aviso]; cada ajuste sai no
  *       relato e em `plan.json` (`cutAdjustments`, `cutRefine`). A banda alta (>3 kHz, -51 dBFS ou mais com o piso do bruto, #11968) protege fonemas com 30 ms de ar e 80 ms de silêncio (#11940). Sem `audio.wav` nesta máquina,
  *       ou com --no-audio-refine, os cortes ficam como os tempos do Whisper, com [aviso].
  *       (#13194) por último, abre a borda com fala logo fora (40 ms de fora acima do fixo do
@@ -654,11 +655,13 @@ import {
   preserveSibilants,
   highBandCutWarnings,
   edgeWindowsFor,
+  uncoveredEdgeWindows,
+  windowCoversEdge,
+  windowKeyRange,
   energyEnvelope,
   type Envelope,
   noiseFloorThreshold,
   noPausesWarning,
-  CUT_REFINE,
   maxDbIn,
   parseWavPcm16,
   snapClipEdges,
@@ -4271,7 +4274,7 @@ function windowTranscripts(ctx: Ctx, audio: string, windows: EdgeWindow[], cache
  * Sem `audio.wav` nesta máquina, ou com `--no-audio-refine`, sai como está e
  * avisa; falha da retranscrição deixa só a passada A, também com aviso.
  */
-function refineCuts(ctx: Ctx, ps: SequencePlan[], source: SourceInfo, enabled: boolean, speechCut = false): { plans: SequencePlan[]; info: CutRefineInfo; warnings: string[] } {
+function refineCuts(ctx: Ctx, ps: SequencePlan[], source: SourceInfo, enabled: boolean, speechCut = false): { plans: SequencePlan[]; info: CutRefineInfo; warnings: string[]; heardKeys?: string[] } {
   if (!enabled) return { plans: ps, info: { applied: false, reason: "--no-audio-refine" }, warnings: ["refino dos cortes por áudio desligado (--no-audio-refine): os cortes seguem os tempos do Whisper"] };
   const audio = join(ctx.workDir, "audio.wav");
   if (!existsSync(audio)) {
@@ -4349,7 +4352,34 @@ function refineCuts(ctx: Ctx, ps: SequencePlan[], source: SourceInfo, enabled: b
     for (const w of speechCutWarnings(assembled.clips, env, thresholdDb)) warnings.push(`${p.spec.name}: ${w}`);
     return { ...p, clips: assembled.clips, durationFrames: assembled.durationFrames, cutAdjustments: adjustments };
   });
-  return { plans: out, info: { applied: true, thresholdDb, edgeWindows: windows.size, edgesRetranscribed: heard !== null, highBandWarnings }, warnings };
+  return { plans: out, info: { applied: true, thresholdDb, edgeWindows: windows.size, edgesRetranscribed: heard !== null, highBandWarnings }, warnings, ...(heard ? { heardKeys: [...heard.keys()] } : {}) };
+}
+
+/**
+ * #18104: retranscreve as bordas FINAIS (depois do refino, da abertura e da fusão dos clipes curtos) que as
+ * janelas do refino não cobrem, no mesmo `edge-retranscribe.json`, para o `verify-xml` ter com o que julgar.
+ * As janelas vão `EDGE_WORD_NEAR_S` para fora do corte (o raio inteiro em que o verify procura fala). A chave
+ * leva `FINAL_WINDOW_PREFIX`, que `verifyEdgeWords` nunca pede: a palavra delas não limita a abertura, nem nas
+ * pontas do bruto. Falha só avisa:
+ * sem janela, a borda com SOM CORTADO segue erro.
+ */
+export function retranscribeFinalEdges(
+  ctx: Ctx,
+  plans: ReadonlyArray<Pick<SequencePlan, "clips">>,
+  source: SourceInfo,
+  heardKeys: readonly string[],
+): string[] {
+  // O corte que o verify mede é o do XML, em quadros.
+  const finals = plans.flatMap((p) => p.clips.map((c) => ({ srcIn: c.frameIn / source.fps, srcOut: c.frameOut / source.fps })));
+  const windows = uncoveredEdgeWindows(finals, heardKeys, source.durationS, EDGE_WORD_NEAR_S);
+  if (!windows.length) return [];
+  try {
+    // force: false. O cache já foi refeito pela 1ª chamada do refino; refazer aqui apagaria as janelas dela.
+    edgeTranscripts({ ...ctx, force: false }, join(ctx.workDir, "audio.wav"), windows);
+    return [];
+  } catch (e) {
+    return [`retranscrição de ${windows.length} borda(s) final(is) falhou (${(e as Error).message}): borda com SOM CORTADO nelas segue erro no verify-xml; rode build de novo (#18104)`];
+  }
 }
 
 /**
@@ -4488,26 +4518,22 @@ export function verifyEdgeWords(input: VerifyEdgeWordsInput & { planClips: Reado
 
 /**
  * #18085: as palavras das janelas do `edge-retranscribe.json` (deste `audio.wav`) que cobrem a borda em `atS`;
- * `null` = nenhuma. Cobrir é conter o corte e ir pelo menos metade de `edgeOutsideS` para fora dele: o build abre
- * a janela `edgeOutsideS` para fora do corte ANTES do refino, e o corte ainda anda um pouco até o XML. Vale
- * qualquer janela do cache, não só as chaves do plano atual. Com uma que cobre, entram também as palavras das
+ * `null` = nenhuma. Cobrir é o `windowCoversEdge`; o corte que o refino levou para fora da janela ganha outra no
+ * build (`retranscribeFinalEdges`, #18104). Vale qualquer janela do cache, não só as chaves do plano atual. Com uma que cobre, entram também as palavras das
  * que só contêm o corte.
  */
 export function edgeRetranscriptionAt(input: Pick<VerifyEdgeWordsInput, "cache" | "audio">, edge: "in" | "out", atS: number, durationS: number): Word[] | null {
   const c = input.cache;
   if (!c?.windows || typeof c.windows !== "object" || !sameAudio(c.audio, input.audio).same) return null;
-  const margin = CUT_REFINE.edgeOutsideS / 2;
-  const lo = edge === "in" ? Math.max(0, atS - margin) : atS;
-  const hi = edge === "out" ? Math.min(durationS, atS + margin) : atS;
   const tol = 0.005 + 1e-9; // a chave da janela tem 2 casas
   let covered = false;
   const words: Word[] = [];
   for (const [key, ws] of Object.entries(c.windows)) {
-    const k = /^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(key);
-    if (!k || !Array.isArray(ws) || Number(k[1]) > atS + tol || Number(k[2]) < atS - tol) continue;
+    const k = windowKeyRange(key);
+    if (!k || !Array.isArray(ws) || k[0] > atS + tol || k[1] < atS - tol) continue;
     // A janela curta do lado de fora não prova silêncio, mas a palavra que ela ouviu conta.
     words.push(...ws.filter(isCachedWord));
-    covered ||= Number(k[1]) <= lo + tol && Number(k[2]) >= hi - tol;
+    covered ||= windowCoversEdge(key, edge, atS, durationS);
   }
   return covered ? words : null;
 }
@@ -5652,6 +5678,8 @@ async function cmdBuild(ctx: Ctx, allowMissing: boolean, audioRefine = true, aud
   let problems = 0;
   // #11935: --seq grava só o XML daquela sequência e só ela barra o build; #11969: e só ela muda no plan.json.
   const picked = pickPlans(ps, seq, false);
+  // #18104: todas as sequências, não só a do --seq (com --force o cache foi refeito para todas).
+  if (refined.heardKeys) for (const w of retranscribeFinalEdges(ctx, ps, source, refined.heardKeys)) console.error(`[aviso] ${w}`);
   // #12101: a vinheta do logo depois do título; sem o MOV nesta máquina, o build segue sem ela.
   // #13308: no modo local com raiz explícita, a vinheta mora em {raiz}/_marca/ (o caminho do config é o do Neo).
   const resolvedVinheta: (VinhetaAsset & { localPath?: string }) | null = ctx.mode === "local" && ctx.driveRoot !== undefined

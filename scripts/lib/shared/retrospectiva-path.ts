@@ -7,7 +7,7 @@
  *   | path               | conteúdo                        | gate            |
  *   |--------------------|---------------------------------|-----------------|
  *   | `/AAMM`            | Retrospectiva do Mês (recap mensal)  | apoio R$10+     |
- *   | `/AAAA`            | retrospectiva anual (janeiro)   | cadastro grátis |
+ *   | `/AAAA`            | retrospectiva anual (janeiro)   | cadastro grátis; apoio R$10+ nas edições de `ANUAIS_SO_APOIO` |
  *   | `/aniversarioAAAA` | retrospectiva de aniversário    | cadastro grátis |
  *
  * Módulo PURO e compartilhado de propósito: o Worker precisa da classificação
@@ -58,7 +58,7 @@
 
 export type RetrospectivaPath =
   | { kind: "mensal"; ano: number; mes: number; slug: string; gate: "apoio-mantenedor" }
-  | { kind: "anual"; ano: number; slug: string; gate: "cadastro" }
+  | { kind: "anual"; ano: number; slug: string; gate: "cadastro" | "apoio-mantenedor" }
   | { kind: "aniversario"; ano: number; slug: string; gate: "cadastro" };
 
 /**
@@ -67,6 +67,14 @@ export type RetrospectivaPath =
  * `monthly-paths.ts`. Extraído como constante pra que a suposição apareça.
  */
 const SECULO = 2000;
+
+/**
+ * Anos cuja retrospectiva anual abre só para apoiadores (#18119). A trava é por
+ * edição: ano fora da lista fica no cadastro grátis, então edição nova para
+ * apoiadores entra aqui ANTES do `build-annual-page.ts --push`. O aniversário
+ * não consulta a lista.
+ */
+const ANUAIS_SO_APOIO: readonly number[] = [2026];
 
 /**
  * Classifica o path. `null` para qualquer coisa que não case os três
@@ -96,7 +104,8 @@ export function classifyRetrospectivaPath(pathname: string): RetrospectivaPath |
     return { kind: "mensal", ano: SECULO + Number(slug.slice(0, 2)), mes: doisUltimos, slug, gate: "apoio-mantenedor" };
   }
 
-  return { kind: "anual", ano: Number(slug), slug, gate: "cadastro" };
+  const ano = Number(slug);
+  return { kind: "anual", ano, slug, gate: ANUAIS_SO_APOIO.includes(ano) ? "apoio-mantenedor" : "cadastro" };
 }
 
 /**

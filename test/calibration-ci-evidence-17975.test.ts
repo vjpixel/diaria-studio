@@ -135,9 +135,14 @@ describe("CI do commit como evidência (#17975)", () => {
     });
   }
 
-  it("--pr não compara com master", () => {
-    assert.equal(checkCiEvidence({ pr: 17951 }, fakeGh({ push: [run("success")], fail: /compare\// })).state, "green");
-  });
+  // #18109: PR empilhada é MERGED em base que não é master; a CI verde dela não vale.
+  for (const compare of ["diverged", "behind"]) {
+    it(`--pr MERGED fora de master (${compare}): unavailable mesmo com CI verde`, () => {
+      const r = checkCiEvidence({ pr: 17951 }, fakeGh({ compare, push: [run("success")] }));
+      assert.equal(r.state, "unavailable");
+      assert.match(r.reason, /não está em master/);
+    });
+  }
 
   it("parseCiTarget", () => {
     const none = new Set<string>();

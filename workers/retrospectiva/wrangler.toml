@@ -44,7 +44,7 @@ id = "bcdffe6c2daf452d95824429231f9dd3"
 
 # Allowlist de e-mails com apoio Clube/Conselho/Núcleo (R$10+, #12613), chave `emails`
 # (JSON array), populada por `scripts/build-apoiador-allowlist.ts --push`. É o
-# MESMO namespace que o `artigo-mensal` usava — só o gate de `/AAMM` consulta.
+# MESMO namespace que o `artigo-mensal` usava — consultam o gate de `/AAMM` e o de `/2026` (#18119).
 # Fail-closed: namespace ausente/vazio/corrompido = ninguém passa.
 [[kv_namespaces]]
 binding = "ALLOWLIST"
@@ -60,7 +60,7 @@ id = "132c0969a2cf4dfda0a9e7fb511695a4"
 # `"true"` = o `?email=` também abre. Valor ilegível conta como `"false"`, mas
 # var AUSENTE conta como `"true"`: não apagar a linha (`parseAcceptEmailFlag`,
 # `scripts/lib/shared/apoio-gate-token.ts`).
-# Não afeta o gate de CADASTRO (`/AAAA`, `/aniversarioAAAA`), que verifica no Kit.
+# Não afeta o gate de CADASTRO (`/aniversarioAAAA` e anuais fora da lista de apoio), que verifica no Kit.
 # #16508: `?email=` desligado. Quem saiu do aviso do guia (#14648) entra pelo
 # pedido do link por e-mail (`src/entrada.ts`), que depende dos secrets
 # `BREVO_API_KEY` e `BREVO_SENDER_EMAIL`: sem eles, a única porta é o `?t=`.

@@ -4,8 +4,9 @@
  * Achados do review consolidado da rodada 261030c sobre o publish-shorts:
  *  1. falha do upload da capa do Reel (R2) deixa `cover.ok: false` no registro,
  *     como Facebook/LinkedIn/YouTube já fazem;
- *  2. `thumbnailOffset` do X fora do vertical (sequência do Premiere que não
- *     começa em 00:00:00:00) não vai à Buffer;
+ *  2. `thumbnailOffset` fora do vertical (sequência do Premiere que não
+ *     começa em 00:00:00:00) não vai à Buffer. Hoje só o TikTok usa o campo:
+ *     o X o ignora e não o recebe (#15734);
  *  3. o `skip_late` da rodada do timer sugere o comando com a flag do timer
  *     (sem ela o destino cai em `skip_delegated` e não publica).
  * Sem rede.

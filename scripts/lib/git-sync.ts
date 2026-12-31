@@ -171,6 +171,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "./git-env.ts";
+import { indexLockNoteFromStderr } from "./git-index-lock.ts"; // #18108
 import type { GitSpawnFn, SpawnResult } from "./spawn-types.ts";
 import {
   AUDIENCE_PROFILE_PATH,
@@ -1799,7 +1800,19 @@ export function syncCode(
     // direto recusa — anexado aqui pra cobrir TODO outcome dali em diante sem
     // repetir o campo em cada `return`.
     const ctx: SyncCtx = {};
-    const result = syncCodeLocked(spawn, ctx, sleep, repoRoot, now);
+    // #18108: guarda o stderr que cita o index.lock, qualquer que seja o passo que esbarrou nele.
+    let lockStderr = "";
+    const watched: SpawnFn = (...args) => {
+      const r = spawn(...args);
+      if (r.status !== 0 && r.stderr.includes("index.lock")) lockStderr = r.stderr;
+      return r;
+    };
+    const result = syncCodeLocked(watched, ctx, sleep, repoRoot, now);
+    const lockNote = indexLockNoteFromStderr(lockStderr);
+    if (lockNote) {
+      result.message = `${result.message} ${lockNote}`;
+      result.warnings.push(`[git-sync] WARN (#18108): ${lockNote}`);
+    }
     // #6090: estado de sincronização é SEMPRE medido after-the-fact via
     // `git rev-list --count`, em TODOS os outcomes — nunca inferido deles.
     // #8719: mesma disciplina para `stale_autostash_count` via
