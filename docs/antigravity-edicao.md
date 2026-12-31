@@ -18,11 +18,29 @@ sandbox do terminal: lá não há rede e o Git Bash nem inicia (código
 -1073741502). Fora do sandbox, quem protege credenciais e aplica os hooks do
 projeto é o guard, então confira com `/hooks` que `diaria-guard` está ativo.
 
-**No `300` o sandbox do terminal não existe** (medido em 30/12/2026, agy 1.6.5,
-#17937): o AppArmor barra user namespaces e o `--sandbox` é ignorado. Com o
-comando liberado por `allow`, ele leu e gravou fora da pasta de trabalho e
-acessou a rede, igual a sem a flag. O que protege as chamadas do `agy` ali são
-as regras `deny`.
+**No `300` o sandbox do terminal depende de um perfil do AppArmor** (agy 1.6.5,
+#17937). Sem o perfil (30/12/2026) ele não valia: o AppArmor barrava user
+namespaces e o `--sandbox` era ignorado. Com o perfil carregado (31/12/2026) ele
+vale, com `--sandbox` e também só com `--mode auto`: comando liberado por `allow`
+não leu nem gravou fora da pasta de trabalho nem acessou a rede, e rodou em
+namespaces próprios com `Seccomp: 2`. Medido em chamadas diretas ao `agy`, não
+numa edição inteira. As regras `deny` continuam.
+
+Perfil, em `/etc/apparmor.d/agy`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile agy /home/vjpixel/.local/bin/agy flags=(unconfined) {
+  userns,
+  include if exists <local/agy>
+}
+```
+
+Em máquina nova, ou se o caminho do binário mudar, recrie o arquivo com o caminho
+certo e rode `sudo apparmor_parser -r /etc/apparmor.d/agy`. O aviso do AppArmor
+reaparecendo significa perfil não carregado.
 
 ## Passos do editor
 
@@ -65,7 +83,8 @@ etapa na skill `-agy`. Sem a flag: `DIARIA_EDITION_BACKEND`, depois
 `agy usage --json`: para sem login ou sem cota do Gemini e avisa cota baixa.
 
 Depende do porte das skills `-agy` (epic #17569): sem a skill, a etapa para em
-"skill do agy não existe". A edição agendada recusa `agy` até o piloto #17579.
+"skill do agy não existe". A edição agendada recusa `agy`: ele é
+backup (#17579), rodado à mão pelo editor.
 
 O guard prefixa os comandos com `CLAUDE_CODE_SESSION_ID` (o id da conversa, ou o
 do runner) e `DIARIA_EDITION_BACKEND=agy`: sentinela, fronteira de publicação,

@@ -146,40 +146,86 @@ const KNOWN_IMAGE_ARGS = ['AspectRatio', 'ImageName', 'ImagePaths', 'Prompt'];
  * `calls` (#17741) separa os caminhos por chamada, só das que dá para conferir.
  */
 export function readGeneratorImagePaths(home) {
-  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  const { args: callArgs, logsComplete } = scanGeneratorCalls(home);
   const used = [];
   const calls = [];
-  let sawCall = false;
-  let complete = true;
+  let complete = logsComplete;
+  for (const args of callArgs) {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) { complete = false; continue; }
+    if (Object.keys(args).some((k) => !KNOWN_IMAGE_ARGS.includes(k))) complete = false;
+    const paths = [args.ImagePaths ?? []].flat().filter((file) => file !== '');
+    used.push(...paths);
+    // Sem `ImagePaths`, só é "nenhum arquivo" se o resto for conhecido: pode ser o campo renomeado.
+    if ('ImagePaths' in args || (typeof args.Prompt === 'string' && Object.keys(args).every((k) => KNOWN_IMAGE_ARGS.includes(k)))) calls.push(paths);
+  }
+  return { used, calls, complete: complete && callArgs.length > 0 };
+}
+
+/** Argumentos de cada `generate_image` no registro; `logsComplete: false` = pode haver chamada que não se vê. */
+function scanGeneratorCalls(home) {
+  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  const args = [];
+  let logsComplete = true;
   let dirs = [];
-  try { dirs = fs.readdirSync(brain); } catch { complete = false; }
+  try { dirs = fs.readdirSync(brain); } catch { logsComplete = false; }
   for (const dir of dirs) {
     const logs = path.join(brain, dir, '.system_generated', 'logs');
     if (!fs.existsSync(logs)) {
-      if (CONVERSATION_ID.test(dir)) complete = false;
+      if (CONVERSATION_ID.test(dir)) logsComplete = false;
       continue;
     }
     let text;
-    try { text = fs.readFileSync(path.join(logs, 'transcript_full.jsonl'), 'utf8'); } catch { complete = false; continue; }
+    try { text = fs.readFileSync(path.join(logs, 'transcript_full.jsonl'), 'utf8'); } catch { logsComplete = false; continue; }
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       let entry;
-      try { entry = JSON.parse(line); } catch { complete = false; continue; }
+      try { entry = JSON.parse(line); } catch { logsComplete = false; continue; }
       if (!Array.isArray(entry?.tool_calls)) continue;
       for (const call of entry.tool_calls) {
-        if (call?.name !== 'generate_image') continue;
-        sawCall = true;
-        const args = call.args;
-        if (!args || typeof args !== 'object' || Array.isArray(args)) { complete = false; continue; }
-        if (Object.keys(args).some((k) => !KNOWN_IMAGE_ARGS.includes(k))) complete = false;
-        const paths = [args.ImagePaths ?? []].flat().filter((file) => file !== '');
-        used.push(...paths);
-        // Sem `ImagePaths`, só é "nenhum arquivo" se o resto for conhecido: pode ser o campo renomeado.
-        if ('ImagePaths' in args || (typeof args.Prompt === 'string' && Object.keys(args).every((k) => KNOWN_IMAGE_ARGS.includes(k)))) calls.push(paths);
+        if (call?.name === 'generate_image') args.push(call.args);
       }
     }
   }
-  return { used, calls, complete: complete && sawCall };
+  return { args, logsComplete };
+}
+
+export const IMAGE_CALLS_LEDGER = '_internal/agy-image-calls.jsonl';
+
+/** Pasta que tem o `_internal/` desta imagem (edição, ciclo ou rodada avulsa); sem `_internal/` acima dela, nada é gravado. */
+function ledgerRoot(outPath) {
+  let dir = path.dirname(path.resolve(outPath));
+  for (let up = 0; up < 4; up++, dir = path.dirname(dir)) {
+    if (path.basename(dir) === '_internal') return path.dirname(dir);
+    if (fs.existsSync(path.join(dir, '_internal'))) return dir;
+  }
+  return undefined;
+}
+
+/**
+ * #17804: uma linha por execução do `agy`, com quantas vezes `generate_image`
+ * foi chamado, contando tentativa que terminou em erro (ex.: 429). Repetir a mesma
+ * imagem gera outra linha: quem mede agrupa por `image`. `calls: null` = desconhecido (registro incompleto, execução
+ * interrompida ou nenhuma chamada visível, que também é o sinal de formato novo);
+ * `calls_seen` é o piso visto. Só contagem e nome de arquivo: nada de prompt. Nunca lança.
+ */
+function recordGeneratorCalls(home, outPath, { interrupted, ok }) {
+  try {
+    const root = ledgerRoot(outPath);
+    if (!root) return;
+    const { args, logsComplete } = scanGeneratorCalls(home);
+    const known = logsComplete && !interrupted && args.length > 0;
+    const ledger = path.join(root, IMAGE_CALLS_LEDGER);
+    fs.mkdirSync(path.dirname(ledger), { recursive: true });
+    fs.appendFileSync(ledger, JSON.stringify({
+      ts: new Date().toISOString(),
+      image: path.relative(root, path.resolve(outPath)).split(path.sep).join('/'),
+      calls: known ? args.length : null,
+      calls_seen: args.length,
+      ok,
+    }) + '\n');
+  } catch (e) {
+    console.error(`[aviso] contagem de generate_image não registrada (#17804): ${e.message}`);
+  }
 }
 
 /** Forma literal e forma resolvida: `/var` é link no macOS, e `TEMP` pode vir em nome 8.3 no Windows. */
@@ -296,12 +342,14 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-img-'));
   const cleanupTmp = trackTempDir(tmp, cleanupOptions); // #16501: também em sinal e na saída
   let isolated;
+  let attempt; // só existe se o agy chegou a rodar
   try {
     // #16382: o agy não recebe o HOME real, só a própria credencial.
     isolated = createIsolatedHome(sanitizedEnv(process.env), cleanupOptions);
     const staged = await stageReferences(refs, tmp);
     const prompt = buildAntigravityPrompt(sd, staged);
     const r = await run(buildAntigravityArgs(cfg, prompt), tmp, cfg.timeout_seconds * 1000 + KILL_GRACE_MS, isolated.env);
+    if (!r.error || r.error.code === 'ETIMEDOUT') attempt = { interrupted: Boolean(r.error || r.signal || r.status !== 0), ok: false };
     if (r.error?.code === 'ETIMEDOUT') throw new Error(`ANTIGRAVITY_TIMEOUT após ${cfg.timeout_seconds}s`);
     if (r.error) throw new Error(`ANTIGRAVITY_SPAWN_FAILED: ${r.error.message}`);
     // Morto por sinal não é falha do gerador: o sinal segue no erro (#17649).
@@ -358,7 +406,9 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
     const partial = `${outPath}.parcial`;
     await pipeline.jpeg({ quality: 90 }).toFile(partial);
     fs.renameSync(partial, outPath);
+    attempt.ok = true;
   } finally {
+    if (attempt) recordGeneratorCalls(isolated.home, outPath, attempt); // antes de apagar o HOME
     // Nenhuma das duas lança: a falha de limpeza não troca o resultado.
     isolated?.cleanup();
     cleanupTmp();

@@ -130,7 +130,7 @@ test("agente que colhe links é recusado antes de gastar cota (#17573)", async (
   }
 });
 
-// #17937: no 300 o `--sandbox` não vale (medido), então o aviso do AppArmor não se filtra.
+// #17937: o aviso do AppArmor indica perfil não carregado (sem ele o `--sandbox` não vale), então não se filtra.
 test("aviso de AppArmor no stderr continua no resumo", async () => {
   const warning = "warning: --mode auto is not available: AppArmor restricts unprivileged user namespaces; continuing in the default mode.";
   const r = await call(fakeRoot(), async () => ({ ...ok([]), stderr: warning }));
