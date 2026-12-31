@@ -15,7 +15,8 @@
  *
  * Sem `--out` e sem `--push`: imprime o HTML completo em stdout (dry-run puro).
  *
- * `--push` é recusado (exit 1) com lint reprovado ou relink degradado; sem ele, só avisa.
+ * `--push` é recusado (exit 1) com lint reprovado, relink degradado ou
+ * `_internal/links-na-fonte.json` malformado (#18179); sem ele, só avisa.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -24,7 +25,13 @@ import { parseArgs as parseCliArgs, hasFlag, isMainModule, refuseDryRun } from "
 import { annualPaths, themeIndexFromImageFilename } from "./lib/anual/annual-paths.ts";
 import { tipoFromSlug } from "./lib/anual/annual-window.ts";
 import { AnnualTeaserCutError, buildAnnualHtml, buildAnnualTeaserHtml } from "./lib/anual/build-annual-page.ts";
-import { formatUndecidedDates, relinkAnnualEditionHtml, type RelinkDestaque } from "./lib/anual/annual-relink.ts";
+import {
+  formatUndecidedDates,
+  linksNaFonteForaDoDraft,
+  loadLinksNaFonte,
+  relinkAnnualEditionHtml,
+  type RelinkDestaque,
+} from "./lib/anual/annual-relink.ts";
 import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts";
 import { lintAnnualDraft } from "./lint-annual-draft.ts";
 import { editionsFromRawDestaques, loadWindowIntentionalErrors } from "./lib/intentional-error-scrub.ts";
@@ -101,10 +108,10 @@ export function renderAnnualPages(
  * Motivos para recusar o `--push` por relink degradado que não lança (#18127).
  * Além de edição sem URL, recusa por proporção: links de matéria sem mapeamento
  * acima de 10% do total E mais de 3. Link do draft que já é `diar.ia.br/p/`
- * conta como resolvido.
+ * ou que está em `links-na-fonte.json` (`servico`, #18179) conta como resolvido.
  */
 export function relinkPushBlockers(
-  r: { relinked: number; naoMapeado: number; semUrlEdicao: number; edicoesSemUrl: string[] },
+  r: { relinked: number; naoMapeado: number; servico?: number; semUrlEdicao: number; edicoesSemUrl: string[] },
   destaquesCount: number,
   draftMd: string,
 ): string[] {
@@ -118,7 +125,7 @@ export function relinkPushBlockers(
     );
   }
   const jaResolvidos = draftMd.match(/\]\(https?:\/\/diar\.ia\.br\/p\//g)?.length ?? 0;
-  const total = r.relinked + r.naoMapeado + jaResolvidos;
+  const total = r.relinked + r.naoMapeado + (r.servico ?? 0) + jaResolvidos;
   if (r.naoMapeado > 3 && r.naoMapeado * 10 > total) {
     out.push(`${r.naoMapeado} de ${total} link(s) de matéria sem mapeamento (limite: 10% e mais de 3)`);
   }
@@ -173,6 +180,17 @@ export function prepareAnnualPages(
   for (const e of lint.errors) log(`ERRO de lint: ${e}`);
   if (!lint.ok) blockers.push(`lint reprovado (${lint.errors.length} erro(s) acima)`);
 
+  let linksNaFonte: string[] = [];
+  try {
+    linksNaFonte = loadLinksNaFonte(paths.linksNaFonte);
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message}`);
+    blockers.push("links-na-fonte.json malformado");
+  }
+  for (const u of linksNaFonteForaDoDraft(linksNaFonte, draftMd)) {
+    log(`aviso: links-na-fonte.json: ${u} não aparece no draft.md`);
+  }
+
   // #18127: mesmo relink do e-mail (`publish-annual-kit.ts`), com UTM de página.
   let relink = (html: string): string => html;
   let destaques: RelinkDestaque[] | null = null;
@@ -202,12 +220,15 @@ export function prepareAnnualPages(
         posts,
         `anual-${slug}`,
         RETROSPECTIVA_ANUAL_EDICOES_UTM_SOURCE,
-        { medium: RETROSPECTIVA_ANUAL_UTM_MEDIUM },
+        { medium: RETROSPECTIVA_ANUAL_UTM_MEDIUM, linksNaFonte },
         pageUrl,
       );
       // A 1ª chamada é o completo, que contém os links do trecho: avisa e decide só nela.
       if (call++ > 0) return r.html;
       log(`relink: ${r.relinked} link(s) reescrito(s) pra edição diária, ${r.naoMapeado} sem mapeamento.`);
+      if (r.mantidos.length > 0) {
+        log(`relink: ${r.mantidos.length} link(s) mantido(s) na fonte (links-na-fonte.json): ${r.mantidos.join(" ; ")}`);
+      }
       if (r.retagged > 0) log(`relink: UTM do canal aplicado a ${r.retagged} link(s) de edição já prontos no draft.`);
       if (r.ambiguous.length > 0) {
         log(`aviso: URL em mais de uma edição, usada a 1ª: ${r.ambiguous.map((a) => a.url).join("; ")}`);

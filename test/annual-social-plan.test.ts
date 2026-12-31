@@ -3,7 +3,7 @@
  *
  * Os publicadores da diária aceitam 2–3 destaques por edição e datam o post
  * pelo AAMMDD do diretório. O plano tem que respeitar isso para QUALQUER N de
- * temas (3–7) + previsões, agrupando os posts em lotes de 2–3, e ainda assim
+ * temas (3–8) + previsões, agrupando os posts em lotes de 2–3, e ainda assim
  * publicar um post por dia, no mesmo horário (slots por post, lidos via
  * DIARIA_SOCIAL_SLOTS_FILE — decisão do editor, 12/09/2026).
  */
@@ -40,13 +40,20 @@ const keysFor = (n: number): AnnualSocialKey[] => [
 describe("planAnnualSocialDays", () => {
   const sabado = parseAAMMDD("260912"); // 12/09/2026 é sábado
 
-  it("todo N de temas (3–7) + previsões cabe em dias de 2 ou 3 posts, sem perder nem repetir post", () => {
-    for (let n = 3; n <= 7; n++) {
+  it("todo N de temas (3–8) + previsões cabe em dias de 2 ou 3 posts, sem perder nem repetir post", () => {
+    for (let n = 3; n <= 8; n++) {
       const keys = keysFor(n);
       const dias = planAnnualSocialDays(keys, sabado);
       assert.ok(dias.every((d) => d.keys.length >= 2 && d.keys.length <= 3), `N=${n}: ${dias.map((d) => d.keys.length)}`);
       assert.deepEqual(dias.flatMap((d) => d.keys), keys, `N=${n}`);
     }
+  });
+
+  it("8 temas + previsões → 9 posts em lotes 3/3/3 (#18179)", () => {
+    const lotes = planAnnualSocialDays(keysFor(8), sabado);
+    assert.deepEqual(lotes.map((d) => d.keys.length), [3, 3, 3]);
+    assert.equal(lotes.flatMap((d) => Object.values(d.slots)).length, 9);
+    assert.equal(lotes.at(-1)!.keys.at(-1), "previsoes");
   });
 
   it("6 temas + previsões → lotes 3/2/2, com as previsões no último", () => {
