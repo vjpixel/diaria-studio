@@ -1,7 +1,10 @@
 /**
  * #17975: a CI do commit como evidência de teste da calibração. `gh` injetado;
  * formato das respostas copiado de chamadas reais (commit 5e4211a47, PR-trem
- * #17963, original #17951).
+ * #17963, original #17951). `compare/{sha}...master`: `status` é
+ * diverged|ahead|behind|identical
+ * (docs.github.com/en/rest/commits/commits#compare-two-commits), conferido em
+ * chamadas reais em 31/12/2026 (identical, ahead, diverged).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -19,6 +22,8 @@ interface World {
   head?: readonly unknown[];
   headTree?: string;
   fail?: RegExp;
+  /** `status` de `compare/{sha}...master`. */
+  compare?: string;
 }
 
 function fakeGh(w: World): GhRunner {
@@ -28,6 +33,7 @@ function fakeGh(w: World): GhRunner {
     const ok = (body: unknown) => ({ status: 0, stdout: typeof body === "string" ? body : JSON.stringify(body) });
     if (args[0] === "pr") return ok(w.view ?? { state: "MERGED", mergeCommit: { oid: SQUASH } });
     const path = args[1];
+    if (path.endsWith(`compare/${SQUASH}...master?per_page=1`)) return ok(`${w.compare ?? "ahead"}\n`);
     if (path.includes("commits?sha=master")) return ok(path.endsWith("page=1") ? (w.master ?? []).join("\n") : "");
     if (path.endsWith(`ci.yml/runs?head_sha=${SQUASH}&per_page=100`)) return ok(w.push ?? []);
     if (path.endsWith(`ci.yml/runs?head_sha=${HEAD}&per_page=100`)) return ok(w.head ?? []);
@@ -106,6 +112,31 @@ describe("CI do commit como evidência (#17975)", () => {
   it("--commit dispensa o gh pr view", () => {
     const gh = fakeGh({ push: [run("success")], fail: /^pr view/ });
     assert.equal(checkCiEvidence({ commit: SQUASH }, gh).state, "green");
+  });
+
+  for (const status of ["ahead", "identical"]) {
+    it(`--commit contido em master (${status}): vale a CI dele`, () => {
+      assert.equal(checkCiEvidence({ commit: SQUASH }, fakeGh({ compare: status, push: [run("success")] })).state, "green");
+    });
+  }
+
+  // #18016: HEAD de PR não mergeada com CI verde não dispensa a suíte local.
+  for (const [nome, world, motivo] of [
+    ["divergido de master", { compare: "diverged" }, /não está em master/],
+    ["à frente de master", { compare: "behind" }, /não está em master/],
+    ["status desconhecido", { compare: "" }, /não consultada.*sem status conhecido/],
+    ["erro na comparação", { fail: /compare\// }, /não consultada.*HTTP 502/],
+    ["SHA desconhecido", { fail: /commits\/5/ }, /não consultada/],
+  ] as const) {
+    it(`--commit ${nome}: unavailable mesmo com CI verde`, () => {
+      const r = checkCiEvidence({ commit: SQUASH }, fakeGh({ ...world, push: [run("success")] }));
+      assert.equal(r.state, "unavailable");
+      assert.match(r.reason, motivo);
+    });
+  }
+
+  it("--pr não compara com master", () => {
+    assert.equal(checkCiEvidence({ pr: 17951 }, fakeGh({ push: [run("success")], fail: /compare\// })).state, "green");
   });
 
   it("parseCiTarget", () => {

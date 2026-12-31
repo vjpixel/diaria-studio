@@ -34,7 +34,8 @@
  * `--pr`/`--commit` (#17975): consulta a CI do squash em `master` (qual commit
  * e qual run: `lib/calibration-ci-evidence.ts`). Verde dispensa a suíte local;
  * vermelha conta como regressão de teste; sem CI, pendente ou erro do `gh`
- * roda a suíte local, com o motivo no output. `--skip-tests` não consulta nada
+ * roda a suíte local, com o motivo no output; o mesmo para `--commit` fora da
+ * `master` do remoto (#18016). `--skip-tests` não consulta nada
  * e não combina com os dois.
  *
  * Exit: 0 sem regressão; 1 regressão (teste ou leitor); 2 uso inválido;

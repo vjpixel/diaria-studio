@@ -783,6 +783,67 @@ _COVERED_IN_WORKTREES = re.compile(
 )
 
 
+# #18015: tomada de posse cancela a isenção acima ("Peguei #N, antes cobertas
+# em worktrees/claims de outras sessões"). Só passado, particípio e presente;
+# "tomar nota" e "assumi que" (supor) não são posse.
+_POSSESSION_VERB = re.compile(
+    r"\b(?:(?:assum(?:i|imos|iu|iram|id[oa]s?|o))(?!\s+que\b)"
+    r"|(?:peguei|pegamos|pegou|pegaram|pegad[oa]s?|peg[oa]s?)"
+    r"|(?:herdei|herdamos|herdou|herdaram|herdad[oa]s?|herdo)"
+    r"|(?:tomei|tomamos|tomou|tomaram|tomad[oa]s?|tomo)"
+    r"(?!\s+(?:nota|cuidado|ci[êe]ncia|conhecimento)\b)"
+    r"|(?:s[ãa]o|é|ficam?|ficaram|viraram)\s+(?:agora\s+)?(?:minhas?|meus?))\b",
+    re.IGNORECASE,
+)
+_POSSESSION_NEGATED = re.compile(
+    r"(?:\b(?:n[ãa]o|nunca|nem|sem|nenhum[ao]?|ningu[ée]m)\s+"
+    # "sem que eu tenha assumido": só com o auxiliar no subjuntivo.
+    r"|\bsem\s+que\s+(?:(?:eu|n[óo]s|a\s+gente)\s+)?(?:(?:a|o|as|os|me)\s+)?"
+    r"(?:tenha|tenhamos|tivesse|tiv[ée]ssemos)\s+)"
+    r"(?:(?:a|o|as|os|me|foi|foram|fui|ser|sido|ter|j[áa]|ainda)\s+){0,3}$",
+    re.IGNORECASE,
+)
+# Quem tomou posse foi outro: sujeito antes do verbo ("a contínua assumiu") ou
+# agente depois ("assumidas pelo overnight"). Entre ator e verbo só a lista
+# fechada: "outras sessões, assumi" e "o tick assumiu" seguem como posse própria.
+_POSSESSOR = (
+    r"(?:cont[ií]nu[oa]|overnight|develop|editor"
+    r"|outr[oa]s?\s+(?:sess\w+|rodadas?|coordenador\w*|ticks?|inst[âa]ncias?"
+    r"|agentes?|workers?)"
+    r"|sess(?:[ãa]o|[õo]es)\s+(?:interativas?|concorrentes?))"
+)
+_POSSESSION_BY_OTHER_BEFORE = re.compile(
+    r"\b" + _POSSESSOR + r"(?:,?\s+que)?\s+"
+    r"(?:(?:j[áa]|as|os|a|o|ativ[oa]s?|n[oa]|300|tamb[ée]m|depois)\s+){0,4}$",
+    re.IGNORECASE,
+)
+_POSSESSION_BY_OTHER_AFTER = re.compile(
+    r"\s+(?:por|pel[oa]s?)\s+(?:(?:a|o|um|uma)\s+)?"
+    r"(?:(?:sess[ãa]o|rodada|tick|inst[âa]ncia)\s+(?:d[eoa]\s+)?)?"
+    + _POSSESSOR + r"\b",
+    re.IGNORECASE,
+)
+
+
+def _takes_possession(segment: str) -> bool:
+    """#18015: o segmento declara posse própria (não negada, não de terceiro)."""
+    for m in _POSSESSION_VERB.finditer(segment):
+        before = segment[: m.start()]
+        if _POSSESSION_NEGATED.search(before):
+            continue
+        # 1ª pessoa é sempre própria: "das outras sessões que assumi".
+        first_person = m.group(0).lower().endswith(
+            ("i", "mos", "assumo", "herdo", "tomo", "minha", "minhas", "meu", "meus")
+        )
+        if not first_person and (
+            _POSSESSION_BY_OTHER_BEFORE.search(before)
+            or _POSSESSION_BY_OTHER_AFTER.match(segment, m.end())
+        ):
+            continue
+        return True
+    return False
+
+
 # #17997: "... na PR #17989/#17986 e soltou a claim" — a claim solta é a do
 # assunto do parágrafo (#17991), não a da lista de PR logo atrás. Só descarta
 # lista À ESQUERDA introduzida por "PR"; as demais continuam valendo.
@@ -790,6 +851,18 @@ _DROPPED_CLAIM_BEFORE = re.compile(
     r"\bsolt(?:ou|ei|amos|aram)\s+(?:(?:a|o|as|os|sua|seu)\s+)?$", re.IGNORECASE,
 )
 _PR_LIST_INTRO = re.compile(r"\bPRs?\s+" + _OPT_REPO + r"$", re.IGNORECASE)
+# #18015: descartada a lista de PR, a issue à DIREITA só é a da claim solta se
+# vier como complemento dela ("de #N", "da issue #N", "(#N)", "— #N"); "e
+# verificou #N" ou "— próximo: #N" falam de outra coisa.
+_CLAIM_COMPLEMENT = re.compile(
+    r"s?[\s(\[:—–*`_-]*"
+    # Quando a claim foi solta, não o que veio depois dela.
+    r"(?:(?:no\s+(?:fim|final)|em\s+seguida)\b[\s(\[:—–*`_-]*)?"
+    r"(?:(?:que\s+(?:eu\s+)?tinha\s+)?"
+    r"(?:de|da|do|das|dos|desta|dessa|deste|desse|em|na|no|sobre)\s+"
+    r"(?:(?:a|o|as|os|duas|dois)\s+)?(?:issues?\s+)?[\s(\[*`_]*)?",
+    re.IGNORECASE,
+)
 
 
 def _is_negated_claim_keyword(segment: str, keyword_start: int, keyword_text: str) -> bool:
@@ -814,8 +887,10 @@ def _is_negated_claim_keyword(segment: str, keyword_start: int, keyword_text: st
     (nova) claim" (`_SEM_VAGA_CLAIM`, #15257): o cap barrou a claim."""
     if _NON_OWN_CLAIM.match(segment, keyword_start):
         return True
-    if _OTHERS_CLAIM_NOUN.match(segment, keyword_start) and _COVERED_IN_WORKTREES.search(
-        segment[:keyword_start]
+    if (
+        _OTHERS_CLAIM_NOUN.match(segment, keyword_start)
+        and _COVERED_IN_WORKTREES.search(segment[:keyword_start])
+        and not _takes_possession(segment)
     ):
         return True
     if _ABSENT_CLAIM.match(segment, keyword_start):
@@ -1047,6 +1122,10 @@ def extract_claimed_issue_refs(report_text: str) -> dict[int | str, bool]:
                         and _PR_LIST_INTRO.search(segment[: before[-1].start()])
                     ):
                         before = []
+                        after = [
+                            l for l in after
+                            if _CLAIM_COMPLEMENT.fullmatch(segment, kw.end(), l.start())
+                        ]
                     cand = []
                     db = kw.start() - before[-1].end() if before else None
                     da = after[0].start() - kw.end() if after else None

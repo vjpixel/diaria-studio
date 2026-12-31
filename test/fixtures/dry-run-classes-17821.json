@@ -44,6 +44,7 @@
     "check-issue-file-collisions.ts",
     "check-issue-open-pr.ts",
     "check-master-direct-commit.ts",
+    "check-merge-without-ci-rerun.ts",
     "check-no-arrow-glyph.ts",
     "check-no-real-emails.ts",
     "check-one-off-script-validity.ts",

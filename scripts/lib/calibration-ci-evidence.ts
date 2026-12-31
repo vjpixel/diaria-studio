@@ -4,6 +4,7 @@
  * repetir a suíte local.
  *
  * Qual commit: o squash que entrou em `master`. PR solo → `mergeCommit` dela.
+ * `--commit` é SHA livre: só vale se já está na `master` do remoto (#18016).
  * PR que foi num trem (#6300) → a original fica CLOSED e o squash é o commit
  * `trem(#6300): … — #a, #b` de `master` que a cita.
  *
@@ -82,6 +83,18 @@ function resolveSha(gh: GhRunner, target: CalibrationTarget): string {
   throw new Error(`PR #${target.pr} não está mergeada (state ${view.state ?? "desconhecido"})`);
 }
 
+/**
+ * Na comparação `sha...master` (REST "compare two commits"), `ahead` ou
+ * `identical` = `master` contém o commit; `behind` e `diverged` = não contém.
+ * Consulta o remoto: a `master` local pode estar atrasada.
+ */
+function isInMaster(gh: GhRunner, sha: string): boolean {
+  const status = ghText(gh, ["api", `repos/{owner}/{repo}/compare/${sha}...master?per_page=1`, "--jq", ".status"]).trim();
+  if (status === "ahead" || status === "identical") return true;
+  if (status === "behind" || status === "diverged") return false;
+  throw new Error(`comparação de ${sha.slice(0, 9)} com master sem status conhecido: ${status || "(vazio)"}`);
+}
+
 /** Veredito das runs de `ci.yml` de um commit, pela mesma lógica do gate de merge. */
 function ciRunsEvidence(gh: GhRunner, sha: string): CiEvidence {
   const short = sha.slice(0, 9);
@@ -107,6 +120,9 @@ function ciRunsEvidence(gh: GhRunner, sha: string): CiEvidence {
 export function checkCiEvidence(target: CalibrationTarget, gh: GhRunner): CiEvidence {
   try {
     const squash = commitInfo(gh, resolveSha(gh, target));
+    if ("commit" in target && !isInMaster(gh, squash.sha)) {
+      return { state: "unavailable", reason: `o commit ${squash.sha.slice(0, 9)} não está em master` };
+    }
     const direct = ciRunsEvidence(gh, squash.sha);
     if (direct.state !== "unavailable") return direct;
 
