@@ -22,6 +22,23 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { childClosed } from "./_helpers/child-closed.ts";
 
+/**
+ * #18114: no Windows o rename falha enquanto outro processo (o beacon do teste)
+ * tem o destino aberto. Só esses códigos repetem, e com limite.
+ */
+function renameRetrying(from: string, to: string): void {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (attempt >= 50 || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+}
+
 import {
   BEACON_KIND,
   COORDINATOR_KIND_PREFIXES,
@@ -1534,7 +1551,7 @@ describe("#6952 — escrita concorrente durante a janela read→write do beacon"
       const next = mutate(current);
       const tmp = `${recordPath}.tmp-other`;
       writeFileSync(tmp, JSON.stringify(next), "utf8");
-      renameSync(tmp, recordPath);
+      renameRetrying(tmp, recordPath);
     } finally {
       try { unlinkSync(lockPath); } catch { /* ignore */ }
     }
@@ -1611,7 +1628,7 @@ describe("#6952 — escrita concorrente durante a janela read→write do beacon"
     const withGrant = { ...midFlight, merge_grant: GRANT };
     const tmp = `${recordPath}.tmp-other`;
     writeFileSync(tmp, JSON.stringify(withGrant), "utf8");
-    renameSync(tmp, recordPath);
+    renameRetrying(tmp, recordPath);
     unlinkSync(lockPath);
 
     // Passo 6 — o beacon acorda, relê o estado FRESCO (com grant) e escreve.
@@ -1668,7 +1685,7 @@ describe("#6952 — escrita concorrente durante a janela read→write do beacon"
     };
     const tmp = `${recordPath}.tmp-other`;
     writeFileSync(tmp, JSON.stringify(claimed), "utf8");
-    renameSync(tmp, recordPath);
+    renameRetrying(tmp, recordPath);
     unlinkSync(lockPath);
 
     assert.equal(await closed, 0, "o beacon nunca deve falhar a chamada de ferramenta");
