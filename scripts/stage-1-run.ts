@@ -2030,6 +2030,11 @@ export async function runStage1(argv: string[], deps: Stage1RunDeps): Promise<St
 // CLI
 // ---------------------------------------------------------------------------
 
+/** #14599: fases que carregam os handlers de import pesado (sentinel e
+ * check-invariants --stage 1). Fase fora da lista segue por spawn. */
+export const STAGE1_SENTINEL_PHASES: readonly string[] = ["post-research-pre-score", "post-gate", "post-judge"];
+export const STAGE1_INVARIANTS_PHASES: readonly string[] = ["post-select-render", "post-gate", "post-judge"];
+
 if (isMainModule(import.meta.url) && refuseDryRun(process.argv.slice(2), "stage-1-run.ts")) process.exitCode = 2; // #17747
 else if (isMainModule(import.meta.url)) {
   const deps = productionDeps(ROOT);
@@ -2039,9 +2044,8 @@ else if (isMainModule(import.meta.url)) {
   // não compensa.
   let phase: string | undefined;
   try { phase = getStringArg(argv, "phase"); } catch { /* argv inválido: o runner responde com o erro de sempre */ }
-  (phase === "post-research-pre-score" || phase === "post-gate" || phase === "post-judge" ? enableSentinelInProcess() : Promise.resolve())
-    // check-invariants --stage 1 só roda nestas duas fases.
-    .then(() => (phase === "post-select-render" || phase === "post-gate" || phase === "post-judge" ? enableStage1InvariantsInProcess() : undefined))
+  (STAGE1_SENTINEL_PHASES.includes(phase ?? "") ? enableSentinelInProcess() : Promise.resolve())
+    .then(() => (STAGE1_INVARIANTS_PHASES.includes(phase ?? "") ? enableStage1InvariantsInProcess() : undefined))
     .then(() => runStage1(argv, deps))
     .then((r) => {
       console.log(JSON.stringify(r, null, 2));

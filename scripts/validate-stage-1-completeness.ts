@@ -83,8 +83,8 @@ export function checkResearcherCompleteness(
   return { ok: true, stats: { total: runs.length, rss, researcher, discovery } };
 }
 
-function main(): void {
-  const args = parseArgs(process.argv.slice(2));
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgs(argv);
   const editionDir = args.values["edition-dir"];
   const allowRssOnly = args.flags.has("allow-rss-only");
 

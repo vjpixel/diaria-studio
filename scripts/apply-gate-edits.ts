@@ -471,13 +471,12 @@ function buildHighlight(
   };
 }
 
-function main() {
+export function main(rawArgv: string[] = process.argv.slice(2)) {
   // #3459: `--auto` é uma flag booleana (sem valor). `parseArgsSimple` (aliased
   // `parseArgs` neste arquivo) só entende pares `--key value` — um `--auto`
   // solto seria mis-interpretado como consumindo o PRÓXIMO argumento como seu
   // valor (ex: `--auto --json foo.json` faria `auto="--json"` e dropraria
   // `--json`/`foo.json` do parse). Filtra `--auto` do argv antes de parsear.
-  const rawArgv = process.argv.slice(2);
   const autoMode = rawArgv.includes("--auto");
   const args = parseArgs(rawArgv.filter((a) => a !== "--auto"));
   const mdPath = args["md"];

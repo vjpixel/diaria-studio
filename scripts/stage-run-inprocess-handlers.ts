@@ -32,7 +32,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { asRunMain, fatalAsExit2, runCliInProcess } from "./lib/cli-in-process.ts";
 import { recordScriptUsage } from "./lib/script-usage.ts";
 import { registerInProcessHandler } from "./lib/stage-run-inprocess.ts";
+import { main as applyGateEditsMain } from "./apply-gate-edits.ts";
 import { runApplySameFactRemovalCli } from "./apply-same-fact-removal.ts";
+import { main as dedupEvergreenBucketsMain } from "./dedup-evergreen-buckets.ts";
+import { main as dedupIntraEditionMain } from "./dedup-intra-edition.ts";
 import { main as applyStage2CapsMain } from "./apply-stage2-caps.ts";
 import { main as checkHumanizerSocialMain } from "./check-humanizer-social.ts";
 import { runFindLastEditionWithFbCli } from "./find-last-edition-with-fb.ts";
@@ -53,6 +56,8 @@ import { runSyncEiaBlockCli } from "./sync-eia-block.ts";
 import { main as validateDomainsMain } from "./validate-domains.ts";
 import { runValidateFrontmatterYamlCli } from "./validate-frontmatter-yaml.ts";
 import { main as validateLancamentosMain } from "./validate-lancamentos.ts";
+import { main as validateStage1CompletenessMain } from "./validate-stage-1-completeness.ts";
+import { main as validateStage1InjectionMain } from "./validate-stage-1-injection.ts";
 import { runValidateSectionStructureCli } from "./validate-section-structure.ts";
 import { runValidateStage2OutputsCli } from "./validate-stage-2-outputs.ts";
 import { runVerifyAgentOutputsCli } from "./verify-agent-outputs.ts";
@@ -135,10 +140,15 @@ export const STAGE2_LOCAL_CLIS: Record<string, (argv: string[]) => void> = {
 };
 
 export const STAGE1_LOCAL_CLIS: Record<string, (argv: string[]) => unknown> = {
+  "scripts/apply-gate-edits.ts": applyGateEditsMain,
   "scripts/apply-same-fact-removal.ts": asRunMain(runApplySameFactRemovalCli),
+  "scripts/dedup-evergreen-buckets.ts": dedupEvergreenBucketsMain,
+  "scripts/dedup-intra-edition.ts": dedupIntraEditionMain,
   "scripts/list-active-sources.ts": asRunMain(runListActiveSourcesCli),
   "scripts/render-categorized-md.ts": renderCategorizedMdMain,
   "scripts/validate-lancamentos.ts": validateLancamentosMain,
+  "scripts/validate-stage-1-completeness.ts": validateStage1CompletenessMain,
+  "scripts/validate-stage-1-injection.ts": validateStage1InjectionMain,
   "scripts/verify-summary-integrity.ts": verifySummaryIntegrityMain,
 };
 

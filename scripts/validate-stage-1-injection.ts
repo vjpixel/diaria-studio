@@ -50,8 +50,8 @@ export function computeMissingUrls(editorUrls: string[], poolUrls: string[]): st
   return editorUrls.filter((u) => !poolCanon.has(canonicalize(u)));
 }
 
-function main(): void {
-  const args = parseArgs(process.argv.slice(2));
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgs(argv);
   const editionDir = args.values["edition-dir"];
   const inboxMd = args.values["inbox-md"] ?? "data/inbox.md";
   const editor = args.values["editor"] ?? DEFAULT_EDITOR;
