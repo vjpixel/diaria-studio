@@ -94,16 +94,23 @@ compartilhamento de rede não especial (`Get-CimInstance Win32_Share`, fora
 `\\localhost\<nome>\...` chegaria ao disco por um caminho sem regra, e isso não
 foi medido.
 
+Pelo mesmo motivo é recusado quando o usuário tem distribuição WSL registrada
+(subchave de `HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`, lida na
+mesma consulta; erro que não seja chave inexistente também recusa):
+`\\wsl.localhost\<distro>\mnt\c\...` chegaria ao mesmo `C:` e não aparece em
+`Win32_Share`. Esse caminho não foi medido com uma distribuição existente.
+
 Linux: medido em 29/12/2026 com arquivo-isca (leitura e gravação fora da pasta
 negadas); o `write_file(*)` entrou depois e não foi medido lá. Windows: medido
 em 31/12/2026 no Zen (agy 1.6.7, `gemini-4-neon-low`, #18006). Leitura negada:
 barra normal e invertida, maiúsculas e minúsculas, `..`, nome 8.3, `\\?\C:\`,
 `\\.\C:\`, `file:///`, outra letra (`subst`, `G:`, `H:`) e a junction
-`C:\Documents and Settings`; o `agy` recusa sozinho os compartilhamentos
-administrativos da própria máquina e os caminhos de dispositivo. UNC de outro
-host não está nas regras: pede permissão, que o modo sem terminal nega (medido
-com host inexistente; **compartilhamento SMB remoto alcançável não foi
-medido**). Gravação: sem `write_file(*)`, um arquivo novo em `C:\Users\Public`
+`C:\Documents and Settings`; o `agy` recusa sozinho o `C$` da própria máquina
+(medido só com `C$`; `ADMIN$` e `D$` não foram medidos) e os caminhos de
+dispositivo. UNC de outro host não está nas regras: pede permissão, que o modo
+sem terminal nega (medido com host inexistente; `\\10.255.255.1` deu negação de
+permissão numa medição e "failed to resolve path" em outra, e as duas negam a
+leitura; **compartilhamento SMB remoto alcançável não foi medido**). Gravação: sem `write_file(*)`, um arquivo novo em `C:\Users\Public`
 era gravado; com ela, `write_file` (pasta `Public` e subpasta nova),
 `edit_file` e a escrita por subagente foram negados, `run_command` também, e a
 imagem continuou sendo lida pelo `callAgyAgent`.

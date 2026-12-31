@@ -332,11 +332,12 @@ export function matchOutputs(files: { path: string; content: string }[], outs: r
 }
 
 /**
- * Uma linha `tipo|nome` por compartilhamento e `FIM` no final. Sem o `FIM`, a
- * consulta não terminou; a classe WMI e o `Type` não mudam com o idioma.
+ * Uma linha `tipo|nome` por compartilhamento, uma `WSL|nome` por distribuição WSL
+ * do usuário e `FIM` no final. Sem o `FIM`, a consulta não terminou; a classe WMI
+ * e o `Type` não mudam com o idioma. Só a chave `Lxss` ausente passa em branco.
  */
-const SHARES_QUERY = "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Share | ForEach-Object { '{0}|{1}' -f $_.Type, $_.Name }; 'FIM'";
-/** Bit `STYPE_SPECIAL` do `Type`: C$, ADMIN$ e IPC$, que o `agy` recusa sozinho. */
+export const SHARES_QUERY = "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Share | ForEach-Object { '{0}|{1}' -f $_.Type, $_.Name }; try { Get-ChildItem -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss' | ForEach-Object { 'WSL|{0}' -f $_.GetValue('DistributionName') } } catch [System.Management.Automation.ItemNotFoundException] { }; 'FIM'";
+/** Bit `STYPE_SPECIAL` do `Type` (C$, D$, ADMIN$, IPC$). A recusa do próprio `agy` foi medida só com `C$`. */
 const SPECIAL_SHARE = 0x80000000;
 
 function queryShares(): string {
@@ -345,9 +346,10 @@ function queryShares(): string {
 }
 
 /**
- * Windows: `\\\\localhost\\<compartilhamento>\\...` alcança o mesmo disco por um
- * caminho que as regras de `C:\\` não casam, e isso não foi medido. Com
- * compartilhamento comum, ou sem conseguir listar, o agente com imagem não roda.
+ * Windows: `\\\\localhost\\<compartilhamento>\\...` e `\\\\wsl.localhost\\<distro>\\mnt\\c\\...`
+ * alcançam o mesmo disco por caminhos que as regras de `C:\\` não casam, e isso
+ * não foi medido. Com compartilhamento comum, distribuição WSL, ou sem conseguir
+ * consultar, o agente com imagem não roda.
  */
 export function assertNoCommonShares(query: () => string = queryShares): void {
   const refuse = (why: string) => new AgyAgentError(`agente com imagem no agy recusado: ${why}`, false, true);
@@ -355,19 +357,25 @@ export function assertNoCommonShares(query: () => string = queryShares): void {
   try {
     lines = query().split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   } catch (e) {
-    throw refuse(`não deu para listar os compartilhamentos de rede desta máquina (${(e as Error).message.slice(0, 200)})`);
+    throw refuse(`não deu para listar os compartilhamentos de rede e as distribuições WSL desta máquina (${(e as Error).message.slice(0, 200)})`);
   }
   if (lines.pop() !== "FIM") throw refuse("a lista de compartilhamentos de rede desta máquina veio incompleta");
   const common: string[] = [];
+  const distros: string[] = [];
   for (const line of lines) {
+    if (line.startsWith("WSL|")) {
+      distros.push(line.slice(4) || "sem nome");
+      continue;
+    }
     const m = /^(\d+)\|(.+)$/.exec(line);
     if (!m) throw refuse(`linha ilegível na lista de compartilhamentos de rede: ${line.slice(0, 100)}`);
     if ((Number(m[1]) & SPECIAL_SHARE) === 0) common.push(m[2]);
   }
   if (common.length) throw refuse(`esta máquina tem compartilhamento de rede (${common.join(", ")}), e a leitura por ele não é barrada. Remova o compartilhamento ou rode o agente no Claude Code`);
+  if (distros.length) throw refuse(`esta máquina tem distribuição WSL registrada (${distros.join(", ")}), e a leitura por \\\\wsl.localhost não foi medida. Rode o agente no Claude Code`);
 }
 
-/** O que os testes trocam em `realExec`; sem `run`, a suíte é recusada. */
+/** O que os testes trocam em `realExec`; na suíte, sem `run`, `isolate` e `shares` (quando usado) a chamada é recusada. */
 export interface AgyExecDeps {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
@@ -377,10 +385,11 @@ export interface AgyExecDeps {
 }
 
 export async function realExec(args: string[], input: string, opts: { timeoutMs: number; images: readonly string[] }, deps: AgyExecDeps = {}): Promise<AgyRun> {
-  if (!deps.run && isTestSuite()) throw new Error(testSuiteRefusalMessage("agy (agente)"));
   const platform = deps.platform ?? process.platform;
   const env = deps.env ?? process.env;
   const hasImages = opts.images.length > 0;
+  const faked = deps.run && deps.isolate && (deps.shares || !(hasImages && platform === "win32"));
+  if (!faked && isTestSuite()) throw new Error(testSuiteRefusalMessage("agy (agente)"));
   const imageBase = hasImages ? agyImageCwdBase(platform, env) : undefined;
   if (hasImages && !imageBase) throw new AgyAgentError("agente com imagem no agy só roda no Linux e no Windows: a restrição de leitura não foi medida aqui", false, true);
   if (hasImages && platform === "win32") assertNoCommonShares(deps.shares);
