@@ -91,6 +91,8 @@ export function buildCodexArgs(cfg, referenceImages = []) {
   return [
     'exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write',
     '-c', 'forced_login_method="chatgpt"', // recusa API key guardada em ~/.codex/auth.json (pay-per-token)
+    // `exec` não é interativo: pedido de aprovação é recusado na hora (#18010). O sandbox continua valendo.
+    '-c', 'approval_policy="never"',
     '-m', cfg.model, '-c', `model_reasoning_effort=${cfg.reasoning_effort}`, ...images, ...endOfOptions, '-',
   ];
 }
