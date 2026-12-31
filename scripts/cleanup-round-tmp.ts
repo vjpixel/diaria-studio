@@ -25,6 +25,7 @@ import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { getArg, hasFlag, isMainModule, applyCliAction, refuseDryRun } from "./lib/cli-args.ts";
+import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
 
 const LOG_PREFIX = "[cleanup-round-tmp]";
 const ROUND_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -174,8 +175,9 @@ function main(argv: string[]): number {
         ? `${LOG_PREFIX} ${dryRun ? "--dry-run: liberaria" : "liberados"} ${formatBytes(result.freedBytes)} em ${result.dir} (${result.unlinked} link(s))`
         : `${LOG_PREFIX} nada a limpar: ${result.dir} não existe`,
     );
-    const report = getArg(argv, "report");
-    if (report && !dryRun) {
+    const reportArg = getArg(argv, "report");
+    if (reportArg && !dryRun) {
+      const report = resolveAgainstMainCheckout(reportArg); // #18113
       if (existsSync(report)) writeFileSync(report, upsertReportSection(readFileSync(report, "utf8"), reportSection(result)));
       else console.error(`${LOG_PREFIX} aviso: relatório ${report} não existe; nada gravado`);
     }
