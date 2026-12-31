@@ -55,7 +55,7 @@ describe("backend codex: trava de isolamento", () => {
 describe("backend codex: chamada", () => {
   it("assinatura, sandbox read-only, sem ferramenta e sem config da máquina", () => {
     const args = buildCodexAgentArgs("m", "max", []);
-    for (const c of ['forced_login_method="chatgpt"', 'approval_policy="never"', 'web_search="disabled"', "features.shell_tool=false", "features.unified_exec=false", "features.view_image=false", "features.apps=false", "model_reasoning_effort=xhigh"]) {
+    for (const c of ['forced_login_method="chatgpt"', 'approval_policy="never"', 'web_search="disabled"', "features.shell_tool=false", "features.unified_exec=false", "features.view_image=false", "features.apps=false", "model_reasoning_effort=max"]) {
       assert.equal(args[args.indexOf(c) - 1], "-c", c);
     }
     assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
@@ -63,6 +63,12 @@ describe("backend codex: chamada", () => {
     assert.deepEqual(args.filter((a) => ["--add-dir", "--dangerously-bypass-approvals-and-sandbox", "--full-auto"].includes(a)), []);
     assert.equal(args.at(-1), "-");
     assert.deepEqual(buildCodexAgentArgs("m", undefined, ["/a.jpg"]).slice(-4), ["-i", "/a.jpg", "--", "-"]);
+  });
+
+  it("repassa o effort sem rebaixar; sem effort usa medium (#18087)", () => {
+    for (const [effort, expected] of [["max", "max"], ["xhigh", "xhigh"], ["low", "low"], [undefined, "medium"]] as const) {
+      assert.ok(buildCodexAgentArgs("m", effort, []).includes(`model_reasoning_effort=${expected}`), expected);
+    }
   });
 
   it("anexa só a imagem citada que existe, roda fora da pasta dela e sem chave no ambiente", () => {
