@@ -19,12 +19,12 @@
  *
  * As issues vêm de `Closes`, `REFS`, título e branch: a PR do incidente dizia
  * `REFS #N, NÃO CLOSES`. O merge gate da contínua confere as mesmas issues
- * (#17983, `checkContinuoPrSessionClaims`).
+ * e os mesmos sinais de claim (#17983, #17994, `checkContinuoPrSessionClaims`).
  */
 import { extractClosingIssueNumbers } from "./continuo-superseded-check.ts";
-import { extractLinkedIssues } from "./continuo-stuck-pr.ts";
+import { extractLinkedIssues, extractTitlePrefixIssues } from "./continuo-stuck-pr.ts";
 import { parseRefsIssues } from "./pr-body-refs.ts";
-import { prClaimIssues } from "./pr-create-claim-check.ts";
+import { allPrClaimIssues, MAX_CLAIM_CHECK_ISSUES } from "./pr-create-claim-check.ts";
 import { assessGithubClaims, endedSessionsFromLifecycle } from "./github-claim-marker.ts";
 import { isIssueClaimedByOther, readSessionLifecycleEvents, sessionsRegistryUnverifiableReason } from "./session-registry.ts";
 
@@ -66,17 +66,33 @@ export function openTrainMembers(openPrs: readonly OpenPrRef[]): Map<number, num
   return out;
 }
 
-/** Pura: issues que a PR fecha ou referencia. */
+/** `(#N)`/`(#A, #B)` no fim do título, um grupo ou mais. */
+const TITLE_SUFFIX_RE = /(?:\s*\(#\d+(?:\s*,\s*#\d+)*\))+\s*$/;
+
+/** Pura: issues que a PR fecha ou referencia, sem teto. O título vale mesmo
+ * com "NÃO CLOSES" no corpo: aqui a pergunta é de quem é a PR, não o que ela fecha. */
 export function updateBranchIssues(pr: Pick<UpdateBranchPr, "title" | "body" | "headRefName">): number[] {
-  return prClaimIssues(
-    [...extractClosingIssueNumbers(pr.body), ...extractLinkedIssues(pr.title, pr.body), ...parseRefsIssues(pr.body)],
+  const suffix = TITLE_SUFFIX_RE.exec(pr.title)?.[0] ?? "";
+  return allPrClaimIssues(
+    [
+      ...extractClosingIssueNumbers(pr.body),
+      ...extractLinkedIssues(pr.title, pr.body),
+      ...extractTitlePrefixIssues(pr.title),
+      ...[...suffix.matchAll(/#(\d+)/g)].map((m) => Number(m[1])),
+      ...parseRefsIssues(pr.body),
+    ],
     pr.headRefName,
   );
 }
 
+/** Pura: todos os marcadores `continuo-owner-session` do corpo (tolera CRLF). */
+export function continuoOwnerSessions(body: string): string[] {
+  return [...body.matchAll(/^<!-- continuo-owner-session: ([A-Za-z0-9_-]+) -->\r?$/gm)].map((m) => m[1]);
+}
+
 /** Pura: sessão dona declarada no corpo; ambígua (2+) não vale. */
 export function continuoOwnerSession(body: string): string | null {
-  const owners = [...body.matchAll(/^<!-- continuo-owner-session: ([A-Za-z0-9_-]+) -->\r?$/gm)].map((m) => m[1]);
+  const owners = continuoOwnerSessions(body);
   return owners.length === 1 ? owners[0] : null;
 }
 
@@ -151,38 +167,47 @@ const OPEN_PRS_JQ =
 
 /**
  * 404 nos comentários = o número não existe no repo da PR (PR do design citando
- * issue do studio), logo não há marcador de claim. É permanente: tratado como
- * falha, a branch nunca mais receberia a base (#17988). Outros erros sobem.
+ * issue do studio); 410 = issue apagada. Nos dois não há marcador de claim, e é
+ * permanente: tratado como falha, a PR ficaria presa (#17988). Outros erros sobem.
  */
 function commentsOrNone(ghList: GhList, repo: string, issue: number): unknown[] {
   try {
     return ghList(`repos/${repo}/issues/${issue}/comments?per_page=100`, ".[] | @json");
   } catch (e) {
-    if ((e as Error).message.includes("(HTTP 404)")) return [];
+    if (/\(HTTP (404|410)\)/.test((e as Error).message)) return [];
     throw e;
   }
 }
 
-/** I/O da consulta. Nunca lança: falha vira `errors` (não atualiza). */
-export function checkContinuoUpdateBranch(pr: UpdateBranchPr, repo: string, deps: UpdateBranchGuardDeps): UpdateBranchDecision {
+const attemptInto = (errors: string[]) => <T>(what: string, fn: () => T, fallback: T): T => {
+  try {
+    return fn();
+  } catch (e) {
+    errors.push(`${what}: ${(e as Error).message}`);
+    return fallback;
+  }
+};
+
+/**
+ * Claims vivas das issues, no registry local E no marcador `diaria-claim` do
+ * GitHub. Fonte única do guard de update-branch e do merge gate da contínua.
+ * Nunca lança: falha (e estouro do teto de issues) vira `errors`.
+ */
+export function collectContinuoClaims(
+  issues: readonly number[],
+  repo: string,
+  deps: UpdateBranchGuardDeps,
+  ownerSessionId: string | null,
+  now?: number,
+): { claims: UpdateBranchClaim[]; errors: string[] } {
   const errors: string[] = [];
-  const attempt = <T>(what: string, fn: () => T, fallback: T): T => {
-    try {
-      return fn();
-    } catch (e) {
-      errors.push(`${what}: ${(e as Error).message}`);
-      return fallback;
-    }
-  };
-  const trainMembers = attempt(
-    "PRs abertas",
-    () => openTrainMembers(deps.ghList(`repos/${repo}/pulls?state=open&per_page=100`, OPEN_PRS_JQ) as OpenPrRef[]),
-    null,
-  );
-  const ownerSessionId = continuoOwnerSession(pr.body);
   const claims: UpdateBranchClaim[] = [];
+  if (issues.length > MAX_CLAIM_CHECK_ISSUES) {
+    errors.push(`${issues.length} issues na PR, acima do teto de ${MAX_CLAIM_CHECK_ISSUES} conferidas`);
+  }
+  const attempt = attemptInto(errors);
   const ended = attempt("log de sessões", deps.endedSessions, new Map<string, string>());
-  for (const issue of updateBranchIssues(pr)) {
+  for (const issue of issues.slice(0, MAX_CLAIM_CHECK_ISSUES)) {
     claims.push(...attempt(`registry #${issue}`, () => deps.registryClaims(repo, issue), []));
     const github = attempt(
       `comentários #${issue}`,
@@ -190,10 +215,26 @@ export function checkContinuoUpdateBranch(pr: UpdateBranchPr, repo: string, deps
         assessGithubClaims(commentsOrNone(deps.ghList, repo, issue), {
           excludeSessionId: ownerSessionId ?? "",
           endedSessions: ended,
+          now,
         })?.activeClaims ?? [],
       [],
     );
     claims.push(...github.map((c) => ({ issue, sessionId: c.sessionId, kind: c.kind })));
   }
-  return decideContinuoUpdateBranch({ prNumber: pr.number, trainMembers, claims, errors, ownerSessionId });
+  return { claims, errors };
+}
+
+/** I/O da consulta. Nunca lança: falha vira `errors` (não atualiza). */
+export function checkContinuoUpdateBranch(pr: UpdateBranchPr, repo: string, deps: UpdateBranchGuardDeps): UpdateBranchDecision {
+  const trainErrors: string[] = [];
+  const trainMembers = attemptInto(trainErrors)(
+    "PRs abertas",
+    () => openTrainMembers(deps.ghList(`repos/${repo}/pulls?state=open&per_page=100`, OPEN_PRS_JQ) as OpenPrRef[]),
+    null,
+  );
+  const ownerSessionId = continuoOwnerSession(pr.body);
+  const { claims, errors } = collectContinuoClaims(updateBranchIssues(pr), repo, deps, ownerSessionId);
+  return decideContinuoUpdateBranch({
+    prNumber: pr.number, trainMembers, claims, errors: [...trainErrors, ...errors], ownerSessionId,
+  });
 }
