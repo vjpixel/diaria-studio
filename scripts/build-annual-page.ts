@@ -25,6 +25,7 @@ import { annualPaths, themeIndexFromImageFilename } from "./lib/anual/annual-pat
 import { tipoFromSlug } from "./lib/anual/annual-window.ts";
 import { AnnualTeaserCutError, buildAnnualHtml, buildAnnualTeaserHtml } from "./lib/anual/build-annual-page.ts";
 import { formatUndecidedDates, relinkAnnualEditionHtml, type RelinkDestaque } from "./lib/anual/annual-relink.ts";
+import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts";
 import { lintAnnualDraft } from "./lint-annual-draft.ts";
 import { editionsFromRawDestaques, loadWindowIntentionalErrors } from "./lib/intentional-error-scrub.ts";
 import type { AnnualRenderOptions } from "./lib/anual/annual-render.ts";
@@ -98,8 +99,9 @@ export function renderAnnualPages(
 
 /**
  * Motivos para recusar o `--push` por relink degradado que não lança (#18127).
- * `relinked === 0` sozinho não basta: draft com os links já trocados à mão
- * (`diar.ia.br/p/`) não tem o que reescrever.
+ * Além de edição sem URL, recusa por proporção: links de matéria sem mapeamento
+ * acima de 10% do total E mais de 3. Link do draft que já é `diar.ia.br/p/`
+ * conta como resolvido.
  */
 export function relinkPushBlockers(
   r: { relinked: number; naoMapeado: number; semUrlEdicao: number; edicoesSemUrl: string[] },
@@ -111,10 +113,14 @@ export function relinkPushBlockers(
   if (r.semUrlEdicao > 0) {
     out.push(
       `${r.semUrlEdicao} link(s) de destaque ficariam na fonte, edição sem URL pública ` +
-        `(${r.edicoesSemUrl.join(", ")}): conferir data/beehiiv-cache e data/kit-cache`,
+        `(${r.edicoesSemUrl.join(", ")}): conferir data/beehiiv-cache e data/kit-cache, ` +
+        `ou pôr o link https://diar.ia.br/p/{slug} direto no draft.md`,
     );
-  } else if (r.relinked === 0 && r.naoMapeado > 0 && !draftMd.includes("diar.ia.br/p/")) {
-    out.push(`nenhum link reescrito (${r.naoMapeado} externo(s)): raw-destaques.json não casa com o draft`);
+  }
+  const jaResolvidos = draftMd.match(/\]\(https?:\/\/diar\.ia\.br\/p\//g)?.length ?? 0;
+  const total = r.relinked + r.naoMapeado + jaResolvidos;
+  if (r.naoMapeado > 3 && r.naoMapeado * 10 > total) {
+    out.push(`${r.naoMapeado} de ${total} link(s) de matéria sem mapeamento (limite: 10% e mais de 3)`);
   }
   return out;
 }
@@ -187,6 +193,7 @@ export function prepareAnnualPages(
   }
   if (destaques) {
     const found = destaques;
+    const pageUrl = makeSitePageUrlResolver(rootDir, (m) => log(`aviso: registro da página ${m}`));
     let call = 0;
     relink = (html) => {
       const r = relinkAnnualEditionHtml(
@@ -196,6 +203,7 @@ export function prepareAnnualPages(
         `anual-${slug}`,
         RETROSPECTIVA_ANUAL_EDICOES_UTM_SOURCE,
         { medium: RETROSPECTIVA_ANUAL_UTM_MEDIUM },
+        pageUrl,
       );
       // A 1ª chamada é o completo, que contém os links do trecho: avisa e decide só nela.
       if (call++ > 0) return r.html;
@@ -203,6 +211,7 @@ export function prepareAnnualPages(
       if (r.ambiguous.length > 0) {
         log(`aviso: URL em mais de uma edição, usada a 1ª: ${r.ambiguous.map((a) => a.url).join("; ")}`);
       }
+      if (r.unmapped.length > 0) log(`aviso: links sem mapeamento (ficam na fonte): ${r.unmapped.join(" ; ")}`);
       const undecided = formatUndecidedDates(r.undecided);
       if (undecided) log(undecided);
       for (const b of relinkPushBlockers(r, found.length, draftMd)) {

@@ -112,15 +112,32 @@ describe("relinkPushBlockers — relink degradado sem exceção recusa o --push 
     assert.match(r.join(), /261105/);
   });
 
-  it("nada reescrito bloqueia, salvo draft já com links das edições", () => {
-    const zero = { ...ok, relinked: 0 };
-    assert.equal(relinkPushBlockers(zero, 10, draft).length, 1);
-    assert.deepEqual(relinkPushBlockers(zero, 10, `${draft} [y](https://diar.ia.br/p/y)`), []);
+  it("relink parcial bloqueia: 3 reescritos, 66 sem mapeamento", () => {
+    assert.match(relinkPushBlockers({ ...ok, naoMapeado: 66 }, 60, draft).join(), /66 de 69/);
+  });
+
+  it("até 3 sem mapeamento, ou até 10% do total, passa", () => {
+    assert.deepEqual(relinkPushBlockers({ ...ok, relinked: 0, naoMapeado: 3 }, 10, draft), []);
+    assert.deepEqual(relinkPushBlockers({ ...ok, relinked: 68, naoMapeado: 1 }, 10, draft), []);
+    assert.deepEqual(relinkPushBlockers({ ...ok, relinked: 90, naoMapeado: 10 }, 10, draft), []);
+    assert.equal(relinkPushBlockers({ ...ok, relinked: 89, naoMapeado: 11 }, 10, draft).length, 1);
+  });
+
+  it("um link /p/ no draft conta como resolvido, sem desligar a checagem", () => {
+    const comLink = `${draft} [y](https://diar.ia.br/p/y)`;
+    assert.match(relinkPushBlockers({ ...ok, relinked: 0, naoMapeado: 4 }, 10, comLink).join(), /4 de 5/);
+    const muitos = "[y](https://diar.ia.br/p/y) ".repeat(60);
+    assert.deepEqual(relinkPushBlockers({ ...ok, relinked: 0, naoMapeado: 4 }, 10, muitos), []);
   });
 });
 
 describe("prepareAnnualPages — o que recusa o --push (#18127, #18133)", () => {
-  function comDraft(extra: string[], raw: unknown, run: (blockers: string[], logs: string) => void): void {
+  function comDraft(
+    extra: string[],
+    raw: unknown,
+    run: (blockers: string[], logs: string, html: string) => void,
+    page?: { edition: string; state: unknown },
+  ): void {
     const root = mkdtempSync(join(tmpdir(), "anual-page-18133-"));
     try {
       const annual = join(root, "data/annual/2026-janeiro");
@@ -128,10 +145,15 @@ describe("prepareAnnualPages — o que recusa o --push (#18127, #18133)", () => 
       const temas = [1, 2, 3].flatMap((n) => [`**TEMA ${n} | T${n}**`, "", "Título", "", "Corpo.", ""]);
       writeFileSync(join(annual, "draft.md"), ["**INTRO**", "", "Ano.", "", ...temas, ...extra].join("\n"));
       if (raw !== undefined) writeFileSync(join(annual, "_internal/raw-destaques.json"), JSON.stringify(raw));
+      if (page) {
+        const dir = join(root, "data/editions", page.edition.slice(0, 4), page.edition, "_internal");
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "site-page-published.json"), JSON.stringify(page.state));
+      }
       const logs: string[] = [];
       const r = prepareAnnualPages("2026-janeiro", root, (m) => logs.push(m));
       assert.ok(r);
-      run(r.blockers, logs.join("\n"));
+      run(r.blockers, logs.join("\n"), r.pages.completo);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -155,6 +177,27 @@ describe("prepareAnnualPages — o que recusa o --push (#18127, #18133)", () => 
 
   it("sem raw-destaques.json bloqueia", () => {
     comDraft([], undefined, (blockers) => assert.match(blockers.join(), /relink pulado/));
+  });
+
+  it("relink parcial bloqueia e os links sem mapa saem por URL no log", () => {
+    const links = [1, 2, 3, 4].map((n) => `[m${n}](https://exemplo.com/sem-mapa-${n})`).join(" ");
+    comDraft(["**PARA ENCERRAR**", "", links, ""], raw, (blockers, logs) => {
+      assert.match(blockers.join(), /4 de 4/);
+      assert.match(logs, /https:\/\/exemplo\.com\/sem-mapa-4/);
+    });
+  });
+
+  it("edição fora do cache resolve pelo registro da página publicada", () => {
+    const registro = { published: true, merged: true, slug: "edicao-260827" };
+    comDraft(
+      ["**PARA ENCERRAR**", "", "Ver [x](https://exemplo.com/x).", ""],
+      { destaques: [{ url: "https://exemplo.com/x", edition: "260827" }] },
+      (blockers, logs, html) => {
+        assert.deepEqual(blockers, []);
+        assert.ok(html.includes("https://diar.ia.br/p/edicao-260827?"), logs);
+      },
+      { edition: "260827", state: registro },
+    );
   });
 
   it("destaque de edição sem URL pública bloqueia", () => {

@@ -46,6 +46,7 @@ import { parseAnnualDraft } from "./lib/anual/annual-parse.ts";
 import { renderAnnualEmail } from "./lib/anual/annual-render.ts";
 import { formatUndecidedDates, relinkAnnualEditionHtml } from "./lib/anual/annual-relink.ts";
 import { filterPublicEditionsWithWarning, loadUnifiedEditionCache } from "./lib/shared/edition-cache-reader.ts";
+import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts";
 import { lintAnnualDraft } from "./lint-annual-draft.ts";
 import { tipoFromSlug, type AnnualTipo } from "./lib/anual/annual-window.ts";
 
@@ -197,7 +198,15 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
       // #7613 (achado do self-review da #7587 item 2): sem sourceOverride,
       // buildRelink cai no default "clarice" — errado aqui, o canal da anual
       // é Kit (único backend de envio desde o #11225), não Clarice.
-      const relinked = relinkAnnualEditionHtml(html, raw.destaques ?? [], posts, `anual-${slug}`, "kit");
+      const relinked = relinkAnnualEditionHtml(
+        html,
+        raw.destaques ?? [],
+        posts,
+        `anual-${slug}`,
+        "kit",
+        undefined,
+        makeSitePageUrlResolver(rootDir, (m) => log(`aviso: registro da página ${m}`)), // 2ª fonte
+      );
       html = relinked.html;
       log(
         `relink: ${relinked.relinked} link(s) reescrito(s) pra edição diária, ` +

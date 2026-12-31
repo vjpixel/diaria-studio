@@ -20,7 +20,7 @@
  * resolver do mensal, 98/102 com este.
  */
 
-import { buildUrlToEdition, buildRelink, normUrl, type BuildRelinkOptions, type DestaqueRef, type RelinkResult } from "../../monthly-relink-to-diaria.ts";
+import { buildUrlToEdition, buildRelink, normUrl, KEEP_HOSTS, type BuildRelinkOptions, type DestaqueRef, type RelinkResult } from "../../monthly-relink-to-diaria.ts";
 import { editorialDate, type UnifiedCachedPost } from "../shared/edition-cache-reader.ts";
 import { dedupKey, isRealEditionTitle, unixToEdition } from "./annual-collect.ts";
 import { seoSlug } from "../slug.ts";
@@ -82,11 +82,14 @@ function candidateFrom(post: UnifiedCachedPost, url: string): EditionCandidate {
  * Só edições publicadas (`status === "confirmed"`) contam. Data com 2 edições
  * (#18130): escolhe a que linka o `urlKey` pedido, ou cujo título cita o título
  * do destaque; sem decisão, usa a 1ª e reporta em `onUndecided`.
+ * `pageUrl` (registro da página publicada, `lib/edition-page-url.ts`) é a 2ª
+ * fonte, só para data que o cache não resolve (ex.: 260827, Kit `public: false`).
  */
 export function makeAnnualEditionUrlResolver(
   posts: readonly UnifiedCachedPost[],
   destaques: readonly RelinkDestaque[] = [],
   onUndecided?: (u: UndecidedDate) => void,
+  pageUrl?: (edition: string) => string | null,
 ): (edition: string, urlKey?: string) => string | null {
   const byEdition = new Map<string, EditionCandidate[]>();
   for (const post of posts) {
@@ -110,7 +113,7 @@ export function makeAnnualEditionUrlResolver(
 
   return (edition: string, urlKey?: string) => {
     const all = byEdition.get(edition);
-    if (!all) return null;
+    if (!all) return pageUrl?.(edition) ?? null;
     if (all.length === 1 || !urlKey) return all[0].url;
     const byLink = all.filter((c) => c.links.has(urlKey));
     if (byLink.length === 1) return byLink[0].url;
@@ -135,6 +138,21 @@ export function formatUndecidedDates(undecided: readonly UndecidedDate[]): strin
   );
 }
 
+/** Links externos que sobraram na fonte depois do relink (mesmo recorte do `buildRelink`). */
+function externalHrefs(html: string): string[] {
+  return [...html.matchAll(/<a\s[^>]*?href="([^"]+)"/g)]
+    .map((m) => m[1].replace(/&amp;/g, "&"))
+    .filter((href) => {
+      if (href.includes("{{")) return false;
+      try {
+        const { host } = new URL(href);
+        return !KEEP_HOSTS.some((k) => host.endsWith(k) || host.includes(k));
+      } catch {
+        return false;
+      }
+    });
+}
+
 /**
  * Reescreve o HTML da anual. Pura: não lê nem escreve arquivo — os callers
  * (`publish-annual-kit.ts`, `build-annual-page.ts`, testes) montam `destaques`/`posts` a partir do
@@ -147,12 +165,13 @@ export function relinkAnnualEditionHtml(
   campaignOverride?: string,
   sourceOverride?: string,
   opts?: BuildRelinkOptions,
-): RelinkResult & { ambiguous: { url: string; editions: string[] }[]; undecided: UndecidedDate[] } {
+  pageUrl?: (edition: string) => string | null,
+): RelinkResult & { ambiguous: { url: string; editions: string[] }[]; undecided: UndecidedDate[]; unmapped: string[] } {
   const { urlToEdition, ambiguous } = buildUrlToEdition([...destaques]);
   const undecided: UndecidedDate[] = [];
-  const editionUrl = makeAnnualEditionUrlResolver(posts, destaques, (u) => undecided.push(u));
+  const editionUrl = makeAnnualEditionUrlResolver(posts, destaques, (u) => undecided.push(u), pageUrl);
   // Sem seções de serviço na anual — todo link é elegível ao relink.
   const servicoUrls = new Set<string>();
   const r = buildRelink(html, { urlToEdition, servicoUrls, editionUrl }, campaignOverride, sourceOverride, opts);
-  return { ...r, ambiguous, undecided };
+  return { ...r, ambiguous, undecided, unmapped: externalHrefs(r.html) };
 }
