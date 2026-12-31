@@ -116,16 +116,17 @@ export function callCodexAgent(c: CodexAgentCall): string {
   try {
     // O `timeout` do `spawnSync` mata só o filho direto, e o `codex` do npm é um wrapper:
     // quem encerra o grupo no prazo é o supervisor. O prazo de fora é só para ele travar.
-    const exec = (bin: string) =>
+    // Não chamar de `exec`: o guard de windowsHide lê `exec(...)` como child_process.
+    const runCodex = (bin: string) =>
       run(process.execPath, [TREE_KILL_EXEC, String(c.timeoutMs), bin, ...args], {
         cwd, env, input: c.prompt, encoding: "utf8", timeout: c.timeoutMs + 60_000, maxBuffer: 32e6, windowsHide: true,
       });
-    const marked = (res: ReturnType<typeof exec>, mark: string) => String(res.stderr ?? "").trim().endsWith(mark);
-    let r = exec("codex");
+    const marked = (res: ReturnType<typeof runCodex>, mark: string) => String(res.stderr ?? "").trim().endsWith(mark);
+    let r = runCodex("codex");
     // #11532: shell não interativa não tem o codex no PATH.
     if (marked(r, NOT_FOUND)) {
       const found = codexCandidatePaths(platform, homedir()).find((p) => existsSync(p));
-      if (found) r = exec(found);
+      if (found) r = runCodex(found);
     }
     if (r.error || r.status !== 0) {
       const why = r.error?.message
