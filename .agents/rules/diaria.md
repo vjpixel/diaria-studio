@@ -28,7 +28,7 @@ As skills deste projeto têm o sufixo `-agy` e leem o playbook original em `.cla
 O agente roda sem disco nem shell: os arquivos de entrada vão no comando e os de saída voltam por ele.
 
 1. Grave o prompt do agente (os `params` e o `detail` do despacho) num arquivo em `{EDIR}/_internal/`, com o nome `agy-{agente}-{n}.txt`.
-2. Rode `npx tsx scripts/agy-agent.ts --agent X --input-file ARQ --read ENTRADA --out SAIDA`. Repita `--read` para cada arquivo que o prompt cita e `--out` para cada arquivo que o agente grava. O contexto fixo do agente (`context/*`) já entra sozinho.
+2. Rode `npx tsx scripts/agy-agent.ts --agent X --input-file ARQ --read ENTRADA --out SAIDA`. Repita `--read` para cada arquivo que o prompt cita e `--out` para cada arquivo que o agente grava. O contexto fixo (`context/*`) só entra sozinho para os agentes de `AGENT_CONTEXT` (`scripts/lib/agy-agent-call.ts`); para os outros, passe com `--read` o que o `.md` do agente manda ler. `--read` recusa arquivo fora de `context/`, `seed/`, `data/`, `docs/`, `.claude/agents/` e `.claude/skills/`: scratchpad não serve.
 3. Agentes que o playbook manda despachar juntos rodam no mesmo comando, com `&` em cada um, guardando o PID, e `wait $pid; echo $?` para cada um (um `wait` sem argumento devolve 0 e esconde a falha). Confira a saída de cada um.
 
 O `agy-agent.ts` já registra o custo do despacho em `_internal/cost.json`: não rode `record-agent-costs.ts` para ele.
