@@ -72,7 +72,7 @@ export async function fetchPollStats(
   opts: FetchPollStatsOptions = {},
 ): Promise<PollStatsOutput> {
   const brand = opts.brand && opts.brand !== "diaria" ? opts.brand : undefined;
-  const workerUrl = opts.workerUrl ?? process.env.POLL_WORKER_URL ?? DIARIA_EIA_URL; // lido na chamada (#18076)
+  const workerUrl = opts.workerUrl ?? (process.env.POLL_WORKER_URL?.trim() || DIARIA_EIA_URL); // lido na chamada; vazio = default (#18076)
   const brandQ = brand ? `&brand=${brand}` : "";
   const url = `${workerUrl}/stats?edition=${edition}${brandQ}`;
 
