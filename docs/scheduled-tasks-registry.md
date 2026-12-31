@@ -527,11 +527,14 @@ Dependência da sessão tmux: o `claude -p` headless (2.1.310 no `300` em 29/10/
 A cada hora no `300`, `scripts/data-conflict-alarm.ts` lista apenas metadados
 sob o `data/` local, incluindo edições, sem seguir links internos nem entrar
 em diretórios `_conflitos-*`. Recusa executar em outro hostname (inclusive Neo);
-`failover: skip`. Não chama rclone, não lê conteúdos e não resolve conflitos.
+`failover: skip`. Do rclone só chama `rclone version`; nunca sincroniza. Não lê
+conteúdos e não resolve conflitos.
 Agrupa `*.conflict[0-9]*` por origem, ordenando stores/controle primeiro e depois
 quantidade. Alarme ESTADO P2 via `alarm-issues.ts`, com uma issue agregada e
 assinatura do conjunto de caminhos para comentar mudanças. Fecha após duas
 varreduras completas sem cópias. Erro de leitura falha a task e preserva estado.
+
+Com cópias presentes e `rclone` abaixo da 1.76.0 (ou versão ilegível), o corpo do alarme diz isso (#14678; ver `docs/sync-conflict-restore.md`).
 
 Premissas: na primeira execução todas as cópias são novas; depois, “nova” é
 caminho ausente da última varredura entregue (não mtime, que o bisync preserva).

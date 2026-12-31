@@ -18,11 +18,29 @@ sandbox do terminal: lá não há rede e o Git Bash nem inicia (código
 -1073741502). Fora do sandbox, quem protege credenciais e aplica os hooks do
 projeto é o guard, então confira com `/hooks` que `diaria-guard` está ativo.
 
-**No `300` o sandbox do terminal não existe** (medido em 30/12/2026, agy 1.6.5,
-#17937): o AppArmor barra user namespaces e o `--sandbox` é ignorado. Com o
-comando liberado por `allow`, ele leu e gravou fora da pasta de trabalho e
-acessou a rede, igual a sem a flag. O que protege as chamadas do `agy` ali são
-as regras `deny`.
+**No `300` o sandbox do terminal depende de um perfil do AppArmor** (agy 1.6.5,
+#17937). Sem o perfil (30/12/2026) ele não valia: o AppArmor barrava user
+namespaces e o `--sandbox` era ignorado. Com o perfil carregado (31/12/2026) ele
+vale, com `--sandbox` e também só com `--mode auto`: comando liberado por `allow`
+não leu nem gravou fora da pasta de trabalho nem acessou a rede, e rodou em
+namespaces próprios com `Seccomp: 2`. Medido em chamadas diretas ao `agy`, não
+numa edição inteira. As regras `deny` continuam.
+
+Perfil, em `/etc/apparmor.d/agy`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile agy /home/vjpixel/.local/bin/agy flags=(unconfined) {
+  userns,
+  include if exists <local/agy>
+}
+```
+
+Em máquina nova, ou se o caminho do binário mudar, recrie o arquivo com o caminho
+certo e rode `sudo apparmor_parser -r /etc/apparmor.d/agy`. O aviso do AppArmor
+reaparecendo significa perfil não carregado.
 
 ## Passos do editor
 
@@ -65,7 +83,8 @@ etapa na skill `-agy`. Sem a flag: `DIARIA_EDITION_BACKEND`, depois
 `agy usage --json`: para sem login ou sem cota do Gemini e avisa cota baixa.
 
 Depende do porte das skills `-agy` (epic #17569): sem a skill, a etapa para em
-"skill do agy não existe". A edição agendada recusa `agy` até o piloto #17579.
+"skill do agy não existe". A edição agendada recusa `agy`: ele é
+backup (#17579), rodado à mão pelo editor.
 
 O guard prefixa os comandos com `CLAUDE_CODE_SESSION_ID` (o id da conversa, ou o
 do runner) e `DIARIA_EDITION_BACKEND=agy`: sentinela, fronteira de publicação,
@@ -82,9 +101,54 @@ nos demais. Uma edição inteira no Claude do `agy` não cabe na cota. Números 
 
 ## Agente com imagem
 
-Só no Linux: as imagens vão para uma pasta em `/dev/shm` e o `deny` cobre todo o
-resto do disco. Medido em 29/12/2026 com arquivo-isca (leitura e gravação fora
-da pasta negadas). Em outro sistema o despacho com `--image` é recusado.
+No Linux e no Windows. As imagens vão para uma pasta só delas (`/dev/shm` no
+Linux, `C:\Users\Public\diaria-agy-img` no Windows), o `deny` cobre a leitura
+do resto do disco (no Windows, também todas as outras letras de unidade) e
+`write_file(*)` nega qualquer gravação: a resposta volta em JSON. Em outro
+sistema o despacho com `--image` é recusado.
+
+No Windows ele também é recusado, antes de gastar cota, quando a máquina tem
+compartilhamento de rede não especial (`Get-CimInstance Win32_Share`, fora
+`C$`, `ADMIN$` e `IPC$`) ou quando a lista não pode ser lida: um
+`\\localhost\<nome>\...` chegaria ao disco por um caminho sem regra, e isso não
+foi medido.
+
+Pelo mesmo motivo é recusado quando o usuário tem distribuição WSL registrada
+(subchave de `HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`, lida na
+mesma consulta; erro que não seja chave inexistente também recusa):
+`\\wsl.localhost\<distro>\mnt\c\...` chegaria ao mesmo `C:` e não aparece em
+`Win32_Share`. Esse caminho não foi medido com uma distribuição existente.
+
+Linux: medido em 29/12/2026 com arquivo-isca (leitura e gravação fora da pasta
+negadas); o `write_file(*)` entrou depois e não foi medido lá. Windows: medido
+em 31/12/2026 no Zen (agy 1.6.7, `gemini-4-neon-low`, #18006). Leitura negada:
+barra normal e invertida, maiúsculas e minúsculas, `..`, nome 8.3, `\\?\C:\`,
+`\\.\C:\`, `file:///`, outra letra (`subst`, `G:`, `H:`) e a junction
+`C:\Documents and Settings`; o `agy` recusa sozinho o `C$` da própria máquina
+(medido só com `C$`; `ADMIN$` e `D$` não foram medidos) e os caminhos de
+dispositivo. UNC de outro host não está nas regras: pede permissão, que o modo
+sem terminal nega (medido com host inexistente; `\\10.255.255.1` deu negação de
+permissão numa medição e "failed to resolve path" em outra, e as duas negam a
+leitura; **compartilhamento SMB remoto alcançável não foi medido**). Gravação: sem `write_file(*)`, um arquivo novo em `C:\Users\Public`
+era gravado; com ela, `write_file` (pasta `Public` e subpasta nova),
+`edit_file` e a escrita por subagente foram negados, `run_command` também, e a
+imagem continuou sendo lida pelo `callAgyAgent`.
+
+Limites:
+
+- A regra de leitura é uma lista do que existe na hora da chamada. Arquivo ou
+  pasta criado depois num ancestral da pasta das imagens fica legível. O mesmo
+  vale para compartilhamento criado depois da consulta.
+- No Windows, outro usuário local da mesma máquina pode ler (e, pela ACL
+  padrão de `Public`, alterar) a pasta das imagens
+  enquanto a chamada roda, por ela ficar em `C:\Users\Public`.
+- A [documentação do `agy`](https://antigravity.google/docs/cli/permissions)
+  diz que no Windows a letra de unidade é retirada do caminho antes das regras;
+  o medido mostra o contrário (negar as outras letras não nega a `C:`). Remedir
+  a cada atualização do `agy`.
+- A falta de ferramenta de listar pasta e de buscar em arquivos no 1.6.7 vem do
+  relato do próprio agente: o evento `init` anuncia `list_dir`, `grep_search` e
+  outras. A explicação medida no 1.6.3 está em `docs/antigravity-image.md`.
 
 No backend `agy`, as proibições das etapas sem supervisão (`node -e`, `curl`,
 `wget`, `git push`, `gh`) são aplicadas pelo guard. `edition_backend` do

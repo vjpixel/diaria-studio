@@ -4,6 +4,23 @@ Formatos pintados do carrossel do Instagram: a notícia contada em 5 cenas ou ma
 
 Visual aprovado pelo editor na 261224: pintura em tela cheia (4:5), texto claro por cima com escurecimento suave, figuras embaixo e fundo escuro em cima. A capa mostra só o título aprovado do destaque, grande, com o traço da marca; os cards têm título menor e texto de apoio maior. O carrossel ilustrado numera os slides no canto (2/6); o vídeo não.
 
+## Pessoa real no retrato (#18009)
+
+Só o protagonista da notícia, quando é figura pública adulta, é retratado de forma reconhecível. Os papéis anônimos seguem inventados; pessoa privada, menor e vítima aparecem só no texto. A cena mostra apenas o que os fatos sustentam (roteirista e revisor).
+
+O `carrossel-roteirista` marca a figura em `pessoa_publica` (`nome`, `organizacao`, `personagem`, `sem_retrato`). No passo `personagens`, o script busca a foto pela API da Wikipedia, da Wikidata e do Wikimedia Commons (`scripts/lib/retrato-publico.ts`) e a passa como referência ao gerador; as cenas usam só a folha de personagens. A foto só vale quando o artigo cita uma das organizações (trava de homônimo), é de uma pessoa com data de nascimento na Wikidata e adulta, e o arquivo está no Commons em domínio público, CC0, CC BY ou CC BY-SA. A origem (URL do arquivo, autor, licença e URL da licença) fica em `retrato.json`, ao lado de `foto-referencia.jpg`, na pasta do carrossel, como registro interno.
+
+| Situação | O que sai | Aviso no `status` e na prévia |
+|---|---|---|
+| foto livre aceita | retrato pela foto | conferir a pessoa (a prévia mostra a foto, o título e a descrição do artigo) |
+| sem foto livre | figura anônima, sem rosto em destaque, ou símbolo | a pessoa não foi retratada |
+| o gerador recusa, ou termina sem imagem | figura anônima (o pedido não é reescrito para tentar de novo) | a pessoa não foi retratada, com o motivo |
+| falha técnica (Wikimedia ou gerador: 429, 5xx, timeout, rede, cota sem outro gerador) | o item falha; a retomada tenta de novo | nenhum |
+
+**O post não leva crédito da foto** (decisão do editor de 31/12/2026, na #18009): "não precisamos dar crédito, pois é só inspiração e a imagem é de uma figura pública com imagem amplamente divulgada". O filtro de licença livre continua.
+
+Para tentar o retrato de novo depois de cair na figura anônima, apague `spec.json` do item e rode `produzir`: a história nova sai, e o que a anterior deixou (folha de personagens, registro do retrato, roteiros e `revisao.json`) é apagado antes.
+
 ## Teste de formatos (desde a 261224)
 
 O Instagram alterna **desenho** (carrossel ilustrado), **video** (vídeo único, sai como Reels) e **atual** (o carrossel de 5 imagens de sempre) entre D1, D2 e D3. A cada dia útil os formatos andam uma casa: em 3 edições cada um passa por todos os destaques, e em 15 passa também por todos os dias da semana em cada destaque. Config: `publishing.social.instagram.rodizio_carrossel`.

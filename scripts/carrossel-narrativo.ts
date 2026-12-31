@@ -15,6 +15,9 @@
  *   npx tsx scripts/carrossel-narrativo.ts juntar  --dir DIR   (só `"formato": "video"`: os slides viram um vídeo)
  *   npx tsx scripts/carrossel-narrativo.ts subir   --dir DIR --edition-dir EDICAO [--aceitar-avisos]
  *
+ * Spec com `pessoa_publica` (#18009): o `personagens` busca a foto de licença livre na
+ * Wikimedia e a passa como referência; origem e licença ficam em `retrato.json`.
+ *
  * DIR tem o `spec.json` (`NarrativeSpec`, scripts/lib/narrative-carousel.ts):
  *   { "source_url": "https://…", "personagens": "…", "referencia": "personagens.jpg",
  *     "cenas": [{ "titulo": "…", "texto": "…", "elenco": "…", "cena": "…" }] }
@@ -55,6 +58,7 @@ import { runCli } from "./lib/cli-exit.ts";
 import { loadInstagramApiMaxSeconds } from "./lib/diaria/short-video.ts";
 import { resolveVideoPython } from "./lib/diaria/video-montage-env.ts";
 import {
+  anonymizeSpec,
   approvedUrls,
   buildCastPrompt,
   buildStillPrompt,
@@ -70,6 +74,7 @@ import {
   type NarrativeScene,
   type NarrativeSpec,
 } from "./lib/narrative-carousel.ts";
+import { fetchFreePortrait, PORTRAIT_PHOTO, PORTRAIT_RECORD, portraitRefusal, refusalDetail, writePortraitRecord, type PortraitArticle } from "./lib/retrato-publico.ts";
 import { loadR2UploadConfig, reuseOrUploadToR2 } from "./lib/r2-object-upload.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
 import { COLORS } from "./lib/shared/design-tokens.ts";
@@ -387,6 +392,53 @@ export async function generateCarouselImage(
   }
 }
 
+export interface CastDeps {
+  portrait?: typeof fetchFreePortrait;
+  generate?: (prompt: string, out: string, refs: string[]) => Promise<void>;
+}
+
+/**
+ * Folha de referência dos personagens. Com `pessoa_publica` (#18009): foto de licença livre como
+ * referência; sem foto, ou com o gerador recusando, a figura anônima (`anonymizeSpec`), e a spec é
+ * regravada. O pedido recusado nunca é reescrito para tentar de novo. O resultado fica em
+ * `retrato.json`, gravado antes da imagem. Falha técnica (da consulta ou do gerador) sobe.
+ */
+export async function generateCast(dir: string, spec: NarrativeSpec, ref: string, use: CarouselImageUse, deps: CastDeps = {}): Promise<void> {
+  const generate = deps.generate ?? ((prompt, out, refs) => generateCarouselImage(prompt, out, refs, [2160, 1600], dir, { use }));
+  const pessoa = spec.pessoa_publica;
+  const record = join(dir, PORTRAIT_RECORD);
+  if (!pessoa) {
+    // O registro de quem ficou de fora sobrevive ao `--refazer`; o de um retrato que saiu da spec, não.
+    if (existsSync(record) && (JSON.parse(readFileSync(record, "utf8")) as { resultado?: string }).resultado !== "figura") rmSync(record);
+    return generate(buildCastPrompt(spec), ref, []);
+  }
+  const { nome } = pessoa;
+  const found = await (deps.portrait ?? fetchFreePortrait)(nome, pessoa.organizacao);
+  let motivo: string;
+  let artigo: PortraitArticle | undefined;
+  if (found.ok) {
+    artigo = found.artigo;
+    const photo = join(dir, PORTRAIT_PHOTO);
+    writeFileSync(photo, found.bytes);
+    writePortraitRecord(dir, { nome, resultado: "foto", foto: found.foto, artigo });
+    try {
+      return await generate(buildCastPrompt(spec, pessoa), ref, [photo]);
+    } catch (e) {
+      const kind = portraitRefusal(e);
+      if (!kind) throw e;
+      console.warn(`[aviso] ${(e as Error).message}`);
+      motivo = `${kind === "recusa" ? "o gerador recusou o retrato" : "o gerador terminou sem imagem"}; ${refusalDetail(e)}`;
+    }
+  } else motivo = found.motivo;
+  console.warn(`[aviso] ${nome} não será retratado (${motivo}): figura anônima`);
+  const anonymous = anonymizeSpec(spec);
+  // No `--refazer`, a folha antiga tem o rosto real: se a geração abaixo falhar, a retomada não a usa.
+  rmSync(ref, { force: true });
+  writePortraitRecord(dir, { nome, resultado: "figura", motivo, artigo });
+  writeFileSync(join(dir, "spec.json"), JSON.stringify(anonymous, null, 2) + "\n");
+  await generate(buildCastPrompt(anonymous), ref, []);
+}
+
 function report(failures: Array<{ item: unknown; error: Error }>): number {
   for (const f of failures) console.error(`FALHOU ${JSON.stringify(f.item)}: ${f.error.message}`);
   return failures.length ? 1 : 0;
@@ -570,7 +622,7 @@ async function main(): Promise<number> {
   if (step === "personagens") {
     if (!ref) throw new Error('a spec não tem "referencia"');
     if (existsSync(ref) && !redo) console.log("referencia já existe (use --refazer)");
-    else await generateCarouselImage(buildCastPrompt(spec), ref, [], [2160, 1600], dir, { use });
+    else await generateCast(dir, spec, ref, use);
     return 0;
   }
   if (ref && !existsSync(ref)) throw new Error(`referencia não encontrada: ${ref}`);

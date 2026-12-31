@@ -16,3 +16,4 @@ export declare function createIsolatedHome(
 ): { home: string; env: Record<string, string | undefined>; cleanup: () => boolean };
 export declare function sweepStaleHomes(options?: { tmpDir?: string; now?: number }): void;
 export declare function trackTempDir(dir: string, options?: CleanupOptions): () => boolean;
+export declare function agyImageCwdBase(platform?: string, env?: Record<string, string | undefined>): string | undefined;
