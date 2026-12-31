@@ -823,7 +823,7 @@ function noiseListenReason(e: EdgeFinding, edge: "in" | "out", words: ReadonlyAr
  * Uma nota por borda com SOM CORTADO (`cutIn`/`cutOut`), na ordem dos clipes.
  * Sem palavra nenhuma na lista (transcript ausente), `null`: sem transcrição
  * não dá para dizer que não há fala perto, e nenhuma borda vira "provável
- * ruído" por falta de dado. `fullTranscript` (default `true`) diz se o
+ * ruído" por falta de dado. `fullTranscript` diz se o
  * `transcript.json` completo foi carregado: sem ele só há as palavras das
  * janelas do cache de retranscrição, e uma borda fora delas não tem fala "por
  * falta de dado", não por ser ruído; então `null` também.

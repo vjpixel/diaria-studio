@@ -331,6 +331,16 @@ describe("#18085 item 2: sem edge-retranscribe.json válido para a borda, não r
     assert.deepEqual(at(cached({ "207.93-209.60": [] }), "out", 209.53, 209.6), [], "fim do bruto");
   });
 
+  it("palavra ouvida só pela janela curta demais para provar silêncio segue fala cortada (261119, 1474,40 s)", () => {
+    const pode = w("Pode", 1474.26, 1475.06);
+    const heard = at(cached({ "1474.26-1476.16": [pode], "1474.09-1475.99": [] }), "in", 1474.4, 1600)!;
+    const edges = [edge(7, 1474.4, 1480, { in: true })];
+    const [n] = cutEdgeWordNotes(edges, [w("aqui", 1476, 1476.4)], true, { retranscribed: () => heard, levelDb: () => -90 })!;
+    assert.equal(n.word?.text, "Pode");
+    assert.equal(demoteNoiseEdges(edges, [n])[0].cutIn, true);
+    assert.equal(at(cached({ "1474.26-1476.16": [pode] }), "in", 1474.4, 1600), null, "sozinha, não prova silêncio");
+  });
+
   it("borda sem retranscrição segue erro, com o motivo", () => {
     const edges = [edge(3, 204.2, 209.53, { out: true })];
     const notes = cutEdgeWordNotes(edges, [w("fim", 208.9, 209.4)], true, { retranscribed: () => at(null), levelDb: () => -90 })!;

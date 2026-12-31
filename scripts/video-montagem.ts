@@ -3351,7 +3351,7 @@ function cmdVerifyXml(ctx: Ctx, target: string | undefined, transcribe = true): 
     const durS = (parsed.clips[parsed.clips.length - 1]?.end ?? 0) / parsed.rate;
     console.log(`== ${basename(xmlPath)}: timebase ${parsed.timebase}${parsed.ntsc ? " NTSC" : ""}, ${clips.length} clipes, ${durS.toFixed(2)} s (plano: ${(plan.durationFrames / pf.source.fps).toFixed(2)} s)${cardFrames ? ` + card de CTA ${(cardFrames / pf.source.fps).toFixed(2)} s sem fala` : ""}`);
     for (const x of issues) console.log(`[erro] ${x}`);
-    // #13742: a palavra transcrita mais perto de fora de cada borda acusada; sem nenhuma no raio, a borda é só [aviso] (sem transcrição, ou sem prova de que ela é deste audio.wav, segue erro).
+    // #13742: a palavra transcrita mais perto de fora de cada borda acusada; sem nenhuma no raio, a borda é só [aviso] (sem transcrição, sem prova de que ela é deste audio.wav ou sem retranscrição sem VAD da borda, segue erro).
     const hasTranscript = !!edgeWordsInput.transcript?.some((x) => x.text?.trim());
     const provenTranscript = hasTranscript && transcriptIsFromAudio(ctx, audio);
     const staleWarning = "transcript.json sem prova de ser deste audio.wav (transcript.meta.json ausente ou de outro): bordas com SOM CORTADO não são rebaixadas; a prova só é gravada ao transcrever (transcribe --force, que põe a decupagem e o blocks.json de lado se o texto mudar, #11603) (#13742)";
@@ -4490,7 +4490,8 @@ export function verifyEdgeWords(input: VerifyEdgeWordsInput & { planClips: Reado
  * #18085: as palavras das janelas do `edge-retranscribe.json` (deste `audio.wav`) que cobrem a borda em `atS`;
  * `null` = nenhuma. Cobrir é conter o corte e ir pelo menos metade de `edgeOutsideS` para fora dele: o build abre
  * a janela `edgeOutsideS` para fora do corte ANTES do refino, e o corte ainda anda um pouco até o XML. Vale
- * qualquer janela do cache, não só as chaves do plano atual.
+ * qualquer janela do cache, não só as chaves do plano atual. Com uma que cobre, entram também as palavras das
+ * que só contêm o corte.
  */
 export function edgeRetranscriptionAt(input: Pick<VerifyEdgeWordsInput, "cache" | "audio">, edge: "in" | "out", atS: number, durationS: number): Word[] | null {
   const c = input.cache;
@@ -4499,13 +4500,16 @@ export function edgeRetranscriptionAt(input: Pick<VerifyEdgeWordsInput, "cache" 
   const lo = edge === "in" ? Math.max(0, atS - margin) : atS;
   const hi = edge === "out" ? Math.min(durationS, atS + margin) : atS;
   const tol = 0.005 + 1e-9; // a chave da janela tem 2 casas
-  let words: Word[] | null = null;
+  let covered = false;
+  const words: Word[] = [];
   for (const [key, ws] of Object.entries(c.windows)) {
     const k = /^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(key);
-    if (!k || !Array.isArray(ws) || Number(k[1]) > lo + tol || Number(k[2]) < hi - tol) continue;
-    (words ??= []).push(...ws.filter(isCachedWord));
+    if (!k || !Array.isArray(ws) || Number(k[1]) > atS + tol || Number(k[2]) < atS - tol) continue;
+    // A janela curta do lado de fora não prova silêncio, mas a palavra que ela ouviu conta.
+    words.push(...ws.filter(isCachedWord));
+    covered ||= Number(k[1]) <= lo + tol && Number(k[2]) >= hi - tol;
   }
-  return words;
+  return covered ? words : null;
 }
 
 const isCachedWord = (w: Word) => typeof w?.start === "number" && typeof w?.end === "number" && typeof w?.text === "string";
