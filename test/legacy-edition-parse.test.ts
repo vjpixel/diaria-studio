@@ -202,10 +202,22 @@ describe("formato de título em heading (#18124)", () => {
       ...[1, 2, 3].map(
         (n) =>
           `<${cat}>🔬<span> CATEGORIA ${n}</span></${cat}>${link(`https://ex.com/${n}`, `Título do destaque ${n}`)}` +
-          `<small><p>Criada com Gemini</p></small><p>Corpo ${n}.</p><${why}>​Por que isso importa:</${why}><p>Porquê ${n}.</p>`,
+          `<small><p>Criada com Gemini</p></small><p>Corpo ${n}.</p><${why}>\u200BPor que isso importa:</${why}><p>Porquê ${n}.</p>`,
       ),
       `<${cat}>LANÇAMENTOS</${cat}><p><a href="https://ex.com/lista">Item de lista</a></p><p>Descrição.</p>`,
     ].join("");
+
+  // Formas tiradas do cache Beehiiv: h5+h3 (260219), h6+h5 (260416), <p> (260520).
+  it("layout em <p>: não engole o resto da newsletter e lê a categoria", () => {
+    const block = (n: number) =>
+      `<table><tr><td><p>SEÇÃO ${n}</p>${link(`https://ex.com/${n}`, `Título do destaque ${n}`)}<p>Criada com Gemini</p>` +
+      `<p>Corpo ${n}.</p><table><tr><td><p><b>Por que isso importa.</b> Porquê ${n}.</p></td></tr></table></td></tr></table><hr>`;
+    const { destaques } = parseLegacyEditionHtml([1, 2, 3].map(block).join("") + "<p>OUTRAS NOTÍCIAS</p><p>Rodapé.</p>");
+    assert.deepEqual(
+      destaques.map((d) => [d.category, d.body, d.why]),
+      [1, 2, 3].map((n) => [`SEÇÃO ${n}`, `Corpo ${n}.`, `Porquê ${n}.`]),
+    );
+  });
 
   for (const [cat, why] of [["h5", "h3"], ["h6", "h5"]] as const) {
     it(`lê os 3 destaques com "Por que isso importa" em ${why}`, () => {

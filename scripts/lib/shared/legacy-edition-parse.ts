@@ -54,8 +54,10 @@
  *
  * ## Terceiro formato: título em heading (#18124)
  *
- * De ~fev a mai/2026 não há "Aprofunde": a categoria é `h5`/`h6`, o título é
- * um `h1` com link e o "Por que isso importa" é um `h3` ou `h5`. Aqui o anchor
+ * De ~fev a jun/2026 não há "Aprofunde": o título é um `h1` com link. Até o
+ * início de maio a categoria é `h5`/`h6` e o "Por que isso importa" é `h3` ou
+ * `h5`; depois os dois são `<p>`, e o bloco fecha no `</table>` do "porquê".
+ * `h1` de destaque sem link na origem (um caso, 260325) fica de fora. O anchor
  * é o `h1` com link (o `h1` do assunto não tem link). Os itens de lista não
  * usam `h1`, então ficam de fora. Vale o formato que render mais destaques.
  */
@@ -101,9 +103,9 @@ const ANCHOR_RE =
 /** Linha que é só um link markdown — item de lista, nunca título. */
 const LINK_ONLY_LINE_RE = /^\[[^\]]*\]\(https?:\/\/[^\s)]+\)\.?$/;
 /** "Por que isso importa", com ou sem dois-pontos, inline ou em linha solta. */
-const WHY_RE = /^Por que isso importa:?\s*/i;
+const WHY_RE = /^Por que isso importa[:.]?\s*/i;
 /** Legenda/crédito de imagem — nunca é título. */
-const CAPTION_RE = /^(feito n|crédito|credito|imagem:|foto:|caption:|view image|fonte:)/i;
+const CAPTION_RE = /^(feito n|criada com|crédito|credito|imagem:|foto:|caption:|view image|fonte:)/i;
 /** Despedida que fecha a introdução ("Até amanhã!", "Boa leitura!"). */
 const FAREWELL_RE = /^(até amanhã|ate amanha|boa leitura|vamos lá|vamos la|até já|ate ja|bom proveito)[!.…]*$/i;
 /** Rótulos de seção que não são CAIXA ALTA mas cumprem o mesmo papel. */
@@ -305,43 +307,54 @@ function parseHeadingFormat(html: string): LegacyDestaque[] {
   const headings = [...clean.matchAll(HEADING_RE)].map((m) => ({
     level: m[1].toLowerCase(),
     inner: m[2],
-    text: htmlToLines(`<p>${m[2].replace(/<\/?a\b[^>]*>/gi, "")}</p>`).join(" ").trim(),
+    lines: htmlToLines(`<p>${m[2].replace(/<\/?a\b[^>]*>/gi, "")}</p>`)
+      .map((l) => l.replace(/^_{3,}/, "").trim())
+      .filter(Boolean),
     start: m.index,
     end: m.index + m[0].length,
   }));
 
   const out: LegacyDestaque[] = [];
-  let category = "";
   for (let i = 0; i < headings.length; i++) {
     const h = headings[i];
-    if (h.level === "h5" || h.level === "h6") {
-      if (!WHY_RE.test(h.text)) category = h.text;
-      continue;
-    }
+    const title = h.lines.join(" ");
     const href = h.level === "h1" ? h.inner.match(HREF_RE) : null;
-    if (!href || !h.text) continue;
+    if (!href || !title) continue;
 
     const chunk = (from: number, to: number | undefined) => htmlToLines(clean.slice(from, to));
+    // Categoria: o `h5`/`h6` logo acima ou, no layout em `<p>`, a última linha
+    // curta antes do título. Só a 1ª linha: o resto do heading é nota.
+    const prev = headings[i - 1];
+    const above =
+      prev && (prev.level === "h5" || prev.level === "h6")
+        ? prev.lines[0]
+        : chunk(prev?.end ?? 0, h.start).map((l) => l.trim()).filter(Boolean).pop();
+    const category = above && above.length <= 60 && !WHY_RE.test(above) ? above : "";
     let next = headings[i + 1];
     let body = chunk(h.end, next?.start);
     let why: string[] = [];
-    if (next && WHY_RE.test(next.text)) {
+    if (next && WHY_RE.test(next.lines.join(" "))) {
       why = chunk(next.end, headings[i + 2]?.start);
       next = headings[i + 2];
     } else {
-      // Variante com o "porquê" em parágrafo comum.
+      // "Porquê" em parágrafo comum: não há heading fechando o bloco, então o
+      // corte é o `</table>` do "porquê" ou o `<hr>`, o que vier primeiro.
+      const segment = clean.slice(h.end, next?.start);
+      const marker = segment.search(/Por que isso importa/i);
+      const ends = [segment.search(/<hr\b/i), marker === -1 ? -1 : segment.indexOf("</table>", marker)].filter((n) => n >= 0);
+      body = htmlToLines(ends.length ? segment.slice(0, Math.min(...ends)) : segment);
       const whyIdx = body.findIndex((l) => WHY_RE.test(l.trim()));
       if (whyIdx !== -1) {
         why = [body[whyIdx].trim().replace(WHY_RE, ""), ...body.slice(whyIdx + 1)];
         body = body.slice(0, whyIdx);
       }
     }
-    const join = (ls: string[]) => ls.map((l) => l.trim()).filter(Boolean).join("\n");
+    const join = (ls: string[]) => ls.map((l) => l.trim()).filter((l) => l && !CAPTION_RE.test(l)).join("\n");
     if (!join(body) && !join(why)) continue;
     out.push({
       position: 0,
       category: category || "SEM CATEGORIA",
-      title: h.text,
+      title,
       url: href[2].replace(/&amp;/g, "&"),
       body: join(body),
       why: join(why),
