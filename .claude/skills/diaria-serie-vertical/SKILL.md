@@ -29,7 +29,8 @@ finais diferentes, e cada rede recebe a sua (#15310):
 > - Episódio cancelado sai de `episodios` em `platform.config.json`: enquanto
 >   estiver lá, segura horário.
 > - Havendo episódio atrasado, planeje os outros verticais pela fila (Passo 0a):
->   o plano avulso sem `--date` e `--at` não vê o horário reservado ao atrasado.
+>   o plano de outro vertical sem `--date` e `--at` não vê o horário reservado
+>   ao atrasado.
 > - O gate mostra os avisos, inclusive o do CTA no último episódio. Tema e data
 >   da série saem de `serieAgenda` (`scripts/lib/diaria/serie-vertical.ts`).
 
