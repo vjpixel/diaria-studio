@@ -78,6 +78,7 @@ import {
 } from "./lib/newsletter-backend.ts";
 import { captureStage2Baseline, type CaptureOutcome } from "./lib/editor-request-snapshots.ts";
 import { captureStage1Records, type CaptureStage1Result } from "./lib/stage1-funnel.ts";
+import { repeatJudgePending } from "./lib/stage1-repeat-pending.ts";
 import { ensureHandoffClosed } from "./lib/session-handoff.ts";
 import { ensureClariceGateWarnedOnSentinel } from "./lib/stage4-clarice-gate-banner.ts";
 import type { RunLogEvent } from "./lib/run-log.ts";
@@ -659,6 +660,15 @@ export function runSentinelCli(argv: string[], cwd: string): void {
       // layout padrão da diária (sem --dir custom, editionId AAMMDD de 6
       // dígitos) — ver docstring de checkStageInvariantsForWrite.
       const editionIsAammdd = /^\d{6}$/.test(args.edition);
+      // #18004: sem bypass — o conserto é rodar a fase, não há falso-positivo.
+      if (step === 1 && repeatJudgePending(editionDir)) {
+        console.error(
+          `[error] sentinel step 1 NÃO escrito — há pares de repetição sem julgamento. Rode o agente dedup-judge ` +
+            `com pairs_path=${editionDir}/_internal/01-repeat-pairs.json out_path=${editionDir}/_internal/01-repeat-verdicts.json ` +
+            `e depois: npx tsx scripts/stage-1-run.ts --phase post-judge --edition ${args.edition} (#18004).`,
+        );
+        process.exit(1);
+      }
       if (!args.dir && editionIsAammdd) {
         // #7963: gate SEM bypass — outputs citando o artefato legado da Beehiiv
         // é sempre um erro de contabilidade (ver docstring de

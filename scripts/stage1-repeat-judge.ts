@@ -18,7 +18,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { readPublishedUrls } from "./check-highlight-themes.ts";
 import { extractCompanyMentionsFromUrl } from "./dedup-intra-edition.ts";
@@ -28,11 +28,12 @@ import { readPastStoryItems } from "./lib/invariant-checks/stage-4/repeticao.ts"
 import { isOfficialLancamentoUrl } from "./lib/launch-heuristics.ts";
 import { isEditorPinned } from "./lib/pool-quality.ts";
 import { SAME_FACT_REMOVABLE_KINDS } from "./lib/same-fact-check.ts";
+import { REPEAT_APPLIED_REL, REPEAT_PAIRS_REL } from "./lib/stage1-repeat-pending.ts";
 import { oneLine, readJsonOrNull, validateVerdicts, type DedupPair, type DedupSide } from "./lib/stage4-dedup.ts";
 import { canonicalize } from "./lib/url-utils.ts";
 refuseDryRunEntrypoint(import.meta.url, "stage1-repeat-judge.ts");
 
-export const PAIRS_REL = "_internal/01-repeat-pairs.json";
+export const PAIRS_REL = REPEAT_PAIRS_REL;
 export const VERDICTS_REL = "_internal/01-repeat-verdicts.json";
 const REMOVED_REL = "_internal/01-same-fact-removed.json";
 
@@ -134,6 +135,7 @@ export function prepare(editionDir: string) {
   const pairs = buildRepeatPairs(approved, themeCheck, pastLookup(editionDir));
   const pairs_id = createHash("sha256").update(JSON.stringify(pairs)).digest("hex").slice(0, 16);
   const pairs_path = resolve(editionDir, PAIRS_REL);
+  rmSync(resolve(editionDir, REPEAT_APPLIED_REL), { force: true });
   writeFileSync(pairs_path, JSON.stringify({ pairs_id, pairs }, null, 2), "utf8");
   return { needs_agent: pairs.length > 0, pairs: pairs.length, pairs_path, out_path: resolve(editionDir, VERDICTS_REL) };
 }
@@ -141,8 +143,13 @@ export function prepare(editionDir: string) {
 export function apply(editionDir: string): { ok: boolean; removed: number; reason?: string } {
   const list = readJsonOrNull<{ pairs_id: string; pairs: DedupPair[] }>(resolve(editionDir, PAIRS_REL));
   if (!list) return { ok: false, removed: 0, reason: "lista de pares ausente" };
+  const markApplied = () =>
+    writeFileSync(resolve(editionDir, REPEAT_APPLIED_REL), JSON.stringify({ pairs_id: list.pairs_id }), "utf8");
   const check = validateVerdicts(list, readJsonOrNull(resolve(editionDir, VERDICTS_REL)));
-  if (!check.ok) return { ok: false, removed: 0, reason: check.reason };
+  if (!check.ok) {
+    markApplied();
+    return { ok: false, removed: 0, reason: check.reason };
+  }
 
   const hits = new Map<string, { pair: DedupPair; repeats: string }>();
   // Item com vários pares: basta um `repeticao` (um fato já publicado basta).
@@ -179,6 +186,7 @@ export function apply(editionDir: string): { ok: boolean; removed: number; reaso
     writeFileSync(logPath, JSON.stringify({ removed: [...entries.values()] }, null, 2), "utf8");
     writeFileSync(approvedPath, JSON.stringify(approved, null, 2), "utf8");
   }
+  markApplied();
   return { ok: true, removed: removed.length };
 }
 

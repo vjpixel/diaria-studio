@@ -1,9 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply, buildRepeatPairs, pastLookup, prepare } from "../scripts/stage1-repeat-judge.ts";
+import { repeatJudgePending } from "../scripts/lib/stage1-repeat-pending.ts";
+import { runSentinelCli } from "../scripts/pipeline-sentinel.ts";
 
 // Itens reais da edição 261231.
 const G = "https://canaltech.com.br/inteligencia-artificial/hackers-invadem-google/";
@@ -156,6 +158,38 @@ describe("stage1-repeat-judge (#18004)", () => {
       allRepeat(dir);
       assert.equal(apply(dir).removed, 3);
       assert.deepEqual(read(dir, "01-same-fact-removed.json").removed.map((r: { url: string }) => r.url), [before.url, G, N, T]);
+    });
+  });
+});
+
+describe("sentinel do Stage 1 só depois do post-judge (#18004)", () => {
+  it("pendente até o apply, mesmo sem vereditos; novo prepare rearma", () => {
+    withEdition((dir) => {
+      assert.equal(repeatJudgePending(dir), true);
+      apply(dir);
+      assert.equal(repeatJudgePending(dir), false);
+      prepare(dir);
+      assert.equal(repeatJudgePending(dir), true);
+    });
+  });
+
+  it("gate 1 humano dispensa o julgamento", () => {
+    withEdition((dir) => {
+      writeFileSync(join(dir, "_internal/.step-1-gate.json"), JSON.stringify({ auto_approved: false }));
+      assert.equal(repeatJudgePending(dir), false);
+    });
+  });
+
+  it("write --step 1 recusa com julgamento pendente, mesmo com --bypass-reason", (t) => {
+    withEdition((dir) => {
+      t.mock.method(process, "exit", (code: number) => { throw new Error(`exit ${code}`); });
+      const errors = t.mock.method(console, "error", () => {});
+      assert.throws(() => runSentinelCli(
+        ["write", "--edition", "261231", "--dir", dir, "--step", "1", "--outputs", "_internal/01-approved.json", "--bypass-reason", "x"],
+        process.cwd(),
+      ), /exit 1/);
+      assert.match(String(errors.mock.calls[0].arguments[0]), /post-judge/);
+      assert.equal(existsSync(join(dir, "_internal/.step-1-done.json")), false);
     });
   });
 });
