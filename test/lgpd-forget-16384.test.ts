@@ -529,7 +529,7 @@ describe("comando de exclusão", () => {
   const emails = new Set([JOAO]);
 
   it("citaEndereco: endereço colado em pontuação casa (#17999)", () => {
-    for (const t of ["...joao@example.com", "joao@example.com_", `${JOAO}...obrigado`, "mailto:joao@example.com", "“joao@example.com”", "meu: joao@example.com.", "'JOAO@example.com'", "(joao@example.com)"]) {
+    for (const t of ["...joao@example.com", "joao@example.com_", `${JOAO}...obrigado`, `oi, ${JOAO}, obrigado`, `${JOAO} - obrigado`, "mailto:joao@example.com", "“joao@example.com”", "meu: joao@example.com.", "'JOAO@example.com'", "(joao@example.com)"]) {
       assert.equal(citaEndereco(t, emails), true, t);
     }
   });
@@ -541,7 +541,7 @@ describe("comando de exclusão", () => {
   });
 
   it("citaEndereco: achado incerto vai para conferir (#17999)", () => {
-    for (const t of ["joao@example.com.test", "joao@example.com.br", "...joao@example.com.test", "o'joao@example.com", "maria/joao@example.com", "maria@joao@example.com", "escrevam...joao@example.com", `escrevam...${JOAO}.Obrigado`, "oi..joao@example.com.br", "_joao@example.com", "-joao@example.com", "+joao@example.com", "o’joao@example.com", "maria‑joao@example.com", "maria​joao@example.com", "maria!!joao@example.com", "maria.'joao@example.com", `${JOAO}-loja.test`]) {
+    for (const t of ["joao@example.com.test", "joao@example.com.br", "...joao@example.com.test", "o'joao@example.com", "maria/joao@example.com", "maria@joao@example.com", "escrevam...joao@example.com", `escrevam...${JOAO}.Obrigado`, "oi..joao@example.com.br", "_joao@example.com", "-joao@example.com", "+joao@example.com", "o’joao@example.com", "maria‑joao@example.com", "maria​joao@example.com", "maria!!joao@example.com", "maria.'joao@example.com", `${JOAO}-loja.test`, `${JOAO}--x.test`, `${JOAO}\u2011br`, `${JOAO}\u200b.br`, `${JOAO}。br`, `maria{${JOAO}`, `maria,${JOAO}`, `maria\ufeff${JOAO}`]) {
       assert.equal(citaEndereco(t, emails), "conferir", t);
     }
     assert.equal(citaEndereco("maria/joao@example.com ou joao@example.com", emails), true);

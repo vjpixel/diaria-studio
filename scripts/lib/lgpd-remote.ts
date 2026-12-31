@@ -358,19 +358,19 @@ async function quizKeysByValue(
 
 /** O que vem antes do endereço: `false` = é o fim de um endereço maior. */
 function antesDoEndereco(antes: string): Casamento {
-  const colado = /\S*$/u.exec(antes)![0];
+  const colado = /[\S\uFEFF]*$/u.exec(antes)![0]; // U+FEFF é invisível, não espaço
   // Nada colado, ou pontuação que não cabe num endereço (`mailto:`, `(`, `"`).
-  if (/(?:^|[:;,<>()[\]{}"“”«»…])$/u.test(colado)) return true;
+  if (/(?:^|[:;<>()[\]"“”«»…])$/u.test(colado)) return true;
   // Só pontuação de frase até o espaço. `_`, `-` e `+` ficam de fora: `_ana@` é um endereço possível.
-  if (/^[.'‘’*!?¡¿]+$/u.test(colado)) return true;
+  if (/^[.,'‘’*!?¡¿]+$/u.test(colado)) return true;
   if (/[\p{L}\p{N}\p{M}][._%+-]?$/u.test(colado)) return false;
   return "conferir";
 }
 
-/** O que vem depois: letra ou número continua o domínio; `.palavra` e `-palavra` podem ser outro domínio. */
+/** O que vem depois: letra ou número continua o domínio; ponto, travessão ou invisível antes de outra palavra podem ser outro domínio. */
 function depoisDoEndereco(depois: string): Casamento {
   if (/^[\p{L}\p{N}\p{M}]/u.test(depois)) return false;
-  return /^(?:[.-][\p{L}\p{N}]|@)/u.test(depois) ? "conferir" : true;
+  return /^(?:@|\p{Cf}|(?:[.。]|\p{Pd}+)[\p{L}\p{N}])/u.test(depois) ? "conferir" : true;
 }
 
 /**
