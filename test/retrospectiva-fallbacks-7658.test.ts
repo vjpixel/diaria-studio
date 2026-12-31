@@ -71,8 +71,8 @@ const kitVazio = (async () =>
 
 describe("#7658 — trecho presente mas NÃO injetável cai na página seca, nunca no completo", () => {
   it("gate de cadastro: serve `renderNoTeaser`, sem vazar a edição", async () => {
-    const env = envComTeaser("article:2026", SEM_BODY, null, "key");
-    const res = await handleGet(new Request("https://retrospectiva.diar.ia.br/2026"), env, kitVazio);
+    const env = envComTeaser("article:aniversario2026", SEM_BODY, null, "key");
+    const res = await handleGet(new Request("https://retrospectiva.diar.ia.br/aniversario2026"), env, kitVazio);
     const body = await res.text();
     assert.equal(res.status, 200);
     assert.notEqual(body, COMPLETO, "a edição completa NUNCA sai por este caminho");
@@ -102,7 +102,7 @@ describe("#7658 — trecho presente mas NÃO injetável cai na página seca, nun
       ALLOWLIST: { async get(): Promise<string | null> { return JSON.stringify([]); } },
       KIT_API_KEY: "key",
     } as unknown as Env;
-    for (const p of ["/2026", "/2607"]) {
+    for (const p of ["/aniversario2026", "/2026", "/2607"]) {
       const res = await handleGet(new Request(`https://retrospectiva.diar.ia.br${p}`), vazio, kitVazio);
       assert.notEqual(await res.text(), COMPLETO, p);
     }
@@ -122,7 +122,7 @@ describe("#7658 — KV estourando no gate de CADASTRO (o de apoio já tinha este
 
     // Assinante ATIVO — passa no gate, mas o conteúdo não pode ser lido.
     const res = await handleGet(
-      new Request("https://retrospectiva.diar.ia.br/2026?email=ativo@x.com"),
+      new Request("https://retrospectiva.diar.ia.br/aniversario2026?email=ativo@x.com"),
       env,
       kitAtivo,
     );

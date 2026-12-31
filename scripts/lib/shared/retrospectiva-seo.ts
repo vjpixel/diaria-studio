@@ -14,8 +14,8 @@
  *
  * ## Os dois produtos NÃO levam o mesmo JSON-LD (#7658/#7715)
  *
- * `/AAMM` é pago (apoio Clube R$10+, #12613) — `isAccessibleForFree: false`,
- * com `hasPart` marcando onde o conteúdo restrito começa. `/AAAA` e
+ * `/AAMM` e a anual só de apoiadores (`/2026`, #18119) são pagos (apoio Clube R$10+, #12613) — `isAccessibleForFree: false`,
+ * com `hasPart` marcando onde o conteúdo restrito começa. As demais `/AAAA` e
  * `/aniversarioAAAA` são gate de CADASTRO grátis, não paywall — `isAccessibleForFree: true`,
  * sem `hasPart` (não há nada "pago" a declarar).
  *

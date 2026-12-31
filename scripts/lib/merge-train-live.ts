@@ -82,6 +82,7 @@ import {
 import { regenerateSnapshot, SNAPSHOT_REPO_PATH } from "./orchestrator-snapshot.ts"; // #16792
 import { evaluatePrChecksGate, isRerunOfGreenChecks, keepLatestPerName, type PrCheckNode } from "./pr-checks-gate.ts";
 import { classifyFfRefusal, discardCollisionsIdenticalToUpstream } from "./git-sync.ts"; // #12223
+import { indexLockNoteFromStderr } from "./git-index-lock.ts"; // #18108
 import type { GitSpawnFn } from "./spawn-types.ts";
 import { extractRemovalDeclaration } from "./pr-removal-declaration.ts"; // #10848
 import { extractPendingDataWrites, type PendingDataWrite } from "./pending-data-writes.ts"; // #12026
@@ -939,7 +940,8 @@ export function syncLocalCheckoutAfterMerge(runner: TrainRunner, baseBranch: str
   // Só vale com o fetch ok: sem ele, `origin/{base}` pode ser o antigo e a
   // igualdade esconderia a falha de rede.
   if (fetch.ok && headMatchesRemote(runner, baseBranch)) return null;
-  return `git pull local falhou: ${errorLine(retried.stderr)}${retried.note}`;
+  const lockNote = indexLockNoteFromStderr(retried.stderr); // #18108
+  return `git pull local falhou: ${errorLine(retried.stderr)}${retried.note}${lockNote ? ` | ${lockNote}` : ""}`;
 }
 
 function headMatchesRemote(runner: TrainRunner, baseBranch: string): boolean {

@@ -2,7 +2,7 @@
  * build-annual-page.ts (#7581)
  *
  * `draft.md` da edição anual → HTML público (trecho + completo) servido pelo
- * worker `anual` (`workers/anual/`) atrás do gate de CADASTRO (Kit) — mesmo
+ * worker `anual` (`workers/anual/`) atrás do gate do path (apoio ou cadastro, #18119) — mesmo
  * papel de `scripts/lib/mensal/build-article-page.ts` (#7580) para o artigo
  * mensal, adaptado a duas diferenças estruturais:
  *
@@ -40,7 +40,7 @@ import { assertNoLegacyBrand, checkLegacyBrand } from "../shared/legacy-brand-gu
  * Mesma disciplina de `TeaserCutError` (build-article-page.ts, #7580): falhar
  * ALTO em vez de publicar um trecho vazio ou o artigo inteiro por engano — um
  * trecho vazio não converte nada, e o artigo inteiro vazando de graça é o
- * pior dos dois mundos (entrega o conteúdo pago sem pedir cadastro).
+ * pior dos dois mundos (entrega o conteúdo sem pedir nada em troca).
  */
 export class AnnualTeaserCutError extends Error {
   readonly slug: string;
@@ -90,7 +90,7 @@ export interface AnnualPage {
 }
 
 /**
- * HTML COMPLETO da edição anual — o que quem passa no gate de cadastro
+ * HTML COMPLETO da edição anual — o que quem passa no gate
  * recebe. `opts` é o mesmo `AnnualRenderOptions` de `renderAnnualEmail`
  * (janela/tipo/imagens) — este módulo não decide nada sobre eles, só
  * encadeia parse → render.
@@ -123,8 +123,8 @@ export function buildAnnualHtml(
  * pipeline de `buildAnnualHtml`, com o markdown já cortado no fim do TEMA 1 —
  * herda a mesma tipografia/layout por construção, sem duplicar renderização.
  *
- * O bloco de conversão (fade + CTA de cadastro) NÃO entra aqui: é montado
- * pelo Worker (`workers/anual/src/render.ts`), onde o CTA já vive — mudar o
+ * O bloco de conversão (fade + CTA de apoio ou cadastro) NÃO entra aqui: é
+ * montado pelo Worker (`workers/retrospectiva/src/`), onde o CTA já vive — mudar o
  * texto do convite não exige reconstruir e republicar todas as edições.
  */
 export function buildAnnualTeaserHtml(draftMd: string, slug: string, opts: AnnualRenderOptions): AnnualPage {

@@ -13,6 +13,8 @@
  * endereço interno em cada salto e pelo IP resolvido, redirect máx. 5, corpo
  * com teto). O texto baixado é DADO NÃO CONFIÁVEL.
  *
+ * Texto cortado ou prévia de paywall saem com exit 0 e `AVISO:` no stderr (#18146).
+ *
  * Exit codes:
  *   0 — texto extraído (e gravado, se --out)
  *   1 — erro de args / URL inválida ou proibida
@@ -180,6 +182,24 @@ export async function fetchSourceText(
   }
 }
 
+/**
+ * #18146: avisos de leitura incompleta. Vão no stderr, porque o stdout é o
+ * texto (ou o caminho do `--out`), e o exit segue 0.
+ */
+export function incompleteReadWarnings(r: { truncated: boolean; paywall: PaywallPreviewResult }): string[] {
+  const out: string[] = [];
+  if (r.truncated) {
+    out.push("AVISO: texto CORTADO no teto de leitura; o fim da página não foi lido.");
+  }
+  if (r.paywall.completeness === "preview") {
+    out.push(
+      `AVISO: PRÉVIA de paywall (${r.paywall.words} palavras; sinais: ${r.paywall.signals.join(", ")}); ` +
+        "o artigo inteiro não foi lido.",
+    );
+  }
+  return out;
+}
+
 async function main(): Promise<number | void> {
   const { values, positional } = parseArgs(process.argv.slice(2));
   const url = positional[0];
@@ -199,6 +219,7 @@ async function main(): Promise<number | void> {
   } else {
     console.log(r.text);
   }
+  for (const w of incompleteReadWarnings(r)) console.error(`[fetch-source-text] ${w} (${url})`);
 }
 
 if (isMainModule(import.meta.url)) {

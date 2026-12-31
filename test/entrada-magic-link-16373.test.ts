@@ -138,7 +138,7 @@ describe("resolveEntradaAlvo (#16373)", () => {
     assert.deepEqual(resolveEntradaAlvo("/2611"), { path: "/2611", allowlistKey: "emails", conteudoKey: "article:2611" });
     assert.equal(resolveEntradaAlvo("/manual-de-bolso/2611.pdf")?.path, "/manual-de-bolso/2611");
     assert.equal(resolveEntradaAlvo("/claude-em-dia/261220")?.allowlistKey, "emails-manual-de-bolso");
-    assert.equal(resolveEntradaAlvo("/2026"), null);
+    assert.equal(resolveEntradaAlvo("/aniversario2026"), null);
     assert.equal(resolveEntradaAlvo("/"), null);
   });
 });
@@ -366,7 +366,7 @@ describe("POST do link mágico (#16373)", () => {
   it("com secret, o worker aceita o POST e as páginas de entrada têm o form", async () => {
     const e = env();
     assert.equal((await worker.fetch(post("/2611", "lixo"), e)).status, 303);
-    assert.equal((await worker.fetch(post("/2026", "lixo"), e)).status, 405);
+    assert.equal((await worker.fetch(post("/aniversario2026", "lixo"), e)).status, 405);
     for (const path of ["/2611", "/manual-de-bolso/2611", "/claude-em-dia/261220"]) {
       const html = await (await handleGet(new Request(`${HOST}${path}?entrar=1`), e)).text();
       assert.ok(html.includes(`<form method="POST" action="${path}">`), path);

@@ -67,15 +67,6 @@ export const SYSTEMD_ALARM_EXTRA_UNITS: readonly SystemdAlarmExtraUnit[] = [
       "timer 11:00 UTC no 300, roda a partir de ~/diaria-studio com o .env e o OAuth do Gmail daqui; " +
       "falha por token da Meta vencido, Hotmart fora ou OAuth revogado ficava sem aviso (#15181)",
   },
-  {
-    // #16565: glob para o nome da unit no 300 não entrar no repo (e sobreviver a renomeá-la lá).
-    unit: "cobranca-*.service",
-    priority: "P3",
-    reason:
-      "cobrança por e-mail a cada 3 dias (script em ~/bin, fora do repo), timer 10:00 BRT no 300; " +
-      "falha do OAuth do Gmail ou do gh parava a cobrança sem aviso. Temporária: sai daqui junto com as " +
-      "units quando a #13742 e a #13373 fecharem (#16252)",
-  },
   // #16569: tarefas únicas do 300, scripts fora do repo. Saem daqui junto com
   // as units depois que a de 05/02/2027 rodar.
   {

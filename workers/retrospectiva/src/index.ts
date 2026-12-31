@@ -7,7 +7,8 @@
  *   | path               | conteúdo                  | gate            |
  *   |--------------------|---------------------------|-----------------|
  *   | `/AAMM`            | Retrospectiva do Mês      | apoio R$10+     |
- *   | `/AAAA`            | retrospectiva anual       | cadastro grátis |
+ *   | `/2026` (#18119)   | retrospectiva anual       | apoio R$10+     |
+ *   | `/AAAA` (demais)   | retrospectiva anual       | cadastro grátis |
  *   | `/aniversarioAAAA` | retrospectiva de aniversário | cadastro grátis |
  *
  * Antes do #7658 eram dois Workers com dois esquemas de URL
@@ -36,7 +37,8 @@
  *     (o nome do gate é histórico; o Clube entrou no #12613)
  *     no KV (`ALLOWLIST["emails"]`, populada por
  *     `scripts/build-apoiador-allowlist.ts`), `gate-apoio.ts` +
- *     `render-mensal.ts`.
+ *     `render-mensal.ts`. Vale para `/AAMM` e para a anual que
+ *     `classifyRetrospectivaPath` marcar assim (`/2026`, #18119).
  *
  * Os dois são **fail-closed**: qualquer ambiguidade (KV fora do ar, Kit
  * indisponível, allowlist corrompida, e-mail ausente) nunca serve a edição
@@ -153,7 +155,7 @@ export interface Env {
    *  distingue mensal de anual pelo próprio formato do path. */
   ARTICLES: KVNamespace;
   /** Allowlists de e-mails de apoiadores — um namespace, duas chaves (JSON array
-   *  cada): `emails` (Clube/Conselho/Núcleo, gate de `/AAMM`) e
+   *  cada): `emails` (Clube/Conselho/Núcleo, gate de `/AAMM` e de `/2026`) e
    *  `emails-manual-de-bolso` (só Conselho e Núcleo, gate do Manual de Bolso, #14545). */
   ALLOWLIST?: KVNamespace;
   /** Rate-limit do gate por IP. Opcional — ausência nunca bloqueia a request,
@@ -407,7 +409,7 @@ function injectSeo(
 /** Página servida a quem NÃO passou no gate de CADASTRO (sem e-mail,
  *  não-cadastrado, OU falha de verificação — anti-probing).
  *
- *  `/AAAA` e `/aniversarioAAAA` são gate de CADASTRO grátis, não paywall
+ *  As anuais de cadastro e `/aniversarioAAAA` são gate de CADASTRO grátis, não paywall
  *  (#7658/#7715) — `isAccessibleForFree: true`, sem `hasPart` (#7720). */
 async function cadastroTeaserResponse(env: Env, path: string, canonical: string): Promise<Response> {
   const teaser = await loadArticleTeaser(env, path);
@@ -485,7 +487,7 @@ async function handleCadastro(
  * quem já apoia (`?entrar=1`), e mostrá-lo como primeira tela troca a página
  * que VENDE por um campo de login — inversão que o #7580 tratou de desfazer.
  *
- * `/AAMM` é o produto PAGO do domínio (apoio Clube R$10+, #12613) — JSON-LD leva
+ * `/AAMM` e `/2026` (#18119) são o conteúdo PAGO (apoio Clube R$10+, #12613) — JSON-LD leva
  * `isAccessibleForFree: false` + `hasPart` marcando `#retrospectiva-paywall`
  * (#7720, ver `retrospectiva-seo.ts` sobre por que esse selector, não o texto
  * pago em si — que nunca chega neste HTML).

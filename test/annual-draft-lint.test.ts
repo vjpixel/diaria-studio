@@ -135,7 +135,7 @@ describe("guardrail de render", () => {
 });
 
 describe("seções que a anual não tem", () => {
-  for (const label of ["USE MELHOR", "RADAR", "É IA?"]) {
+  for (const label of ["USE MELHOR", "RADAR", "É IA?", "O QUE MUDOU"]) {
     it(`"${label}" reprova`, () => {
       const r = lintAnnualDraft(draft({ extra: `**${label}**\n\nAlgum conteúdo.\n` }), "aniversario");
       assert.equal(r.ok, false);
@@ -234,14 +234,6 @@ describe("contagem de caracteres", () => {
 });
 
 describe("#18125: a seção O que mudou foi cortada", () => {
-  const com = draft().replace("**PREVISÕES**", "**O QUE MUDOU**\n\nContraste.\n\n**PREVISÕES**");
-
-  it("draft com a seção reprova", () => {
-    const r = lintAnnualDraft(com, "aniversario");
-    assert.equal(r.ok, false);
-    assert.ok(r.errors.some((e) => e.includes('"O QUE MUDOU" não existe')), r.errors.join("; "));
-  });
-
   it("em caixa mista dentro de PREVISÕES também reprova (não vira título de previsão)", () => {
     const md = draft().replace("**PARA ENCERRAR**", "**O que mudou**\n\nContraste.\n\n**PARA ENCERRAR**");
     const r = lintAnnualDraft(md, "aniversario");

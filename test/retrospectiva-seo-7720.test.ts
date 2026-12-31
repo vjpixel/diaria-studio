@@ -242,7 +242,7 @@ describe("#7720 — /AAMM (mensal, paywall Mantenedor) leva isAccessibleForFree:
 });
 
 describe("#7720 — /AAAA e /aniversarioAAAA (cadastro grátis) levam isAccessibleForFree: true, sem hasPart", () => {
-  for (const slug of ["2026", "aniversario2026"]) {
+  for (const slug of ["2025", "aniversario2026"]) {
     it(`${slug}: 3 sinais presentes, JSON-LD sem hasPart`, async () => {
       const articles: MockKV = new Map([[`article:${slug}:teaser`, ANUAL_TEASER]]);
       const env = makeCadastroEnv(articles);
