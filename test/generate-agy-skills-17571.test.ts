@@ -34,3 +34,20 @@ test("regra do agy cabe no limite de 24 KB e entra sempre", () => {
   assert.ok(statSync(p).size < 24_000);
   assert.match(readFileSync(p, "utf8"), /^---\r?\ntrigger: always_on\r?\n---/);
 });
+
+const agySkill = (n: string) => readFileSync(join(ROOT, ".agents/skills", `${n}-agy`, "SKILL.md"), "utf8");
+
+test("carrossel no agy entrega a prévia embutida por file:// (#18036)", () => {
+  assert.match(agySkill("diaria-carrossel"), /file:\/\/[^\n]*embedded\.url/);
+});
+
+test("gate 4 no agy entrega os dois HTML embutidos por file:// (#18024)", () => {
+  assert.match(agySkill("diaria-4-revisao"), /file:\/\/[^\n]*newsletter-final-embedded\.html[^\n]*social-preview-embedded\.html/);
+});
+
+test("conversa nova pós-gate só a pedido do editor, com fallback manual (#18038)", () => {
+  const s = agySkill("diaria-edicao");
+  assert.match(s, /SÓ quando o editor[^\n]*pedir para seguir/);
+  assert.match(s, /ANTIGRAVITY_LS_ADDRESS[^\n]*CreateConversation[^\n]*conversation:\/\/<id>/);
+  assert.match(s, /Sem a variável[^\n]*abrir numa conversa nova/);
+});

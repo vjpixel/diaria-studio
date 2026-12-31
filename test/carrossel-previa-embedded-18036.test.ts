@@ -1,0 +1,37 @@
+import { after, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { embedPreview, writeEmbeddedPreview } from "../scripts/carrossel-previa-embedded.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "previa-embedded-"));
+for (const f of ["a.jpg", "capa.jpg"]) writeFileSync(join(dir, f), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+const HTML = `<h1>x</h1><ol><li><img src="a.jpg" alt="um"></li><li><video src="b.mp4" poster="a.jpg" muted playsinline preload="metadata" aria-label="dois"></video></li></ol><video class="unico" src="c.mp4" poster="capa.jpg" controls aria-label="tres"></video>`;
+
+describe("previa-embedded.html (#18036)", () => {
+  it("embute imagens e posters, e diz qual vídeo não toca", () => {
+    const r = embedPreview(HTML, dir);
+    assert.equal(r.html.match(/src="data:image\/jpeg;base64,/g)?.length, 3);
+    assert.doesNotMatch(r.html, /<video|(src|poster)="[^"]*\.(jpg|mp4)"/);
+    assert.deepEqual(r.videos_fora, ["b.mp4", "c.mp4"]);
+    assert.match(r.html, /O vídeo c\.mp4 não toca neste arquivo/);
+    assert.deepEqual(r.ausentes, []);
+  });
+
+  it("imagem ausente vira falha visível, sem src quebrado", () => {
+    const r = embedPreview(`<img src="sumiu.jpg" alt="x">`, dir);
+    assert.deepEqual(r.ausentes, ["sumiu.jpg"]);
+    assert.match(r.html, /role="alert".*FALHA: imagem sumiu\.jpg/);
+    assert.doesNotMatch(r.html, /<img/);
+  });
+
+  it("grava o arquivo, devolve o link file:// e mostra o item fora da prévia", () => {
+    const r = writeEmbeddedPreview(dir, HTML, ["d2: slide 3 <ausente>"]);
+    assert.match(r.url, /^file:\/\/.*previa-embedded\.html$/);
+    assert.ok(existsSync(r.arquivo));
+    assert.match(readFileSync(r.arquivo, "utf8"), /<\/h1><p role="alert"><strong>FALHA: fora da prévia: d2: slide 3 &lt;ausente&gt;/);
+  });
+});
