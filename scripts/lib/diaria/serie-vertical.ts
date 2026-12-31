@@ -322,13 +322,12 @@ export function episodeAuthorizedSlug(authorizedSlugs: Iterable<string>, preset:
 /**
  * Pure (#18118): horários reservados pelas datas prometidas dos episódios que
  * ainda não têm corte autorizado; a escolha automática de outro vertical os pula.
- * `at` (`--at`, #18182) substitui o horário do preset: é nele que o episódio sai.
  */
-export function promisedReservations(presets: readonly SeriePreset[], authorizedSlugs: readonly string[], at?: string): { slug: string; date: string; at: string }[] {
+export function promisedReservations(presets: readonly SeriePreset[], authorizedSlugs: readonly string[]): { slug: string; date: string; at: string }[] {
   return presets.flatMap((p) =>
     Object.keys(p.episodios).map(Number).flatMap((n) => {
       const date = episodeDate(p, n);
-      return date === null || episodeAuthorizedSlug(authorizedSlugs, p, n) ? [] : [{ slug: episodeCorteSlug(p, n), date, at: at ?? p.horarios[0]! }];
+      return date === null || episodeAuthorizedSlug(authorizedSlugs, p, n) ? [] : [{ slug: episodeCorteSlug(p, n), date, at: p.horarios[0]! }];
     }),
   );
 }
@@ -371,7 +370,9 @@ export function lateEpisodeSlots(input: {
   replanejar?: { serie: string; episodio: number };
 }): Map<string, { date: string; at: string }> {
   const { aammdd: today, minutes } = brtNow(input.now);
-  const taken = [...input.occupied, ...promisedReservations(input.presets, input.authorizedSlugs, input.at)];
+  // #18182: com `--at`, o prometido que já tem vídeo sai no `--at`, e é lá que a reserva dele fica.
+  const reservas = promisedReservations(input.presets, input.authorizedSlugs).map((r) => (input.at !== undefined && input.prontos.has(r.slug) ? { ...r, at: input.at } : r));
+  const taken = [...input.occupied, ...reservas];
   const pendentes = input.presets.flatMap((p, ordem) =>
     Object.keys(p.episodios).map(Number).flatMap((n) => {
       const prometida = episodeDate(p, n);
@@ -425,11 +426,9 @@ export function lateEpisodeAviso(input: {
   assumido: boolean;
   authorizedSlugs: readonly string[];
   occupied: readonly (GradeSlot & { slug: string })[];
-  /** `--at`: o horário em que os prometidos saem. */
-  horarioPrometidos?: string;
 }): string {
   const today = brtNow(input.now).aammdd;
-  const prometidos = promisedReservations([input.preset], input.authorizedSlugs, input.horarioPrometidos).filter((r) => r.date >= today);
+  const prometidos = promisedReservations([input.preset], input.authorizedSlugs).filter((r) => r.date >= today);
   const depois = [...input.occupied, ...prometidos].flatMap((c) => {
     const k = serieEpisodeOfSlug(c.slug, input.preset);
     return k !== null && k > input.episodio && slotIsAfter(input.date, input.at, c) ? [k] : [];

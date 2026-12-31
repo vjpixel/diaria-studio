@@ -241,15 +241,23 @@ if (process.env.FAKE_CONFIG) { const ler = fs.readFileSync; fs.readFileSync = (p
   /** Nenhum par de itens da fila no mesmo (data, horário). */
   const semChoque = (itens: { date: string; at: string }[]) => assert.equal(new Set(itens.map((i) => `${i.date} ${i.at}`)).size, itens.length, JSON.stringify(itens));
 
-  it("#18182: com --at, a data prometida reserva o horário do --at (fila e plano)", () => {
+  it("#18182: com --at, o prometido com vídeo reserva o horário do --at (fila e plano)", () => {
     const c = cenario();
     c.episodio(SLUG, "Agentes", 1);
     c.episodio(SLUG, "Robos", 3);
     const tarde = "2027-01-11T20:00:00Z"; // 17:00 BRT
     const itens = c.cli(tarde, "--at", "12:00").itens;
     semChoque(itens);
-    assert.deepEqual(itens.map((i: { episodio: number; date: string; at: string }) => [i.episodio, i.date, i.at]).sort(), [[1, "270118", "12:00"], [3, "270112", "12:00"]]);
-    for (const out of planoEFila(c, tarde, 1, "--at", "12:00")) assert.deepEqual([out.date, out.at], ["270118", "12:00"]);
+    assert.deepEqual(itens.map((i: { episodio: number; date: string; at: string }) => [i.episodio, i.date, i.at]).sort(), [[1, "270113", "12:00"], [3, "270112", "12:00"]]);
+    for (const out of planoEFila(c, tarde, 1, "--at", "12:00")) assert.deepEqual([out.date, out.at], ["270113", "12:00"]);
+  });
+
+  it("#18182: prometido sem vídeo não muda o horário de série sem data com --at (fila e plano)", () => {
+    const c = cenario();
+    c.episodio("ia-em-1-minuto", "Agentes");
+    const dia10 = "2027-01-10T13:00:00Z"; // 10:00 BRT
+    const plano = c.cli(dia10, "--serie", "ia-em-1-minuto", "--episodio", "1", "--at", "12:00");
+    for (const out of [plano, c.cli(dia10, "--at", "12:00").itens[0]]) assert.deepEqual([out.date, out.at], ["270110", "12:00"]);
   });
 
   it("#18182: vencido sem vídeo pronto não segura horário (fila e plano)", () => {

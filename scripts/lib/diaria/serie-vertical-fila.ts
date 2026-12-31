@@ -472,7 +472,7 @@ export function buildVerticalQueue(input: {
       : nextQueueSlot({ grade, after: fixa ? null : cursor, from: fixa ?? from, now: input.now, taken });
     if (prometida !== null && prometida < today) {
       const preset = input.series[c.fonte]!.preset;
-      const aviso = lateEpisodeAviso({ now: input.now, preset, episodio: c.episodio!, date, at, assumido: pula, authorizedSlugs: [...input.published.slugs], occupied: input.occupied ?? [], horarioPrometidos: input.at });
+      const aviso = lateEpisodeAviso({ now: input.now, preset, episodio: c.episodio!, date, at, assumido: pula, authorizedSlugs: [...input.published.slugs], occupied: input.occupied ?? [] });
       c.avisos = [...c.avisos, aviso];
     }
     let slug = c.slug;
