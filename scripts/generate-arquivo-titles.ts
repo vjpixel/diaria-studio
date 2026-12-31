@@ -56,6 +56,7 @@ import {
   type PublishDateOverridesResult,
 } from "./lib/beehiiv-publish-date.ts";
 import { deriveDek } from "./lib/site-archive-pages.ts";
+import { correctPublishedPost } from "./lib/shared/edition-cache-reader.ts";
 // #14001: o shape do post cru vive em lib (também lido por `lib/hub-sources.ts`
 // e pelos checks de staleness) — reexportado aqui para os importadores de sempre.
 import type { RawCachedPost } from "./lib/raw-cached-post.ts";
@@ -211,7 +212,8 @@ function loadRawPosts(): RawCachedPost[] {
   const posts: RawCachedPost[] = [];
   for (const f of files) {
     try {
-      posts.push(JSON.parse(readFileSync(resolve(POSTS_DIR, f), "utf8")));
+      // #18126: o cache guarda o texto como foi enviado; o dek precisa da correção.
+      posts.push(correctPublishedPost(JSON.parse(readFileSync(resolve(POSTS_DIR, f), "utf8"))));
     } catch (e) {
       process.stderr.write(
         `[generate-arquivo-titles] ⚠ falha ao parsear ${f}: ${e instanceof Error ? e.message : e}\n`,
