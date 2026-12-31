@@ -26,7 +26,11 @@
  *   npx tsx scripts/publish-annual-kit.ts --slug 2026-aniversario
  *   npx tsx scripts/publish-annual-kit.ts --slug 2026-aniversario --send-test
  *
- * Exit codes: 0 ok · 1 uso/erro · 3 lint crítico · 7 assunto vazio.
+ * Página que exige apoio (#18171): o e-mail completo é recusado; só
+ * `--dry-run` roda, com aviso.
+ *
+ * Exit codes: 0 ok · 1 uso/erro · 3 lint crítico · 4 página só para apoiadores ·
+ * 7 assunto vazio.
  */
 
 import "dotenv/config";
@@ -49,6 +53,7 @@ import { filterPublicEditionsWithWarning, loadUnifiedEditionCache } from "./lib/
 import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts";
 import { lintAnnualDraft } from "./lint-annual-draft.ts";
 import { tipoFromSlug, type AnnualTipo } from "./lib/anual/annual-window.ts";
+import { anualPathFromSlug, classifyRetrospectivaPath } from "./lib/shared/retrospectiva-path.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -119,6 +124,20 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
     log("uso: --slug 2026-aniversario [--dry-run] [--send-test]");
     process.exitCode = 1;
     return;
+  }
+
+  // #18171: o e-mail leva o texto inteiro à base toda, com página pública no
+  // Kit. Vem antes de qualquer chamada de rede.
+  if (classifyRetrospectivaPath(`/${anualPathFromSlug(slug)}`)?.gate === "apoio-mantenedor") {
+    const motivo =
+      `a página de ${slug} é só para apoiadores, e o e-mail completo entregaria o texto a toda a base ` +
+      "(o modo curto é a #18120)";
+    if (!dryRun) {
+      log(`recusado, nada foi enviado ao Kit: ${motivo}.`);
+      process.exitCode = 4;
+      return;
+    }
+    log(`aviso: ${motivo}; o dry-run só grava o preview local.`);
   }
 
   const platformConfig = JSON.parse(readFileSync(resolve(rootDir, "platform.config.json"), "utf8"));

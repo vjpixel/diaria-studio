@@ -333,10 +333,106 @@ export function slotOccupants(cortes: readonly (GradeSlot & { slug: string })[],
   return [...new Set(cortes.filter((c) => c.slug !== exceptSlug && c.date === date && (c.at === null || c.at === at)).map((c) => c.slug))];
 }
 
-/** Pure (#18118): avisos do gate quando a data prometida já passou ou o horário de hoje já passou. */
+/**
+ * Pure (#18170): a "grade geral" dos verticais: os horários de
+ * `vertical_por_rede` e de todas as séries, em ordem.
+ */
+export function generalGrade(defaults: readonly string[], presets: readonly SeriePreset[]): string[] {
+  return [...new Set([...defaults, ...presets.flatMap((p) => p.horarios)])].sort();
+}
+
+/**
+ * Pure (#18170): horário de cada episódio atrasado (data prometida anterior a
+ * hoje, sem corte autorizado), por slug do corte. Do mais antigo ao mais novo,
+ * cada um no primeiro dia com horário livre: primeiro a grade da série, depois a
+ * grade geral. Não usa o cursor dos outros verticais; a ordem dentro da série é
+ * mantida. Plano e fila chamam esta mesma função, por isso propõem o mesmo
+ * horário. `at` (`--at`) substitui as duas grades. `replanejar` entra como
+ * pendente mesmo com corte autorizado.
+ */
+export function lateEpisodeSlots(input: {
+  now: Date;
+  presets: readonly SeriePreset[];
+  geral: readonly string[];
+  authorizedSlugs: readonly string[];
+  occupied: readonly (GradeSlot & { slug: string })[];
+  at?: string;
+  replanejar?: { serie: string; episodio: number };
+}): Map<string, { date: string; at: string }> {
+  const { aammdd: today, minutes } = brtNow(input.now);
+  const taken = [...input.occupied, ...promisedReservations(input.presets, input.authorizedSlugs)];
+  const pendentes = input.presets.flatMap((p, ordem) => {
+    const feitos = new Set(input.authorizedSlugs.map((s) => serieEpisodeOfSlug(s, p)));
+    return Object.keys(p.episodios).map(Number).flatMap((n) => {
+      const prometida = episodeDate(p, n);
+      const replan = input.replanejar?.serie === p.slug && input.replanejar.episodio === n;
+      return prometida !== null && prometida < today && (replan || !feitos.has(n)) ? [{ p, ordem, n, prometida }] : [];
+    });
+  });
+  pendentes.sort((a, b) => a.prometida.localeCompare(b.prometida) || a.ordem - b.ordem || a.n - b.n);
+  const out = new Map<string, { date: string; at: string }>();
+  const ultimoDaSerie = new Map<string, GradeSlot>();
+  for (const { p, n } of pendentes) {
+    // Depois do atrasado anterior da série e de episódio menor já agendado mais à frente.
+    const antes: GradeSlot[] = input.occupied.filter((c) => {
+      const k = serieEpisodeOfSlug(c.slug, p);
+      return k !== null && k < n;
+    });
+    const anterior = ultimoDaSerie.get(p.slug);
+    if (anterior) antes.push(anterior);
+    const grade = input.at !== undefined ? [input.at] : [...new Set([...p.horarios, ...input.geral])];
+    let slot: { date: string; at: string } | null = null;
+    let d = today;
+    for (let i = 0; i < GRADE_MAX_DAYS && !slot; i++, d = addDaysAammdd(d, 1)) {
+      const livre = grade.find(
+        (at) =>
+          !(d === today && minutes + SERIE_MIN_LEAD_MINUTES > hhmmMinutes(at)) &&
+          antes.every((a) => slotIsAfter(d, at, a)) &&
+          !slotOccupants(taken, d, at, "").length,
+      );
+      if (livre) slot = { date: d, at: livre };
+    }
+    if (!slot) throw new Error(`grade ${grade.join(", ")} sem horário livre em ${GRADE_MAX_DAYS} dias`);
+    const slug = episodeCorteSlug(p, n);
+    out.set(slug, slot);
+    taken.push({ slug, ...slot });
+    ultimoDaSerie.set(p.slug, slot);
+  }
+  return out;
+}
+
+/**
+ * Pure (#18170): aviso do gate do episódio atrasado; diz depois de quais
+ * episódios posteriores (autorizados, ou prometidos de hoje em diante) ele sai.
+ */
+export function lateEpisodeAviso(input: {
+  now: Date;
+  preset: SeriePreset;
+  episodio: number;
+  date: string;
+  at: string;
+  /** Horário escolhido automaticamente (sem `--date`). */
+  assumido: boolean;
+  authorizedSlugs: readonly string[];
+  occupied: readonly (GradeSlot & { slug: string })[];
+}): string {
+  const today = brtNow(input.now).aammdd;
+  const prometidos = promisedReservations([input.preset], input.authorizedSlugs).filter((r) => r.date >= today);
+  const depois = [...input.occupied, ...prometidos].flatMap((c) => {
+    const k = serieEpisodeOfSlug(c.slug, input.preset);
+    return k !== null && k > input.episodio && slotIsAfter(input.date, input.at, c) ? [k] : [];
+  });
+  const lista = [...new Set(depois)].sort((a, b) => a - b).map((k) => `#${k}`);
+  return (
+    `episódio #${input.episodio} atrasado: data prometida ${episodeDate(input.preset, input.episodio)} já passou` +
+    (input.assumido ? `: assumido ${input.date} ${input.at}` : "") +
+    (lista.length ? `; vai sair depois do(s) episódio(s) ${lista.join(", ")}` : "")
+  );
+}
+
+/** Pure (#18118): aviso do gate quando o horário de hoje (data prometida) já passou. */
 export function promisedSlotAvisos(prometida: string, at: string, now: Date): string[] {
   const { aammdd, minutes } = brtNow(now);
-  if (prometida < aammdd) return [`data prometida ${prometida} já passou: assumido o próximo horário livre`];
   if (prometida === aammdd && minutes + SERIE_MIN_LEAD_MINUTES > hhmmMinutes(at)) return [`${at} de hoje (data prometida) já passou ou está a menos de ${SERIE_MIN_LEAD_MINUTES} min: horário passado sai na hora`];
   return [];
 }

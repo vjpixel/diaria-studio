@@ -29,7 +29,8 @@
  *    hoje já passaram, sai na hora (o editor pediu "publica o de hoje"), com
  *    aviso; não pula para amanhã. #18118: sem `--date`, a escolha pula horário
  *    ocupado e data prometida; episódio com `data` no preset fica na data dele
- *    (enquanto não venceu) e nunca move o cursor dos demais.
+ *    (enquanto não venceu) e nunca move o cursor dos demais. Vencido (#18170),
+ *    vai para o primeiro horário livre a partir de agora (`lateEpisodeSlots`).
  *
  * Trio incompleto (falta uma rede) ou ambíguo (dois no mesmo V) fica fora da
  * fila, em `fora`, com o motivo, para o gate mostrar. Export sem versão
@@ -49,6 +50,9 @@ import {
   brtNow,
   episodeCorteSlug,
   episodeDate,
+  generalGrade,
+  lateEpisodeAviso,
+  lateEpisodeSlots,
   normalizeTema,
   parseEpisodeIndex,
   pickSerieExports,
@@ -298,6 +302,8 @@ export function buildVerticalQueue(input: {
   occupied?: readonly (GradeSlot & { slug: string })[];
   /** #18118: datas prometidas sem corte autorizado (`promisedReservations`); a escolha automática as pula. */
   reserved?: readonly (GradeSlot & { slug: string })[];
+  /** #18170: presets de todas as séries, para o horário dos atrasados (default: os de `series`). */
+  presets?: readonly SeriePreset[];
   /** Sobrescreve o horário do preset (`--at`). */
   at?: string;
   /** Sobrescreve o 1º dia da fila (`--date`). */
@@ -394,13 +400,27 @@ export function buildVerticalQueue(input: {
   };
   // #18118: sem --date, a escolha pula o ocupado, o reservado e os itens em data fixa da própria fila.
   const pula = input.startDate === undefined;
+  // #18170: atrasados têm horário próprio, calculado como no plano de um vertical.
+  const presets = input.presets ?? input.series.map((s) => s.preset);
+  const atrasados = pula
+    ? lateEpisodeSlots({
+        now: input.now,
+        presets,
+        geral: generalGrade(input.cfg.horarios, presets),
+        authorizedSlugs: [...input.published.slugs],
+        occupied: input.occupied ?? [],
+        at: input.at,
+      })
+    : new Map<string, { date: string; at: string }>();
   const tomados = pula
     ? [
         ...(input.occupied ?? []),
         ...(input.reserved ?? []),
         ...ordered.flatMap((c) => {
           const date = fixaDe(c);
-          return date ? [{ slug: c.slug!, date, at: gradeDe(c)[0]! }] : [];
+          if (date) return [{ slug: c.slug!, date, at: gradeDe(c)[0]! }];
+          const atrasado = c.slug ? atrasados.get(c.slug) : undefined;
+          return atrasado ? [{ slug: c.slug!, ...atrasado }] : [];
         }),
       ]
     : [];
@@ -409,12 +429,17 @@ export function buildVerticalQueue(input: {
     // #18118: episódio com data prometida fica nela e não move o cursor dos demais.
     const prometida = prometidaDe(c);
     const fixa = fixaDe(c);
-    if (prometida !== null && !fixa) {
-      const vencida = `data prometida ${prometida} já passou${pula ? ": assumido o próximo horário livre" : ""}`;
-      c.avisos = [...c.avisos, prometida < today ? vencida : `--date explícito: data prometida ${prometida} ignorada`];
-    }
+    if (prometida !== null && !fixa && prometida >= today) c.avisos = [...c.avisos, `--date explícito: data prometida ${prometida} ignorada`];
+    const atrasado = c.slug ? atrasados.get(c.slug) : undefined;
     const taken = fixa ? [] : tomados.filter((t) => t.slug !== c.slug);
-    const { date, at, imediato } = nextQueueSlot({ grade, after: fixa ? null : cursor, from: fixa ?? from, now: input.now, taken });
+    const { date, at, imediato } = atrasado
+      ? { ...atrasado, imediato: false }
+      : nextQueueSlot({ grade, after: fixa ? null : cursor, from: fixa ?? from, now: input.now, taken });
+    if (prometida !== null && prometida < today) {
+      const preset = input.series[c.fonte]!.preset;
+      const aviso = lateEpisodeAviso({ now: input.now, preset, episodio: c.episodio!, date, at, assumido: pula, authorizedSlugs: [...input.published.slugs], occupied: input.occupied ?? [] });
+      c.avisos = [...c.avisos, aviso];
+    }
     let slug = c.slug;
     if (!slug) {
       try {

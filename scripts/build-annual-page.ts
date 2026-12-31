@@ -208,6 +208,7 @@ export function prepareAnnualPages(
       // A 1ª chamada é o completo, que contém os links do trecho: avisa e decide só nela.
       if (call++ > 0) return r.html;
       log(`relink: ${r.relinked} link(s) reescrito(s) pra edição diária, ${r.naoMapeado} sem mapeamento.`);
+      if (r.retagged > 0) log(`relink: UTM do canal aplicado a ${r.retagged} link(s) de edição já prontos no draft.`);
       if (r.ambiguous.length > 0) {
         log(`aviso: URL em mais de uma edição, usada a 1ª: ${r.ambiguous.map((a) => a.url).join("; ")}`);
       }
