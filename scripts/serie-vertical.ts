@@ -33,7 +33,9 @@
  * autorizado em `data/cortes/{serie}-{N}` + 1; data e horário = o primeiro
  * horário da grade do preset (`horarios`, #15649; sem ela, `[horario]`) com
  * 90 min de folga e depois do último vertical já autorizado em `data/cortes/`
- * (1 por horário da grade; com grade de 1 horário, 1 por dia); raiz de
+ * (1 por horário da grade; com grade de 1 horário, 1 por dia); episódio com
+ * data prometida vencida ignora esse cursor e pega o primeiro horário livre,
+ * também na grade geral (#18170); raiz de
  * vídeo = `diaria-studio-video` ao lado do alvo do link `data/`; `--pasta` do
  * avulso relativa a ela (ou absoluta); slug do avulso = `{nome}-{AAMMDD}`.
  * Sem `--copiar`, o JSON lista em `copy_pending` as cópias ausentes ou de
@@ -59,6 +61,9 @@ import {
   defaultEpisodeSlot,
   episodeCorteSlug,
   episodeDate,
+  generalGrade,
+  lateEpisodeAviso,
+  lateEpisodeSlots,
   isDatedSerieCorte,
   promisedReservations,
   addDaysAammdd,
@@ -449,14 +454,30 @@ async function main(argv: string[]): Promise<number> {
         slot = { date: prometida, at: atArg ?? gradeSlotOnDate(prometida, cfg.horarios, last ? { date: last.date, at: last.at } : null, takenSlots(registered, presets, slug)) };
         avisosData = promisedSlotAvisos(prometida, slot.at, new Date());
         console.error(`Data não informada — assumindo ${slot.date} às ${slot.at} (BRT; data do episódio #${episodio} em episodios). Passe --date AAMMDD para outra.`);
+      } else if (dateArg === undefined && prometida !== null) {
+        // #18170: data vencida não segue o cursor dos demais (mesmo cálculo da fila).
+        const { presets } = series();
+        slot = lateEpisodeSlots({
+          now: new Date(),
+          presets,
+          geral: generalGrade(parseVerticalDefaults(config).horarios, presets),
+          authorizedSlugs: registered.filter((r) => r.authorized).map((r) => r.slug),
+          occupied: verticaisAutorizados(registered).filter((r) => r.slug !== slug),
+          at: atArg,
+          replanejar: { serie: preset.slug, episodio },
+        }).get(slug)!;
+        console.error(`Data não informada — assumindo ${slot.date} às ${slot.at} (BRT; episódio #${episodio} atrasado, primeiro horário livre). Passe --date AAMMDD e --at HH:MM para outro.`);
       } else {
         slot = resolveSlot(cfg, slug);
         // A fila manda `--date`/`--at` nos args: a data prometida de hoje ainda pede o aviso de horário.
-        // "próximo horário livre" só quando a escolha foi automática (ela pula o ocupado).
-        if (prometida !== null && (dateArg === undefined || (dateArg === prometida && prometida >= hoje))) avisosData = promisedSlotAvisos(prometida, slot.at, new Date());
-        else if (prometida !== null) avisosData = [prometida < hoje ? `data prometida ${prometida} já passou` : `--date explícito: data prometida ${prometida} ignorada`];
+        if (prometida !== null && dateArg === prometida && prometida >= hoje) avisosData = promisedSlotAvisos(prometida, slot.at, new Date());
+        else if (prometida !== null && prometida >= hoje) avisosData = [`--date explícito: data prometida ${prometida} ignorada`];
       }
       const { date, at } = slot;
+      if (prometida !== null && prometida < hoje) {
+        const authorizedSlugs = registered.filter((r) => r.authorized).map((r) => r.slug);
+        avisosData = [lateEpisodeAviso({ now: new Date(), preset, episodio, date, at, assumido: dateArg === undefined, authorizedSlugs, occupied: verticaisAutorizados(registered) })];
+      }
       corteDir = join(cortesDir, slug);
       plan = planSerieEpisode({
         preset,
@@ -621,6 +642,7 @@ function runQueue(
     lastAuthorizedAt: last?.at ?? null,
     occupied: verticaisAutorizados(registered),
     reserved: promisedReservations(presets, authorized.map((r) => r.slug)),
+    presets,
     at: opts.at,
     startDate: opts.startDate,
   });
