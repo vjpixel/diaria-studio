@@ -16,7 +16,7 @@ const at = (re: RegExp): number => commands.find((c) => re.test(c.text))?.at ?? 
 
 describe("/diaria-anual publica a página antes do e-mail e dos posts (#16526)", () => {
   const push = at(/build-annual-page\.ts --slug \$SLUG --push/);
-  const check = at(/grep -c 'id="retrospectiva-signup"'/);
+  const check = at(/grep -c "\$\{MARCADOR:\?/);
   const email = at(/publish-annual-kit\.ts --slug \$SLUG$/m);
   const posts = at(/publish-linkedin\.ts/);
 
@@ -25,8 +25,16 @@ describe("/diaria-anual publica a página antes do e-mail e dos posts (#16526)",
     assert.ok(push < check && check < email && email < posts, `ordem errada: ${[push, check, email, posts]}`);
   });
 
-  it("o marcador conferido é o que o Worker injeta no trecho", () => {
-    const render = readFileSync("workers/retrospectiva/src/render-anual.ts", "utf8");
-    assert.match(render, /id="retrospectiva-signup"/);
+  it("os marcadores que o push imprime são os que o Worker injeta no trecho", () => {
+    const anual = readFileSync("workers/retrospectiva/src/render-anual.ts", "utf8");
+    assert.match(anual, /id="retrospectiva-signup"/);
+    const mensal = readFileSync("workers/retrospectiva/src/render-mensal.ts", "utf8");
+    assert.match(mensal, /id="retrospectiva-paywall"/);
+  });
+
+  it("o marcador vem do push, não fica fixo na skill (#18119)", () => {
+    assert.ok(check >= 0);
+    assert.match(skill, /MARCADOR=''  # copiar o id=/);
+    assert.doesNotMatch(skill, /grep -c 'id="retrospectiva-/);
   });
 });
