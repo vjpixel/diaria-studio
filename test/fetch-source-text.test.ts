@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  htmlToText, fetchSourceText, blockedMessage, isForbiddenHost, validateUrl,
+  htmlToText, fetchSourceText, blockedMessage, isForbiddenHost, validateUrl, incompleteReadWarnings,
 } from "../scripts/fetch-source-text.ts";
 import {
   prefetchHighlightSources,
@@ -399,5 +399,38 @@ describe("run-fact-checker CLI: --dry-run/--input-json não tocam a rede", () =>
     } finally {
       rmSync(ed, { recursive: true, force: true });
     }
+  });
+});
+
+// #18146: a CLI avisa no stderr quando a leitura ficou incompleta.
+describe("incompleteReadWarnings (#18146)", () => {
+  const full = { completeness: "full" as const, signals: [], words: 900, declared_words: null };
+
+  it("página inteira não avisa", () => {
+    assert.deepEqual(incompleteReadWarnings({ truncated: false, paywall: full }), []);
+  });
+
+  it("texto cortado e prévia de paywall saem cada um com o seu aviso", () => {
+    const w = incompleteReadWarnings({
+      truncated: true,
+      paywall: { completeness: "preview", signals: ["isAccessibleForFree=false"], words: 80, declared_words: null },
+    });
+    assert.equal(w.length, 2);
+    assert.match(w[0], /CORTADO/);
+    assert.match(w[1], /PRÉVIA de paywall \(80 palavras; sinais: isAccessibleForFree=false\)/);
+  });
+
+  it("a prévia que o fetchSourceText detecta chega ao aviso", async () => {
+    const html = '<html><body><div class="paywall"><p>Começo da matéria. Para continuar lendo, assine.</p></div></body></html>';
+    const f = (async () => new Response(html, { status: 200, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+    const r = await fetchSourceText("https://x.test/a", f);
+    assert.ok(r.ok);
+    if (!r.ok) return;
+    assert.match(incompleteReadWarnings(r).join("\n"), /PRÉVIA/);
+  });
+
+  it("main escreve os avisos no stderr", () => {
+    const src = readFileSync(new URL("../scripts/fetch-source-text.ts", import.meta.url), "utf8");
+    assert.match(src, /for \(const w of incompleteReadWarnings\(r\)\) console\.error/);
   });
 });

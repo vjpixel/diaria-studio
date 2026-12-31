@@ -369,6 +369,8 @@ export function keepStudioWebVerticalFeed(
  */
 export function carryOverCover(next: ShortPublishedEntry, prior: ShortPublishedEntry | null | undefined): ShortPublishedEntry {
   if (next.cover || !prior?.cover || prior.destination !== next.destination) return next;
+  // #18110: registro anterior ao #15734 ainda traz offset no X; remarcar não o herda.
+  if (bufferIgnoresThumbnailOffset(next.destination)) return next;
   return { ...next, cover: prior.cover };
 }
 

@@ -1,7 +1,8 @@
 /**
  * #11547 — capa do vertical (o Still do Premiere) nos destinos que aceitam:
  * Facebook (`/{video-id}/thumbnails`), LinkedIn perfil (`uploadThumbnail`),
- * YouTube Shorts (`thumbnails.set`), X/Buffer (`thumbnailOffset`) e o registro
+ * YouTube Shorts (`thumbnails.set`), TikTok/Buffer (`thumbnailOffset`; o X ignora
+ * o campo e não recebe nem registra capa, #15734) e o registro
  * por destino em `06-shorts-published.json`. Tudo com fetch falso — nenhuma
  * chamada real a Facebook/LinkedIn/Buffer/YouTube.
  */
@@ -473,6 +474,16 @@ describe("#11547 TikTok/Buffer: thumbnailOffset em results[].buffer e no registr
     if (!confirmed.ok) return;
     assert.deepEqual(carryOverCover(confirmed.entry, built.entry).cover, built.entry.cover);
     assert.equal(carryOverCover(confirmed.entry, { ...built.entry, destination: "instagram" }).cover, undefined);
+  });
+
+  it("#18110: a capa antiga do X e do X pessoal não é herdada ao remarcar", () => {
+    for (const destination of ["x", "x_profile"] as const) {
+      const confirmed = buildMarkEntry({ destination, url: "https://x.com/diaria/status/1" }, undefined, "2026-12-31T16:00:00Z");
+      assert.ok(confirmed.ok);
+      if (!confirmed.ok) return;
+      const legacy = { ...confirmed.entry, cover: { method: "thumbnail_offset" as const, ok: true, offset_ms: 2500 } };
+      assert.equal(carryOverCover(confirmed.entry, legacy).cover, undefined, destination);
+    }
   });
 
   it("--thumbnail-offset: só com x=buffer, inteiro ≥ 0; ausente = sem registro de capa", () => {
