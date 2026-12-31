@@ -456,6 +456,19 @@ describe("#16835 — desbloqueia-apply", () => {
     assert.deepEqual([...cwds], [resolve(import.meta.dirname, "..")]);
   });
 
+  it("#18029 — clearDecisionLabel só passa com overnight ou develop, antes de gravar", () => {
+    const base = { ref: `${REPO}#1`, action: "rotear" as const, threadFile: "/t.json", clearDecisionLabel: true };
+    const agendada = parsePlan({
+      plano: "r1",
+      itens: [{ ...base, track: "agendada", reason: "espera data", until: "2027-01-10" }],
+    });
+    assert.ok("errors" in agendada);
+    assert.match(agendada.errors.join("\n"), /--clear-decision-label só é aceito com --track overnight ou develop/);
+    for (const track of ["overnight", "develop"] as const) {
+      assert.ok("plan" in parsePlan({ plano: "r1", itens: [{ ...base, track }] }), track);
+    }
+  });
+
   it("parsePlan recusa tipo errado", () => {
     const base = { ref: `${REPO}#1`, threadFile: "t.json", action: "decisao", pergunta: "p", resposta: "r", track: "overnight" };
     const casos = [["dependsOn", "5"], ["reason", 3], ["texto", ["x"]], ["resposta", 1], ["privado", "sim"]] as const;
