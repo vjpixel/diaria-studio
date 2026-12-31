@@ -96,7 +96,7 @@ export const COST_ARTIFACT_SCOPE_NOTE =
   "do runner ou do bloco <usage> de cada dispatch). subagent_tokens é o da " +
   "ÚLTIMA requisição do subagente (https://code.claude.com/docs/en/hooks), não " +
   "o total consumido na execução. Nas entradas `source: agy` (despachos do " +
-  "agy-agent.ts) é o total da execução e tool_uses não é medido (fica 0). NÃO " +
+  "agy-agent.ts) é o total da execução, sem o cache lido, e tool_uses não é medido (fica 0). NÃO " +
   "inclui o custo do orchestrator/coordenador (a sessão top-level) — o harness " +
   "não expõe usage do coordenador de forma programática (achado overnight " +
   "260721). Limitação conhecida do mecanismo, não um bug deste artefato.";

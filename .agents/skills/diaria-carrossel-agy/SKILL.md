@@ -16,6 +16,7 @@ Versão de `diaria-carrossel` para o Antigravity.
 Onde o playbook e esta lista divergirem, vale a lista:
 
 - Prévia (#18036): não há ferramenta de artefato, então não publique nem envie os `arquivos` do JSON. Entregue ao editor o link `file://` de `embedded.url`, gravado pelo próprio `previa`. A cada prévia refeita, entregue o link de novo.
+- `embedded_falhou` no JSON (no lugar de `embedded`): a prévia não foi entregue. Diga o erro, não mande link `file://` (um arquivo que exista ali é de uma prévia anterior), não peça aprovação e rode `previa` de novo.
 - `embedded.ausentes` ou `fora_da_previa` preenchido: a prévia está incompleta. Diga o que falta e não peça aprovação desse item.
 - `embedded.videos_fora`: esses vídeos não tocam no arquivo, que mostra só o quadro parado. Diga quais são, com o link `file://` de cada um na pasta `previa/`. Passe também `api_paga`, se vier.
 - Gate: só `ask_question` ou resposta em texto do editor aprova. Falha ao perguntar é parada.
