@@ -657,7 +657,7 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 | Diaria-Meta-Capi-Batch-Send | weekly Sunday 04:15 | armada | `scripts/meta-capi-batch-send.ts` | `beehiiv-backup/.meta-capi-batch.log` |  | G10 |
 | Diaria-Kit-Roster-Ingest | daily 04:25 | armada | `scripts/diaria-subscribers-ingest-kit.ts` | `diaria-subscribers/.kit-roster-ingest.log` | `diaria-subscribers/diaria-subscribers.db` | G8, G10 |
 | Diaria-Metrics-Health-Alarm | daily 04:40 | armada | `scripts/check-metrics-health.ts` | `metrics-health/.alarm.log` |  | G10 |
-| Diaria-Reconcile-Send-Audiences | daily 04:45 | armada | `scripts/reconcile-send-audiences.ts` | `reconcile-send-audiences/.guard.log` |  | G10 |
+| Diaria-Reconcile-Send-Audiences | daily 06:30 | armada | `scripts/reconcile-send-audiences.ts` | `reconcile-send-audiences/.guard.log` |  | G10 |
 | Diaria-Worker-Drift-Check | interval 6h | armada | `scripts/worker-drift-check.ts` | `worker-drift-check/.drift-check.log` |  | G10 |
 | Diaria-Bing-Seo-Monthly-Pull | monthly day 1 09:00 | armada | `scripts/bing-pull.ts` | `seo/.bing-monthly-pull.log` |  | G10 |
 | Diaria-Google-Keyword-Monthly-Pull | monthly day 1 09:30 | armada | `scripts/google-keyword-pull.ts` | `seo/.google-keyword-monthly-pull.log` |  | G10 |

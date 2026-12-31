@@ -31,12 +31,13 @@
  * restaurada; sem plano nenhum, sai 3 sem gravar o bloco.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { isSameRepoPr } from "./lib/trusted-item-author.ts";
 import { DEFAULT_ISSUE_REPO } from "./lib/issue-repos.ts";
 import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { spawnGhSync } from "./lib/shared/gh-run.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
+import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
 import {
   classifyPr,
   comparePlanPrs,
@@ -201,8 +202,8 @@ function main(): void {
       extraPrs.push(n);
     }
   }
-  const reportPath = resolve(values.report);
-  const planPath = values.plan ? resolve(values.plan) : join(dirname(reportPath), "plan.json");
+  const reportPath = resolveAgainstMainCheckout(values.report); // #18113
+  const planPath = values.plan ? resolveAgainstMainCheckout(values.plan) : join(dirname(reportPath), "plan.json");
   const r = reconcileReport({
     reportPath,
     planPath,

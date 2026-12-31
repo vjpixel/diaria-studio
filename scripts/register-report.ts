@@ -38,7 +38,8 @@
  * arquivo é `.html` ou `.md`; fora disso sai `exit 2` sem registrar.
  *
  * `--root <dir>` troca a raiz contra a qual `--html-path` e `data/reports/`
- * são resolvidos (default: a raiz do repo). Existe para os testes rodarem o CLI
+ * são resolvidos (default: a raiz do checkout PRINCIPAL, mesmo rodando de um
+ * worktree vinculado, #18113). Existe para os testes rodarem o CLI
  * real num tmpdir sem tocar o registro real (#14069).
  *
  * `--no-email` continua aceita por compat de CLI, mas virou NO-OP desde o
@@ -58,6 +59,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 import { registerReport, isReportKind, isAvulsoSessionId, REPORT_KINDS } from "./lib/reports-registry.ts";
 import { compareTitleWithReport, UNITS_TABLE_MARKER } from "./lib/overnight-report-counts.ts";
+import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 refuseDryRunEntrypoint(import.meta.url, "register-report.ts"); // #17821
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -176,7 +178,8 @@ async function main(): Promise<void> {
   // de 73 relatórios históricos disparou ~50 e-mails de uma vez em
   // 17/08/2026) — não há mais essa distinção de comportamento.
 
-  const root = values["root"] ? resolve(values["root"]) : REPO_ROOT;
+  // #18113: a cópia do script num worktree não pode gravar no `data/` dele.
+  const root = values["root"] ? resolve(values["root"]) : resolveMainCheckoutRoot(REPO_ROOT);
 
   if (!kind || !isReportKind(kind) || !id || !title || !htmlPath) {
     console.error(

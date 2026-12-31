@@ -11,6 +11,27 @@ nos despachos.
 | Guard de segredos e hooks do projeto | `.agents/hooks.json`, `.agents/hooks/guard.mjs` |
 | Despacho de agente | `scripts/agy-agent.ts`, `scripts/lib/agy-agent-call.ts` |
 
+## Skills fora da edição (#18135)
+
+Toda skill de `.claude/skills/` tem versão `-agy`; uma skill nova sem entrada em
+`scripts/agy-skills.json` quebra o teste. As de fora da edição foram portadas em
+31/12/2026 por leitura dos playbooks e do código: **nenhuma foi usada para
+trabalho real no `agy`**. O que cada família não faz lá:
+
+| Família | O que fica de fora |
+|---|---|
+| Consulta e manutenção | `verify-site` e `verify-studio`: tela, console e celular são do editor |
+| Audiência e canais | Painéis de anúncio e da Brevo: o editor confere |
+| Semanais | LinkedIn (colar, auditar, vigiar) vai para o Claude Code no Neo; prévia por `file://`, que só abre no computador |
+| Mensais e anual | Google Docs, apoia.se e clique de teste são do editor; PR aberta sem merge |
+| Vídeo (aliases) | O mesmo que `/diaria-publica-agy` |
+| Rodadas | `overnight` para no briefing; `continuo` faz uma passada e abre PR; `develop` implementa em série e não mergeia sem o review do `dev-revisor` |
+
+Skill com `disable-model-invocation` no Claude Code leva o campo para a versão
+`-agy`. A documentação do Antigravity não o lista, mas ele vale: medido em
+31/12/2026 (agy 1.6.7, Windows), o modelo enxergou 39 das 51 skills, as 12 com o
+campo ficaram de fora, e a `/diaria-verify-dm-agy`, uma delas, abriu pelo comando.
+
 ## Abrir a sessão
 
 Use `agy --mode accept-edits`. O modo `auto`, padrão em conta pessoal, liga o
