@@ -342,7 +342,7 @@ export function buildMarkEntry(
   previous?: ShortPublishedEntry,
 ): { ok: true; entry: ShortPublishedEntry } | { ok: false; error: string } {
   if (scheduledAt !== undefined && (!mark.bufferId || Number.isNaN(Date.parse(scheduledAt)))) {
-    return { ok: false, error: "--scheduled-at só vale com --mark tiktok=buffer:{id} (no X é ignorado, #15734) e precisa ser ISO 8601" };
+    return { ok: false, error: "--scheduled-at só vale com --mark x=buffer:{id} (ou tiktok=buffer:{id}) e precisa ser ISO 8601" };
   }
   if (mark.bufferId) {
     return {
