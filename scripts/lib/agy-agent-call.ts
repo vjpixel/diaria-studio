@@ -441,7 +441,7 @@ function prepareCall(c: AgyAgentCall, warn: (m: string) => void) {
 
 const asPrep = (e: unknown) => (e instanceof AgyAgentError ? e : new AgyAgentError((e as Error).message, false, true));
 
-export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): Promise<AgyAgentResult> {
+export async function callAgyAgent(c: AgyAgentCall, runAgent: AgyExec = realExec): Promise<AgyAgentResult> {
   const warnings: string[] = [];
   // Sai na hora, e não só no resultado: vale também quando a chamada falha depois.
   const warn = (m: string) => { warnings.push(m); console.error(`[aviso] ${m}`); };
@@ -452,7 +452,7 @@ export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): P
   let last: unknown;
   for (const [i, model] of models.entries()) {
     try {
-      const run = await exec(buildAgyArgs(model, timeoutMs), input, { timeoutMs, images }).catch((e) => { throw asPrep(e); });
+      const run = await runAgent(buildAgyArgs(model, timeoutMs), input, { timeoutMs, images }).catch((e) => { throw asPrep(e); });
       // Antes do parse: a ferramenta negada pode ser a causa da resposta inválida.
       const failed = failedTools(run.stdout).map((f) => `${f.tool_name}: ${f.reason}`);
       if (failed.length) warn(`${failed.length} chamada(s) de ferramenta falharam no agy (${model}); o agente pode ter respondido sem elas: ${failed.join(" | ").slice(0, 600)}`);
