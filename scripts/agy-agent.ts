@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { recordAgyAgentCost } from "./lib/agy-agent-cost.ts";
 import { AgyAgentError, callAgyAgent } from "./lib/agy-agent-call.ts";
 import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 refuseDryRunEntrypoint(import.meta.url, "agy-agent.ts"); // #17821
@@ -50,11 +51,20 @@ async function main(): Promise<number> {
     return 3;
   }
   try {
+    const startedAt = Date.now();
     const r = await callAgyAgent({
       root: ROOT, agent: v.agent, input,
       reads: v.read, outs: v.out, images: v.image, models: v.model ? [v.model] : undefined, timeoutMs: secs && secs * 1000,
     });
     if (r.fellBack) console.error(`[aviso] cota do modelo principal esgotada: ${v.agent} rodou em ${r.model}`);
+    const lost = recordAgyAgentCost({
+      agent: v.agent, model: r.model, usage: r.usage, durationMs: Date.now() - startedAt,
+      paths: [v["input-file"], ...(v.out ?? [])].filter((p) => p !== "-"),
+    });
+    if (lost) {
+      r.warnings.push(lost);
+      console.error(`[aviso] ${lost}`);
+    }
     console.log(JSON.stringify({ agent: v.agent, reply: r.reply, model: r.model, fell_back: r.fellBack, written: r.written, warnings: r.warnings, usage: r.usage, seconds: r.seconds }));
     return 0;
   } catch (e) {

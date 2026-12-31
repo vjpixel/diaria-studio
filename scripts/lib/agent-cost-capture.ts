@@ -90,7 +90,7 @@ export function parseCaptureLines(
       tool_uses,
       duration_ms,
       recorded_at: recordedAt,
-      source: "hook",
+      source: c.source === "agy" ? "agy" : "hook", // #18037: o agy-agent.ts anexa ao mesmo arquivo
       ...(typeof c.model === "string" ? { model: c.model } : {}),
     });
   }
