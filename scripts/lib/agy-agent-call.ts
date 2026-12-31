@@ -12,6 +12,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./antigravity-env.js";
+import { checkGeneratorCalls, denyImageGenerator, type GeneratorCheck } from "./agy-generator-guard.ts";
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
 import { runForwardingSignals } from "./tree-kill-signals.ts";
 import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
@@ -156,7 +157,7 @@ export interface AgyAgentCall {
 
 export interface AgyUsage { input_tokens?: number; output_tokens?: number; thinking_tokens?: number; cache_read_tokens?: number; total_tokens?: number }
 export interface AgyAgentResult { reply: string; model: string; fellBack: boolean; written: string[]; usage: AgyUsage; seconds: number; warnings: string[] }
-export type AgyRun = { status: number | null; stdout: string; stderr: string; error?: Error & { code?: string } };
+export type AgyRun = { status: number | null; stdout: string; stderr: string; error?: Error & { code?: string }; generator?: GeneratorCheck };
 export type AgyExec = (args: string[], input: string, opts: { timeoutMs: number; images: readonly string[] }) => Promise<AgyRun>;
 
 export class AgyAgentError extends Error {
@@ -296,8 +297,9 @@ export function matchOutputs(files: { path: string; content: string }[], outs: r
   return matched;
 }
 
-async function realExec(args: string[], input: string, opts: { timeoutMs: number; images: readonly string[] }): Promise<AgyRun> {
-  if (isTestSuite()) throw new Error(testSuiteRefusalMessage("agy (agente)"));
+/** `run` injetado só em teste; o resto (HOME isolado, hook e conferência) é o de produção. */
+export const agyExecWith = (run: typeof runForwardingSignals = runForwardingSignals): AgyExec => async (args, input, opts) => {
+  if (run === runForwardingSignals && isTestSuite()) throw new Error(testSuiteRefusalMessage("agy (agente)"));
   const hasImages = opts.images.length > 0;
   if (hasImages && process.platform !== "linux") throw new AgyAgentError("agente com imagem no agy só roda no Linux: a restrição de leitura não foi medida aqui", false, true);
   // /dev/shm: poucos irmãos em cada nível, e a lista de `denyAllBut` cabe num argumento.
@@ -307,15 +309,18 @@ async function realExec(args: string[], input: string, opts: { timeoutMs: number
   try {
     opts.images.forEach((p, n) => copyFileSync(p, join(cwd, imageName(p, n))));
     isolated = createIsolatedHome(sanitizedEnv(process.env));
-    return await runForwardingSignals("agy", hasImages ? restrictReadTo(args, cwd) : args, {
+    denyImageGenerator(isolated.home);
+    const result = await run("agy", hasImages ? restrictReadTo(args, cwd) : args, {
       cwd, input, timeoutMs: opts.timeoutMs + 10_000, env: isolated.env,
       isDone: (out: string) => findAgyResult(out) !== undefined,
     });
+    // Antes do `finally`: o registro mora no HOME que ele apaga. Sem binário não há o que conferir.
+    return result.error?.code === "ENOENT" ? result : { ...result, generator: checkGeneratorCalls(isolated.home, cwd) };
   } finally {
     isolated?.cleanup();
     cleanupCwd();
   }
-}
+};
 
 /** Tudo o que acontece antes de chamar o `agy`; falha aqui não gasta cota. */
 function prepareCall(c: AgyAgentCall, warn: (m: string) => void) {
@@ -347,7 +352,7 @@ function prepareCall(c: AgyAgentCall, warn: (m: string) => void) {
 
 const asPrep = (e: unknown) => (e instanceof AgyAgentError ? e : new AgyAgentError((e as Error).message, false, true));
 
-export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): Promise<AgyAgentResult> {
+export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = agyExecWith()): Promise<AgyAgentResult> {
   const warnings: string[] = [];
   // Sai na hora, e não só no resultado: vale também quando a chamada falha depois.
   const warn = (m: string) => { warnings.push(m); console.error(`[aviso] ${m}`); };
@@ -359,6 +364,10 @@ export async function callAgyAgent(c: AgyAgentCall, exec: AgyExec = realExec): P
   for (const [i, model] of models.entries()) {
     try {
       const run = await exec(buildAgyArgs(model, timeoutMs), input, { timeoutMs, images }).catch((e) => { throw asPrep(e); });
+      const { foreign = [], unverified } = run.generator ?? {};
+      if (unverified) warn(`ImagePaths do gerador não conferido por inteiro (${model}): ${unverified} (#18046)`);
+      // Antes do parse: a recusa vale também para resposta inválida e nunca vira troca de modelo.
+      if (foreign.length) throw new AgyAgentError(`AGY_FOREIGN_IMAGE: generate_image foi chamado com arquivo de fora desta execução: ${foreign.join(", ").slice(0, 120)}; resultado recusado, nada gravado`);
       // Antes do parse: a ferramenta negada pode ser a causa da resposta inválida.
       const failed = failedTools(run.stdout).map((f) => `${f.tool_name}: ${f.reason}`);
       if (failed.length) warn(`${failed.length} chamada(s) de ferramenta falharam no agy (${model}); o agente pode ter respondido sem elas: ${failed.join(" | ").slice(0, 600)}`);
