@@ -69,6 +69,8 @@ import {
 } from "./lib/pr-create-preflight.ts";
 import {
   decidePrCreateClaims,
+  allPrClaimIssues,
+  MAX_CLAIM_CHECK_ISSUES,
   prClaimIssues,
   registryClaimReleasedReason,
   type ClaimHolder,
@@ -236,8 +238,14 @@ export function idDivergenceWarning(fromEnv: string | null, fromClaim: string | 
  */
 export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCreateClaimResult {
   try {
-    const issues = prClaimIssues(extractClosingIssueNumbers(body ?? ""), deps.branch());
+    const all = allPrClaimIssues(extractClosingIssueNumbers(body ?? ""), deps.branch());
+    const issues = all.slice(0, MAX_CLAIM_CHECK_ISSUES);
     if (issues.length === 0) return { deny: [], warn: [] };
+    // #17994: o excedente do teto é avisado, nunca cortado em silêncio.
+    const overflow = all.slice(MAX_CLAIM_CHECK_ISSUES);
+    const overflowWarn = overflow.length
+      ? [`[#15122] teto de ${MAX_CLAIM_CHECK_ISSUES} issues por PR: claim não conferida em ${overflow.map((n) => `#${n}`).join(", ")} (confira com session-registry.ts is-claimed)`]
+      : [];
     const repoRoot = deps.repoRoot();
 
     // As DUAS identidades contam como próprias: a do env (o `session_id` do
@@ -340,7 +348,7 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
     }
     const decided = decidePrCreateClaims({ lookups, ownSessionId, ownSessionSource, ownSessionIds: ownIds });
     const divergence = idDivergenceWarning(fromEnv, fromClaim);
-    const warn = [...decided.warn, ...releasedWarnings, ...(divergence ? [divergence] : [])];
+    const warn = [...decided.warn, ...overflowWarn, ...releasedWarnings, ...(divergence ? [divergence] : [])];
     return { deny: decided.deny, warn };
   } catch (e) {
     return { deny: [], warn: [`[#15122] claims das issues da PR não conferidas (${(e as Error).message.slice(0, 200)})`] };

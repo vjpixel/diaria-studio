@@ -57,15 +57,21 @@ export function issueFromBranch(branch: string | null | undefined): number | nul
 
 /**
  * Pura: issues que a PR fecha (`Closes #N` do corpo, via o extrator do
- * repo) mais a da branch, sem repetição, até `MAX_CLAIM_CHECK_ISSUES`.
+ * repo) mais a da branch, sem repetição e SEM teto: quem corta precisa
+ * saber que cortou (#17994).
  */
-export function prClaimIssues(closing: readonly number[], branch: string | null | undefined): number[] {
+export function allPrClaimIssues(closing: readonly number[], branch: string | null | undefined): number[] {
   const out: number[] = [];
   const fromBranch = issueFromBranch(branch);
   for (const n of [...closing, ...(fromBranch === null ? [] : [fromBranch])]) {
     if (Number.isInteger(n) && n > 0 && !out.includes(n)) out.push(n);
   }
-  return out.slice(0, MAX_CLAIM_CHECK_ISSUES);
+  return out;
+}
+
+/** Pura: `allPrClaimIssues` até `MAX_CLAIM_CHECK_ISSUES`. */
+export function prClaimIssues(closing: readonly number[], branch: string | null | undefined): number[] {
+  return allPrClaimIssues(closing, branch).slice(0, MAX_CLAIM_CHECK_ISSUES);
 }
 
 export interface ClaimHolder {
