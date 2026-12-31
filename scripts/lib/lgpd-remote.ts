@@ -294,18 +294,23 @@ export async function runMetaPublicos(ctx: RemoteCtx): Promise<StoreResult> {
 const QUIZ_UNREADABLE_SHOWN = 10;
 const QUIZ_EXPIRA = `expira ${QUIZ_NIVEL_TTL_SECONDS / 86400} dias depois de gravado`;
 
-/** Chaves cujo registro satisfaz `casa`. Nenhum valor é impresso, nem em erro. */
+type Casamento = boolean | "conferir";
+
+/** Chaves cujo registro satisfaz `casa`; `"conferir"` vai para `ambiguous`, que
+ * ninguém apaga. Nenhum valor é impresso, nem em erro. */
 async function quizKeysByValue(
   ctx: RemoteCtx,
   keys: string[],
-  casa: (record: { vid?: unknown; comentario?: unknown }) => boolean,
-): Promise<{ matched: string[]; unreadable: string[] }> {
+  casa: (record: { vid?: unknown; comentario?: unknown }) => Casamento,
+): Promise<{ matched: string[]; ambiguous: string[]; unreadable: string[] }> {
   const cfg = {
     accountId: ctx.env.CLOUDFLARE_ACCOUNT_ID!,
     token: ctx.env.CLOUDFLARE_API_TOKEN!,
     namespaceId: kvNamespaceId("cursos", "CURSOS_SUBSCRIBERS"),
   };
+  const ops = createKvRestOps(cfg);
   const matched: string[] = [];
+  const ambiguous: string[] = [];
   const unreadable: string[] = [];
   for (let i = 0; i < keys.length; i += KV_BULK_GET_MAX_KEYS) {
     const batch = keys.slice(i, i + KV_BULK_GET_MAX_KEYS);
@@ -316,28 +321,77 @@ async function quizKeysByValue(
       // Sem a mensagem original: ela pode trazer o corpo da resposta, com registros.
       throw new Error(`leitura em lote do KV falhou${e instanceof KvRestHttpError ? ` (HTTP ${e.status})` : ""}`);
     }
-    const missing = batch.filter((k) => values.get(k) == null).length;
-    if (missing > 0) throw new Error(`leitura em lote do KV incompleta: ${missing} registro(s) sem valor`);
+    // A listagem do KV ainda mostra por um tempo uma chave já apagada, e o lote
+    // a devolve sem valor. Só a leitura individual (404) confirma; se ela achar
+    // valor, o lote veio incompleto.
+    const gone = new Set<string>();
+    const missing = batch.filter((k) => values.get(k) == null);
+    for (const key of missing) {
+      let value: string | null;
+      try {
+        value = await ops.get(key);
+      } catch {
+        throw new Error("leitura individual do KV falhou");
+      }
+      if (value !== null) throw new Error(`leitura em lote do KV incompleta: ${missing.length} registro(s) sem valor`);
+      gone.add(key);
+    }
     for (const key of batch) {
+      if (gone.has(key)) continue;
       let record: unknown;
       try {
         record = JSON.parse(values.get(key)!);
       } catch {
         record = null;
       }
-      if (record === null || typeof record !== "object") unreadable.push(key);
-      else if (casa(record)) matched.push(key);
+      if (record === null || typeof record !== "object") {
+        unreadable.push(key);
+        continue;
+      }
+      const casou = casa(record);
+      if (casou === "conferir") ambiguous.push(key);
+      else if (casou) matched.push(key);
     }
   }
-  return { matched, unreadable };
+  return { matched, ambiguous, unreadable };
 }
 
-/** O comentário cita um dos endereços da pessoa (#17995). Endereço inteiro,
- * para um endereço contido em outro, mais longo, não casar. */
-function citaEndereco(texto: unknown, emails: Set<string>): boolean {
+/** O que vem antes do endereço: `false` = é o fim de um endereço maior. */
+function antesDoEndereco(antes: string): Casamento {
+  const colado = /[\S\uFEFF]*$/u.exec(antes)![0]; // U+FEFF é invisível, não espaço
+  // Nada colado, ou pontuação que não cabe num endereço (`mailto:`, `(`, `"`).
+  if (/(?:^|[:;<>()[\]"“”«»…])$/u.test(colado)) return true;
+  // Só pontuação de frase até o espaço. `_`, `-` e `+` ficam de fora: `_ana@` é um endereço possível.
+  if (/^[.,'‘’*!?¡¿]+$/u.test(colado)) return true;
+  if (/[\p{L}\p{N}\p{M}][._%+-]?$/u.test(colado)) return false;
+  return "conferir";
+}
+
+/** O que vem depois: letra ou número continua o domínio; ponto, travessão ou invisível antes de outra palavra podem ser outro domínio. */
+function depoisDoEndereco(depois: string): Casamento {
+  if (/^[\p{L}\p{N}\p{M}]/u.test(depois)) return false;
+  return /^(?:@|\p{Cf}|(?:[.。]|\p{Pd}+)[\p{L}\p{N}])/u.test(depois) ? "conferir" : true;
+}
+
+/**
+ * O comentário cita um dos endereços da pessoa (#17995, #17999). Só apaga
+ * (`true`) com o endereço isolado: apagar comentário de outra pessoa não tem
+ * volta. Contido em outro maior não casa; o resto é `"conferir"`.
+ */
+export function citaEndereco(texto: unknown, emails: Set<string>): Casamento {
   if (typeof texto !== "string") return false;
-  const achados = texto.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? [];
-  return achados.some((e) => emails.has(e));
+  const lower = texto.toLowerCase();
+  let conferir = false;
+  for (const email of emails) {
+    if (email === "") continue;
+    for (let at = lower.indexOf(email); at !== -1; at = lower.indexOf(email, at + 1)) {
+      const antes = antesDoEndereco(lower.slice(0, at));
+      const depois = depoisDoEndereco(lower.slice(at + email.length));
+      if (antes === true && depois === true) return true;
+      if (antes !== false && depois !== false) conferir = true;
+    }
+  }
+  return conferir ? "conferir" : false;
 }
 
 /**
@@ -440,12 +494,17 @@ export async function runKvQuiz(ctx: RemoteCtx): Promise<StoreResult> {
   const results = found.size - comments;
   const count = `${results} resultado(s) do quiz ${verb}${comments > 0 ? ` e ${comments} comentário(s) do quiz ${verb}` : ""}`;
   const other = `tentativas sem a sessão ou o código gravados no Kit não são localizáveis e cada uma ${QUIZ_EXPIRA}${odd}`;
-  if (unreadable.length > 0) {
-    // Só os nomes das chaves (data e sessão), nunca o valor.
-    const more = unreadable.length - QUIZ_UNREADABLE_SHOWN;
-    const names = `${unreadable.slice(0, QUIZ_UNREADABLE_SHOWN).join(", ")}${more > 0 ? ` e mais ${more}` : ""}`;
-    return { status: "conferir", detail: `${count}; ${unreadable.length} registro(s) não puderam ser lidos e não foram apagados: ${names}; ${other}` };
+  // Só os nomes das chaves (data e sessão), nunca o valor.
+  const names = (keys: string[]) => {
+    const more = keys.length - QUIZ_UNREADABLE_SHOWN;
+    return `${keys.slice(0, QUIZ_UNREADABLE_SHOWN).join(", ")}${more > 0 ? ` e mais ${more}` : ""}`;
+  };
+  const pending: string[] = [];
+  if (unreadable.length > 0) pending.push(`${unreadable.length} registro(s) não puderam ser lidos e não foram apagados: ${names(unreadable)}`);
+  if (byText.ambiguous.length > 0) {
+    pending.push(`${byText.ambiguous.length} comentário(s) citam um endereço parecido, colado em outro texto, e não foram apagados: ${names(byText.ambiguous)}`);
   }
+  if (pending.length > 0) return { status: "conferir", detail: `${count}; ${pending.join("; ")}; ${other}` };
   if (!linked && found.size === 0) {
     return { status: "retido", detail: `não localizável: o Kit não tem sessão nem código de visita válidos para o endereço${odd}; se a pessoa fez o quiz, o resultado (sem nome nem e-mail) ${QUIZ_EXPIRA}; um comentário que não cite o endereço pode conter o que ela escreveu e tem o mesmo prazo` };
   }
