@@ -1,6 +1,6 @@
 ---
 name: diaria-overnight-v2-agy
-description: "Piloto da #16653: versão curta do /diaria-overnight-agy, para comparar com a atual. Briefing único com o editor e depois a fila até o merge, sem perguntas. Uso — `/diaria-overnight-v2-agy [--dry-run] [--bugs] [--priority P0,P1,P2,P3] [--agendado]`."
+description: "Piloto da #16653: versão curta do /diaria-overnight-agy. Aqui só faz a varredura e o briefing com o editor e grava as respostas nas issues; a fase autônoma só roda no Claude Code. Uso — `/diaria-overnight-v2-agy [--dry-run] [--bugs] [--priority P0,P1,P2,P3]`."
 disable-model-invocation: true
 ---
 
@@ -21,4 +21,4 @@ Onde o playbook e esta lista divergirem, vale a lista:
 - `--agendado`: recuse e pare. A cadeia noturna (`scripts/overnight/run-nightly-chain.ts`) sobe o Claude Code no `300`; no `agy`, comando fora da lista liberada pede aprovação e não haveria quem respondesse.
 - Retomada (`mode: resume`): a retomada também passa pelo `--phase autonomous`, então não continue a rodada aqui. Mostre o estado do plano e as PRs em voo e indique retomar no Claude Code.
 - PRs órfãs que o núcleo manda mergear ou corrigir (seção 3, `merge-via-gate2` e `despachar-fixer`): só liste e classifique; o review independente e o merge ficam para a sessão que implementar.
-- Briefing: não faça a pergunta "Incluir toda a fila desbloqueada nesta rodada?", já que nenhuma fila será trabalhada; grave `loop_estendido: false`. `check-watchdog-armed.ts` também não se aplica: não haverá fase autônoma para vigiar.
+- Briefing: não faça a pergunta "Incluir toda a fila desbloqueada nesta rodada?", já que nenhuma fila será trabalhada, e não grave `plan.json`: sem `report.md` ao lado, o `overnight-watchdog.ts` trataria a rodada encerrada como travada e mandaria alerta. As respostas ficam só nas issues. `check-watchdog-armed.ts` também não se aplica: não haverá fase autônoma para vigiar.

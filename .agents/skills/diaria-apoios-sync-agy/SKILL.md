@@ -15,7 +15,7 @@ Versão de `diaria-apoios-sync` para o Antigravity.
 
 Onde o playbook e esta lista divergirem, vale a lista:
 
-- Passo 1: rode sem `--show-emails`. Com a flag, o e-mail dos apoiadores entraria na conversa e iria para o modelo do Google. Mostre o diff mascarado; se o editor quiser ver os e-mails, entregue o comando com a flag para ele rodar no próprio terminal.
+- Passo 1: rode sem `--show-emails`. Com a flag, o e-mail dos apoiadores entraria na conversa e iria para o modelo do Google. Mostre o diff mascarado; se o editor quiser ver os e-mails, entregue o comando com a flag para ele rodar no próprio terminal. Máscara igual não prova que é a mesma pessoa: compare também as contagens do diff e, com divergência ou máscara repetida, peça que o editor confira no terminal dele.
 - Passo 2: só `ask_question` ou resposta em texto do editor autoriza `--push`, com o diff do Passo 1 já mostrado na conversa. Sem resposta, ou se a pergunta falhar, pare ali: não trate como "Aplicar", "Só projeções" nem "Não aplicar".
 - Passos 2 e 4: `--allow-partial` e `--force-blast-radius` exigem uma pergunta própria para cada recusa, com o motivo que o script imprimiu. A resposta do gate do Passo 2 não vale para elas.
 - Passo 3: a espera é nesta sessão, porque não há como agendar a retomada. Rode `sleep 300` em `run_command`, espere com `manage_task` e repita o dry-run do Passo 1. Se a sessão for acabar antes de convergir, não rode o Passo 4: relate que o nível foi gravado e que as projeções e o painel ficaram pendentes.

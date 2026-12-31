@@ -1,6 +1,6 @@
 ---
 name: diaria-zerar-fila-agy
-description: "Rodada de EXAUSTÃO da fila de issues com o editor acordado só no começo (#7289) — briefing em 2 rodadas, depois trabalho autônomo até toda issue ter desfecho, com 1 coordenadora + N executoras. O motor é o `/goal` — invocar como `/goal Siga a skill /diaria-zerar-fila-agy. Condição: ...`, em auto mode."
+description: "Rodada assistida da fila de issues com o editor por perto (#7289): briefing em 2 rodadas e até 5 unidades por sessão, uma por vez. A noite de exaustão, com `/goal` e executoras, só roda no Claude Code. Uso — `/diaria-zerar-fila-agy`."
 disable-model-invocation: true
 ---
 
