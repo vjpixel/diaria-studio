@@ -21,7 +21,8 @@ projeto é o guard, então confira com `/hooks` que `diaria-guard` está ativo.
 No Windows, se o Git Bash falhar com esse código, o guard acrescenta à saída um
 aviso `[diaria-guard]` com o que fazer (#18031). Ele só avisa: não desliga nem
 contorna o sandbox. O evento do hook é igual com e sem sandbox (medido em
-31/12/2026, agy 1.6.7), por isso não há recusa antes da execução.
+31/12/2026 com `agy -p` 1.6.7; app e sessão interativa não medidos), por isso não
+há recusa antes da execução.
 
 No app, use o CLI para as skills `-agy`: pela [doc do sandbox](https://antigravity.google/docs/cli/sandbox),
 o preset padrão (Request Review) liga o sandbox quando ele está disponível.
