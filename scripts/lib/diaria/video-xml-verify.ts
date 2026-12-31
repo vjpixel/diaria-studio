@@ -829,8 +829,8 @@ const edgeMark = (cut: boolean, soft: boolean, noise: boolean | undefined, thr: 
     : noise
       ? ` ← [aviso] sem palavra transcrita a ${EDGE_WORD_NEAR_S} s, acima do limiar ${thr.toFixed(0)} dB`
       : soft
-      ? ` ← [aviso] ${reason ?? "curta"}, ${Math.round(aboveS * 1000)} ms acima do limiar ${thr.toFixed(0)} dB`
-      : "";
+        ? ` ← [aviso] ${reason ?? "curta"}, ${Math.round(aboveS * 1000)} ms acima do limiar ${thr.toFixed(0)} dB`
+        : "";
 
 export function edgeLine(e: EdgeFinding, clock: (s: number) => string): string {
   return (

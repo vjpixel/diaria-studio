@@ -52,13 +52,14 @@ import { readShareCue, shareTimeInPlan, SHARE_FILE } from "./lib/diaria/video-sh
  *       montada com o roteiro; exit 1 com problema. O build já abre a borda com SOM
  *       CORTADO até o silêncio no mesmo critério (#13194); a que sobra é aviso do build.
  *       (#13194) limiar de cada borda: min(fixo do bruto, max(-60, p10 em ±4 s + 3 dB)).
- *       (#13742) SOM CORTADO sem nenhuma palavra transcrita a 0,6 s do lado de fora
- *       vira [aviso] e não entra no exit 1 (sem transcrição, segue erro).
  *       Acima do fixo = SOM CORTADO, como sempre. Entre o relativo e o fixo: SOM CORTADO só
  *       com energia sustentada (60 ms) que o build abriria (mesmos limites dele); senão
  *       [aviso] `curta` (estalo, respiro, ruído) ou `sem-abertura` (provável fala cortada,
  *       com o limite: palavra vizinha, clipe vizinho ou teto), gravado em `softEdges` no
  *       verify-xml.json, para o editor conferir no Premiere junto com a prévia
+ *       (#13742) SOM CORTADO sem nenhuma palavra transcrita a 0,6 s do lado de fora
+ *       vira [aviso] e não entra no exit 1 (sem transcrição, ou sem prova em
+ *       `transcript.meta.json` de que ela é do `audio.wav` atual, segue erro).
  *       (#13372) 2º leitor independente: o adapter FCP7 do OpenTimelineIO lê o mesmo XML
  *       e confere clipes de áudio, in/out e duração contra o leitor próprio. Opcional
  *       (scripts/video/otio-requirements.txt, Python em DIARIA_OTIO_PYTHON ou o da
@@ -720,7 +721,7 @@ import {
 } from "./lib/diaria/video-montage-drive.ts";
 export { driveCacheDir, driveModeFor, workDirDefault };
 import { resolveVideoPython } from "./lib/diaria/video-montage-env.ts";
-import { audioIdentity, sameAudio, type AudioIdentity } from "./lib/diaria/video-audio-identity.ts";
+import { audioIdentity, sameAudio, stampMatches, transcriptStamp, type AudioIdentity } from "./lib/diaria/video-audio-identity.ts";
 import { batchFrameArgs, chunkFrameJobs, clipsToRedoOnCpu, createHwDecoder, ffmpegListsCuda, type FrameJob } from "./lib/diaria/video-hwaccel.ts";
 import { gpuLockAfterDownload, releaseGpuLockEarly, withGpuLock, type GpuLockDeps } from "./lib/diaria/video-gpu-lock.ts";
 import { clipsHaveSpokenCta, sequenceEndingWarning } from "./lib/diaria/video-sequence-fecho.ts";
@@ -2383,6 +2384,23 @@ function stashAudioTranscript(ctx: Ctx, audioPath: string, explicit: string | un
   throw new Error(`--from-audio ${audioPath}: nenhuma transcrição desse áudio (rode transcribe --source "${audioPath}" antes, ou passe --audio-transcript ARQ)`);
 }
 
+const TRANSCRIPT_STAMP_FILE = "transcript.meta.json";
+
+/** #13742: chamar só logo depois de o `transcript.json` ser gerado deste `audio.wav`, nunca num mantido. */
+export function stampTranscript(ctx: Pick<Ctx, "stateDir">, audio: string): void {
+  writeJson(join(ctx.stateDir, TRANSCRIPT_STAMP_FILE), transcriptStamp(readFileSync(join(ctx.stateDir, "transcript.json")), audioIdentity(audio)));
+}
+
+/** #13742: o `transcript.json` é comprovadamente do `audio.wav` atual? Sem prova, ou ilegível, é `false`. */
+export function transcriptIsFromAudio(ctx: Pick<Ctx, "stateDir">, audio: string): boolean {
+  try {
+    const stamp = JSON.parse(readFileSync(join(ctx.stateDir, TRANSCRIPT_STAMP_FILE), "utf8"));
+    return stampMatches(stamp, readFileSync(join(ctx.stateDir, "transcript.json")), audioIdentity(audio));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * `transcribe --from-audio` (#11504): alinha o áudio separado ao do vídeo,
  * remapeia as palavras dos trechos com par e retranscreve no vídeo só o que
@@ -2759,14 +2777,17 @@ function cmdTranscribe(ctx: Ctx, sourceArg: string | undefined, silenceDb: numbe
     else {
       try {
         alignFromAudio(ctx, source, audio, audioPath, audioTr, trPath);
+        stampTranscript(ctx, audio);
       } catch (e) {
         if (!wroteSource) throw e;
         const back = rollbackSourceSwitch(ctx, prevSourceText, source.path);
         throw new Error(`${(e as Error).message}${back}`);
       }
     }
-  } else if (ctx.force || !existsSync(trPath)) transcribeWithPython(ctx, audio, trPath, { vad: true });
-  else if (redo) {
+  } else if (ctx.force || !existsSync(trPath)) {
+    transcribeWithPython(ctx, audio, trPath, { vad: true });
+    stampTranscript(ctx, audio);
+  } else if (redo) {
     // #11504: source.json novo (ou áudio refeito nesta máquina) não retranscreve por cima de um transcript.json existente.
     const prev = readJson<Transcript>(trPath, "transcript.json");
     console.error(`[aviso] ${keptTranscriptWarning(prev, source.durationS)}`);
@@ -3325,8 +3346,12 @@ function cmdVerifyXml(ctx: Ctx, target: string | undefined, transcribe = true): 
     const durS = (parsed.clips[parsed.clips.length - 1]?.end ?? 0) / parsed.rate;
     console.log(`== ${basename(xmlPath)}: timebase ${parsed.timebase}${parsed.ntsc ? " NTSC" : ""}, ${clips.length} clipes, ${durS.toFixed(2)} s (plano: ${(plan.durationFrames / pf.source.fps).toFixed(2)} s)${cardFrames ? ` + card de CTA ${(cardFrames / pf.source.fps).toFixed(2)} s sem fala` : ""}`);
     for (const x of issues) console.log(`[erro] ${x}`);
-    // #13742: a palavra transcrita mais perto de fora de cada borda acusada; sem nenhuma no raio, a borda é só [aviso] (sem transcrição, segue erro).
-    const cutWords = cutEdgeWordNotes(cut, edgeCtx.ctx.words, !!edgeWordsInput.transcript?.some((x) => x.text?.trim()));
+    // #13742: a palavra transcrita mais perto de fora de cada borda acusada; sem nenhuma no raio, a borda é só [aviso] (sem transcrição, ou sem prova de que ela é deste audio.wav, segue erro).
+    const hasTranscript = !!edgeWordsInput.transcript?.some((x) => x.text?.trim());
+    const provenTranscript = hasTranscript && transcriptIsFromAudio(ctx, audio);
+    const staleWarning = "transcript.json sem prova de ser deste audio.wav (transcript.meta.json ausente ou de outro): bordas com SOM CORTADO não são rebaixadas; a prova só é gravada ao transcrever (transcribe --force, que põe a decupagem e o blocks.json de lado se o texto mudar, #11603) (#13742)";
+    if (cut.length && hasTranscript && !provenTranscript && !edgeWarned.has(staleWarning)) (edgeWarned.add(staleWarning), console.error(`[aviso] verify-xml: ${staleWarning}`));
+    const cutWords = cutEdgeWordNotes(cut, edgeCtx.ctx.words, provenTranscript);
     const judged = demoteNoiseEdges(edges, cutWords);
     const cutErrors = judged.filter((e) => e.cutIn || e.cutOut);
     for (const e of judged) console.log(edgeLine(e, clockTime));
@@ -3383,7 +3408,7 @@ function cmdVerifyXml(ctx: Ctx, target: string | undefined, transcribe = true): 
     cutTotal += cutErrors.length;
     softTotal += soft.length;
     cutNoiseTotal += cutWords?.filter((x) => x.noise).length ?? 0;
-    report[key] = { xml: xmlPath, clips: clips.length, issues, cutEdges: cutErrors,...(cutWords ? { cutEdgeWords: cutWords } : {}), softEdges: soft, findings, otio };
+    report[key] = { xml: xmlPath, clips: clips.length, issues, cutEdges: cutErrors, ...(cutWords ? { cutEdgeWords: cutWords } : {}), softEdges: soft, findings, otio };
   }
   writeJson(f(ctx, "verify-xml.json"), report);
   // #13742: sai antes do veredito, porque vale com e sem erro.

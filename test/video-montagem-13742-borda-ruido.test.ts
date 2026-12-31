@@ -9,8 +9,11 @@
  * Os tempos abaixo são os da 261119 (`verify-xml.json` e `transcript.json`).
  */
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import { stampTranscript, transcriptIsFromAudio } from "../scripts/video-montagem.ts";
 import { energyEnvelope, maxDbIn } from "../scripts/lib/diaria/video-cut-refine.ts";
 import {
   cutEdgeWordNotes,
@@ -151,6 +154,60 @@ describe("#13742 demoteNoiseEdges: borda sem palavra no raio vira [aviso]", () =
     assert.ok(body.includes("demoteNoiseEdges(edges, cutWords)"));
     assert.ok(body.includes("bad += issues.length + cutErrors.length + findings.length;"));
     assert.ok(body.includes("cutTotal += cutErrors.length;"));
+  });
+});
+
+describe("#13742 transcript velho não rebaixa borda", () => {
+  const withState = (fn: (ctx: { stateDir: string }, audio: string, transcript: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), "borda-13742-"));
+    try {
+      const audio = join(dir, "audio.wav");
+      const transcript = join(dir, "transcript.json");
+      writeFileSync(audio, "audio do bruto A");
+      writeFileSync(transcript, '{"segments":[]}');
+      fn({ stateDir: dir }, audio, transcript);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("só há prova para o par audio.wav + transcript.json carimbado", () => {
+    withState((ctx, audio, transcript) => {
+      assert.equal(transcriptIsFromAudio(ctx, audio), false, "sem transcript.meta.json");
+      stampTranscript(ctx, audio);
+      assert.equal(transcriptIsFromAudio(ctx, audio), true);
+      writeFileSync(transcript, '{"segments":[],"editado":true}');
+      assert.equal(transcriptIsFromAudio(ctx, audio), false, "transcript trocado");
+      stampTranscript(ctx, audio);
+      writeFileSync(audio, "audio de OUTRO bruto");
+      assert.equal(transcriptIsFromAudio(ctx, audio), false, "bruto trocado sem retranscrever");
+    });
+  });
+
+  it("meta ilegível não é prova", () => {
+    withState((ctx, audio) => {
+      writeFileSync(join(ctx.stateDir, "transcript.meta.json"), "{");
+      assert.equal(transcriptIsFromAudio(ctx, audio), false);
+    });
+  });
+
+  it("sem prova, a borda sem palavra no raio segue erro", () => {
+    const edges = [edge(3, 204.2, 209.53, { out: true })];
+    withState((ctx, audio) => {
+      const notes = cutEdgeWordNotes(edges, [w("Oi,", 214.54, 214.78)], transcriptIsFromAudio(ctx, audio));
+      assert.equal(demoteNoiseEdges(edges, notes)[0].cutOut, true);
+    });
+  });
+
+  it("o verify-xml exige a prova, e o transcribe só a grava quando transcreve", () => {
+    const src = readFileSync(new URL("../scripts/video-montagem.ts", import.meta.url), "utf8");
+    const verify = src.slice(src.indexOf("function cmdVerifyXml("), src.indexOf("// ── Rosto automático"));
+    assert.ok(verify.includes("hasTranscript && transcriptIsFromAudio(ctx, audio)"));
+    assert.ok(verify.includes("cutEdgeWordNotes(cut, edgeCtx.ctx.words, provenTranscript)"));
+    const transcribe = src.slice(src.indexOf("function cmdTranscribe("), src.indexOf("function loadDecupagemPlan("));
+    assert.match(transcribe, /alignFromAudio\([^\n]+\n\s+stampTranscript\(ctx, audio\);/);
+    assert.match(transcribe, /transcribeWithPython\([^\n]+\n\s+stampTranscript\(ctx, audio\);/);
+    assert.equal(transcribe.split("stampTranscript(").length - 1, 2);
   });
 });
 
