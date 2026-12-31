@@ -4,7 +4,8 @@
  * repetir a suíte local.
  *
  * Qual commit: o squash que entrou em `master`. PR solo → `mergeCommit` dela.
- * `--commit` é SHA livre: só vale se já está na `master` do remoto (#18016).
+ * Em qualquer caminho, o commit só vale se já está na `master` do remoto:
+ * `--commit` é SHA livre (#18016) e PR `MERGED` pode ter outra base (#18109).
  * PR que foi num trem (#6300) → a original fica CLOSED e o squash é o commit
  * `trem(#6300): … — #a, #b` de `master` que a cita.
  *
@@ -120,7 +121,8 @@ function ciRunsEvidence(gh: GhRunner, sha: string): CiEvidence {
 export function checkCiEvidence(target: CalibrationTarget, gh: GhRunner): CiEvidence {
   try {
     const squash = commitInfo(gh, resolveSha(gh, target));
-    if ("commit" in target && !isInMaster(gh, squash.sha)) {
+    // #18109: vale também para `--pr`, porque PR empilhada é `MERGED` em base que não é master.
+    if (!isInMaster(gh, squash.sha)) {
       return { state: "unavailable", reason: `o commit ${squash.sha.slice(0, 9)} não está em master` };
     }
     const direct = ciRunsEvidence(gh, squash.sha);
