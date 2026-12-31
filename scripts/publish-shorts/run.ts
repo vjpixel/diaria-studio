@@ -191,7 +191,7 @@ export function shortsSendContextForDestination(
  * `--cover`). Destino com vídeo próprio (`ownVideo`) usa a capa do 1º frame da
  * versão dele; os outros, a do `video`. A capa só vale se saiu do vídeo que
  * este destino sobe (sha256): senão, nenhuma capa (frame automático), nunca a
- * de outra versão. X e TikTok (Buffer) recebem `thumbnailOffset: 0`, que é o
+ * de outra versão. O TikTok (Buffer) recebe `thumbnailOffset: 0`, que é o
  * 1º frame por definição, mesmo sem o JPEG. Capa manual (`--cover`) ou rodada
  * fora do corte: o contexto passa igual.
  */

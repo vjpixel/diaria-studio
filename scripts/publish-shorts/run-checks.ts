@@ -19,7 +19,7 @@ import {
   type ScheduledSlot,
 } from "../lib/social-slot-planner.ts";
 import { PERSONAL_INTENT_FILE } from "../lib/linkedin-personal.ts";
-import { SHORT_COVER_FILE, SHORT_COVER_SOURCE_FILE, bufferThumbnailOffsetMs, parseShortCoverSource, withCoverRecord } from "../lib/diaria/short-cover.ts";
+import { SHORT_COVER_FILE, SHORT_COVER_SOURCE_FILE, bufferIgnoresThumbnailOffset, bufferThumbnailOffsetMs, parseShortCoverSource, withCoverRecord } from "../lib/diaria/short-cover.ts";
 import { BUFFER_DESTINATIONS, MARKABLE_DESTINATIONS, type ShortsPlanItem } from "./_shared.ts";
 
 /**
@@ -336,6 +336,7 @@ export function buildMarkEntry(
   /**
    * #11547: `thumbnailOffset` (ms) que a skill passou no `create_post` da
    * Buffer (`--thumbnail-offset`). O `--mark` só registra, não confere a Buffer.
+   * No X é descartado: a capa não se controla (#15734).
    */
   bufferThumbnailOffset: number | null = null,
   previous?: ShortPublishedEntry,
@@ -348,7 +349,7 @@ export function buildMarkEntry(
       ok: true,
       entry: withCoverRecord(
         { destination: mark.destination, status: "scheduled", id: `buffer:${mark.bufferId}`, scheduled_at: scheduledAt ? new Date(scheduledAt).toISOString() : null, at },
-        bufferThumbnailOffset === null ? null : { method: "thumbnail_offset", ok: true, offset_ms: bufferThumbnailOffset },
+        bufferThumbnailOffset === null || bufferIgnoresThumbnailOffset(mark.destination) ? null : { method: "thumbnail_offset", ok: true, offset_ms: bufferThumbnailOffset },
       ),
     };
   }

@@ -118,13 +118,13 @@ export async function buildShortsRunPlan(input: {
   const shortCover = readShortCover(dir, (l) => console.error(l)); // #11547
   // #11660: capa ausente nesta máquina é aviso explícito (e vai pro registro de cada destino), nunca silêncio.
   if (!shortCover.path) console.error(`[aviso] capa do vertical: ${SHORT_COVER_MISSING_ERROR}`);
-  // #11679 item 2: offset do X fora do vertical (sequência do Premiere que não começa em 00:00:00:00) não vai à Buffer.
+  // #11679 item 2: offset fora do vertical (sequência do Premiere que não começa em 00:00:00:00) não vai à Buffer.
   // #15442: corte sem --cover (capa do 1º frame, ou nenhuma ainda): o offset 0 da Buffer já é o 1º frame.
   const firstFrameBuffer = corte !== null && readCorteFirstFrameCovers(dir, shortCover.bytes).origin !== "manual";
-  if (firstFrameBuffer) console.error("[premissa] capa do X/TikTok: thumbnailOffset 0 (o 1º frame do vídeo; corte sem --cover, #15442)");
+  if (firstFrameBuffer) console.error("[premissa] capa do TikTok: thumbnailOffset 0 (o 1º frame do vídeo; corte sem --cover, #15442)");
   const bufferOffsetMs = firstFrameBuffer ? 0 : clampBufferThumbnailOffsetMs(shortCover.bufferOffsetMs, duration);
   if (!firstFrameBuffer && shortCover.bufferOffsetMs !== null && bufferOffsetMs === null) {
-    console.error(`[aviso] capa do X: offset ${shortCover.bufferOffsetMs} ms do timecode do Still fica fora do vertical — a Buffer escolhe o frame`);
+    console.error(`[aviso] capa do TikTok: offset ${shortCover.bufferOffsetMs} ms do timecode do Still fica fora do vertical — a Buffer escolhe o frame`);
   }
   let plan: ShortsPlan;
   try {

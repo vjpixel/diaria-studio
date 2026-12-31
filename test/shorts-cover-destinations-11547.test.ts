@@ -70,14 +70,14 @@ describe("#11547 plano da capa por destino", () => {
     assert.match(planCoverDestination({ destination: "youtube_shorts", mode: "api" }, ctx), /^thumbnails_set \(só a miniatura 16:9; .*manual/);
     assert.match(planCoverDestination({ destination: "youtube_shorts", mode: "guided" }, ctx), /^guided/);
     assert.equal(planCoverDestination({ destination: "instagram" }, ctx), "cover_url");
-    assert.equal(planCoverDestination({ destination: "x" }, ctx), "thumbnail_offset 0 ms");
+    assert.equal(planCoverDestination({ destination: "tiktok" }, ctx), "thumbnail_offset 0 ms");
     assert.match(planCoverDestination({ destination: "threads_profile" }, ctx), /^unsupported/);
   });
-  it("sem capa → automático; X sem timecode → a Buffer escolhe", () => {
+  it("sem capa → automático; TikTok sem timecode → a Buffer escolhe", () => {
     const none = { coverPath: null, coverUploadReady: true, bufferOffsetMs: null };
     assert.equal(planCoverDestination({ destination: "facebook:diaria" }, none), "automatic");
-    assert.equal(planCoverDestination({ destination: "x" }, none), "automatic");
-    assert.match(planCoverDestination({ destination: "x" }, { ...ctx, bufferOffsetMs: null }), /^automatic/);
+    assert.equal(planCoverDestination({ destination: "tiktok" }, none), "automatic");
+    assert.match(planCoverDestination({ destination: "tiktok" }, { ...ctx, bufferOffsetMs: null }), /^automatic/);
   });
 });
 
@@ -452,8 +452,8 @@ describe("#11547 YouTube Shorts: thumbnails.set com o Still", () => {
   });
 });
 
-describe("#11547 X/Buffer: thumbnailOffset em results[].buffer e no registro", () => {
-  const item = { destination: "x", mode: "guided" as const, action: "buffer" as const, caption: "texto", scheduledAt: "2026-10-29T15:00:00.000Z", detail: "" };
+describe("#11547 TikTok/Buffer: thumbnailOffset em results[].buffer e no registro", () => {
+  const item = { destination: "tiktok", mode: "guided" as const, action: "buffer" as const, caption: "texto", scheduledAt: "2026-10-29T15:00:00.000Z", detail: "" };
   it("offset conhecido vai no buffer; null não aparece", async () => {
     const withOffset = await prepareBufferItem(item, async () => "https://media/v.mp4", 0);
     assert.ok(withOffset.status === "handoff");
@@ -463,12 +463,12 @@ describe("#11547 X/Buffer: thumbnailOffset em results[].buffer e no registro", (
     assert.equal("thumbnailOffset" in without.buffer, false);
   });
 
-  it("--mark x=buffer grava a capa; a confirmação x=URL mantém o registro", () => {
-    const built = buildMarkEntry({ destination: "x", url: null, bufferId: "abc" }, "2026-10-29T15:00:00Z", "2026-10-29T10:00:00Z", 0);
+  it("--mark tiktok=buffer grava a capa; a confirmação tiktok=URL mantém o registro", () => {
+    const built = buildMarkEntry({ destination: "tiktok", url: null, bufferId: "abc" }, "2026-10-29T15:00:00Z", "2026-10-29T10:00:00Z", 0);
     assert.ok(built.ok);
     if (!built.ok) return;
     assert.deepEqual(built.entry.cover, { method: "thumbnail_offset", ok: true, offset_ms: 0 });
-    const confirmed = buildMarkEntry({ destination: "x", url: "https://x.com/diariabr/status/1" }, undefined, "2026-10-29T16:00:00Z");
+    const confirmed = buildMarkEntry({ destination: "tiktok", url: "https://tiktok.com/@diar.ia.br/video/1" }, undefined, "2026-10-29T16:00:00Z");
     assert.ok(confirmed.ok);
     if (!confirmed.ok) return;
     assert.deepEqual(carryOverCover(confirmed.entry, built.entry).cover, built.entry.cover);
@@ -590,4 +590,19 @@ describe("#15877 observações persistidas da capa Facebook", () => {
     assert.equal(reads.length, 3);
     assert.ok(reads.every(o => o.outcome === "error" && o.thumbnails === undefined && o.completed_at));
   });
+});
+
+describe("#15734 o X ignora thumbnailOffset: fora do payload, do plano e do registro", () => {
+  for (const destination of ["x", "x_profile"] as const) {
+    it(`${destination}: offset não-zero não vai à Buffer nem vira capa registrada`, async () => {
+      const item = { destination, mode: "guided" as const, action: "buffer" as const, caption: "texto", scheduledAt: null, detail: "" };
+      const prep = await prepareBufferItem(item, async () => "https://media/v.mp4", 2500);
+      assert.ok(prep.status === "handoff");
+      assert.equal("thumbnailOffset" in prep.buffer, false);
+      const built = buildMarkEntry({ destination, url: null, bufferId: "abc" }, undefined, "t", 2500);
+      assert.ok(built.ok && built.entry.cover === undefined);
+      const plan = planCoverDestination({ destination }, { coverPath: "/c.jpg", coverUploadReady: true, bufferOffsetMs: 2500 });
+      assert.match(plan, /^unsupported .*#15734/);
+    });
+  }
 });

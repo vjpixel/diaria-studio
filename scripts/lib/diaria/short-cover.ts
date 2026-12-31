@@ -169,6 +169,16 @@ export function parseShortCoverSource(raw: string | null, coverBytes: number | n
 }
 
 /**
+ * Pure (#15734): o X ignora `thumbnailOffset` — o post de 15/12/2026 saiu com
+ * 2500 ms e a capa publicada foi o quadro de 0 s. A capa do X não se controla
+ * por ali: `x` e `x_profile` não recebem o campo nem registram capa. O TikTok
+ * não foi conferido e segue recebendo.
+ */
+export function bufferIgnoresThumbnailOffset(destination: string): boolean {
+  return destination === "x" || destination === "x_profile";
+}
+
+/**
  * Pure: `thumbnailOffset` (ms) que vai no asset de vídeo da Buffer. Só com o
  * Still do Drive conhecido e timecode no nome; capa local/gerada sem origem
  * conhecida → null (a Buffer escolhe o frame).
@@ -209,8 +219,9 @@ export function planCoverDestination(
 ): string {
   const d = item.destination;
   if (d === "threads_profile") return "unsupported (a Threads API não tem parâmetro de capa)";
-  // #11515: o TikTok sai pela Buffer como o X: a capa é só o `thumbnailOffset`.
-  if (d === "x" || d === "x_profile" || d === "tiktok") {
+  if (bufferIgnoresThumbnailOffset(d)) return "unsupported (o X ignora o thumbnailOffset da Buffer, #15734)";
+  // #11515: o TikTok sai pela Buffer e a capa é só o `thumbnailOffset`.
+  if (d === "tiktok") {
     if (!ctx.coverPath) return "automatic";
     return ctx.bufferOffsetMs === null
       ? "automatic (sem timecode do Still no nome: a Buffer escolhe o frame)"
