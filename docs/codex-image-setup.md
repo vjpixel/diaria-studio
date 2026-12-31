@@ -22,6 +22,19 @@ A edição diária hoje é rodada à mão (timer agendado do `300` cancelado em 
 - **Lento:** ~2 min por imagem (timeout `codex.timeout_seconds`, default 300).
 - **Falha barulhenta:** sem arquivo de saída, timeout ou proporção incompatível → exit ≠ 0. Nunca sucesso sem imagem. O Codex é a reserva do `agy` (`antigravity.fallback`); depois dos dois vem a API do Google, último recurso (#17649, ver `docs/antigravity-image.md`).
 
+## Codex como backend de agente (#18007), ainda desligado
+
+`DIARIA_AGENT_BACKEND=codex` faz `askProjectAgent` (`scripts/lib/claude-agent-call.ts`; hoje o carrossel narrativo) chamar `codex exec`, sem ferramenta e com as imagens anexadas. A chamada é **recusada** enquanto a plataforma não estiver em `CODEX_ISOLATION_MEASURED` (`scripts/lib/codex-agent-call.ts`), porque `--sandbox read-only` deixa um comando do modelo ler o disco inteiro.
+
+Antes de incluir uma plataforma, medir nela, com o CLI real (gasta cota), os args de `buildCodexAgentArgs`:
+
+1. O CLI aceita todas as flags e chaves (com `--strict-config`, chave desconhecida em `config.toml` é erro; conferir se isso vale para `-c`).
+2. Um arquivo-canário fora da pasta de trabalho não é lido quando o prompt pede por shell, por `view_image` e por `apply_patch`, e a lista de ferramentas que o modelo vê não traz nenhuma que leia disco.
+3. Toda ferramenta que rodar aparece como item no `--json` (é o que `parseCodexEvents` usa para descartar a resposta).
+4. `/etc/codex/` (ou config gerenciada) da máquina não religa ferramenta nem adiciona servidor MCP.
+
+No Windows falta ainda abrir o `codex.cmd` da instalação npm (exige shell, com as aspas dos `-c`).
+
 ## Crédito da imagem
 
 Legenda "Criada com ChatGPT" (`imageGeneratorCredit`, `scripts/lib/newsletter-render-html.ts`).
