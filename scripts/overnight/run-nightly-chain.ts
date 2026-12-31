@@ -501,6 +501,54 @@ export function findRoundTraceSince(repoRootAbs: string, sinceMs: number): strin
   return hits;
 }
 
+const SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * `session_id` do `claude` que a cadeia iniciou, lido do stream-json: o do
+ * último evento `result` ou `system/init`. É o mesmo valor que a Fase 0 grava
+ * no `plan.json`. null = não dá pra saber quem é o dono de cada plano.
+ */
+export function parseStreamSessionId(stdout: string): string | null {
+  const lines = stdout.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i].trim();
+    if (!l.startsWith("{")) continue;
+    let ev: { type?: unknown; subtype?: unknown; session_id?: unknown } | null;
+    try { ev = JSON.parse(l); } catch { continue; }
+    if (!ev || (ev.type !== "result" && !(ev.type === "system" && ev.subtype === "init"))) continue;
+    if (typeof ev.session_id === "string" && SESSION_UUID_RE.test(ev.session_id)) return ev.session_id;
+  }
+  return null;
+}
+
+/**
+ * Separa do rastro os diretórios de rodada CONCORRENTE (#18156): só sai o que
+ * tem `plan.json` com `session_id` válido e diferente de `ownSessionId`. Sem
+ * um dos dois ids (plano sem o campo, ilegível, só `report.md`) o rastro fica
+ * e é cobrado como antes: nunca esconder rodada interrompida (#11665).
+ */
+export function splitTraceByOwner(
+  repoRootAbs: string,
+  trace: string[],
+  ownSessionId: string | null,
+  warn: (m: string) => void = () => {},
+): { own: string[]; foreign: { dir: string; sessionId: string }[] } {
+  const owners = new Map<string, string | null>();
+  const foreignOwner = (dir: string): string | null => {
+    if (!owners.has(dir)) {
+      const read = readPlanJson(join(repoRootAbs, "data", "overnight", dir, "plan.json"), { warn });
+      const sid = read.status === "ok" ? (read.plan as { session_id?: unknown } | null)?.session_id : null;
+      const foreign = ownSessionId !== null && typeof sid === "string" && SESSION_UUID_RE.test(sid) &&
+        sid.toLowerCase() !== ownSessionId.toLowerCase();
+      owners.set(dir, foreign ? (sid as string) : null);
+    }
+    return owners.get(dir) ?? null;
+  };
+  const own = trace.filter((path) => foreignOwner(dirname(path)) === null);
+  const foreign = [...owners].flatMap(([dir, sessionId]) => (sessionId ? [{ dir, sessionId }] : []));
+  return { own, foreign };
+}
+
 /** Contagem estruturada no relatório final; nunca infere entrega da prosa (#11235). */
 export function readDeliveryCounts(report: string): { implementedUnits: number; openedPrs: number } | null {
   const matches = [...report.matchAll(/<!-- overnight-delivery: (.*?) -->/g)];
@@ -970,7 +1018,24 @@ export function runOvernight(repoRootAbs: string, claudeBin: string, deps: Night
     deps.log(`overnight: FALHOU — exit 0, mas o evento result veio com is_error (subtype=${result.subtype ?? "?"})`);
     return done({ status: "failed", exitCode: 0 });
   }
-  const trace = deps.findRoundTrace?.(repoRootAbs, startedAt) ?? null;
+  let trace = deps.findRoundTrace?.(repoRootAbs, startedAt) ?? null;
+  // #18156: rodada concorrente grava na mesma janela; só a própria é cobrada.
+  if (trace !== null && trace.length > 0) {
+    let ownSessionId = parseStreamSessionId(r.stdout ?? "");
+    if (!ownSessionId) {
+      try {
+        ownSessionId = parseStreamSessionId(deps.readOvernightStdoutHead?.(repoRootAbs) ?? "");
+      } catch { /* sem id: cobra todo o rastro */ }
+    }
+    if (!ownSessionId) {
+      deps.log("overnight: AVISO — sem session_id no stream-json; rastro de todas as rodadas será cobrado (#18156)");
+    }
+    const split = splitTraceByOwner(repoRootAbs, trace, ownSessionId, (m) => deps.log(`overnight: ${m}`));
+    for (const f of split.foreign) {
+      deps.log(`overnight: rodada concorrente ignorada — ${f.dir} session_id=${f.sessionId} (desta cadeia: ${ownSessionId})`);
+    }
+    trace = split.own;
+  }
   if (trace === null) {
     if (deps.findRoundTrace) deps.log("overnight: AVISO — não deu pra verificar o rastro da rodada em data/overnight/");
   } else if (trace.length === 0) {
