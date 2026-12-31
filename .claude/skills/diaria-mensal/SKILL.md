@@ -532,7 +532,7 @@ Depois do pull, realinhar o crédito da ferramenta de imagem com o gerador que d
 npx tsx scripts/monthly-image-tool-credit.ts --cycle $CYCLE
 ```
 
-Guardar os avisos `[image-tool-credit] aviso:` do 4a e das novas execuções após regenerar imagem para o resumo do 4e (`IMAGE_TOOL_CREDIT_WARNINGS`); atualizar a lista a cada execução e não descartar o aviso na volta pelo 4c (#17968).
+Guardar os avisos `[image-tool-credit] aviso:` do 4a e das novas execuções após regenerar imagem para o resumo do 4e (`IMAGE_TOOL_CREDIT_WARNINGS`); vale só a lista da última execução (substitui a anterior, não soma), e uma volta que não roda o 4a (ex.: `retry`, 4b→4c) mantém a anterior (#17968).
 
 ### 4b. Pré-render completo (reusa Etapa 3c)
 
@@ -632,7 +632,7 @@ Lint (scripts/lint-monthly-draft.ts):
   ⚠️ {aviso do lint}: trocar o snippet ou a oferta antes de enviar.
 
 [se IMAGE_TOOL_CREDIT_WARNINGS não estiver vazio — #17968]
-⚠️ Crédito das ferramentas: {avisos do image-tool-credit}. O nome foi preservado; conferir o gerador informado e decidir o crédito no PARA ENCERRAR antes de aprovar.
+⚠️ Crédito das ferramentas: {avisos do image-tool-credit}. Conferir e decidir o crédito no PARA ENCERRAR antes de aprovar (nome editado é preservado; registro ilegível só resolve marcadores).
 
 Guard de tag Amazon (scripts/validate-amazon-affiliate-tags.ts --audience diaria, #8059):
   {N} issue(s) — {✓ se 0, senão listar url + tipo}

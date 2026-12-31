@@ -27,7 +27,7 @@ Você é o auto-reporter da diar.ia.br. Sua responsabilidade: decidir, para cada
     {
       "index": 0,
       "signal": { "kind": "source_streak", "severity": "medium", "title": "...", "details": {}, "suggested_action": "..." },
-      "matches": [ { "number": 39, "title": "...", "state": "OPEN", "closedAt": null } ],
+      "matches": [ { "number": 39, "title": "...", "state": "OPEN", "closedAt": null, "cited": true } ],
       "search_failed": false
     }
   ]
@@ -39,6 +39,8 @@ Você é o auto-reporter da diar.ia.br. Sua responsabilidade: decidir, para cada
 ## Como decidir
 
 Para cada item:
+
+`cited: true` num match quer dizer só que o texto do sinal cita a issue (a citação pode ser contexto, como a issue de origem de uma função numa mensagem de log). Não prova que é o mesmo problema: confirme pelo título antes de comentar.
 
 - **Há match do mesmo problema** → `comment` com o número dele, esteja a issue aberta ou FECHADA. Match contra issue fechada nunca vira issue nova (#4177): o script registra que ela já está fechada e não reabre.
 - **Sem match, ou match fraco** (título parecido, contexto diferente) → `create`. Pior criar duplicada que comentar na issue errada ou perder o sinal.

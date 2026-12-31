@@ -17,6 +17,7 @@ O `build` roda pelo wrapper com `run_in_background: true` (`npx tsx scripts/vide
 - Entre o relativo e o fixo, ela só é `SOM CORTADO` com energia sustentada (60 ms seguidos acima do limiar, perfil de fala) que o `build` abriria, pelos mesmos limites dele: teto de 0,6 s, palavra vizinha com folga de 0,15 s e clipe vizinho.
 - Fora disso, vira `[aviso]`, sem reprovar o XML. `curta` é estalo, respiro ou ruído, com menos de 60 ms. `sem-abertura` é energia sustentada que o `build` não abre, provável fala cortada, e o aviso diz o limite que segurou.
 - O clipe `filler` da vinheta só tem o limiar fixo.
+- No `verify-xml`, a borda `SOM CORTADO` sem palavra transcrita a 0,6 s do lado de fora vira `[aviso]` quando retranscrita sem VAD (janela que contém o corte e vai 0,15 s para fora); sem pausa de 60 ms entre a palavra do clipe e o corte, ou sem palavra do clipe, sai marcada para ouvir primeiro (#13742, #18085).
 
 ## Qual silêncio da pausa da vinheta (#13239)
 

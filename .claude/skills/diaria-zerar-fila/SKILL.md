@@ -180,7 +180,7 @@ Toda decisão com trade-off real — duas opções que mudam a experiência de q
 4. O que ficou em (b) e o bloqueio de cada uma.
 5. **"Perguntas que ficaram"** — bloqueios novos que o briefing não previu.
 
-Registrar na superfície de Relatórios do Studio (#3714) e notificar o editor por e-mail.
+Registrar na superfície de Relatórios do Studio (#3714); o `register-report.ts` não envia e-mail (#7960).
 
 ---
 
@@ -262,8 +262,10 @@ Ao encerrar, **devolver o estado**: `end` do registro, e uma mensagem final às 
 Antes do lock, `npx tsx scripts/check-pr-retido-gate.ts --pr N [--repo owner/name]` precisa sair `exit 0` (PR retida, de fork ou de autor sem vínculo não mergeia, #16734).
 
 ```
-merge-lock-acquire --pr N   →   gh pr merge N --squash   →   merge-lock-release --pr N
+merge-lock-acquire --pr N   →   gh pr merge N --squash --match-head-commit {sha revisado}   →   merge-lock-release --pr N
 ```
+
+`{sha revisado}` é o SHA literal (40 hex) do HEAD que passou pelo review e pela CI: sem a flag, um commit que entre depois do review vai junto no merge.
 
 PR de outro repo (ex: vjpixel/diaria-design): o lock é POR REPO (#10618) — `--repo owner/name` no acquire/release e `-R owner/name` no `gh pr merge`; a branch base de lá é `main`, não `master`.
 
