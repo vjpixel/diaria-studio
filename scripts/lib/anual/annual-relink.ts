@@ -20,46 +20,158 @@
  * resolver do mensal, 98/102 com este.
  */
 
-import { buildUrlToEdition, buildRelink, type DestaqueRef, type RelinkResult } from "../../monthly-relink-to-diaria.ts";
+import { buildUrlToEdition, buildRelink, normUrl, KEEP_HOSTS, type BuildRelinkOptions, type DestaqueRef, type RelinkResult } from "../../monthly-relink-to-diaria.ts";
 import { editorialDate, type UnifiedCachedPost } from "../shared/edition-cache-reader.ts";
-import { unixToEdition } from "./annual-collect.ts";
+import { dedupKey, isRealEditionTitle, unixToEdition } from "./annual-collect.ts";
+import { seoSlug } from "../slug.ts";
+import { LEGACY_SLUG_CORRECTIONS } from "../shared/legacy-slug-corrections.ts";
+
+/**
+ * URL pública do post no nosso domínio (#18127). No Kit o `web_url` é
+ * `{pub}.kit.com/posts/{slug}`, e a página publicada é `diar.ia.br/p/{slug}`.
+ * `null` para broadcast Kit sem slug (stub `/posts/`): não há página a apontar.
+ * A página do site nasce em `seoSlug` (corte em 60); o slug do Kit vem inteiro.
+ */
+function publicEditionUrl(post: UnifiedCachedPost): string | null {
+  const url = String(post.web_url).replace(/^https:\/\/diaria\.beehiiv\.com/, "https://diar.ia.br");
+  const slugPath = /^https:\/\/diar\.ia\.br\/p\/([^/?#]+)/.exec(url)?.[1];
+  const slug = post.origin === "kit" ? (post.slug === "posts" ? undefined : post.slug) : slugPath;
+  if (!slug) return post.origin === "kit" ? null : url;
+  const corrected = LEGACY_SLUG_CORRECTIONS[slug] ?? (post.origin === "kit" ? seoSlug(slug) : slug);
+  return `https://diar.ia.br/p/${corrected}`;
+}
+
+/** Data com 2+ edições em que nem URL nem título do destaque apontaram qual é. */
+export interface UndecidedDate {
+  edition: string;
+  /** `normUrl` do link do destaque. */
+  url: string;
+  candidates: string[];
+  chosen: string;
+}
+
+interface EditionCandidate {
+  url: string;
+  key: string | null;
+  /** `normUrl` de todo href do HTML do post. */
+  links: Set<string>;
+  /** Título, subtítulo e teaser normalizados (D1 e D2 | D3). */
+  headline: string;
+}
+
+export interface RelinkDestaque extends DestaqueRef {
+  title?: string;
+}
+
+function normTitle(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function candidateFrom(post: UnifiedCachedPost, url: string): EditionCandidate {
+  const html = `${post.content?.free?.web ?? ""}\n${post.content?.free?.email ?? ""}`;
+  return {
+    url,
+    key: dedupKey(post),
+    links: new Set([...html.matchAll(/href="([^"]+)"/g)].map((m) => normUrl(m[1]))),
+    headline: normTitle([post.title, post.subject, post.subtitle, post.preview_text].filter(Boolean).join(" | ")),
+  };
+}
 
 /**
  * edição AAMMDD → URL canônica, a partir do cache unificado (Beehiiv + Kit).
- * Só edições publicadas (`status === "confirmed"`) contam; a 1ª por data
- * editorial vence quando há duplicata entre caches.
+ * Só edições publicadas (`status === "confirmed"`) contam. Data com 2 edições
+ * (#18130): escolhe a que linka o `urlKey` pedido, ou cujo título cita o título
+ * do destaque; sem decisão, usa a 1ª e reporta em `onUndecided`.
+ * `pageUrl` (registro da página publicada, `lib/edition-page-url.ts`) é a 2ª
+ * fonte, só para data que o cache não resolve (ex.: 260827, Kit `public: false`).
  */
 export function makeAnnualEditionUrlResolver(
   posts: readonly UnifiedCachedPost[],
-): (edition: string) => string | null {
-  const byEdition = new Map<string, string>();
+  destaques: readonly RelinkDestaque[] = [],
+  onUndecided?: (u: UndecidedDate) => void,
+  pageUrl?: (edition: string) => string | null,
+): (edition: string, urlKey?: string) => string | null {
+  const byEdition = new Map<string, EditionCandidate[]>();
   for (const post of posts) {
     if (post.status !== "confirmed" || !post.web_url) continue;
+    // Broadcast Kit não público (probe, envio extra) não tem página no site (#18127).
+    if (post.origin === "kit" && post.public === false) continue;
+    if (!isRealEditionTitle(post.title ?? post.subject)) continue;
     const secs = editorialDate(post);
     if (secs === undefined || secs === null) continue;
     const edition = unixToEdition(secs);
-    if (byEdition.has(edition)) continue; // 1ª ocorrência vence — mesma regra do mensal
-    byEdition.set(edition, String(post.web_url).replace(/^https:\/\/diaria\.beehiiv\.com/, "https://diar.ia.br"));
+    const url = publicEditionUrl(post);
+    if (!url) continue;
+    const list = byEdition.get(edition) ?? [];
+    const candidate = candidateFrom(post, url);
+    // Mesma edição nos dois caches (mesma URL ou mesmo título): 1 candidata, a URL da 1ª.
+    const same = list.find((c) => c.url === url || (candidate.key !== null && c.key === candidate.key));
+    if (same) for (const link of candidate.links) same.links.add(link);
+    else list.push(candidate);
+    byEdition.set(edition, list);
   }
-  return (edition: string) => byEdition.get(edition) ?? null;
+
+  return (edition: string, urlKey?: string) => {
+    const all = byEdition.get(edition);
+    if (!all) return pageUrl?.(edition) ?? null;
+    if (all.length === 1 || !urlKey) return all[0].url;
+    const byLink = all.filter((c) => c.links.has(urlKey));
+    if (byLink.length === 1) return byLink[0].url;
+    const pool = byLink.length > 0 ? byLink : all;
+    const titles = destaques
+      .filter((d) => d.edition === edition && d.url && normUrl(d.url) === urlKey)
+      .map((d) => normTitle(d.title ?? ""))
+      .filter(Boolean);
+    const byTitle = pool.filter((c) => titles.some((t) => ` ${c.headline} `.includes(` ${t} `)));
+    if (byTitle.length === 1) return byTitle[0].url;
+    onUndecided?.({ edition, url: urlKey, candidates: pool.map((c) => c.url), chosen: pool[0].url });
+    return pool[0].url;
+  };
+}
+
+/** Linha de aviso das datas sem decisão, para o log dos dois callers; `null` sem caso. */
+export function formatUndecidedDates(undecided: readonly UndecidedDate[]): string | null {
+  if (undecided.length === 0) return null;
+  return (
+    `aviso: ${undecided.length} link(s) em data com 2 edições sem como decidir pela URL ou título do destaque — conferir: ` +
+    undecided.map((u) => `${u.edition} ${u.url} → ${u.chosen}`).join("; ")
+  );
+}
+
+/** Links externos que sobraram na fonte depois do relink (mesmo recorte do `buildRelink`). */
+function externalHrefs(html: string): string[] {
+  return [...html.matchAll(/<a\s[^>]*?href="([^"]+)"/g)]
+    .map((m) => m[1].replace(/&amp;/g, "&"))
+    .filter((href) => {
+      if (href.includes("{{")) return false;
+      try {
+        const { host } = new URL(href);
+        return !KEEP_HOSTS.some((k) => host.endsWith(k) || host.includes(k));
+      } catch {
+        return false;
+      }
+    });
 }
 
 /**
  * Reescreve o HTML da anual. Pura: não lê nem escreve arquivo — os callers
- * (`publish-annual-kit.ts`, testes) montam `destaques`/`posts` a partir do
+ * (`publish-annual-kit.ts`, `build-annual-page.ts`, testes) montam `destaques`/`posts` a partir do
  * disco.
  */
 export function relinkAnnualEditionHtml(
   html: string,
-  destaques: readonly DestaqueRef[],
+  destaques: readonly RelinkDestaque[],
   posts: readonly UnifiedCachedPost[],
   campaignOverride?: string,
   sourceOverride?: string,
-): RelinkResult & { ambiguous: { url: string; editions: string[] }[] } {
+  opts?: BuildRelinkOptions,
+  pageUrl?: (edition: string) => string | null,
+): RelinkResult & { ambiguous: { url: string; editions: string[] }[]; undecided: UndecidedDate[]; unmapped: string[] } {
   const { urlToEdition, ambiguous } = buildUrlToEdition([...destaques]);
-  const editionUrl = makeAnnualEditionUrlResolver(posts);
+  const undecided: UndecidedDate[] = [];
+  const editionUrl = makeAnnualEditionUrlResolver(posts, destaques, (u) => undecided.push(u), pageUrl);
   // Sem seções de serviço na anual — todo link é elegível ao relink.
   const servicoUrls = new Set<string>();
-  const r = buildRelink(html, { urlToEdition, servicoUrls, editionUrl }, campaignOverride, sourceOverride);
-  return { ...r, ambiguous };
+  const r = buildRelink(html, { urlToEdition, servicoUrls, editionUrl }, campaignOverride, sourceOverride, opts);
+  return { ...r, ambiguous, undecided, unmapped: externalHrefs(r.html) };
 }

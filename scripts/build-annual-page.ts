@@ -14,6 +14,8 @@
  *   npx tsx scripts/build-annual-page.ts --slug 2026-aniversario [--out path.html] [--push]
  *
  * Sem `--out` e sem `--push`: imprime o HTML completo em stdout (dry-run puro).
+ *
+ * `--push` é recusado (exit 1) com lint reprovado ou relink degradado; sem ele, só avisa.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -22,6 +24,13 @@ import { parseArgs as parseCliArgs, hasFlag, isMainModule, refuseDryRun } from "
 import { annualPaths, themeIndexFromImageFilename } from "./lib/anual/annual-paths.ts";
 import { tipoFromSlug } from "./lib/anual/annual-window.ts";
 import { AnnualTeaserCutError, buildAnnualHtml, buildAnnualTeaserHtml } from "./lib/anual/build-annual-page.ts";
+import { formatUndecidedDates, relinkAnnualEditionHtml, type RelinkDestaque } from "./lib/anual/annual-relink.ts";
+import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts";
+import { lintAnnualDraft } from "./lint-annual-draft.ts";
+import { editionsFromRawDestaques, loadWindowIntentionalErrors } from "./lib/intentional-error-scrub.ts";
+import type { AnnualRenderOptions } from "./lib/anual/annual-render.ts";
+import { filterPublicEditionsWithWarning, loadUnifiedEditionCache, type UnifiedCachedPost } from "./lib/shared/edition-cache-reader.ts";
+import { RETROSPECTIVA_ANUAL_UTM_MEDIUM, RETROSPECTIVA_ANUAL_EDICOES_UTM_SOURCE } from "./lib/shared/utm-registry.ts";
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { DIARIA_RETROSPECTIVA_URL } from "./lib/canonical-urls.ts";
@@ -69,28 +78,74 @@ export function annualGateCheck(slug: string): { gate: "apoio" | "cadastro"; mar
     : { gate: "cadastro", marcador: 'id="retrospectiva-signup"' };
 }
 
-export async function main(argv: string[] = process.argv.slice(2), rootDir: string = REPO_ROOT): Promise<void> {
-  const args = parseCliArgs(argv);
-  const log = (m: string) => process.stderr.write(`[build-annual-page] ${m}\n`);
-  const slug = args.values.slug;
-  if (!slug) {
-    log("uso: --slug 2026-aniversario [--out path.html] [--push]");
-    process.exitCode = 1;
-    return;
+/**
+ * Completo e trecho já com o relink (#18127). Pura. `trecho` é `null` quando o
+ * draft não permite cortar (`trechoErro` diz por quê).
+ */
+export function renderAnnualPages(
+  draftMd: string,
+  slug: string,
+  opts: AnnualRenderOptions,
+  relink: (html: string) => string,
+): { completo: string; trecho: string | null; trechoErro: string | null } {
+  const completo = relink(buildAnnualHtml(draftMd, opts).html);
+  try {
+    return { completo, trecho: relink(buildAnnualTeaserHtml(draftMd, slug, opts).html), trechoErro: null };
+  } catch (e) {
+    if (!(e instanceof AnnualTeaserCutError)) throw e;
+    return { completo, trecho: null, trechoErro: e.message };
   }
+}
 
+/**
+ * Motivos para recusar o `--push` por relink degradado que não lança (#18127).
+ * Além de edição sem URL, recusa por proporção: links de matéria sem mapeamento
+ * acima de 10% do total E mais de 3. Link do draft que já é `diar.ia.br/p/`
+ * conta como resolvido.
+ */
+export function relinkPushBlockers(
+  r: { relinked: number; naoMapeado: number; semUrlEdicao: number; edicoesSemUrl: string[] },
+  destaquesCount: number,
+  draftMd: string,
+): string[] {
+  if (destaquesCount === 0) return ["raw-destaques.json sem destaques: nenhum link seria reescrito"];
+  const out: string[] = [];
+  if (r.semUrlEdicao > 0) {
+    out.push(
+      `${r.semUrlEdicao} link(s) de destaque ficariam na fonte, edição sem URL pública ` +
+        `(${r.edicoesSemUrl.join(", ")}): conferir data/beehiiv-cache e data/kit-cache, ` +
+        `ou pôr o link https://diar.ia.br/p/{slug} direto no draft.md`,
+    );
+  }
+  const jaResolvidos = draftMd.match(/\]\(https?:\/\/diar\.ia\.br\/p\//g)?.length ?? 0;
+  const total = r.relinked + r.naoMapeado + jaResolvidos;
+  if (r.naoMapeado > 3 && r.naoMapeado * 10 > total) {
+    out.push(`${r.naoMapeado} de ${total} link(s) de matéria sem mapeamento (limite: 10% e mais de 3)`);
+  }
+  return out;
+}
+
+/**
+ * Lê o draft, roda o lint e o relink, e devolve as páginas com os motivos que
+ * recusam o `--push` (#18127, #18133). Só lê disco. `null` sem `draft.md`.
+ */
+export function prepareAnnualPages(
+  slug: string,
+  rootDir: string,
+  log: (m: string) => void,
+  windowLabelArg?: string,
+): { pages: ReturnType<typeof renderAnnualPages>; blockers: string[] } | null {
   const paths = annualPaths(slug, resolve(rootDir, "data/annual"));
   let draftMd: string;
   try {
     draftMd = readFileSync(paths.draft, "utf8");
   } catch (e) {
     log(`falha lendo ${paths.draft}: ${(e as Error).message}`);
-    process.exitCode = 1;
-    return;
+    return null;
   }
 
   const tipo = tipoFromSlug(slug);
-  const windowLabel = args.values["window-label"] ?? slug;
+  const windowLabel = windowLabelArg ?? slug;
 
   const publicImages: Record<string, string> = (() => {
     try {
@@ -105,17 +160,106 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
     if (n !== null) images[n] = url;
   }
 
-  const page = buildAnnualHtml(draftMd, { windowLabel, tipo, images });
+  // Motivos para recusar o `--push`; sem ele viram só aviso (#18127, #18133).
+  const blockers: string[] = [];
+
+  // #18133: o draft pode ter mudado depois do gate. Seção desconhecida ou
+  // proibida é descartada pelo render sem avisar; o lint é quem a acusa.
+  const editions = editionsFromRawDestaques(paths.rawDestaques);
+  const lint = lintAnnualDraft(draftMd, tipo, {
+    intentionalErrors: loadWindowIntentionalErrors(resolve(rootDir, "data/editions"), editions),
+  });
+  for (const w of lint.warnings) log(`aviso: ${w}`);
+  for (const e of lint.errors) log(`ERRO de lint: ${e}`);
+  if (!lint.ok) blockers.push(`lint reprovado (${lint.errors.length} erro(s) acima)`);
+
+  // #18127: mesmo relink do e-mail (`publish-annual-kit.ts`), com UTM de página.
+  let relink = (html: string): string => html;
+  let destaques: RelinkDestaque[] | null = null;
+  let posts: UnifiedCachedPost[] = [];
+  try {
+    const raw = JSON.parse(readFileSync(paths.rawDestaques, "utf8")) as { destaques?: RelinkDestaque[] };
+    posts = filterPublicEditionsWithWarning(
+      loadUnifiedEditionCache({
+        beehiivPostsDir: resolve(rootDir, "data/beehiiv-cache/posts"),
+        kitBroadcastsDir: resolve(rootDir, "data/kit-cache/broadcasts"),
+      }),
+      "build-annual-page",
+    );
+    destaques = raw.destaques ?? [];
+  } catch (e) {
+    log(`aviso: relink pulado (${(e as Error).message})`);
+    blockers.push("relink pulado: a página sairia com os links da fonte");
+  }
+  if (destaques) {
+    const found = destaques;
+    const pageUrl = makeSitePageUrlResolver(rootDir, (m) => log(`aviso: registro da página ${m}`));
+    let call = 0;
+    relink = (html) => {
+      const r = relinkAnnualEditionHtml(
+        html,
+        found,
+        posts,
+        `anual-${slug}`,
+        RETROSPECTIVA_ANUAL_EDICOES_UTM_SOURCE,
+        { medium: RETROSPECTIVA_ANUAL_UTM_MEDIUM },
+        pageUrl,
+      );
+      // A 1ª chamada é o completo, que contém os links do trecho: avisa e decide só nela.
+      if (call++ > 0) return r.html;
+      log(`relink: ${r.relinked} link(s) reescrito(s) pra edição diária, ${r.naoMapeado} sem mapeamento.`);
+      if (r.ambiguous.length > 0) {
+        log(`aviso: URL em mais de uma edição, usada a 1ª: ${r.ambiguous.map((a) => a.url).join("; ")}`);
+      }
+      if (r.unmapped.length > 0) log(`aviso: links sem mapeamento (ficam na fonte): ${r.unmapped.join(" ; ")}`);
+      const undecided = formatUndecidedDates(r.undecided);
+      if (undecided) log(undecided);
+      for (const b of relinkPushBlockers(r, found.length, draftMd)) {
+        log(`aviso: ${b}`);
+        blockers.push(b);
+      }
+      return r.html;
+    };
+  }
+
+  const pages = renderAnnualPages(draftMd, slug, { windowLabel, tipo, images }, relink);
+  return { pages, blockers };
+}
+
+export async function main(argv: string[] = process.argv.slice(2), rootDir: string = REPO_ROOT): Promise<void> {
+  const args = parseCliArgs(argv);
+  const log = (m: string) => process.stderr.write(`[build-annual-page] ${m}\n`);
+  const slug = args.values.slug;
+  if (!slug) {
+    log("uso: --slug 2026-aniversario [--out path.html] [--push]");
+    process.exitCode = 1;
+    return;
+  }
+
+  const push = hasFlag(argv, "push");
+  const prepared = prepareAnnualPages(slug, rootDir, log, args.values["window-label"]);
+  if (!prepared) {
+    process.exitCode = 1;
+    return;
+  }
+  const { pages, blockers } = prepared;
+  const page = { html: pages.completo };
+
+  if (push && blockers.length > 0) {
+    log(`--push recusado, nada foi publicado: ${blockers.join("; ")}. Corrija e rode de novo.`);
+    process.exitCode = 1;
+    return;
+  }
 
   const outPath = args.values.out;
   if (outPath) {
     writeFileSync(resolve(rootDir, outPath), page.html, "utf-8");
     log(`gravado em ${outPath} (${page.html.length} bytes)`);
-  } else if (!hasFlag(argv, "push")) {
+  } else if (!push) {
     process.stdout.write(page.html);
   }
 
-  if (hasFlag(argv, "push")) {
+  if (push) {
     loadProjectEnv(rootDir);
     log(`--push: enviando ${annualKvKey(slug)} (${page.html.length} bytes) pro KV ARTICLES...`);
     await uploadTextToWorkerKV(page.html, annualKvKey(slug), {
@@ -126,19 +270,17 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
     // 1 estruturado) não pode impedir a publicação do artigo completo, que é
     // o que quem passa no gate lê. Sem `:teaser` no KV o Worker cai no
     // paywall seco (ver workers/anual/src/render.ts).
-    try {
-      const trecho = buildAnnualTeaserHtml(draftMd, slug, { windowLabel, tipo, images });
+    if (pages.trecho !== null) {
       log(
-        `--push: enviando ${annualTeaserKvKey(slug)} (${trecho.html.length} bytes, ` +
-          `${Math.round((trecho.html.length / page.html.length) * 100)}% do completo)...`,
+        `--push: enviando ${annualTeaserKvKey(slug)} (${pages.trecho.length} bytes, ` +
+          `${Math.round((pages.trecho.length / page.html.length) * 100)}% do completo)...`,
       );
-      await uploadTextToWorkerKV(trecho.html, annualTeaserKvKey(slug), {
+      await uploadTextToWorkerKV(pages.trecho, annualTeaserKvKey(slug), {
         kvNamespaceId: annualKvNamespaceId(),
         contentType: "text/html; charset=utf-8",
       });
-    } catch (e) {
-      if (!(e instanceof AnnualTeaserCutError)) throw e;
-      log(`AVISO: trecho NÃO publicado — ${e.message}. O completo foi publicado normalmente.`);
+    } else {
+      log(`AVISO: trecho NÃO publicado — ${pages.trechoErro}. O completo foi publicado normalmente.`);
     }
     log(`push concluído. URL pública: ${DIARIA_RETROSPECTIVA_URL}/${anualPathFromSlug(slug)}`);
     const { gate, marcador } = annualGateCheck(slug);

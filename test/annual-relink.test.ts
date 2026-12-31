@@ -143,3 +143,103 @@ describe("relinkAnnualEditionHtml — escopo é TODO link, sem exceção de Use 
     assert.ok(r.html.includes("https://diar.ia.br/p/outra-edicao"));
   });
 });
+
+describe("#18127 — edição de origem Kit aponta pra diar.ia.br/p", () => {
+  const date = unix("2026-11-05T12:00:00Z");
+
+  it("web_url do Kit vira a página pública do site", () => {
+    const posts = [post({ origin: "kit", slug: "materia-x", web_url: "https://diariabr.kit.com/posts/materia-x", publish_date: date })];
+    assert.equal(makeAnnualEditionUrlResolver(posts)("261105"), "https://diar.ia.br/p/materia-x");
+  });
+
+  it("slug antigo passa por LEGACY_SLUG_CORRECTIONS", () => {
+    const posts = [post({ slug: "openai-lanc-a-sora-2", web_url: "https://diaria.beehiiv.com/p/openai-lanc-a-sora-2", publish_date: date })];
+    assert.equal(makeAnnualEditionUrlResolver(posts)("261105"), "https://diar.ia.br/p/openai-lanca-sora-2");
+  });
+
+  it("broadcast Kit sem slug não vira link nem ocupa a data", () => {
+    const posts = [
+      post({ origin: "kit", slug: "posts", web_url: "https://diariabr.kit.com/posts/", publish_date: date }),
+      post({ origin: "kit", slug: "materia-x", web_url: "https://diariabr.kit.com/posts/materia-x", publish_date: date }),
+    ];
+    assert.equal(makeAnnualEditionUrlResolver(posts)("261105"), "https://diar.ia.br/p/materia-x");
+  });
+
+  it("probe Kit não público não vence a edição real da mesma data", () => {
+    const posts = [
+      post({ origin: "kit", public: false, slug: "probe-rodape", web_url: "https://diariabr.kit.com/posts/probe-rodape", publish_date: date }),
+      post({ slug: "materia-x", web_url: "https://diar.ia.br/p/materia-x", publish_date: date }),
+    ];
+    assert.equal(makeAnnualEditionUrlResolver(posts)("261105"), "https://diar.ia.br/p/materia-x");
+  });
+
+  it("slug Kit longo é cortado como o da página do site", () => {
+    const slug = "google-pode-usar-seus-dados-do-photos-para-direcionar-anuncios";
+    const posts = [post({ origin: "kit", slug, web_url: `https://diariabr.kit.com/posts/${slug}`, publish_date: date })];
+    assert.equal(
+      makeAnnualEditionUrlResolver(posts)("261105"),
+      "https://diar.ia.br/p/google-pode-usar-seus-dados-do-photos-para-direcionar",
+    );
+  });
+});
+
+describe("#18130 — data com 2 edições resolve pelo destaque", () => {
+  const date = unix("2026-02-13T12:00:00Z");
+  const edicao = (slug: string, title: string, href: string) =>
+    post({
+      slug,
+      title,
+      web_url: `https://diar.ia.br/p/${slug}`,
+      publish_date: date,
+      content: { free: { web: `<a href="${href}">x</a>` } },
+    });
+  const posts = [
+    edicao("onu-painel", "ONU cria painel", "https://exemplo.com/onu?utm_source=diar.ia.br&amp;utm_medium=email"),
+    edicao("ia-nao-reduz", "IA não reduz o trabalho", "https://exemplo.com/hbr?utm_source=diar.ia.br"),
+  ];
+
+  it("pela URL que o post linka, não pelo 1º da data", () => {
+    const r = relinkAnnualEditionHtml(
+      '<a href="https://exemplo.com/hbr">estudo</a> <a href="https://exemplo.com/onu">painel</a>',
+      [
+        { url: "https://exemplo.com/hbr", edition: "260213" },
+        { url: "https://exemplo.com/onu", edition: "260213" },
+      ],
+      posts,
+    );
+    assert.ok(r.html.includes("/p/ia-nao-reduz?"), r.html);
+    assert.ok(r.html.includes("/p/onu-painel?"), r.html);
+    assert.deepEqual(r.undecided, []);
+  });
+
+  it("pelo título do destaque quando nenhum post linka a URL", () => {
+    const r = relinkAnnualEditionHtml(
+      '<a href="https://exemplo.com/outra">estudo</a>',
+      [{ url: "https://exemplo.com/outra", edition: "260213", title: "IA não reduz o trabalho" }],
+      posts,
+    );
+    assert.ok(r.html.includes("/p/ia-nao-reduz?"), r.html);
+    assert.deepEqual(r.undecided, []);
+  });
+
+  it("sem decisão, usa a 1ª e avisa", () => {
+    const r = relinkAnnualEditionHtml(
+      '<a href="https://exemplo.com/outra">estudo</a>',
+      [{ url: "https://exemplo.com/outra", edition: "260213", title: "Título que não existe" }],
+      posts,
+    );
+    assert.ok(r.html.includes("/p/onu-painel?"), r.html);
+    assert.equal(r.undecided.length, 1);
+    assert.equal(r.undecided[0].edition, "260213");
+    assert.equal(r.undecided[0].candidates.length, 2);
+  });
+
+  it("a mesma edição nos dois caches (mesmo título) não conta como ambígua", () => {
+    const both = [
+      edicao("materia", "Matéria", "https://exemplo.com/m"),
+      post({ origin: "kit", slug: "materia-kit", title: "Matéria", web_url: "https://diariabr.kit.com/posts/materia-kit", publish_date: date }),
+    ];
+    const r = relinkAnnualEditionHtml('<a href="https://exemplo.com/x">x</a>', [{ url: "https://exemplo.com/x", edition: "260213" }], both);
+    assert.deepEqual(r.undecided, []);
+  });
+});
