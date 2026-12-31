@@ -10,8 +10,9 @@ import { agyBrainDir, isWithinDirs, KNOWN_IMAGE_ARGS, localPath, scanGeneratorLo
 
 /**
  * Hook global do `agy` (`~/.gemini/config/hooks.json`,
- * https://antigravity.google/docs/cli/hooks). Negação medida no Linux, agy 1.6.5,
- * também em subagente; no Windows não foi medida. Só para HOME descartável.
+ * https://antigravity.google/docs/cli/hooks). Negação medida em subagente no Linux
+ * (agy 1.6.5) e no Windows (agy 1.6.7); hook que sai com erro libera a chamada no
+ * Windows (docs/antigravity-edicao.md). Só para HOME descartável.
  *
  * No Windows o hook passa por `cmd.exe`, que com o comando iniciado por aspas e
  * com mais de duas delas tira a primeira e a última: por isso `node` do PATH sem
