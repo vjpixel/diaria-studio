@@ -12,12 +12,14 @@ divergência, a versão curta do `CLAUDE.md` é a vigente; corrija este arquivo 
 
 ## Backup da edição no `agy`: `/diaria-edicao-agy`
 
-Decisão do editor de 31/12/2026 (#17579): o `/diaria-edicao-agy` é **backup para a produção da edição**, para quando o Claude Code não der conta (indisponível ou sem cota). O caminho principal segue o `/diaria-edicao`. Uso: `/diaria-edicao-agy AAMMDD`, no Antigravity aberto no checkout do `diaria-studio`; vai até o gate 4, e a sequência continua pelas skills `-agy`, cada uma em sessão nova.
+Decisão do editor de 31/12/2026 (#17579): o `/diaria-edicao-agy` é **backup para a produção da edição**, e só isso; o caminho principal segue o `/diaria-edicao`. Gatilho sugerido (interpretação nossa, não faz parte da decisão): Claude Code indisponível ou sem cota. Uso: `/diaria-edicao-agy AAMMDD`, no Antigravity aberto no checkout do `diaria-studio`; vai até o gate 4, e a sequência continua pelas skills `-agy`, cada uma em sessão nova.
 
 Limitações conhecidas dos pilotos (261230 e 261231):
 - X e TikTok pela Buffer dentro do `agy` não foram exercitados (#17587): na 261231 os 6 posts ficaram de fora e foram agendados por uma sessão do Claude Code.
 - Retomada após interrupção não foi medida (#17578).
 - No Windows, a conferência automática do corte das imagens não roda: conferir os cortes no gate 4.
+- O uso sem o Claude Code acessível não foi testado.
+- A edição agendada não aceita `agy`: o backup é rodado à mão pelo editor.
 
 ## Post semanal da Stack
 

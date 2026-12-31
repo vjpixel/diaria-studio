@@ -12,12 +12,13 @@ const CONVERSATION = "11111111-1111-4111-8111-111111111111";
 const CALL = JSON.stringify({ tool_calls: [{ name: "generate_image", args: { Prompt: "segredo do prompt" } }] });
 
 /** Roda uma geração com o registro dado e devolve as linhas do ledger. */
-async function generate(transcript: string | null, extra: { timeout?: boolean; image?: boolean; blockLedger?: boolean } = {}) {
+async function generate(transcript: string | null, extra: { timeout?: boolean; image?: boolean; blockLedger?: boolean; out?: string } = {}) {
   const edition = fs.mkdtempSync(path.join(os.tmpdir(), "agy-calls-"));
   const ledger = path.join(edition, IMAGE_CALLS_LEDGER);
   fs.mkdirSync(path.join(edition, "_internal"));
   if (extra.blockLedger) fs.mkdirSync(ledger); // diretório no lugar do arquivo: o append falha
-  const out = path.join(edition, "04-d1.jpg");
+  const out = path.join(edition, extra.out ?? "04-d1.jpg");
+  fs.mkdirSync(path.dirname(out), { recursive: true });
   const run = async (_args: string[], _cwd: string, _ms: number, env: Record<string, string>) => {
     const brain = path.join(env.HOME ?? env.USERPROFILE, ".gemini", "antigravity-cli", "brain", CONVERSATION);
     const logs = path.join(brain, ".system_generated", "logs");
@@ -45,6 +46,13 @@ describe("#17804 — chamadas ao gerador por imagem", () => {
     assert.ok(ts);
     assert.deepEqual(line, { image: "04-d1.jpg", calls: 3, calls_seen: 3, ok: true });
     assert.doesNotMatch(r.text, /segredo/);
+  });
+
+  it("imagem do carrossel, fundo em _internal/: registra no _internal/ da edição", async () => {
+    const image = "_internal/carrossel/d1/pintura/tinta-1-0.jpg";
+    const r = await generate(`${CALL}\n`, { out: image });
+    assert.equal(r.error, undefined);
+    assert.deepEqual([r.lines.length, r.lines[0]?.image, r.lines[0]?.calls], [1, image, 1]);
   });
 
   for (const [caso, transcript, seen] of [

@@ -130,9 +130,10 @@ logada, conferir onde o `agy` gravou o token. A falha cai no Codex.
 
 Cada execução que chega a rodar o `agy` acrescenta uma linha em
 `_internal/agy-image-calls.jsonl` da pasta da imagem (edição, ciclo ou rodada
-avulsa; sem `_internal/` por perto, nada é gravado): `ts`, `image`, `calls`,
+avulsa; sem `_internal/` acima da imagem, nada é gravado): `ts`, `image`, `calls`,
 `calls_seen` e `ok`. `calls` é o número de `generate_image` vistos no registro do
-`agy`; `null` quer dizer desconhecido (registro incompleto, execução
+`agy`, inclusive a tentativa que terminou em erro (ex.: 429). Repetir a mesma
+imagem gera outra linha: quem mede agrupa por `image`. `null` quer dizer desconhecido (registro incompleto, execução
 interrompida ou nenhuma chamada visível), e aí `calls_seen` é só o piso. Falha
 ao gravar vira aviso no stderr, sem derrubar a geração.
 

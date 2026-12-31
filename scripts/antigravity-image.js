@@ -191,7 +191,7 @@ function scanGeneratorCalls(home) {
 
 export const IMAGE_CALLS_LEDGER = '_internal/agy-image-calls.jsonl';
 
-/** Pasta que tem o `_internal/` desta imagem (edição, ciclo ou rodada avulsa); fora disso não há onde registrar. */
+/** Pasta que tem o `_internal/` desta imagem (edição, ciclo ou rodada avulsa); sem `_internal/` acima dela, nada é gravado. */
 function ledgerRoot(outPath) {
   let dir = path.dirname(path.resolve(outPath));
   for (let up = 0; up < 4; up++, dir = path.dirname(dir)) {
@@ -202,8 +202,9 @@ function ledgerRoot(outPath) {
 }
 
 /**
- * #17804: uma linha por imagem pedida ao `agy`, com quantas vezes `generate_image`
- * foi chamado. `calls: null` = desconhecido (registro incompleto, execução
+ * #17804: uma linha por execução do `agy`, com quantas vezes `generate_image`
+ * foi chamado, contando tentativa que terminou em erro (ex.: 429). Repetir a mesma
+ * imagem gera outra linha: quem mede agrupa por `image`. `calls: null` = desconhecido (registro incompleto, execução
  * interrompida ou nenhuma chamada visível, que também é o sinal de formato novo);
  * `calls_seen` é o piso visto. Só contagem e nome de arquivo: nada de prompt. Nunca lança.
  */

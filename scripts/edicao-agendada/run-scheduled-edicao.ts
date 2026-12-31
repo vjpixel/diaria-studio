@@ -41,7 +41,8 @@
  *      scripts/log-event.ts, agent="scheduled-edicao").
  *
  * BACKEND (#17784): só Claude. `agy` pedido (`DIARIA_EDITION_BACKEND` ou
- * `edition_backend`) é recusado com `FAIL` no schedule log até o piloto #17579.
+ * `edition_backend`) é recusado com `FAIL` no schedule log: o `agy` é backup,
+ * rodado à mão pelo editor (#17579).
  *
  * GUARD DE PUBLICAÇÃO: este script prepara conteúdo (Stages 0-3) e
  * pré-renderiza o Stage 4, mas NÃO dispatcha nenhum canal — publicação
@@ -505,7 +506,7 @@ export function main(
   }
   if (backend === "agy") {
     const message =
-      `backend agy não é aceito na edição agendada até o piloto #17579: tire ${BACKEND_ENV}=agy do ambiente ou do .env ` +
+      `backend agy não é aceito na edição agendada (é backup, rodado à mão pelo editor): tire ${BACKEND_ENV}=agy do ambiente ou do .env ` +
       `e "edition_backend" do platform.config.json. Nenhum stage disparado.`;
     console.error(`[${nowIso()}] ERRO: ${message}`);
     log(
