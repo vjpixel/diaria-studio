@@ -380,8 +380,9 @@ export function buildMarkEntry(
 }
 
 /**
- * Pure (#11547): `--thumbnail-offset MS` do `--mark x=buffer:{id}` — inteiro
- * ≥ 0, só com `x=buffer`. Ausente = nenhuma capa registrada.
+ * Pure (#11547): `--thumbnail-offset MS` do `--mark {destino}=buffer:{id}` —
+ * inteiro ≥ 0, só com marca da Buffer. Ausente = nenhuma capa registrada; no X o
+ * valor é aceito e descartado (#15734).
  */
 export function parseThumbnailOffsetArg(raw: string | undefined, isBufferMark: boolean): { ok: true; value: number | null } | { ok: false; error: string } {
   if (raw === undefined) return { ok: true, value: null };

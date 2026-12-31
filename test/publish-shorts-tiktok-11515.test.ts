@@ -152,7 +152,7 @@ describe("#11515 plano e --publish do TikTok", () => {
     assert.equal(rx.buffer.metadata, undefined);
   });
 
-  it("capa: só o thumbnailOffset, como o X", () => {
+  it("capa: só o thumbnailOffset (o X não tem capa, #15734)", () => {
     const ctx = { coverPath: "/c.jpg", coverUploadReady: true, bufferOffsetMs: 2000 };
     assert.equal(planCoverDestination({ destination: "tiktok" }, ctx), "thumbnail_offset 2000 ms");
   });

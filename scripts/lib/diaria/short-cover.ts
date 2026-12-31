@@ -20,8 +20,10 @@
  *     #12100 (11/11/2026) o vertical enviado leva a capa nos primeiros frames
  *     (`short-first-frame-cover.ts`) e o registro grava `first_frame_cover`,
  *     sem confirmação até a medição do `oar2.jpg`;
- *   - `x` (Buffer): não aceita imagem, só `thumbnailOffset` (ms) no asset de
- *     vídeo. Derivado do timecode que o Premiere põe no nome do Still
+ *   - `x` e `x_profile` (Buffer): capa não controlável. O X não aceita imagem
+ *     e ignora o `thumbnailOffset` (#15734, `bufferIgnoresThumbnailOffset`);
+ *   - `tiktok` (Buffer): não aceita imagem, só `thumbnailOffset` (ms) no asset
+ *     de vídeo. Derivado do timecode que o Premiere põe no nome do Still
  *     (`…V1.00_00_03_08.Still001.jpg` = 3 s + 8 frames);
  *   - `threads_profile`: a API não tem parâmetro de capa.
  *

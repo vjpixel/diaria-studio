@@ -650,7 +650,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
       continue;
     }
     if (item.action !== "publish" && item.action !== "enqueue") continue;
-    // #15478: só os destinos de API sobem a capa (X/TikTok da Buffer, acima, usam o offset 0): a recusa vale para eles.
+    // #15478: só os destinos de API sobem a capa (na Buffer, acima, o TikTok usa o offset 0 e o X não tem capa, #15734): a recusa vale para eles.
     const rejectedWarning = corteCoverRejectedWarning(firstFrameCovers, { destination: item.destination, ownVideo });
     if (rejectedWarning) coverRejected.set(item.destination, rejectedWarning);
     // #12100 opção 2 (review da PR #12844): o encode da capa no 1º frame roda ANTES do

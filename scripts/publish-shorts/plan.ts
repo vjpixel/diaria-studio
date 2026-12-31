@@ -580,7 +580,8 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
         channelHandle: handle,
         detail:
           `Buffer list_channels: achar o canal X @${handle}. Se NÃO estiver conectado, PARE com erro explícito (o editor conecta o @${handle} na Buffer via OAuth; nunca Chrome, nunca publicar à mão). ` +
-          "Com o canal: upload_asset com results[].buffer.videoUrl até status ready, depois create_post nesse canal com { video: { id } }; " +
+          "Com o canal: upload_asset com results[].buffer.videoUrl até status ready, depois create_post nesse canal com { video: { id } }, " +
+          "sem thumbnailOffset (#15734); " +
           "registre com --mark x_profile=buffer:{id do post} --scheduled-at {dueAt}",
       };
     }
