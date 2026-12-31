@@ -54,7 +54,11 @@ describe("runGate (git real, gh fake)", () => {
   });
   const codeHead = branch("code", () => write("scripts/a.ts", "// um\nexport const a = 2;\n"));
   const renamedSideHead = branch("lado-velho", () => write("docs/velho.md", "editado\n"));
-  const modeHead = branch("modo", () => chmodSync(join(origin, "scripts/a.ts"), 0o755));
+  const modeHead = branch("modo", () => {
+    // No Windows o chmod não muda o bit de execução; o índice muda (#18064).
+    chmodSync(join(origin, "scripts/a.ts"), 0o755);
+    git("update-index", "--chmod=+x", "scripts/a.ts");
+  });
   const orphanHead = branch("sem-base", () => write("docs/a.md", "z\n"));
 
   // A base anda: código alheio e uma renomeação.

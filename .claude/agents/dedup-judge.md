@@ -1,6 +1,6 @@
 ---
 name: dedup-judge
-description: Etapa 4 (#17325) — lê os pares candidatos a repetição de `_internal/04-dedup-pairs.json` e classifica cada um por assunto (repetição, continuação com fato novo, assunto diferente). Só avisa e recomenda; não edita a edição.
+description: Etapa 4 (#17325) e Stage 1 --auto (#18004) — lê os pares candidatos a repetição em `pairs_path` e classifica cada um por assunto (repetição, continuação com fato novo, assunto diferente). Só grava vereditos em `out_path`; não edita a edição.
 model: claude-opus-5-6
 effort: low
 tools: Read, Write

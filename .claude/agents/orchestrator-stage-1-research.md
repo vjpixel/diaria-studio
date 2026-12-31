@@ -69,7 +69,7 @@ Design de 5 fases (o script é um processo Node puro — não alcança MCP, Skil
 - `code: 0` → fase concluída. Usar outputs do JSON.
 - `code: 1` → erro duro (sub-script obrigatório falhou, args inválidos, merge catastrófico sem retry possível aqui) — parar e reportar `notes[]` ao editor.
 - `code: 2` → HALT obrigatório (`haltRequired`, banner já renderizado pelo script) — parar mesmo com `auto_approve`. O racional de cada HALT está no fallback, na seção do passo que parou: §1h.7 (marker do inject-inbox-urls), §1w-quint (anti-skip 1f), §1w-bis (validate-stage-1-output) e §1w-quat (check-invariants).
-- `pendingAgentDispatch[]` → para cada entry, disparar `Agent(subagent_type: entry.agent, prompt: <manifest em entry.manifestPath, 1 item por linha>)`. Após todos completarem, re-invocar a fase seguinte passando os resultados (quando requerido).
+- `pendingAgentDispatch[]` → para cada entry, disparar `Agent(subagent_type: entry.agent, prompt: <manifest em entry.manifestPath, 1 item por linha>)`. Após todos completarem, re-invocar a fase seguinte passando os resultados (quando requerido). Exceção: `dedup-judge` do `post-gate --auto`, ver "§1y repeat-judge" abaixo.
 - `pendingHumanDecision[]` → apresentar `detail`/`prompt`/`options` ao editor e agir conforme a resposta.
 - `notes[]` com `inbox-drain skipped: auth_expired` → além de reportar, avisar o editor que submissões desta edição podem ter sido perdidas, com a ação de re-auth (`npx tsx scripts/oauth-setup.ts`, depois `/diaria-inbox` para recuperar), como §1a do fallback descreve. Os demais `reason`s do drain só logam warn.
 - `delegatedSteps[]` — lista informativa dos passos que o script nunca tenta (§1m-ter, §1m-quinquies, §1f Path B queries temáticas PT/EN genéricas, §1g cost-capture `record-agent-costs.ts`, §1y resolve-primary-source.ts, §1x gate presentation) — rodar essas seções normalmente, como sempre. Elas ficam neste arquivo, em "Passos fora do runner" abaixo.
@@ -297,6 +297,8 @@ npx tsx scripts/pipeline-sentinel.ts write --edition {AAMMDD} --step 1 --outputs
 - **Falha do `write` é fail-soft, não desculpa para pular.** Se retornar exit != 0, logar `warn: sentinel_write_failed` e retentar com `--bypass-reason '<motivo>'` descrevendo o falso-positivo conhecido — nunca deixar o stage sem sentinel.
 
 ---
+
+**§1y repeat-judge (#18004, só `--auto`).** `post-gate` com `pendingAgentDispatch` de `dedup-judge` = Stage 1 não terminou. Aqui `manifestPath` é o próprio `pairs_path`, não um manifest "1 item por linha": disparar `Agent("dedup-judge", { pairs_path, out_path })` com os caminhos do `detail`, esperar a conclusão (pode voltar assíncrono, #11749) e só então, mesmo se falhou, rodar o comando do `detail` (`--phase post-judge`), que aplica os vereditos (só `repeticao` remove; saída ausente não remove nada) e grava o sentinel. Sem isso o `write --step 1` recusa e o Stage 2 para.
 
 ### Opcional, delegado (fail-soft): §1y pós-gate (resolve-primary-source.ts)
 

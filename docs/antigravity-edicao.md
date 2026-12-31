@@ -108,6 +108,31 @@ Claude Sonnet 5.5 só no `writer-destaque`, com Gemini 4 de reserva; Gemini 4
 nos demais. Uma edição inteira no Claude do `agy` não cabe na cota. Números na
 #17570.
 
+## Gerador de imagem no agente
+
+O `generate_image` lê arquivo de imagem local apesar do `deny`
+(`docs/antigravity-image.md`). No `agy-agent.ts` há duas camadas (#18046,
+`scripts/lib/agy-generator-guard.ts`):
+
+- o HOME isolado leva um `~/.gemini/config/hooks.json` que nega `generate_image`
+  (não há ação de permissão para isso). Medido em 31/12/2026 no Linux, agy 1.6.5:
+  um subagente definido pelo agente chamou a ferramenta com um PNG-isca de fora
+  da pasta e recebeu `tool call denied by pre-tool hook`. No Windows, onde o
+  agente com imagem também roda (#18006), o hook não foi medido (lá o comando
+  é `node` do PATH com o caminho do script, forma que o `cmd.exe` aceita; no
+  Linux é o Node atual); e hook que
+  quebra no `agy` libera a ação (aí sobra a conferência abaixo, que recusa o
+  resultado mas não impede a leitura);
+- depois de cada chamada, o registro de todas as conversas é conferido: caminho
+  de fora em `ImagePaths`, mesmo negado, recusa o resultado (`AGY_FOREIGN_IMAGE`,
+  nada gravado). Registro ausente, ilegível, incompleto ou com argumento
+  desconhecido em `generate_image` vira `warnings`. Se o `agy` renomear a
+  ferramenta ou o campo `tool_calls`, a conferência passa sem aviso: repetir a
+  medição depois de atualizar o CLI.
+
+Não foi medido se o parâmetro aceita arquivo que não é imagem (cota de imagem
+esgotada na medição).
+
 ## Agente com imagem
 
 No Linux e no Windows. As imagens vão para uma pasta só delas (`/dev/shm` no
