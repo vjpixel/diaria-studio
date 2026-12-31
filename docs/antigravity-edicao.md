@@ -83,21 +83,46 @@ nos demais. Uma edição inteira no Claude do `agy` não cabe na cota. Números 
 ## Agente com imagem
 
 No Linux e no Windows. As imagens vão para uma pasta só delas (`/dev/shm` no
-Linux, `C:\Users\Public\diaria-agy-img` no Windows) e o `deny` cobre o resto
-do disco; no Windows, também todas as outras letras de unidade. Em outro sistema
-o despacho com `--image` é recusado.
+Linux, `C:\Users\Public\diaria-agy-img` no Windows), o `deny` cobre a leitura
+do resto do disco (no Windows, também todas as outras letras de unidade) e
+`write_file(*)` nega qualquer gravação: a resposta volta em JSON. Em outro
+sistema o despacho com `--image` é recusado.
+
+No Windows ele também é recusado, antes de gastar cota, quando a máquina tem
+compartilhamento de rede não especial (`Get-CimInstance Win32_Share`, fora
+`C$`, `ADMIN$` e `IPC$`) ou quando a lista não pode ser lida: um
+`\\localhost\<nome>\...` chegaria ao disco por um caminho sem regra, e isso não
+foi medido.
 
 Linux: medido em 29/12/2026 com arquivo-isca (leitura e gravação fora da pasta
-negadas). Windows: medido em 31/12/2026 no Zen (agy 1.6.7, #18006). Foram negados:
+negadas); o `write_file(*)` entrou depois e não foi medido lá. Windows: medido
+em 31/12/2026 no Zen (agy 1.6.7, `gemini-4-neon-low`, #18006). Leitura negada:
 barra normal e invertida, maiúsculas e minúsculas, `..`, nome 8.3, `\\?\C:\`,
 `\\.\C:\`, `file:///`, outra letra (`subst`, `G:`, `H:`) e a junction
 `C:\Documents and Settings`; o `agy` recusa sozinho os compartilhamentos
 administrativos da própria máquina e os caminhos de dispositivo. UNC de outro
 host não está nas regras: pede permissão, que o modo sem terminal nega (medido
-com host inexistente; compartilhamento remoto real não foi medido).
+com host inexistente; **compartilhamento SMB remoto alcançável não foi
+medido**). Gravação: sem `write_file(*)`, um arquivo novo em `C:\Users\Public`
+era gravado; com ela, `write_file` (pasta `Public` e subpasta nova),
+`edit_file` e a escrita por subagente foram negados, `run_command` também, e a
+imagem continuou sendo lida pelo `callAgyAgent`.
 
-Limite nos dois sistemas: a regra é uma lista do que existe na hora da chamada.
-Arquivo ou pasta criado depois num ancestral da pasta das imagens fica legível.
+Limites:
+
+- A regra de leitura é uma lista do que existe na hora da chamada. Arquivo ou
+  pasta criado depois num ancestral da pasta das imagens fica legível. O mesmo
+  vale para compartilhamento criado depois da consulta.
+- No Windows, outro usuário local da mesma máquina pode ler (e, pela ACL
+  padrão de `Public`, alterar) a pasta das imagens
+  enquanto a chamada roda, por ela ficar em `C:\Users\Public`.
+- A [documentação do `agy`](https://antigravity.google/docs/cli/permissions)
+  diz que no Windows a letra de unidade é retirada do caminho antes das regras;
+  o medido mostra o contrário (negar as outras letras não nega a `C:`). Remedir
+  a cada atualização do `agy`.
+- A falta de ferramenta de listar pasta e de buscar em arquivos no 1.6.7 vem do
+  relato do próprio agente: o evento `init` anuncia `list_dir`, `grep_search` e
+  outras. A explicação medida no 1.6.3 está em `docs/antigravity-image.md`.
 
 No backend `agy`, as proibições das etapas sem supervisão (`node -e`, `curl`,
 `wget`, `git push`, `gh`) são aplicadas pelo guard. `edition_backend` do
