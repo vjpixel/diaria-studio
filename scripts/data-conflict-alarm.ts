@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { applyAlarmReconciliation, loadAlarmIssuesState, saveAlarmIssuesState, saveState } from "./lib/alarm-issues.ts";
 import { applyCliAction, type CliSpec, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { dataConflictFindings, rcloneVersionWarning, scanDataConflicts } from "./lib/data-conflict-alarm.ts";
+import { resolveRcloneBin } from "./lib/gdrive-quota.ts";
 
 export const CLI_SPEC: CliSpec = {
   script: "scripts/data-conflict-alarm.ts",
@@ -26,7 +27,7 @@ export function loadConflictSnapshot(path: string): string[] {
 }
 
 /** Mesmo binário do `gdrive-bisync.sh`; `null` se não der para executá-lo. */
-export function readRcloneVersion(bin = process.env.RCLONE_BIN || join(homedir(), ".local", "bin", "rclone")): string | null {
+export function readRcloneVersion(bin = resolveRcloneBin()): string | null {
   try {
     return execFileSync(bin, ["version"], { encoding: "utf8", timeout: 30_000 });
   } catch (e) {
