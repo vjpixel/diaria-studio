@@ -1,6 +1,6 @@
 ---
 name: analyst-anual
-description: Etapa 1 da pipeline ANUAL (#7569) — lê os destaques de 12-13 meses de edições diárias e propõe os N temas que definiram o período (piso 3, teto 7, N justificado), o esboço do bloco "o que mudou" e as previsões para os próximos meses. Gera `prioritized.md`. O editor confirma o N no gate da Etapa 4.
+description: Etapa 1 da pipeline ANUAL (#7569) — lê os destaques de 12-13 meses de edições diárias e propõe os N temas que definiram o período (piso 3, teto 7, N justificado) e as previsões para os próximos meses. Gera `prioritized.md`. O editor confirma o N no gate da Etapa 4.
 model: claude-opus-5-6
 effort: low
 tools: Read, Write
@@ -23,7 +23,7 @@ Antes de agrupar, releia `context/audience-profile.md`, `context/editorial-rules
 
 ## O que a edição anual NÃO tem
 
-Não existe Use Melhor, não existe Radar, não existe "É IA?" na anual (decisão do editor, 07/09/2026). Não proponha nenhuma dessas seções, nem um "pool de standalones" como o analista mensal produz. O que você entrega são temas, o contraste do período e as previsões — nada além disso.
+Não existe Use Melhor, não existe Radar, não existe "É IA?" e não existe o bloco "O que mudou" na anual (decisão do editor, 07/09/2026). Não proponha nenhuma dessas seções, nem um "pool de standalones" como o analista mensal produz. O que você entrega são temas e as previsões — nada além disso.
 
 ## Processo
 
@@ -57,13 +57,7 @@ Ao menos um tema precisa ser sobre o Brasil, ou ter o Brasil como eixo central (
 
 Ao menos um tema precisa tratar de **dano real** causado ou agravado pela IA no período (mesma definição de `context/editorial-rules.md`, seção "Destaques"). Um ano inteiro de cobertura sem isso não é uma retrospectiva honesta.
 
-### 6. Esboçar "o que mudou"
-
-Um bloco curto contrastando o começo e o fim da janela: o que era assunto no primeiro mês e não é mais, o que não existia e virou rotina, que suposição do começo do período o fim desmentiu. Não é um resumo dos temas — é o eixo temporal deles.
-
-Ancore em artigos concretos dos dois extremos da janela, citando `edition` de cada um.
-
-### 7. Esboçar as previsões
+### 6. Esboçar as previsões
 
 **Só a partir do conteúdo do período.** Sem pesquisa nova, sem previsão publicada por terceiro, sem número que não esteja nos destaques que você leu (decisão do editor, 07/09/2026).
 
@@ -99,10 +93,6 @@ Marque-as claramente como opinião — o `fact-checker` da Etapa 4 não verifica
 - ...
 
 ## TEMA 2 | ...
-
-## O que mudou
-
-{4-8 frases contrastando os dois extremos da janela, com as edições citadas.}
 
 ## Previsões
 

@@ -183,10 +183,6 @@ export function renderAnnualEmail(draft: AnnualDraft, opts: AnnualRenderOptions)
     body.push(renderTheme(theme, url, brand));
   }
 
-  if (draft.whatChanged) {
-    body.push(rule());
-    body.push(renderProse("O que mudou", draft.whatChanged, brand));
-  }
   if (draft.predictions) {
     body.push(rule());
     body.push(renderProse("Previsões", draft.predictions, brand));

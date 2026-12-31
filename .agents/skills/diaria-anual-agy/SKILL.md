@@ -1,6 +1,6 @@
 ---
 name: diaria-anual-agy
-description: "Gera a retrospectiva ANUAL da diar.ia.br a partir das edições diárias de 12-13 meses (3 a 7 temas, o que mudou, previsões), 2x por ano — aniversário (agosto) e janeiro. Etapas 0-6, gate na Etapa 4, envio EXTRA pelo Kit (#7569). Uso — `/diaria-anual-agy [--tipo aniversario|janeiro] [--desde YYMM] [--ate YYMM] [--no-gate]`."
+description: "Gera a retrospectiva ANUAL da diar.ia.br a partir das edições diárias de 12-13 meses (3 a 7 temas e previsões), 2x por ano — aniversário (agosto) e janeiro. Etapas 0-6, gate na Etapa 4, envio EXTRA pelo Kit (#7569). Uso — `/diaria-anual-agy [--tipo aniversario|janeiro] [--desde YYMM] [--ate YYMM] [--no-gate]`."
 ---
 
 <!-- Gerado por scripts/generate-agy-skills.ts. Não editar à mão. -->

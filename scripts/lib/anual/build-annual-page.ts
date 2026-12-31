@@ -52,7 +52,7 @@ export class AnnualTeaserCutError extends Error {
   }
 }
 
-/** Marcador de seção do draft anual: `**TEMA 1 | ENERGIA**`, `**O QUE MUDOU**`, … */
+/** Marcador de seção do draft anual: `**TEMA 1 | ENERGIA**`, `**PREVISÕES**`, … */
 const SECTION_MARKER = /^\*\*[^*]+\*\*$/;
 const THEME_1_RE = /^\*\*TEMA\s+1\b/i;
 
@@ -61,7 +61,7 @@ const THEME_1_RE = /^\*\*TEMA\s+1\b/i;
  * critério do mensal #7580 — ver docstring do módulo).
  *
  * Corta no PRÓXIMO marcador de seção depois do TEMA 1, seja ele qual for
- * (`TEMA 2`, `O QUE MUDOU`, …) — sobrevive a reordenação sem saber o que vem
+ * (`TEMA 2`, `PREVISÕES`, …) — sobrevive a reordenação sem saber o que vem
  * depois, e deixa o trecho terminando no "fio condutor" do tema, que é
  * gancho melhor do que um corte no meio da prosa.
  */

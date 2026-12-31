@@ -11,7 +11,7 @@
  * 2. **A anual não tem carta do editor (#7587 item 1).** O bloco foi
  *    removido do template, do writer, do parser e do render — não há mais
  *    nada aqui pra travar sobre placeholder vazando.
- * 3. **As seções finais aparecem.** "O que mudou" e "Previsões" são metade
+ * 3. **As seções finais aparecem.** "Previsões" e o encerramento são metade
  *    do valor editorial da anual; sumirem em silêncio é indistinguível de
  *    terem sido escritas curtas.
  */
@@ -59,10 +59,6 @@ function draftMd(opts: { tipo?: "aniversario" | "janeiro"; tema1?: string } = {}
     "Título do terceiro tema",
     "",
     "Parágrafo do terceiro tema.",
-    "",
-    "**O QUE MUDOU**",
-    "",
-    "No começo era uma coisa; no fim, outra.",
     "",
     "**PREVISÕES**",
     "",
@@ -137,12 +133,11 @@ describe("blocos por tipo de rodada", () => {
 describe("seções do corpo", () => {
   const r = render(draftMd());
 
-  it("intro, temas, o que mudou, previsões e encerramento estão no HTML", () => {
+  it("intro, temas, previsões e encerramento estão no HTML", () => {
     for (const trecho of [
       "Os doze meses foram assim.",
       "Título do primeiro tema",
       "Título do terceiro tema",
-      "No começo era uma coisa; no fim, outra.",
       "Estas previsões saem da leitura do próprio período.",
       "Até a próxima retrospectiva.",
     ]) {
