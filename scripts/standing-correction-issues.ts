@@ -33,6 +33,8 @@ import { isTrustedCliAuthor } from "./lib/trusted-item-author.ts";
 import { applyCliAction, isMainModule, parseArgs, type CliSpec } from "./lib/cli-args.ts";
 import { editionAammddFromDir } from "./lib/edition-paths.ts";
 import { loadSecretsOrThrow, sanitizePublic, type EnvSecrets } from "./lib/public-sanitize.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const DEFAULT_REPO = "vjpixel/diaria-studio";
 const WINDOW = 10;

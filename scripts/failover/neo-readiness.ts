@@ -92,6 +92,8 @@ import { getMachineId, isNeoMachine } from "../lib/machine-id.ts";
 import { resolveFailoverTier, SCHEDULED_TASKS, type ScheduledTaskDefinition } from "../lib/scheduled-tasks.ts";
 import { DOPPLER_SCOPE_ARGS } from "../lib/secret-persist.ts";
 import { listThreadsProfilePosts, readThreadsPersonalCreds, THREADS_PERSONAL_ENV } from "../lib/threads-personal-video.ts";
+import { loadProjectEnvForCli } from "../lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const P = "[neo-readiness]";

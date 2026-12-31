@@ -54,6 +54,8 @@ import {
 } from "./lib/intentional-errors.ts";
 import { decodeKitClickUrl } from "./lib/kit-click-url.ts";
 import { checkRevealAgainstPreviousEdition } from "./lib/intentional-error-reveal-check.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "lint-test-email.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

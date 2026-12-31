@@ -29,6 +29,8 @@ import { isMainModule, parseArgs, getIntArg } from "./lib/cli-args.ts";
 import { playbooksTouched } from "./lib/orchestrator-snapshot.ts";
 import { composeTrainBatches, worstCaseCiRuns, type TrainCandidate } from "./lib/merge-train.ts";
 import { filesForPr, discoverOpenPrs, parsePrsArg } from "./lib/merge-train-discovery.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const DEFAULT_MAX_BATCH_SIZE = 3; // "K não deve ser grande. Começar em 3." — issue #6300
 

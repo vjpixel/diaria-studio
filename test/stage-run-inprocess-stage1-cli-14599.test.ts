@@ -384,8 +384,7 @@ test("validate-stage-1-injection na linha de comando, sem --editor, lê EDITOR_E
   assert.match(r.stderr, /https:\/\/example\.com\/a/);
 });
 
-// Só os CLIs da Etapa 1: o módulo de handlers inteiro ainda carrega o `.env` por
-// CLIs da Etapa 2 já na master (ex.: sync-coverage-line -> newsletter-parse -> eia-compose).
+// O módulo de handlers inteiro é coberto por dotenv-import-side-effect-18076.test.ts.
 test("importar os CLIs da Etapa 1 dos handlers não carrega o .env no processo do runner", (t) => {
   const dir = tmp(t);
   const envFile = join(dir, "sentinel.env");

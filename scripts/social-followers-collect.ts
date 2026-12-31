@@ -88,6 +88,8 @@ import {
 import { META_GRAPH_HOST, META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts"; // #14124
 import { defaultLinkedInApiVersion, restHeaders } from "./lib/linkedin-personal.ts";
 import { THREADS_API_BASE, THREADS_API_VERSION } from "./lib/threads-api.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "social-followers-collect.ts"); // #17821
 
 const GRAPH_API_BASE = META_GRAPH_HOST;

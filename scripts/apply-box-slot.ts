@@ -62,6 +62,8 @@ import { loadDivulgacaoSnippet } from "./stitch-newsletter.ts";
 import { aammddToIsoDate, readSnippetExpiry } from "./lib/shared/snippet-header.ts"; // #10214
 import { isRetrospectivaBoxBlockedForEdition } from "./lib/shared/retrospectiva-box-window.ts"; // #16106
 import { readSnippetFileRaw } from "./lib/shared/snippet-loader.ts"; // #10214
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 export interface BoxSelectionEntry {
   slot: number;

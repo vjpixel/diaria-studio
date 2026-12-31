@@ -51,6 +51,8 @@ import {
   planUseMelhorDispatch,
   prependUseMelhorCaptionTitle,
 } from "./lib/use-melhor-dispatch.ts"; // #10087: preview = texto publicado do `## um`; #10451: título da legenda
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "render-social-html.ts"); // #17821
 
 export interface ImageMap {

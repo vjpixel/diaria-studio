@@ -54,6 +54,8 @@ import {
   OLD_OPENING_PARAGRAPH_RE,
 } from "./lib/newsletter-parse.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "set-editor-note.ts"); // #17821
 
 const EDITOR_NOTE_SIGNATURE = "Pixel";

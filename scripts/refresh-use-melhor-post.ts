@@ -52,6 +52,8 @@ import { checkSentinel, writeSentinelDetailed } from "./check-humanizer-social.t
 import { gatherUseMelhorStatusInput } from "./lib/use-melhor-status.ts";
 import { buildUseMelhorRefreshPlan } from "./lib/use-melhor-refresh-plan.ts";
 import { PickError, pickIgnoredWarning, runSelectionWithSteps } from "./select-use-melhor-post.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "refresh-use-melhor-post.ts"); // #17821
 
 const PENDING_REL = "_internal/use-melhor-refresh-pending.json";

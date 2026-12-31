@@ -95,6 +95,8 @@ import {
   type AgentRunOutcome,
   type RunAgentRepetitionsOptions,
 } from "./lib/prompt-regression-eval.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(import.meta.dirname, "..");
 export const DEFAULT_REPETITIONS = 3;

@@ -45,6 +45,8 @@ import { parseArgs as parseArgsShared, isMainModule, refuseDryRunEntrypoint } fr
 import { refreshEiaPollStats, type PollRefreshResult } from "./lib/eia-poll-refresh.ts";
 import { fetchPollStats } from "./fetch-poll-stats.ts";
 import { buildPrevResultLine, PREV_RESULT_LINE_PREFIX } from "./eia-compose.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "sync-intro-count.ts"); // #17821
 
 // #2834: local original consumia valor só quando o próximo token existia e

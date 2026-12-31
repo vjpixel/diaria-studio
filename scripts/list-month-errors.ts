@@ -23,6 +23,8 @@ import { checkIntentionalError } from "./lint-newsletter-md.ts";
 import { loadIntentionalErrors } from "./lib/intentional-errors.ts";
 import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts"; // #2463/#3025: layout flat+nested
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 // #3270: raiz do repo resolvida de forma DETERMINÍSTICA a partir do módulo
 // (`import.meta.dirname`), não de `process.cwd()`. Em uso normal (CLI

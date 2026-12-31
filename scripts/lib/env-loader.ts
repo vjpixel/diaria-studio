@@ -73,6 +73,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config as dotenvConfig, parse as dotenvParse } from "dotenv";
 
+import { isEntrypoint } from "./cli-args.ts";
 import { parseSystemdEnvironmentFile } from "./systemd-env-file.ts";
 import { isTestSuite } from "./test-context-guard.ts";
 
@@ -236,4 +237,15 @@ export function loadProjectEnv(rootOverride?: string): string[] {
   }
 
   return loaded;
+}
+
+/**
+ * `loadProjectEnv()` só quando o módulo é o script da linha de comando; importado
+ * (runner, teste, outro CLI), não toca `process.env` (#18076).
+ * Uso, no topo do CLI: `loadProjectEnvForCli(import.meta.url);`
+ * A chamada roda depois de todos os imports: constante de módulo que leia
+ * `process.env` não enxerga o `.env`; leia dentro de função.
+ */
+export function loadProjectEnvForCli(importMetaUrl: string, rootOverride?: string): string[] {
+  return isEntrypoint(importMetaUrl) ? loadProjectEnv(rootOverride) : [];
 }

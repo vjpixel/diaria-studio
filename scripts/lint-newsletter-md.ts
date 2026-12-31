@@ -872,6 +872,8 @@ import { runCli as run_bannedLexicon } from "./lib/lint-checks/cli/banned-lexico
 import { runCli as run_destaqueCategoryNoticias } from "./lib/lint-checks/cli/destaque-category-noticias.ts";
 import { runCli as run_snippetStaleness } from "./lib/lint-checks/cli/snippet-staleness.ts";
 import { runCli as run_agradecimentoHardcoded } from "./lib/lint-checks/cli/agradecimento-hardcoded.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "lint-newsletter-md.ts"); // #17821
 
 // Dispatch table (#5895) — cada entrada é o handler CLI extraído pra

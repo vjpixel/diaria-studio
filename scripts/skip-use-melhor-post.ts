@@ -50,6 +50,8 @@ import {
   type SkipUseMelhorSnapshot,
 } from "./lib/skip-use-melhor-post.ts";
 import { turnUseMelhorPostOff, type UseMelhorOffDeps, type UseMelhorOffResult } from "./refresh-use-melhor-post.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "skip-use-melhor-post.ts"); // #17821
 
 const ROOT = resolve(import.meta.dirname, "..");

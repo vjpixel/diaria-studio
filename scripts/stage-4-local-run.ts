@@ -64,6 +64,8 @@ import {
   type ExecFn,
   type StepResult,
 } from "./lib/cli-step-exec.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

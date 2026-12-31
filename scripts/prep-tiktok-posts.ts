@@ -78,6 +78,8 @@ import {
   summarizeUseMelhor,
   type UseMelhorDispatchSummary,
 } from "./lib/use-melhor-dispatch.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "prep-tiktok-posts.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

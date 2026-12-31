@@ -136,6 +136,8 @@ export {
   reviewedMdReader,
   type PreviousEditionBoxes,
 } from "./lib/box-usage.ts"; // #16293: movidos para lib/
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const EDITIONS_DIR = resolve(ROOT, "data/editions");

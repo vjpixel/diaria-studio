@@ -34,6 +34,8 @@ import { resolve, dirname, join } from "node:path";
 import { readExistingManifest, highlightSourceUrls } from "./run-fact-checker.ts";
 import { outrosCount as _outrosCount } from "./lib/outros-count.ts";
 import { parseArgs as parseArgsStructured, isMainModule, refuseDryRun } from "./lib/cli-args.ts"; // #2834
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 // ---------------------------------------------------------------------------
 // Pure helpers — exportados pra teste

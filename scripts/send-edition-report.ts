@@ -65,6 +65,8 @@ import {
   type GateName,
   type SeriesSummary,
 } from "./edition-manual-edits.ts"; // #9357, #9641
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "send-edition-report.ts"); // #17821
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

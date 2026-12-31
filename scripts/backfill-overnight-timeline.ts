@@ -33,6 +33,8 @@ import {
   type PrTimelineFacts,
 } from "./lib/overnight-timeline-backfill.ts";
 import { realGhJson, type GhJson } from "./reconcile-overnight-report.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 interface RawView {
   state: string;

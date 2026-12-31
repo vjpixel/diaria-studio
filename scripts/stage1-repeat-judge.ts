@@ -31,6 +31,8 @@ import { SAME_FACT_REMOVABLE_KINDS } from "./lib/same-fact-check.ts";
 import { REPEAT_APPLIED_REL, REPEAT_PAIRS_REL } from "./lib/stage1-repeat-pending.ts";
 import { oneLine, readJsonOrNull, validateVerdicts, type DedupPair, type DedupSide } from "./lib/stage4-dedup.ts";
 import { canonicalize } from "./lib/url-utils.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "stage1-repeat-judge.ts");
 
 export const PAIRS_REL = REPEAT_PAIRS_REL;

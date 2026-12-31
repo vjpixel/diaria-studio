@@ -34,6 +34,8 @@ import {
   narrativeIsGenericPlaceholder,
 } from "./render-erro-intencional.ts"; // #6139
 import { pickErroIntencionalReveal } from "./lib/newsletter-parse.ts"; // #6139 — MESMA função que o renderer usa
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "check-stage2-invariants.ts"); // #17821
 
 interface VerifyCacheEntry {

@@ -126,6 +126,8 @@ import {
   buildPublishedLinks,
   readScoredUrls,
 } from "./lib/link-layout.ts"; // #4841
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "render-newsletter-html.ts"); // #17821
 
 // #4266 — fonte única do conjunto válido; deriva mensagem de uso/erro do CLI

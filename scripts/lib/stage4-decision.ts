@@ -39,6 +39,8 @@ import { isMainModule, parseArgs, refuseDryRunEntrypoint } from "./cli-args.ts";
 import { acquireLock, releaseLock } from "./file-lock.ts";
 import type { RunLogEvent } from "./run-log.ts";
 import { recordClariceGateUnavailable } from "./stage4-clarice-gate-banner.ts"; // #15163
+import { loadProjectEnvForCli } from "./env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "lib/stage4-decision.ts"); // #17821
 
 export type Stage4Decision = "approved";

@@ -62,6 +62,8 @@ import {
 import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { writeSentinel } from "./check-humanizer-social.ts";
 import { computeSectionHashes } from "./lib/social-lint-rules.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 // ---------------------------------------------------------------------------
 // Types

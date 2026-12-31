@@ -78,6 +78,8 @@ import {
 } from "./lib/writer-inputs-record.ts";
 import { syncExtraSources, type ExtraSourceEntry } from "./lib/fact-check-extra-sources.ts";
 import { prefetchPoolSources, type PoolPrefetchResult } from "./lib/diaria/pool-sources.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "refresh-destaque-sources.ts"); // #17821
 
 export interface RefreshResult {

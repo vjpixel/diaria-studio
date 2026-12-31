@@ -41,6 +41,8 @@ import {
 } from "./lib/intentional-errors.ts";
 import { checkIntentionalError } from "./lint-newsletter-md.ts";
 import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

@@ -85,6 +85,8 @@ import {
   type WriterInputSnapshotIssue,
 } from "./lib/writer-inputs-record.ts";
 import { readRunLogLines, runLogExists } from "./lib/run-log-segments.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 refuseDryRunEntrypoint(import.meta.url, "collect-edition-signals.ts"); // #17821
 
 /**

@@ -48,6 +48,8 @@ import {
   readRetrospectivaDivulgacaoState,
   writeRetrospectivaDivulgacaoState,
 } from "./lib/mensal/retrospectiva-divulgacao.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 /** Canal fixo ou post do Facebook numa página não-default (`facebook@{slug}:d{N}`, #10458). */
 function isChannel(v: string): v is RetrospectivaStateKey {

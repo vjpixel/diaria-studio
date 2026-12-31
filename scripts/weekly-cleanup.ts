@@ -48,6 +48,8 @@ import {
   type CleanupPr,
   type CleanupStep,
 } from "./lib/weekly-cleanup.ts";
+import { loadProjectEnvForCli } from "./lib/env-loader.ts";
+loadProjectEnvForCli(import.meta.url); // #18076
 
 const LOG_PREFIX = "[weekly-cleanup]";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
