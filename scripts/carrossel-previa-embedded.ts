@@ -13,6 +13,9 @@ import { esc } from "./lib/social-card-4x5.ts";
 
 export const EMBEDDED_PREVIEW = "previa-embedded.html";
 
+/** Troca a introdução de `previa.html` (`data-intro`), que promete vídeo tocando. */
+const EMBEDDED_INTRO = "<p>Arraste para o lado para ver os slides. Neste arquivo os vídeos não tocam: onde há vídeo aparece só o quadro parado.</p>";
+
 export interface EmbeddedPreview {
   html: string;
   ausentes: string[];
@@ -34,7 +37,7 @@ export function embedPreview(html: string, dir: string): EmbeddedPreview {
     return `<img src="data:${mimeFor(name, undefined)};base64,${readFileSync(path).toString("base64")}" alt="${alt}"${style}>`;
   };
 
-  const out = html.replace(/<video\b[^>]*>\s*<\/video>|<img\b[^>]*>/g, (tag) => {
+  const out = html.replace(/<p data-intro>[\s\S]*?<\/p>/, () => EMBEDDED_INTRO).replace(/<video\b[^>]*>\s*<\/video>|<img\b[^>]*>/g, (tag) => {
     if (tag.startsWith("<img")) return image(attr(tag, "src"), attr(tag, "alt") ?? "");
     const src = attr(tag, "src") ?? "(sem nome)";
     videos_fora.push(src);
@@ -51,4 +54,18 @@ export function writeEmbeddedPreview(dir: string, indexHtml: string, fora: reado
   const arquivo = join(dir, EMBEDDED_PREVIEW);
   writeFileSync(arquivo, html.replace("</h1>", () => `</h1>${falhas}`));
   return { arquivo, url: pathToFileURL(arquivo).href, ...report };
+}
+
+/**
+ * Falha do arquivo embutido vira `embedded_falhou` no JSON do `previa`: o fluxo
+ * do Claude Code não usa esse arquivo e não pode cair por causa dele (#18065).
+ */
+export function tryWriteEmbeddedPreview(dir: string, indexHtml: string, fora: readonly string[]) {
+  try {
+    return { embedded: writeEmbeddedPreview(dir, indexHtml, fora) };
+  } catch (e) {
+    const falha = `${EMBEDDED_PREVIEW} não foi gravado: ${(e as Error).message}`;
+    console.warn(`[aviso] ${falha}`);
+    return { embedded_falhou: falha };
+  }
 }

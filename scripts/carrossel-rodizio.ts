@@ -65,7 +65,7 @@ import { measureThreadsPost, THREADS_UNIT } from "./lib/threads-rotation-measure
 import { THREADS_API_BASE, THREADS_API_VERSION } from "./lib/threads-api.ts";
 import { DEFAULT_FACEBOOK_PAGE_SLUG, loadResolvedFacebookPages, resolvePostPage } from "./lib/facebook-pages.ts";
 import { resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
-import { writeEmbeddedPreview } from "./carrossel-previa-embedded.ts";
+import { tryWriteEmbeddedPreview } from "./carrossel-previa-embedded.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROTATION_DIR = "_internal/carrossel";
@@ -638,8 +638,8 @@ export function preview(ed: string): number {
   const notice = paid ? `<p><strong>${esc(paid)}</strong></p>\n` : "";
   const html = readFileSync(join(ROOT, "scripts/carrossel/previa.html"), "utf8").replaceAll("{{edicao}}", basename(ed)).replace("{{secoes}}", () => notice + sections.join("\n"));
   writeFileSync(join(out, "index.html"), html);
-  const embedded = writeEmbeddedPreview(out, html, skipped); // #18036: fora de `arquivos`
-  console.log(JSON.stringify({ embedded, dir: out, arquivos: files, titulo: `Carrosséis ${basename(ed)}`, fora_da_previa: skipped, ...(paid ? { api_paga: paid } : {}) }, null, 2));
+  const embedded = tryWriteEmbeddedPreview(out, html, skipped); // #18036: fora de `arquivos`
+  console.log(JSON.stringify({ ...embedded, dir: out, arquivos: files, titulo: `Carrosséis ${basename(ed)}`, fora_da_previa: skipped, ...(paid ? { api_paga: paid } : {}) }, null, 2));
   return 0;
 }
 
