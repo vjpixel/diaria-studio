@@ -277,6 +277,9 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
       episodios[Number(n)] = cfg;
     }
   }
+  // #18118: data repetida ou fora da ordem dos episódios poria dois no mesmo horário.
+  const datas = Object.keys(episodios).map(Number).sort((a, b) => a - b).flatMap((n) => (episodios[n]!.data ? [episodios[n]!.data!] : []));
+  if (datas.some((d, i) => i > 0 && d <= datas[i - 1]!)) throw new Error(`${where}.episodios: data precisa crescer com o número do episódio, sem repetir`);
   return {
     ...pub,
     slug,
@@ -294,6 +297,23 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
 export function episodeDate(preset: SeriePreset, episodio: number): string | null {
   const d = preset.episodios[episodio]?.data;
   return d ? d.slice(2).replace(/-/g, "") : null;
+}
+
+/**
+ * Pure (#18118): o corte autorizado é um episódio na própria data prometida?
+ * Esse não move o cursor dos outros verticais (senão a série agendada até o fim
+ * empurraria tudo para depois do último episódio).
+ */
+export function isPromisedCorte(presets: readonly SeriePreset[], slug: string, date: string | null): boolean {
+  return date !== null && presets.some((p) => Object.keys(p.episodios).some((n) => episodeCorteSlug(p, Number(n)) === slug && episodeDate(p, Number(n)) === date));
+}
+
+/** Pure (#18118): avisos do gate quando a data prometida já passou ou o horário de hoje já passou. */
+export function promisedSlotAvisos(prometida: string, at: string, now: Date): string[] {
+  const { aammdd, minutes } = brtNow(now);
+  if (prometida < aammdd) return [`data prometida ${prometida} já passou: assumido o próximo horário livre`];
+  if (prometida === aammdd && minutes + SERIE_MIN_LEAD_MINUTES > hhmmMinutes(at)) return [`${at} de hoje (data prometida) já passou ou está a menos de ${SERIE_MIN_LEAD_MINUTES} min: horário passado sai na hora`];
+  return [];
 }
 
 /**

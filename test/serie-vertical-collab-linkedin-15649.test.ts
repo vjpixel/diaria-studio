@@ -40,7 +40,7 @@ describe("#15649 destinos: collab substitui o repost só na série", () => {
 
   it("a grade da série segue 12:00 e 17:30", () => {
     // retrospectiva-2026 tem grade própria (#18118).
-    for (const slug of ["ia-em-1-minuto", "quiz-e-dica"]) {
+    for (const slug of Object.keys(CONFIG.publishing.series).filter((k) => !k.endsWith("_note") && k !== "retrospectiva-2026")) {
       assert.deepEqual(parseSeriePreset(CONFIG, slug).horarios, ["12:00", "17:30"], slug);
     }
   });
