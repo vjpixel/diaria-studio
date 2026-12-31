@@ -137,7 +137,7 @@ describe("registryDeps com data/sessions/ real (#17988)", () => {
 
 describe("merge gate da contínua confere REFS, título e branch (#17983)", () => {
   const gate = (root: string, over: Partial<UpdateBranchPr> = {}, repo?: string) =>
-    checkContinuoPrSessionClaims(() => root, { ...PR, ...over }, repo, undefined, true);
+    checkContinuoPrSessionClaims(() => root, { ...PR, ...over }, repo, undefined, true, () => []);
   const bare = { title: "t", body: "", headRefName: "b" };
 
   it("claim de rodada segura por REFS, título ou branch, sem Closes", () => {
@@ -166,9 +166,9 @@ describe("merge gate da contínua confere REFS, título e branch (#17983)", () =
   it("claim vale no repo da PR; repo, título ou branch ilegíveis seguram", () => {
     withSessions([["overnight", "s1", [17939]]], (root) => {
       assert.equal(gate(root, {}, "vjpixel/diaria-design").ok, true);
-      assert.equal(checkContinuoPrSessionClaims(() => root, PR, null, undefined, true).ok, false);
+      assert.equal(checkContinuoPrSessionClaims(() => root, PR, null, undefined, true, () => []).ok, false);
       for (const over of [{ title: undefined }, { headRefName: undefined }]) {
-        assert.equal(checkContinuoPrSessionClaims(() => root, { ...bare, ...over }).ok, false);
+        assert.equal(checkContinuoPrSessionClaims(() => root, { ...bare, ...over }, undefined, undefined, false, () => []).ok, false);
       }
     });
   });
