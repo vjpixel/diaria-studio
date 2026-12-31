@@ -82,9 +82,22 @@ nos demais. Uma edição inteira no Claude do `agy` não cabe na cota. Números 
 
 ## Agente com imagem
 
-Só no Linux: as imagens vão para uma pasta em `/dev/shm` e o `deny` cobre todo o
-resto do disco. Medido em 29/12/2026 com arquivo-isca (leitura e gravação fora
-da pasta negadas). Em outro sistema o despacho com `--image` é recusado.
+No Linux e no Windows. As imagens vão para uma pasta só delas (`/dev/shm` no
+Linux, `C:\Users\Public\diaria-agy-img` no Windows) e o `deny` cobre o resto
+do disco; no Windows, também todas as outras letras de unidade. Em outro sistema
+o despacho com `--image` é recusado.
+
+Linux: medido em 29/12/2026 com arquivo-isca (leitura e gravação fora da pasta
+negadas). Windows: medido em 31/12/2026 no Zen (agy 1.6.7, #18006). Foram negados:
+barra normal e invertida, maiúsculas e minúsculas, `..`, nome 8.3, `\\?\C:\`,
+`\\.\C:\`, `file:///`, outra letra (`subst`, `G:`, `H:`) e a junction
+`C:\Documents and Settings`; o `agy` recusa sozinho os compartilhamentos
+administrativos da própria máquina e os caminhos de dispositivo. UNC de outro
+host não está nas regras: pede permissão, que o modo sem terminal nega (medido
+com host inexistente; compartilhamento remoto real não foi medido).
+
+Limite nos dois sistemas: a regra é uma lista do que existe na hora da chamada.
+Arquivo ou pasta criado depois num ancestral da pasta das imagens fica legível.
 
 No backend `agy`, as proibições das etapas sem supervisão (`node -e`, `curl`,
 `wget`, `git push`, `gh`) são aplicadas pelo guard. `edition_backend` do

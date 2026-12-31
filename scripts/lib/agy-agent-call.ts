@@ -10,8 +10,8 @@
 import { redactDenialSecrets } from "./redact-secrets.ts";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./antigravity-env.js";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { agyImageCwdBase, createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./antigravity-env.js";
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
 import { runForwardingSignals } from "./tree-kill-signals.ts";
 import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
@@ -196,22 +196,49 @@ const imageName = (p: string, n: number) => `img${n + 1}-${basename(p)}`;
 
 const settingsJson = (deny: readonly string[]) => JSON.stringify({ permissions: { allow: [], deny }, useG1Credits: false });
 
+const realOrSelf = (p: string): string => {
+  try { return realpathSync(p); } catch { return p; }
+};
+
 /**
  * Regras que negam ler (e gravar) tudo fora de `dir`: o `agy` não tem "só esta
- * pasta", então nega cada irmão de cada ancestral. Medido no Linux, agy 1.6.4.
+ * pasta", então nega cada irmão de cada ancestral. Medido no Linux (agy 1.6.4)
+ * e no Windows (agy 1.6.7, #18006).
+ *
+ * Irmão que é link para um ancestral fica de fora: o `agy` resolve o link da
+ * regra, que passaria a negar a própria `dir` (no Windows, a junction
+ * `C:\\Documents and Settings` aponta para `C:\\Users`). A leitura através do
+ * link continua barrada, porque o caminho pedido também é resolvido.
  */
-export function denyAllBut(dir: string, list: (d: string) => string[] = readdirSync): string[] {
+export function denyAllBut(dir: string, list: (d: string) => string[] = readdirSync, real: (p: string) => string = realOrSelf): string[] {
   const rules: string[] = [];
   for (let cur = dir, up = dirname(cur); up !== cur; cur = up, up = dirname(cur)) {
-    for (const name of list(up)) if (join(up, name) !== cur) rules.push(`read_file(${join(up, name)})`);
+    for (const name of list(up)) {
+      const sibling = join(up, name);
+      if (sibling === cur) continue;
+      const rel = relative(real(sibling), dir);
+      if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) continue;
+      rules.push(`read_file(${sibling})`);
+    }
   }
   return rules;
+}
+
+/**
+ * No Windows os ancestrais de `dir` só cobrem a unidade dela. Nega todas as
+ * outras letras, existam ou não (uma pode ser montada durante a chamada).
+ * Caminho sem letra de unidade (Linux) não gera regra.
+ */
+export function otherDriveRules(dir: string): string[] {
+  const own = /^([a-z]):/i.exec(dir)?.[1]?.toUpperCase();
+  if (!own) return [];
+  return [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].filter((l) => l !== own).map((l) => `read_file(${l}:\\)`);
 }
 
 /** Com imagem o agente precisa de `read_file`, restrito à pasta `dir` que só tem as cópias. */
 export function restrictReadTo(args: readonly string[], dir: string): string[] {
   const out = [...args];
-  out[out.indexOf("--settings") + 1] = settingsJson([...denyAllBut(dir), ...DENY_RULES.filter((r: string) => r !== "read_file(*)")]);
+  out[out.indexOf("--settings") + 1] = settingsJson([...denyAllBut(dir), ...otherDriveRules(dir), ...DENY_RULES.filter((r: string) => r !== "read_file(*)")]);
   return out;
 }
 
@@ -299,9 +326,10 @@ export function matchOutputs(files: { path: string; content: string }[], outs: r
 async function realExec(args: string[], input: string, opts: { timeoutMs: number; images: readonly string[] }): Promise<AgyRun> {
   if (isTestSuite()) throw new Error(testSuiteRefusalMessage("agy (agente)"));
   const hasImages = opts.images.length > 0;
-  if (hasImages && process.platform !== "linux") throw new AgyAgentError("agente com imagem no agy só roda no Linux: a restrição de leitura não foi medida aqui", false, true);
-  // /dev/shm: poucos irmãos em cada nível, e a lista de `denyAllBut` cabe num argumento.
-  const cwd = mkdtempSync(join(hasImages ? "/dev/shm" : tmpdir(), "agy-agent-"));
+  const imageBase = hasImages ? agyImageCwdBase(process.platform) : undefined;
+  if (hasImages && !imageBase) throw new AgyAgentError("agente com imagem no agy só roda no Linux e no Windows: a restrição de leitura não foi medida aqui", false, true);
+  if (imageBase) mkdirSync(imageBase, { recursive: true });
+  const cwd = mkdtempSync(join(imageBase ?? tmpdir(), "agy-agent-"));
   const cleanupCwd = trackTempDir(cwd);
   let isolated: ReturnType<typeof createIsolatedHome> | undefined;
   try {
