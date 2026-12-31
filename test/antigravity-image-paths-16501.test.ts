@@ -56,6 +56,17 @@ describe('#16501: ImagePaths do gerador', () => {
     await assert.rejects(generate((home) => ({ ImagePaths: [path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token')] })), /ANTIGRAVITY_FOREIGN_IMAGE/);
   });
 
+  it('#18053: caminho de fora é recusado sem passar pelo realpath', async (t) => {
+    const real = fs.realpathSync.native;
+    const seen: string[] = [];
+    t.mock.method(fs.realpathSync, 'native', (p: string) => { seen.push(String(p)); return real(p); });
+    for (const p of [path.join(os.homedir(), 'Pictures', 'isca.png'), '//servidor/pasta/isca.png']) {
+      await assert.rejects(generate(() => ({ ImagePaths: [p] })), /ANTIGRAVITY_FOREIGN_IMAGE/);
+    }
+    assert.ok(seen.length > 0, 'as raízes passam pelo realpath');
+    assert.deepEqual(seen.filter((p) => /isca|servidor/.test(p)), []);
+  });
+
   it('forma que não é caminho absoluto, URI de fora e valor que não é texto são recusados', async () => {
     const outside = pathToFileURL(path.join(os.homedir(), 'Pictures', 'isca.png')).href;
     for (const p of [outside, '~/Pictures/isca.png', '%USERPROFILE%\\isca.png', '["/isca.png"]', { path: '/isca.png' }]) {
@@ -112,6 +123,17 @@ describe('#16501: ImagePaths do gerador', () => {
       fs.mkdirSync(path.join(brainOf(home), 'pasta-que-nao-e-conversa'));
       assert.equal(readGeneratorImagePaths(home).complete, true);
       fs.mkdirSync(path.join(brainOf(home), '660d1588-fa65-4ad2-9447-582bb2cc3ae5'));
+      assert.equal(readGeneratorImagePaths(home).complete, false);
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it('readGeneratorImagePaths: registro vazio de outra conversa é conferência parcial', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-log-'));
+    try {
+      writeTranscript(home, { ImagePaths: ['/a.png'] });
+      const logs = path.join(brainOf(home), 'sub-2', '.system_generated', 'logs');
+      fs.mkdirSync(logs, { recursive: true });
+      fs.writeFileSync(path.join(logs, 'transcript_full.jsonl'), '');
       assert.equal(readGeneratorImagePaths(home).complete, false);
     } finally { fs.rmSync(home, { recursive: true, force: true }); }
   });

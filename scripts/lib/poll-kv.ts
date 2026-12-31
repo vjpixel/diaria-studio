@@ -14,6 +14,8 @@
 
 import { spawnSync } from "node:child_process";
 import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
+import { redactSecrets } from "./redact-secrets.ts";
+import { redactEmails } from "./shared/email-mask.ts";
 import {
   mkdtempSync,
   rmSync,
@@ -63,6 +65,25 @@ export function stripWranglerNotice(stdout: string): string {
 export function wranglerErrorLine(output: string): string | undefined {
   const line = output.replace(ANSI_RE, "").split(/\r?\n/).find((l) => l.includes("ERROR"));
   return line?.trim().slice(0, 300);
+}
+
+/**
+ * Detalhe de uma gravação do wrangler que falhou: a linha `[ERROR]` primeiro,
+ * depois o fim do stderr (onde vem o código da API). Sem linha `ERROR`, o fim
+ * dos dois: o stderr pode ter só aviso e o motivo estar no stdout. E-mail e
+ * segredo são tarjados ANTES do corte, para o corte não deixar meio endereço
+ * (#18058).
+ */
+export function wranglerFailureDetail(stderr: string | null | undefined, stdout?: string | null): string {
+  const clean = (s: string | null | undefined) => redactEmails(redactSecrets((s ?? "").replace(ANSI_RE, ""))).trim();
+  const err = clean(stderr);
+  const out = clean(stdout);
+  const errorLine = wranglerErrorLine(`${err}\n${out}`);
+  const errTail = `stderr: ${err.slice(-500)}`;
+  const outTail = `stdout: ${out.slice(-500)}`;
+  if (!errorLine && err && out) return `${errTail}\n${outTail}`;
+  const tail = err || !out ? errTail : outTail;
+  return `${errorLine ? `${errorLine}\n` : ""}${tail}`;
 }
 
 /** Leitura do KV que FALHOU (auth, rede, 5xx, wrangler quebrado). Nunca é o
@@ -182,7 +203,7 @@ export function wranglerKvPut(key: string, value: string): void {
     });
     if (r.status !== 0) {
       throw new Error(
-        `wrangler kv key put failed (exit ${r.status}):\nstdout: ${r.stdout?.slice(0, 300)}\nstderr: ${r.stderr?.slice(0, 500)}`,
+        `wrangler kv key put failed (exit ${r.status}):\n${wranglerFailureDetail(r.stderr, r.stdout)}`,
       );
     }
   } finally {

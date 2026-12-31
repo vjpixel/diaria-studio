@@ -55,6 +55,7 @@ import { fileURLToPath } from "node:url";
 
 import { getArg, hasFlag, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
+import { wranglerFailureDetail } from "./lib/poll-kv.ts";
 import { apoioLevelKvKey } from "./lib/shared/apoio-level-verify.ts";
 import { splitForgotten } from "./lib/lgpd-forget-ledger.ts";
 import { separarContatosEsquecidos } from "./lib/apoiador-esquecidos.ts";
@@ -219,7 +220,7 @@ function wranglerKvBulkPut(entries: KvBulkEntry[], namespaceId: string, accountI
       shell: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    if (r.status !== 0) throw new Error(`wrangler kv bulk put falhou (exit ${r.status}):\n${r.stderr?.slice(0, 500)}`);
+    if (r.status !== 0) throw new Error(`wrangler kv bulk put falhou (exit ${r.status}):\n${wranglerFailureDetail(r.stderr, r.stdout)}`);
   } finally {
     try {
       rmSync(tmpDir, { recursive: true, force: true });
@@ -242,7 +243,7 @@ function wranglerKvKeyListApoio(namespaceId: string, accountId: string): string[
     shell: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  if (r.status !== 0) throw new Error(`wrangler kv key list falhou (exit ${r.status}):\n${r.stderr?.slice(0, 500)}`);
+  if (r.status !== 0) throw new Error(`wrangler kv key list falhou (exit ${r.status}):\n${wranglerFailureDetail(r.stderr, r.stdout)}`);
   const parsed = JSON.parse(r.stdout) as Array<{ name: string }>;
   return parsed.map((k) => k.name);
 }
@@ -275,7 +276,7 @@ function wranglerKvBulkDelete(keys: string[], namespaceId: string, accountId: st
       stdio: ["ignore", "pipe", "pipe"],
     });
     if (r.status !== 0) {
-      throw new Error(`wrangler kv bulk delete falhou (exit ${r.status}):\n${r.stderr?.slice(0, 500)}`);
+      throw new Error(`wrangler kv bulk delete falhou (exit ${r.status}):\n${wranglerFailureDetail(r.stderr, r.stdout)}`);
     }
   } finally {
     try {

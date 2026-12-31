@@ -27,8 +27,9 @@
  * `--diff <AAMMDD|edition-dir>` (#17950, sozinho): antes de corrigir a diária já
  * agendada, compara o broadcast do Kit com o re-render do disco (assunto,
  * prévia, texto visível, alt e links; estilo, comentário e espaçamento não
- * contam). Exit 0 = sem diferença; 2 = há diferença; 3 = não comparado (sem
- * estado, envio já saiu ou em curso, GET sem conteúdo).
+ * contam). Exit 0 = sem diferença; 2 = há diferença; 3 = não comparado (pasta
+ * da edição inexistente, `data/` indisponível, sem estado, envio já saiu ou em curso, GET sem
+ * conteúdo).
  *
  * Exit: 0 = todos os agendados lidos conferem; 2 = divergência; 3 = NÃO
  * VERIFICADO (nenhum agendado, fonte com tudo fora do filtro, conteúdo
@@ -43,10 +44,12 @@
  * campanhas + 1 das suspensas, e só com folga na cota de 100 por hora.
  */
 
+import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { tryResolveEditionDirArg } from "./lib/resolve-edition-dir-arg.ts";
+import { describeDataUnavailable, resolveEditionDir } from "./lib/find-current-edition.ts";
 import { assertCampaignQuotaHeadroom, brevoGet, refreshCampaignQuotaStateFromKv } from "./lib/brevo-client.ts";
 import { getBroadcast, listAllBroadcasts } from "./lib/kit-client.ts";
 import { isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
@@ -297,13 +300,31 @@ export async function diffScheduled(deps: DiffDeps): Promise<{ exitCode: 0 | 2 |
   return { exitCode: 2, output: [...lines, ...diff, `${diff.length} linha(s) diferente(s): - agendado, + disco`].join("\n") };
 }
 
+/** `AAMMDD` ou caminho da pasta da edição; pasta que não existe tem erro próprio (#18052). */
+export function resolveDiffEditionDir(
+  arg: string | undefined,
+  root: string,
+): { ok: true; editionDir: string } | { ok: false; exitCode: 1 | 3; error: string } {
+  const raw = (arg ?? "").trim();
+  const path = /^\d{6}$/.test(raw) ? resolveEditionDir(resolve(root, "data/editions"), raw) : arg;
+  const resolved = tryResolveEditionDirArg(path, { root });
+  if (!resolved.ok) {
+    // `data/` desmontado faz o resolvedor recusar o caminho: é "não comparado", não erro de uso.
+    const unavailable = path?.trim() ? describeDataUnavailable(root, path.trim()) : null;
+    if (unavailable) return { ok: false, exitCode: 3, error: `não comparado: ${resolved.error}` };
+    return { ok: false, exitCode: 1, error: resolved.error };
+  }
+  if (existsSync(resolved.editionDir)) return resolved;
+  return { ok: false, exitCode: 3, error: `não comparado: pasta da edição não existe: ${resolved.editionDir}` };
+}
+
 async function mainDiff(editionArg: string | undefined): Promise<void> {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const { readPublishedState, renderKitPayload, loadPlatformConfig } = await import("./publish-newsletter-kit.ts");
-  const resolved = tryResolveEditionDirArg(editionArg, { root });
+  const resolved = resolveDiffEditionDir(editionArg, root);
   if (!resolved.ok) {
     console.error(`[verify-scheduled-email] ${resolved.error}`);
-    process.exitCode = 1;
+    process.exitCode = resolved.exitCode;
     return;
   }
   loadProjectEnv();
