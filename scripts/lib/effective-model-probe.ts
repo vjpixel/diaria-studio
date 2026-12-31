@@ -36,6 +36,7 @@ import { join } from "node:path";
 import { getIntArg, getStringArg, isMainModule, refuseDryRunEntrypoint } from "./cli-args.ts";
 import { logEvent } from "./run-log.ts";
 import { recordModelProbe } from "./overnight-model-probe-record.ts";
+import { resolveMainCheckoutRoot } from "./main-checkout-root.ts";
 refuseDryRunEntrypoint(import.meta.url, "lib/effective-model-probe.ts"); // #17821
 
 /** Par-alvo do coordenador do /diaria-overnight (#9530, decisão do editor 03/10/2026). */
@@ -175,7 +176,7 @@ export function resolveTranscriptPath(
 }
 
 /** #16787 — no meio da rodada a divergência é só registrada e avisada: nada para nem pergunta. */
-export function reportMidroundDivergence(effective: TurnPair, expected: TurnPair, rootDir = process.cwd()): void {
+export function reportMidroundDivergence(effective: TurnPair, expected: TurnPair, rootDir = resolveMainCheckoutRoot()): void {
   const message =
     `coordinator_model_divergence: coordenador em ${effective.model}/${effective.effort}, ` +
     `esperado ${expected.model}/${expected.effort}`;
@@ -188,7 +189,7 @@ export function reportMidroundDivergence(effective: TurnPair, expected: TurnPair
  * do overnight, resolvida por `--session-id`, vale: `--transcript` é a contagem do
  * relatório (arquivos de subagente) e `--expect-*` diferente é sonda de outra skill.
  */
-export function recordSessionProbe(argv: string[], r: ProbeResult, rootDir = process.cwd()): boolean {
+export function recordSessionProbe(argv: string[], r: ProbeResult, rootDir = resolveMainCheckoutRoot()): boolean {
   const sessionId = getStringArg(argv, "session-id");
   if (!sessionId || argv.includes("--transcript") || !r.effective || r.reason) return false;
   if (r.expected.model !== EXPECTED_MODEL || r.expected.effort !== EXPECTED_EFFORT) return false;

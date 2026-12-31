@@ -221,7 +221,7 @@ import {
 } from "./lib/worktree-remove.ts"; // #8209, #8661, #14335
 import { checkTrainClosedUnit } from "./lib/merge-train-branch-delete.ts"; // #15809
 import { citeOwnDataFiles, describeRescue, listOwnDataFiles, makeOrphanRescuer, rescueOwnData, type OrphanRescueFn } from "./lib/orphan-rescue.ts"; // #14335, #17815
-import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts"; // #17864
+import { resolveAgainstMainCheckout, resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts"; // #17864
 import { requireSessionRegistryRoot, skippedSessionFilesReason } from "./lib/shared-session-guard.ts"; // #17864
 import {
   annotateLiveSessions,
@@ -2142,11 +2142,12 @@ function main(): void {
 /**
  * #15651 — caminho do `--report`. `parseArgsWithTrueDefault` dá `"true"` à
  * flag sem valor: isso não é caminho, vira `undefined` (o chamador avisa).
- * Relativo resolve contra o cwd, como os outros caminhos de CLI.
+ * Relativo resolve contra o checkout principal visto de `cwd` (#18113): o
+ * relatório mora em `data/`, que um worktree vinculado não tem.
  */
-export function resolveReportArg(value: string | undefined): string | undefined {
+export function resolveReportArg(value: string | undefined, cwd: string = process.cwd()): string | undefined {
   if (value === undefined || value === "true" || value.trim() === "") return undefined;
-  return resolve(value);
+  return resolveAgainstMainCheckout(value, cwd);
 }
 
 /**

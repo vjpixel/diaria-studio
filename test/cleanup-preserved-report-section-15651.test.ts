@@ -32,6 +32,7 @@ import {
   type TriageDeps,
 } from "../scripts/triage-preserved-worktrees.ts";
 import { resolveReportArg } from "../scripts/cleanup-merged-worktrees.ts";
+import { resolveAgainstMainCheckout } from "../scripts/lib/main-checkout-root.ts";
 
 const NOW_ISO = "2026-12-15T13:00:00.000Z";
 
@@ -251,9 +252,9 @@ test("runTriageWithReport sem reportPath não escreve nada", () => {
   assert.equal(readFileSync(report, "utf8"), REPORT);
 });
 
-test("resolveReportArg: flag sem valor não vira caminho; relativo resolve contra o cwd", () => {
+test("resolveReportArg: flag sem valor não vira caminho; relativo resolve contra o checkout principal", () => {
   assert.equal(resolveReportArg(undefined), undefined);
   assert.equal(resolveReportArg("true"), undefined);
   assert.equal(resolveReportArg("  "), undefined);
-  assert.equal(resolveReportArg("data/overnight/261215/report.md"), resolve("data/overnight/261215/report.md"));
+  assert.equal(resolveReportArg("data/overnight/261215/report.md"), resolveAgainstMainCheckout("data/overnight/261215/report.md"));
 });
