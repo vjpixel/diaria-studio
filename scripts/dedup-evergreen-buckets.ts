@@ -124,8 +124,8 @@ function parseArgs(argv: string[]): { in: string; out: string; pastEditions: str
   return { in: inPath, out: outPath, pastEditions };
 }
 
-function main(): void {
-  const args = parseArgs(process.argv.slice(2));
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgs(argv);
 
   const input: CategorizedJson = JSON.parse(
     readFileSync(resolve(args.in), "utf8"),

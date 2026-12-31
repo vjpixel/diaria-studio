@@ -785,5 +785,6 @@ export function main(argv: string[] = process.argv, opts: { registryPath?: strin
 
 const isMain = isMainModule(import.meta.url);
 if (isMain) {
-  main();
+  // `.env` só na entrada CLI (#14599): antes vinha do import de `inject-inbox-urls.ts`.
+  import("dotenv/config").then(() => main());
 }

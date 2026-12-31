@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { tryStageRunInProcess } from "../scripts/lib/stage-run-inprocess.ts";
-import { realExec } from "../scripts/stage-1-run.ts";
+import { STAGE1_INVARIANTS_PHASES, STAGE1_SENTINEL_PHASES } from "../scripts/stage-1-run.ts";
 import {
   disableStage1InvariantsInProcess,
   enableStage1InvariantsInProcess,
@@ -239,8 +239,166 @@ test("handlers em sequência não deixam estado global para o próximo", (t) => 
   const before = snapshot();
   // cada um falha (uso/arquivo ausente), o pior caso para process.exit/exitCode
   for (const script of Object.keys(STAGE1_LOCAL_CLIS)) {
-    realExec(REPO)(script, script.endsWith("list-active-sources.ts") ? ["--sources", join(dir, "nada.md")] : []);
+    const args = script.endsWith("list-active-sources.ts") ? ["--sources", join(dir, "nada.md")] : [];
+    assert.ok(tryStageRunInProcess(script, args, REPO), `${script} deveria rodar in-process`);
   }
-  realExec(REPO)(INVARIANTS_SCRIPT, ["--stage", "1"]);
+  assert.ok(tryStageRunInProcess(INVARIANTS_SCRIPT, ["--stage", "1"], REPO));
   assert.deepEqual(snapshot(), before);
+});
+
+test("fases que ligam os handlers pesados", () => {
+  assert.deepEqual([...STAGE1_SENTINEL_PHASES], ["post-research-pre-score", "post-gate", "post-judge"]);
+  assert.deepEqual([...STAGE1_INVARIANTS_PHASES], ["post-select-render", "post-gate", "post-judge"]);
+});
+
+test("apply-gate-edits: in-process == spawn (--auto, --md, --origem inválido, repetido, JSON inválido e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/apply-gate-edits.ts";
+  const json = join(dir, "_internal", "01-categorized.json");
+  const out = join(dir, "_internal", "01-approved.json");
+  const inbox = join(dir, "inbox.md");
+  const base = ["--json", json, "--out", out, "--inbox-md", inbox];
+  const urls = ["https://openai.com/index/a", "https://example.com/b", "https://example.org/c"];
+  const highlight = (url: string, rank: number) => ({ rank, score: 90 - rank, url, article: article(url) });
+  const data = JSON.stringify({
+    highlights: urls.map((u, i) => highlight(u, i + 1)),
+    runners_up: [],
+    lancamento: [article(urls[0])],
+    radar: [article(urls[1]), article(urls[2])],
+    use_melhor: [],
+    video: [],
+  });
+  const files = { "_internal/01-categorized.json": data, "inbox.md": "" };
+  const auto = equivalent(script, ["--auto", ...base], dir, files);
+  assert.equal(auto.result.code, 0);
+  assert.ok(auto.files["_internal/01-approved.json"] && auto.files["_internal/.step-1-gate.json"], "a fixture precisa gravar");
+  const md = join(dir, "01-categorized.md");
+  const edited = equivalent(script, ["--md", md, ...base], dir, {
+    ...files,
+    "01-categorized.md": `## Destaques\n\n1. Titulo — ${urls[1]}\n2. Titulo — ${urls[2]}\n\n## Radar\n\n1. Titulo — https://example.net/fora\n`,
+  });
+  assert.equal(edited.result.code, 0);
+  assert.match(edited.result.stderr, /2 destaques/);
+  assert.match(edited.result.stderr, /não encontrada/);
+  assert.equal(equivalent(script, [...base, "--md", md, "--origem", "outro"], dir, files).result.code, 1);
+  // #16602: único destaque já publicado e sem substituto = exit 2, `.stale` e nada gravado.
+  const published = article(urls[1], { dedup_destaque_only: "url-match em edição passada" });
+  const repeated = JSON.stringify({ highlights: [{ rank: 1, url: urls[1], article: published }], radar: [published] });
+  const blocked = equivalent(script, ["--auto", ...base], dir, {
+    "inbox.md": "",
+    "_internal/01-categorized.json": repeated,
+    "_internal/01-approved.json": "{}",
+  });
+  assert.equal(blocked.result.code, 2, "a fixture precisa exercitar o exit 2");
+  assert.ok(blocked.files["_internal/01-approved.json.stale"]);
+  assert.equal(equivalentCrash(script, ["--auto", ...base], dir, { "_internal/01-categorized.json": "{" }, /SyntaxError/).code, 1);
+  assert.equal(equivalent(script, [], dir, {}).result.code, 1);
+});
+
+test("dedup-intra-edition: in-process == spawn (remove, JSON inválido e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/dedup-intra-edition.ts";
+  const file = join(dir, "01-categorized.json");
+  const args = ["--in", file, "--out", file];
+  const url = "https://openai.com/index/a";
+  const data = JSON.stringify({
+    highlights: [{ rank: 1, url, article: article(url, { title: "SpaceX compra o Cursor por US$ 60 bilhões" }) }],
+    radar: [
+      article("https://example.com/s", { title: "SpaceX compra Cursor por US$ 60 bilhões em grande aquisição" }),
+      article("https://example.com/r", { title: "OpenAI lança o modelo o3" }),
+    ],
+  });
+  const ok = equivalent(script, args, dir, { "01-categorized.json": data });
+  assert.equal(ok.result.code, 0);
+  assert.match(ok.result.stderr, /removed=1/, "a fixture precisa exercitar a remoção");
+  assert.ok(ok.files["dedup-intra-edition-stats.json"]);
+  assert.equal(equivalentCrash(script, args, dir, { "01-categorized.json": "{" }, /SyntaxError/).code, 1);
+  assert.equal(equivalentCrash(script, [], dir, {}, /Uso: dedup-intra-edition/).code, 1);
+});
+
+test("dedup-evergreen-buckets: in-process == spawn (remove, sem histórico, JSON inválido e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/dedup-evergreen-buckets.ts";
+  const file = join(dir, "01-categorized.json");
+  const args = ["--in", file, "--out", file, "--past-editions", join(dir, "past-editions.md")];
+  const url = "https://example.com/tutorial";
+  const files = {
+    "01-categorized.json": JSON.stringify({ use_melhor: [article(url)], video: [] }),
+    "past-editions.md": `## 2026-12-30\n\nLinks usados:\n- ${url}\n`,
+  };
+  const ok = equivalent(script, args, dir, files);
+  assert.equal(ok.result.code, 0);
+  assert.match(ok.result.stderr, /total removed=1/, "a fixture precisa exercitar a remoção");
+  const noHistory = equivalent(script, args, dir, { "01-categorized.json": files["01-categorized.json"] });
+  assert.equal(noHistory.result.code, 0);
+  assert.match(noHistory.result.stderr, /WARN/);
+  assert.equal(equivalentCrash(script, args, dir, { "01-categorized.json": "{" }, /SyntaxError/).code, 1);
+  assert.equal(equivalentCrash(script, [], dir, {}, /Uso: dedup-evergreen-buckets/).code, 1);
+});
+
+test("validate-stage-1-completeness: in-process == spawn (ok, incompleto, rss-only, inválido e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/validate-stage-1-completeness.ts";
+  const args = ["--edition-dir", `${dir}/`];
+  const results = (methods: string[]) => ({
+    "_internal/researcher-results.json": JSON.stringify(methods.map((method, i) => ({ source: `f${i}`, method, outcome: "ok" }))),
+  });
+  assert.equal(equivalent(script, args, dir, results(["rss", "websearch"])).result.code, 0);
+  assert.equal(equivalent(script, args, dir, results(["rss"])).result.code, 1);
+  assert.equal(equivalent(script, [...args, "--allow-rss-only"], dir, results(["rss"])).result.code, 0);
+  assert.equal(equivalent(script, args, dir, {}).result.code, 1);
+  assert.equal(equivalent(script, [...args, "--allow-rss-only"], dir, {}).result.code, 0);
+  assert.equal(equivalent(script, args, dir, { "_internal/researcher-results.json": "{" }).result.code, 2);
+  assert.equal(equivalent(script, [], dir, {}).result.code, 2);
+});
+
+test("validate-stage-1-injection: in-process == spawn (ok, URL ausente, sem inbox, sem pool e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/validate-stage-1-injection.ts";
+  const inbox = join(dir, "inbox.md");
+  const args = ["--edition-dir", dir, "--inbox-md", inbox, "--editor", "editor@example.com"];
+  const entry = "## 2026-12-30T12:00:00Z\n- **from:** editor@example.com\n- **subject:** link\n\nhttps://example.com/a\n";
+  const pool = (url: string) => ({ "_internal/tmp-articles-raw.json": JSON.stringify([{ url }]), "inbox.md": entry });
+  assert.equal(equivalent(script, args, dir, pool("https://example.com/a")).result.code, 0);
+  const missing = equivalent(script, args, dir, pool("https://example.com/outra"));
+  assert.equal(missing.result.code, 1, "a fixture precisa exercitar URL ausente");
+  assert.equal(equivalent(script, args, dir, { "_internal/tmp-articles-raw.json": "[]" }).result.code, 0);
+  assert.equal(equivalent(script, args, dir, {}).result.code, 2);
+  assert.equal(equivalent(script, [], dir, {}).result.code, 2);
+});
+
+test("validate-stage-1-injection na linha de comando, sem --editor, lê EDITOR_EMAIL do .env", (t) => {
+  const dir = tmp(t);
+  const sender = "sentinela-14599@example.com";
+  prepare(dir, {
+    "sentinel.env": `EDITOR_EMAIL=${sender}\n`,
+    "inbox.md": `## 2026-12-30T12:00:00Z\n- **from:** ${sender}\n- **subject:** link\n\nhttps://example.com/a\n`,
+    "_internal/tmp-articles-raw.json": "[]",
+  });
+  const env: NodeJS.ProcessEnv = { ...process.env, DOTENV_CONFIG_PATH: join(dir, "sentinel.env"), DOTENV_CONFIG_QUIET: "true" };
+  delete env.EDITOR_EMAIL;
+  const args = ["--import", "tsx", "scripts/validate-stage-1-injection.ts", "--edition-dir", dir, "--inbox-md", join(dir, "inbox.md")];
+  const r = spawnSync(process.execPath, args, { cwd: REPO, encoding: "utf8", env });
+  // Sem o `.env`, o editor seria o do platform.config.json: nenhuma URL do editor e exit 0.
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /https:\/\/example\.com\/a/);
+});
+
+// Só os CLIs da Etapa 1: o módulo de handlers inteiro ainda carrega o `.env` por
+// CLIs da Etapa 2 já na master (ex.: sync-coverage-line -> newsletter-parse -> eia-compose).
+test("importar os CLIs da Etapa 1 dos handlers não carrega o .env no processo do runner", (t) => {
+  const dir = tmp(t);
+  const envFile = join(dir, "sentinel.env");
+  writeFileSync(envFile, "DIARIA_DOTENV_SENTINEL_14599=carregado\n", "utf8");
+  const env: NodeJS.ProcessEnv = { ...process.env, DOTENV_CONFIG_PATH: envFile, DOTENV_CONFIG_QUIET: "true" };
+  delete env.DIARIA_DOTENV_SENTINEL_14599;
+  const probe = (...specifiers: string[]) => {
+    const imports = specifiers.map((s) => `await import(${JSON.stringify(s)});`).join("");
+    const code = `${imports} process.stdout.write(process.env.DIARIA_DOTENV_SENTINEL_14599 ?? "ausente");`;
+    const r = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code], { cwd: REPO, encoding: "utf8", env });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  assert.equal(probe("dotenv/config"), "carregado", "controle: a sonda enxerga o carregamento");
+  assert.equal(probe(...Object.keys(STAGE1_LOCAL_CLIS).map((s) => `./${s}`), "./scripts/inject-inbox-urls.ts"), "ausente");
 });

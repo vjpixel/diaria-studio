@@ -1644,8 +1644,8 @@ function parseArgs(argv: string[]): { in: string; out: string; destaqueCount: nu
   return { in: inPath, out: outPath, destaqueCount };
 }
 
-function main(): void {
-  const args = parseArgs(process.argv.slice(2));
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgs(argv);
   const input: CategorizedWithHighlights = JSON.parse(
     readFileSync(resolve(args.in), "utf8"),
   );

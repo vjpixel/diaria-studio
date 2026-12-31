@@ -31,8 +31,6 @@ import {
 } from "./inject-inbox-urls.ts";
 import { resolveEditorEmail } from "./lib/inbox-stats.ts";
 
-const DEFAULT_EDITOR = process.env.EDITOR_EMAIL ?? resolveEditorEmail(resolve("platform.config.json"));
-
 export interface ValidationResult {
   status: "ok" | "missing";
   inbox_urls: number;
@@ -50,11 +48,12 @@ export function computeMissingUrls(editorUrls: string[], poolUrls: string[]): st
   return editorUrls.filter((u) => !poolCanon.has(canonicalize(u)));
 }
 
-function main(): void {
-  const args = parseArgs(process.argv.slice(2));
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgs(argv);
   const editionDir = args.values["edition-dir"];
   const inboxMd = args.values["inbox-md"] ?? "data/inbox.md";
-  const editor = args.values["editor"] ?? DEFAULT_EDITOR;
+  // Lido na chamada: na entrada CLI o `.env` só carrega depois dos imports.
+  const editor = args.values["editor"] ?? process.env.EDITOR_EMAIL ?? resolveEditorEmail(resolve("platform.config.json"));
 
   if (!editionDir) {
     console.error("Erro: --edition-dir obrigatório");
@@ -116,4 +115,5 @@ function main(): void {
 // Guard: só roda CLI quando invocado diretamente (não ao importar como módulo em testes)
 const isMain = isMainModule(import.meta.url);
 
-if (isMain) main();
+// `.env` só na entrada CLI: os runners importam este módulo no próprio processo (#14599).
+if (isMain) import("dotenv/config").then(() => main());
