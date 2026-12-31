@@ -257,6 +257,47 @@ export function edgeWindowsFor(clip: Pick<RawClip, "srcIn" | "srcOut">, duration
   return [mk(clip.srcIn - out, clip.srcIn + span), mk(clip.srcOut - span, clip.srcOut + out)];
 }
 
+/**
+ * A janela de chave `key` cobre a borda em `atS` (#18085): contém o corte e vai pelo menos metade de
+ * `edgeOutsideS` para fora dele (ou até o limite do bruto). Janela só com o corte, sem isso, não prova silêncio.
+ */
+export function windowCoversEdge(key: string, edge: "in" | "out", atS: number, durationS: number): boolean {
+  const k = /^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(key);
+  if (!k) return false;
+  const margin = CUT_REFINE.edgeOutsideS / 2;
+  const lo = edge === "in" ? Math.max(0, atS - margin) : atS;
+  const hi = edge === "out" ? Math.min(durationS, atS + margin) : atS;
+  const tol = 0.005 + 1e-9; // a chave da janela tem 2 casas
+  return Number(k[1]) <= lo + tol && Number(k[2]) >= hi - tol;
+}
+
+/**
+ * #18104: as janelas que faltam para as bordas FINAIS dos clipes. O refino e a abertura do SOM CORTADO levam o
+ * corte depois da retranscrição, às vezes para fora da janela, e o build seguinte pede as mesmas janelas. Borda
+ * que nenhuma de `transcribed` cobre ganha uma, `outsideS` para fora e `edgeSpanS` para dentro. Puro.
+ */
+export function uncoveredEdgeWindows(
+  clips: ReadonlyArray<Pick<RawClip, "srcIn" | "srcOut">>,
+  transcribed: Iterable<string>,
+  durationS: number,
+  outsideS: number,
+): EdgeWindow[] {
+  const keys = [...transcribed];
+  const missing = new Map<string, EdgeWindow>();
+  for (const c of clips) {
+    for (const edge of ["in", "out"] as const) {
+      const atS = edge === "in" ? c.srcIn : c.srcOut;
+      if (keys.some((k) => windowCoversEdge(k, edge, atS, durationS))) continue;
+      const span = CUT_REFINE.edgeSpanS;
+      const start = round3(Math.max(0, edge === "in" ? atS - outsideS : atS - span));
+      const end = round3(Math.min(durationS, edge === "in" ? atS + span : atS + outsideS));
+      const key = windowKey(start, end);
+      missing.set(key, { key, start, end });
+    }
+  }
+  return [...missing.values()];
+}
+
 /** As palavras retranscritas que cobrem a borda `edge` do clipe (a janela que contém o corte). */
 export function heardForEdge(windows: EdgeWindow[], heard: Map<string, Word[]>, t: number): Word[] | undefined {
   const w = windows.find((x) => t >= x.start - 1e-6 && t <= x.end + 1e-6);
