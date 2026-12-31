@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { resolveReportArg } from "../scripts/cleanup-merged-worktrees.ts";
+import { resolveRegistryRoot } from "../.claude/hooks/subagent-review-registry-start.mjs";
 
 const REPO = resolve(import.meta.dirname, "..");
 const TSX = join(REPO, "node_modules", "tsx", "dist", "cli.mjs");
@@ -121,6 +122,44 @@ describe("gravadores de data/ a partir de worktree vinculado (#18113)", () => {
     assert.equal(r.status, 0, r.stderr);
     assert.notEqual(readFileSync(inMain("data/overnight/261231b/report.md"), "utf8"), "# r\n");
     assert.equal(existsSync(join(wt, "data")), false);
+  });
+
+  it("hooks de recibo de review gravam no principal, com o head_sha do worktree", () => {
+    for (const hook of ["start", "stop"]) {
+      copyWithImports(join(REPO, ".claude", "hooks", `subagent-review-registry-${hook}.mjs`), wt);
+    }
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "wt"], { cwd: wt });
+    const head = (cwd: string) => execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8" }).trim();
+    assert.notEqual(head(wt), head(main));
+    const hookRun = (hook: string, cwd: string, payload: object) =>
+      spawnSync(process.execPath, [join(wt, ".claude", "hooks", `subagent-review-registry-${hook}.mjs`)], {
+        cwd,
+        encoding: "utf8",
+        input: JSON.stringify(payload),
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        timeout: 60_000,
+      });
+
+    // Stop no worktree e Stop no principal: os dois acham o mesmo recibo.
+    for (const [id, stopCwd] of [["agent-18113-wt", wt], ["agent-18113-main", main]]) {
+      const payload = { agent_id: id, agent_type: "dev-revisor" };
+      const start = hookRun("start", wt, payload);
+      assert.equal(start.status, 0, start.stderr);
+      const stop = hookRun("stop", stopCwd, { ...payload, last_assistant_message: "ok" });
+      assert.equal(stop.status, 0, stop.stderr);
+      const path = inMain(`data/sessions/subagent-reviews/${id}.json`);
+      assert.ok(existsSync(path), start.stderr);
+      const record = JSON.parse(readFileSync(path, "utf8"));
+      assert.equal(record.status, "completed", stop.stderr);
+      assert.equal(record.head_sha, head(wt));
+    }
+    assert.equal(existsSync(join(wt, "data", "sessions")), false);
+  });
+
+  it("fora de repo git, o recibo fica na própria raiz", () => {
+    const loose = join(tmp, "loose");
+    mkdirSync(loose);
+    assert.equal(resolveRegistryRoot(loose), loose);
   });
 
   it("cleanup-merged-worktrees --report resolve no principal", () => {
