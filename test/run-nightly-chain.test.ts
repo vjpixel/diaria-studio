@@ -28,6 +28,7 @@ import {
   extractReviewSummary,
   findRoundTraceSince,
   parseStreamResult,
+  parseStreamSessionId,
   readReviewSummary,
   readableTail,
   LIVE_LOG_PREV_SUFFIX,
@@ -833,3 +834,93 @@ describe("rodada incompleta (#11665)", () => {
    assert.equal(pendingRoundIssues('{"issues":[null]}').length, 1);
    assert.throws(() => pendingRoundIssues('invalid'));
  });
+
+describe("rodadas simultâneas: só o plano próprio é cobrado (#18156)", () => {
+  const OWN = "11111111-1111-4111-8111-111111111111";
+  const OTHER = "22222222-2222-4222-8222-222222222222";
+  const pending = { number: 18085, status: "elegivel", in_round: true, timeline: {} };
+  const done = { number: 18100, status: "mergeada", in_round: true, timeline: {} };
+  const marker = (n: number) => `<!-- overnight-delivery: {"implementedUnits":${n},"openedPrs":${n}} -->`;
+  type Plan = { sessionId?: string; issue: object; report?: string };
+
+  function run(plans: Record<string, Plan>, events: object[] = [{ type: "result", is_error: false, session_id: OWN }], head = "") {
+    const root = makeRepo();
+    const { deps, logs } = harness({ status: 0 }, { status: 0, stdout: events.map((e) => JSON.stringify(e)).join("\n") });
+    const spawn = deps.spawn;
+    deps.spawn = ((command, args, options) => {
+      if (command !== "bash") {
+        for (const [name, p] of Object.entries(plans)) {
+          const dir = join(root, "data", "overnight", name);
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(join(dir, "plan.json"), JSON.stringify({ session_id: p.sessionId, issues: [p.issue] }));
+          if (p.report !== undefined) writeFileSync(join(dir, "report.md"), p.report);
+        }
+      }
+      return spawn(command, args, options);
+    }) as typeof deps.spawn;
+    deps.findRoundTrace = findRoundTraceSince;
+    deps.readOvernightStdoutHead = () => head;
+    return { code: main(root, deps), logs };
+  }
+
+  it("próprio concluído + alheio pendente passa e o alheio vira linha de log", () => {
+    const { code, logs } = run({
+      "261231": { sessionId: OWN, issue: done, report: marker(1) },
+      "261231b": { sessionId: OTHER, issue: pending },
+    });
+    assert.equal(code, 0, logs.join("\n"));
+    assert.ok(logs.some((l) => l.startsWith(`overnight: rodada concorrente ignorada — 261231b session_id=${OTHER}`)));
+    assert.ok(!logs.some((l) => l.includes("RODADA INCOMPLETA")));
+  });
+
+  it("próprio pendente continua saindo com 6, mesmo com alheio concluído", () => {
+    const { code, logs } = run({
+      "261231": { sessionId: OWN, issue: pending, report: marker(0) },
+      "261231b": { sessionId: OTHER, issue: done, report: marker(1) },
+    });
+    assert.equal(code, 6);
+    assert.ok(logs.some((l) => l.includes("RODADA INCOMPLETA — 261231/plan.json: #18085:elegivel")));
+  });
+
+  it("plano sem dono identificável continua cobrado", () => {
+    for (const sessionId of [undefined, "{session_id}"]) {
+      const { code } = run({
+        "261231": { sessionId: OWN, issue: done, report: marker(1) },
+        "261231b": { sessionId, issue: pending },
+      });
+      assert.equal(code, 6, String(sessionId));
+    }
+  });
+
+  it("stream sem session_id cobra todo plano e avisa", () => {
+    const { code, logs } = run({ "261231b": { sessionId: OTHER, issue: pending } }, [{ type: "result", is_error: false }]);
+    assert.equal(code, 6);
+    assert.ok(logs.some((l) => l.includes("sem session_id no stream-json")));
+  });
+
+  it("session_id vem da cabeça do stdout quando a cauda não o traz", () => {
+    const head = JSON.stringify({ type: "system", subtype: "init", session_id: OWN });
+    const { code } = run(
+      { "261231": { sessionId: OWN, issue: done, report: marker(1) }, "261231b": { sessionId: OTHER, issue: pending } },
+      [{ type: "result", is_error: false }],
+      head,
+    );
+    assert.equal(code, 0);
+  });
+
+  it("só rastro alheio é cadeia sem rastro próprio (exit 4), e relatório alheio não conta como entrega", () => {
+    const { code } = run({ "261231b": { sessionId: OTHER, issue: done, report: marker(1) } });
+    assert.equal(code, EXIT_OVERNIGHT_NO_TRACE);
+    const semReport = run({
+      "261231": { sessionId: OWN, issue: done },
+      "261231b": { sessionId: OTHER, issue: done, report: marker(1) },
+    });
+    assert.equal(semReport.code, 5);
+  });
+
+  it("parseStreamSessionId ignora outros eventos e valor que não é UUID", () => {
+    assert.equal(parseStreamSessionId(JSON.stringify({ type: "assistant", session_id: OWN })), null);
+    assert.equal(parseStreamSessionId(JSON.stringify({ type: "result", session_id: "x" })), null);
+    assert.equal(parseStreamSessionId(`partial"}\n${JSON.stringify({ type: "result", session_id: OWN })}\n`), OWN);
+  });
+});
