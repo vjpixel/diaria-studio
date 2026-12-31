@@ -5,8 +5,8 @@
  *
  * Diferença de escopo em relação ao mensal: lá o relink cobre só os
  * destaques (Use Melhor/Radar ficam na fonte, seções de serviço). **A anual
- * não tem essas seções — vale para TODOS os links** (`servicoUrls` sempre
- * vazio aqui).
+ * não tem essas seções — vale para TODOS os links**, salvo os listados em
+ * `links-na-fonte.json` (#18179), que entram como `servicoUrls`.
  *
  * A lógica pura de reescrita (`normUrl`, `slugifyAnchor`, `buildUrlToEdition`,
  * `buildRelink`) é reusada AS-IS de `monthly-relink-to-diaria.ts` — só o
@@ -20,6 +20,7 @@
  * resolver do mensal, 98/102 com este.
  */
 
+import { readFileSync } from "node:fs";
 import { buildUrlToEdition, buildRelink, normUrl, KEEP_HOSTS, type BuildRelinkOptions, type DestaqueRef, type RelinkResult } from "../../monthly-relink-to-diaria.ts";
 import { editorialDate, type UnifiedCachedPost } from "../shared/edition-cache-reader.ts";
 import { dedupKey, isRealEditionTitle, unixToEdition } from "./annual-collect.ts";
@@ -138,6 +139,38 @@ export function formatUndecidedDates(undecided: readonly UndecidedDate[]): strin
   );
 }
 
+/**
+ * `data/annual/{slug}/_internal/links-na-fonte.json` (#18179): array de URLs que
+ * o relink não troca pela edição diária, para o texto que cita um fato que o
+ * resumo da edição não traz. Arquivo ausente = nenhuma; ilegível ou fora do
+ * formato lança, porque seguir sem a lista trocaria o link.
+ */
+export function loadLinksNaFonte(path: string): string[] {
+  let raw: string;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error(`${path} ilegível: ${(e as Error).message}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    throw new Error(`${path} não é JSON válido: ${(e as Error).message}`);
+  }
+  if (!Array.isArray(parsed) || !parsed.every((u) => typeof u === "string" && /^https?:\/\/\S+$/.test(u))) {
+    throw new Error(`${path} deve ser um array de URLs http(s), ex.: ["https://exemplo.com/artigo"]`);
+  }
+  return parsed as string[];
+}
+
+/** Listadas que não são destino de nenhum link `[texto](url)` do draft. */
+export function linksNaFonteForaDoDraft(urls: readonly string[], draftMd: string): string[] {
+  const noDraft = new Set([...draftMd.matchAll(/\]\((https?:\/\/[^\s)]+)\)/g)].map((m) => normUrl(m[1])));
+  return urls.filter((u) => !noDraft.has(normUrl(u)));
+}
+
 /** Links externos que sobraram na fonte depois do relink (mesmo recorte do `buildRelink`). */
 function externalHrefs(html: string): string[] {
   return [...html.matchAll(/<a\s[^>]*?href="([^"]+)"/g)]
@@ -164,11 +197,12 @@ const EDITION_PAGE_RE = /^https:\/\/(?:www\.)?diar\.ia\.br\/p\//i;
 function retagEditionPageLinks(
   html: string,
   utm: { source: string; medium: string; campaign: string },
+  naFonte: ReadonlySet<string>,
 ): { html: string; retagged: number } {
   let retagged = 0;
   const out = html.replace(/(<a\s[^>]*?href=")([^"]+)(")/g, (full, open: string, raw: string, close: string) => {
     const href = raw.replace(/&amp;/g, "&");
-    if (!EDITION_PAGE_RE.test(href) || href.includes("{{")) return full;
+    if (!EDITION_PAGE_RE.test(href) || href.includes("{{") || naFonte.has(normUrl(href))) return full;
     const [semHash, ...hash] = href.split("#");
     const [path, ...query] = semHash.split("?");
     const kept = query.join("?").split("&").filter((p) => p && !/^utm_(source|medium|campaign)=/i.test(p));
@@ -192,7 +226,7 @@ export function relinkAnnualEditionHtml(
   posts: readonly UnifiedCachedPost[],
   campaignOverride?: string,
   sourceOverride?: string,
-  opts?: BuildRelinkOptions,
+  opts?: BuildRelinkOptions & { linksNaFonte?: readonly string[] },
   pageUrl?: (edition: string) => string | null,
 ): RelinkResult & {
   ambiguous: { url: string; editions: string[] }[];
@@ -200,16 +234,25 @@ export function relinkAnnualEditionHtml(
   unmapped: string[];
   /** Links `diar.ia.br/p/` que já vinham prontos e receberam o UTM do canal (#18172). */
   retagged: number;
+  /** Links de `linksNaFonte` deixados na fonte, por ocorrência (#18179). Fora de `unmapped` e `naoMapeado`. */
+  mantidos: string[];
 } {
   const { urlToEdition, ambiguous } = buildUrlToEdition([...destaques]);
   const undecided: UndecidedDate[] = [];
   const editionUrl = makeAnnualEditionUrlResolver(posts, destaques, (u) => undecided.push(u), pageUrl);
-  // Sem seções de serviço na anual — todo link é elegível ao relink.
-  const servicoUrls = new Set<string>();
+  // Sem seções de serviço na anual: só os listados em `linksNaFonte` ficam de fora.
+  const servicoUrls = new Set<string>((opts?.linksNaFonte ?? []).map(normUrl));
   const r = buildRelink(html, { urlToEdition, servicoUrls, editionUrl }, campaignOverride, sourceOverride, opts);
   // Sem `sourceOverride` não há canal a aplicar (o default do mensal é "clarice").
   const tagged = sourceOverride
-    ? retagEditionPageLinks(r.html, { source: sourceOverride, medium: opts?.medium ?? "email", campaign: r.campaign })
+    ? retagEditionPageLinks(
+        r.html,
+        { source: sourceOverride, medium: opts?.medium ?? "email", campaign: r.campaign },
+        servicoUrls,
+      )
     : { html: r.html, retagged: 0 };
-  return { ...r, ...tagged, ambiguous, undecided, unmapped: externalHrefs(tagged.html) };
+  const mantidos: string[] = [];
+  const unmapped: string[] = [];
+  for (const href of externalHrefs(tagged.html)) (servicoUrls.has(normUrl(href)) ? mantidos : unmapped).push(href);
+  return { ...r, ...tagged, ambiguous, undecided, unmapped, mantidos };
 }

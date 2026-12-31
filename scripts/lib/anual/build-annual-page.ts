@@ -16,10 +16,10 @@
  *      aqui — inspecionado e confirmado ausente do template (#7569).
  *
  *   2. o corte do trecho é no fim do **TEMA 1** (N variável de temas,
- *      3–7), não no fim do "DESTAQUE 1" (mensal, sempre 3 destaques fixos).
+ *      3–8), não no fim do "DESTAQUE 1" (mensal, sempre 3 destaques fixos).
  *      Decisão do editor (07/09/2026, comentário na #7581): mesmo critério
  *      já usado no mensal (#7580) — "fim do 1º tema" — mas "proporcionalmente
- *      mais generoso" porque a base é maior (3–7 temas em vez de 3
+ *      mais generoso" porque a base é maior (3–8 temas em vez de 3
  *      destaques fixos).
  *
  * PURO: sem I/O. `parseAnnualDraft` nunca lança (seção ausente vira string
