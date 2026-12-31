@@ -64,6 +64,8 @@ export interface IssueMatch {
   title: string;
   state: "OPEN" | "CLOSED";
   closedAt: string | null;
+  /** O número foi citado como `#N` no texto do sinal; a citação pode ser só contexto. */
+  cited?: boolean;
 }
 
 export interface PlanItem {
@@ -252,6 +254,8 @@ function findMatches(
   cwd: string,
   envSecrets: EnvSecrets,
   warn: (m: string) => void,
+  /** Extraídas antes do corte de `details.content`. */
+  cited_refs: number[],
 ): { matches: IssueMatch[]; failed: boolean } {
   const found = new Map<number, IssueMatch>();
   let failed = false;
@@ -262,7 +266,9 @@ function findMatches(
       const parsed = JSON.parse(res.stdout) as GhIssueJson | GhIssueJson[];
       for (const issue of single ? [parsed as GhIssueJson] : (parsed as GhIssueJson[])) {
         if (cited !== undefined && !isIssueOf(issue.url, repo, cited)) continue;
-        found.set(issue.number, toMatch(issue, envSecrets));
+        // A busca pode devolver de novo um citado: a marca não se perde.
+        const isCited = cited !== undefined || found.get(issue.number)?.cited;
+        found.set(issue.number, { ...toMatch(issue, envSecrets), ...(isCited ? { cited: true } : {}) });
       }
     } catch (err) {
       // `related_issue` que não existe é resposta, não falha: adiar o create
@@ -274,7 +280,7 @@ function findMatches(
   };
   const related = signal.related_issue?.match(/^#?(\d+)$/)?.[1];
   if (related) collect(["issue", "view", related, "--repo", repo, "--json", "number,title,state,closedAt"], true);
-  const refs = citedRefs(signal, repo).filter((n) => String(n) !== related);
+  const refs = cited_refs.filter((n) => String(n) !== related);
   if (refs.length > MAX_CITED_REFS) {
     warn(`sinal cita ${refs.length} números; só os ${MAX_CITED_REFS} primeiros foram consultados`);
   }
@@ -343,9 +349,11 @@ export function buildPlan(editionDirs: string[], repo: string, deps: Deps = {}):
 
   const items: PlanItem[] = covered.map(({ signal, origins }, index) => {
     const safe = sanitize(signal, envSecrets);
+    // Antes do corte: um `#N` depois de 8000 caracteres também é consultado.
+    const refs = citedRefs(safe, repo);
     if (typeof safe.details?.content === "string") safe.details.content = cut(safe.details.content, 8000);
     const edition = Object.keys(origins).sort().pop();
-    const { matches, failed } = findMatches(safe, repo, run, cwd, envSecrets, (m) => warn(m, edition));
+    const { matches, failed } = findMatches(safe, repo, run, cwd, envSecrets, (m) => warn(m, edition), refs);
     return { index, signal: safe, origins, matches, ...(failed ? { search_failed: true } : {}) };
   });
 

@@ -699,6 +699,7 @@ describe("#18033 número citado no sinal entra em matches", () => {
     const warnings: string[] = [];
     const [item] = plan(handoff("duplicatas cortadas e issue #18004 aberta; ver #18040 e #999999"), gh, warnings).items;
     assert.deepEqual(item.matches.map((m) => m.number), [18004]);
+    assert.equal(item.matches[0].cited, true);
     assert.equal(item.search_failed, undefined);
     assert.deepEqual(warnings, []);
   });
@@ -719,5 +720,22 @@ describe("#18033 número citado no sinal entra em matches", () => {
     plan(handoff(Array.from({ length: MAX_CITED_REFS + 3 }, (_, i) => `#${i + 1}`).join(" ")), gh, warnings);
     assert.equal(viewed.length, MAX_CITED_REFS);
     assert.match(warnings.join(), /sinal cita 13 números/);
+  });
+
+  it("`#N` depois do corte de 8000 caracteres do error.md também é consultado", () => {
+    const { gh } = run({ "18004": "issues" });
+    const dir = edition([], `${"x ".repeat(4500)}\nver #18004`);
+    const [item] = buildPlan([dir], REPO, { run: gh, envSecrets: [], warn: () => {} }).items;
+    assert.doesNotMatch(String(item.signal.details?.content), /#18004/);
+    assert.deepEqual(item.matches.map((m) => [m.number, m.cited]), [[18004, true]]);
+  });
+
+  it("`cited` marca só o citado e sobrevive à busca devolver o mesmo número", () => {
+    const { gh } = run({ "18004": "issues" });
+    const found = [18004, 39].map((number) => ({ number, title: "t", state: "OPEN" }));
+    const both: GhRunFn = (args, cwd) =>
+      args[0] === "search" ? { status: 0, stdout: JSON.stringify(found), stderr: "" } : gh(args, cwd);
+    const [item] = plan(handoff("issue #18004 aberta"), both).items;
+    assert.deepEqual(item.matches.map((m) => [m.number, m.cited]), [[18004, true], [39, undefined]]);
   });
 });
