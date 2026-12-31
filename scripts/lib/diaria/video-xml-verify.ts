@@ -721,8 +721,12 @@ export function softEdgeWarnings(edges: readonly EdgeFinding[], clock: (s: numbe
  * baixa). Quem separa é a transcrição: cada borda acusada sai com a palavra mais
  * perto do lado de fora, e a sem palavra até `EDGE_WORD_NEAR_S` é "provável
  * ruído de fundo" e vira [aviso] no verify-xml (decisão do editor de 31/12, após
- * a escuta das bordas da 261119; `demoteNoiseEdges`). Com palavra no raio, ou
- * sem transcrição, segue erro (#13194: borda duvidosa é fala cortada).
+ * a escuta das bordas da 261119; `demoteNoiseEdges`). Com palavra no raio, sem
+ * transcrição, ou sem a retranscrição sem VAD da borda (#18085: o transcript usa
+ * VAD), segue erro (#13194: borda duvidosa é fala cortada). Som contínuo da
+ * palavra do clipe até o corte não segura a borda, só a marca para ouvir
+ * primeiro (`listen`). Limite aceito: cauda de fala que nenhuma transcrição
+ * ouviu sai como aviso.
  *
  * O raio é o teto da abertura do build (`CUT_EDGE_OPEN.maxS`): palavra mais
  * longe que isso o build nem alcançaria.
@@ -768,21 +772,21 @@ export interface CutEdgeWordNote {
   db: number;
   /** A palavra mais perto do lado de fora, em qualquer distância; `null` quando não há nenhuma desse lado. */
   word: EdgeOutsideWord | null;
-  /** Nenhuma palavra transcrita a `EDGE_WORD_NEAR_S` do lado de fora e prova de que o som não é a fala do clipe: só [aviso] no verify-xml. */
+  /** Nenhuma palavra transcrita a `EDGE_WORD_NEAR_S` do lado de fora, ouvido também sem VAD: só [aviso] no verify-xml. */
   noise: boolean;
-  /** Sem palavra no raio, mas sem a prova: por que segue erro (#18085). */
-  held?: NoiseHeldReason;
+  /** Sem palavra no raio, mas sem retranscrição sem VAD da borda: segue erro (#18085). */
+  held?: "sem-retranscricao";
+  /** Numa borda `noise`: por que ouvir esta primeiro (#18085). Não muda o veredito. */
+  listen?: NoiseListenReason;
 }
 
 /**
- * #18085: por que uma borda sem palavra no raio não é rebaixada. `sem-retranscricao`: nenhuma janela do
- * `edge-retranscribe.json` deste áudio cobre a borda (fala que o VAD descartou passaria por silêncio);
- * `sem-palavra-interna`: não há palavra do clipe para medir; `energia-continua`: o som vai da palavra do clipe até
- * o corte (o Whisper pode ter encerrado a palavra antes da voz).
+ * #18085: `sem-palavra-interna`, não há palavra do clipe para medir; `energia-continua`, o som vai da palavra do
+ * clipe até o corte (o Whisper pode ter encerrado a palavra antes da voz).
  */
-export type NoiseHeldReason = "sem-retranscricao" | "sem-palavra-interna" | "energia-continua";
+export type NoiseListenReason = "sem-palavra-interna" | "energia-continua";
 
-/** O que prova que uma borda sem palavra no raio é ruído (#18085). Sem a prova, ela segue erro. */
+/** O áudio que acompanha o julgamento de uma borda sem palavra no raio (#18085). */
 export interface NoiseEvidence {
   /** Palavras da retranscrição sem VAD que cobre a borda; `null` = sem retranscrição válida para ela. */
   retranscribed: (edge: "in" | "out", atS: number) => ReadonlyArray<EdgeWord> | null;
@@ -805,8 +809,8 @@ function hasPause(levelDb: (a: number, b: number) => number, a: number, b: numbe
   return false;
 }
 
-/** A palavra do clipe mais perto da borda (última na saída, 1ª na entrada) separada dela por uma pausa (#18085). */
-function noiseHeldByClipSound(e: EdgeFinding, edge: "in" | "out", words: ReadonlyArray<EdgeWord>, levelDb: NoiseEvidence["levelDb"]): NoiseHeldReason | null {
+/** A palavra do clipe mais perto da borda (última na saída, 1ª na entrada) está separada dela por uma pausa? (#18085) */
+function noiseListenReason(e: EdgeFinding, edge: "in" | "out", words: ReadonlyArray<EdgeWord>, levelDb: NoiseEvidence["levelDb"]): NoiseListenReason | null {
   const inside = words.filter((w) => w.text?.trim() && (edge === "out" ? w.end > e.inS && w.end <= e.outS + 1e-9 : w.start >= e.inS - 1e-9 && w.start < e.outS));
   if (!inside.length) return "sem-palavra-interna";
   const [a, b, thr] = edge === "out"
@@ -824,10 +828,10 @@ function noiseHeldByClipSound(e: EdgeFinding, edge: "in" | "out", words: Readonl
  * janelas do cache de retranscrição, e uma borda fora delas não tem fala "por
  * falta de dado", não por ser ruído; então `null` também.
  *
- * `noise` exige, além de nenhuma palavra no raio, a prova de `evidence`
- * (#18085): retranscrição válida da borda e uma pausa entre a palavra do clipe
- * e o corte. Sem ela a nota sai com `held` e a borda segue erro. Limite aceito:
- * ruído acima do limiar, sem pausa desde a última palavra, segue erro.
+ * `noise` exige, além de nenhuma palavra no raio, a retranscrição sem VAD da
+ * borda (`evidence.retranscribed`, #18085); sem ela a nota sai com `held` e a
+ * borda segue erro. Som contínuo até o corte, ou nenhuma palavra do clipe, só
+ * acrescenta `listen`.
  */
 export function cutEdgeWordNotes(edges: readonly EdgeFinding[], words: ReadonlyArray<EdgeWord> | undefined, fullTranscript: boolean, evidence: NoiseEvidence): CutEdgeWordNote[] | null {
   if (!fullTranscript || !words?.some((w) => w.text?.trim())) return null;
@@ -840,17 +844,17 @@ export function cutEdgeWordNotes(edges: readonly EdgeFinding[], words: ReadonlyA
       const all = heard ? [...words, ...heard] : words;
       const word = nearestOutsideWord(all, edge, atS);
       const far = !word || word.gapS > EDGE_WORD_NEAR_S + 1e-9;
-      const held = !far ? null : !heard ? "sem-retranscricao" : noiseHeldByClipSound(e, edge, all, evidence.levelDb);
-      out.push({ clip: e.clip, edge, atS, db: edge === "in" ? e.beforeDb : e.afterDb, word, noise: far && !held, ...(held ? { held } : {}) });
+      const noise = far && !!heard;
+      const listen = noise ? noiseListenReason(e, edge, all, evidence.levelDb) : null;
+      out.push({ clip: e.clip, edge, atS, db: edge === "in" ? e.beforeDb : e.afterDb, word, noise, ...(far && !heard ? { held: "sem-retranscricao" as const } : {}), ...(listen ? { listen } : {}) });
     }
   }
   return out;
 }
 
-const HELD_TEXT: Record<NoiseHeldReason, string> = {
-  "sem-retranscricao": "sem retranscrição sem VAD desta borda (edge-retranscribe.json ausente, ilegível, de outro áudio ou sem janela cobrindo o corte)",
-  "sem-palavra-interna": "sem palavra do clipe para medir o som até o corte",
-  "energia-continua": "o som segue contínuo entre a palavra do clipe e o corte: pode ser a cauda dela",
+const LISTEN_TEXT: Record<NoiseListenReason, string> = {
+  "sem-palavra-interna": "não há palavra do clipe para medir o som até o corte",
+  "energia-continua": "o som segue contínuo entre a palavra do clipe e o corte (pode ser a cauda dela)",
 };
 
 /** Linha do relato de uma borda com SOM CORTADO (#13742). */
@@ -861,7 +865,9 @@ export function cutEdgeWordNoteText(n: CutEdgeWordNote, clock: (s: number) => st
   if (n.noise || n.held) {
     const nearest = n.word ? `; a mais perto, ${where(n.word)}` : "";
     const none = `${head}: nenhuma palavra transcrita a ${EDGE_WORD_NEAR_S} s do lado de fora${nearest}`;
-    return n.held ? `${none}, mas ${HELD_TEXT[n.held]}: segue erro (#18085)` : `${none}: provável ruído de fundo; [aviso], não conta como erro (#13742)`;
+    if (n.held) return `${none}, mas sem retranscrição sem VAD desta borda (edge-retranscribe.json ausente, ilegível, de outro áudio ou sem janela cobrindo o corte): segue erro (#18085)`;
+    const listen = n.listen ? `; OUVIR PRIMEIRO: ${LISTEN_TEXT[n.listen]} (#18085)` : "";
+    return `${none}: provável ruído de fundo; [aviso], não conta como erro (#13742)${listen}`;
   }
   return `${head}: palavra transcrita ${where(n.word!)}: provável fala cortada (#13742)`;
 }

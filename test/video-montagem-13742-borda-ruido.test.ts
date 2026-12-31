@@ -5,8 +5,9 @@
  * palavra mais perto do lado de fora; a sem palavra no raio vira "provável
  * ruído" e, por decisão do editor de 31/12, só [aviso] (fora do exit 1). Com
  * palavra no raio ou sem transcrição, segue erro (#13194). Desde o #18085 o
- * rebaixamento também exige a retranscrição da borda e uma pausa entre a
- * palavra do clipe e o corte (`QUIET` abaixo dá as duas).
+ * rebaixamento também exige a retranscrição da borda; sem pausa entre a
+ * palavra do clipe e o corte o aviso sai marcado (`listen`). `QUIET` abaixo dá
+ * a retranscrição e a pausa.
  *
  * Os tempos abaixo são os da 261119 (`verify-xml.json` e `transcript.json`).
  */
@@ -32,7 +33,7 @@ import {
 const w = (text: string, start: number, end: number) => ({ text, start, end });
 const clock = (s: number) => `${s.toFixed(2)} s`;
 
-/** Prova de ruído (#18085): borda retranscrita sem nada a mais e silêncio entre a palavra do clipe e o corte. */
+/** Áudio de ruído limpo (#18085): borda retranscrita sem nada a mais e silêncio entre a palavra do clipe e o corte. */
 const QUIET: NoiseEvidence = { retranscribed: () => [], levelDb: () => -90 };
 const notesFor = (edges: EdgeFinding[], words: Parameters<typeof cutEdgeWordNotes>[1], full = true) => cutEdgeWordNotes(edges, words, full, QUIET);
 
@@ -244,7 +245,7 @@ describe("#13742 ruído de sala acima do limiar fixo: sem palavra transcrita, vi
   });
 });
 
-describe("#18085 item 1: cauda que o Whisper encerrou antes da voz", () => {
+describe("#18085 item 1: cauda que o Whisper encerrou antes da voz é marcada, não reprova", () => {
   const SR = 16000;
   const FPS = 30;
   // fala de 2 s até `voiceEnd`; o Whisper encerra a palavra em 4,9; corte em 5,5.
@@ -262,35 +263,50 @@ describe("#18085 item 1: cauda que o Whisper encerrou antes da voz", () => {
     return { note, judged: demoteNoiseEdges(edges, [note])[0] };
   };
 
-  it("voz contínua da palavra até além do corte segue SOM CORTADO", () => {
+  it("voz contínua da palavra até além do corte: [aviso] marcado para ouvir primeiro", () => {
     const { note, judged } = judge((t) => (t >= 2 && t < 5.8 ? 3000 : 3));
-    assert.equal(note.noise, false);
-    assert.equal(note.held, "energia-continua");
-    assert.equal(judged.cutOut, true);
-    assert.match(cutEdgeWordNoteText(note, clock), /contínuo.*segue erro \(#18085\)/);
-    assert.match(edgeLine(judged, clock), /SOM CORTADO/);
+    assert.equal(note.noise, true);
+    assert.equal(note.listen, "energia-continua");
+    assert.equal(note.held, undefined);
+    assert.equal(judged.cutOut, false);
+    assert.match(cutEdgeWordNoteText(note, clock), /não conta como erro.*OUVIR PRIMEIRO.*contínuo/);
+    assert.match(edgeLine(judged, clock), /\[aviso\]/);
   });
 
-  it("vale curto como a oclusão de um \"t\" (50 ms) não é pausa", () => {
-    assert.equal(judge((t) => (t >= 2 && t < 5.8 && !(t >= 5.1 && t < 5.15) ? 3000 : 3)).judged.cutOut, true);
+  it("vale curto como a oclusão de um \"t\" (50 ms) não é pausa: mantém a marca", () => {
+    const { note, judged } = judge((t) => (t >= 2 && t < 5.8 && !(t >= 5.1 && t < 5.15) ? 3000 : 3));
+    assert.equal(judged.cutOut, false);
+    assert.equal(note.listen, "energia-continua");
   });
 
-  it("som separado da palavra por uma pausa continua virando [aviso]", () => {
-    assert.equal(judge((t) => (t >= 2 && t < 5 ? 3000 : t >= 5.2 && t < 8 ? 900 : 3)).judged.cutOut, false);
+  it("som separado da palavra por uma pausa: [aviso] sem marca", () => {
+    const { note, judged } = judge((t) => (t >= 2 && t < 5 ? 3000 : t >= 5.2 && t < 8 ? 900 : 3));
+    assert.equal(judged.cutOut, false);
+    assert.equal(note.listen, undefined);
   });
 
-  it("entrada: som contínuo do corte até a 1ª palavra do clipe segue erro", () => {
+  it("corte de 868,60 s da 261119 (palavra termina 0,14 s antes, som contínuo): [aviso]", () => {
+    const e = [edge(38, 860, 868.6, { out: true })];
+    const notes = cutEdgeWordNotes(e, [w("fim", 868, 868.46)], true, { retranscribed: () => [], levelDb: () => -33 })!;
+    assert.equal(notes[0].noise, true);
+    assert.equal(notes[0].listen, "energia-continua");
+    assert.equal(demoteNoiseEdges(e, notes)[0].cutOut, false);
+  });
+
+  it("entrada: som contínuo do corte até a 1ª palavra do clipe leva a marca", () => {
     const e = [edge(1, 100, 110, { in: true })];
     const words = [w("Oi", 100.3, 101)];
-    const held = cutEdgeWordNotes(e, words, true, { retranscribed: () => [], levelDb: () => -20 })!;
-    assert.equal(held[0].held, "energia-continua");
-    assert.equal(notesFor(e, words)![0].noise, true);
+    const notes = cutEdgeWordNotes(e, words, true, { retranscribed: () => [], levelDb: () => -20 })!;
+    assert.equal(notes[0].noise, true);
+    assert.equal(notes[0].listen, "energia-continua");
+    assert.equal(notesFor(e, words)![0].listen, undefined);
   });
 
-  it("sem palavra do clipe para medir, não rebaixa", () => {
+  it("sem palavra do clipe para medir: [aviso] com a marca", () => {
     const [n] = notesFor([edge(1, 100, 110, { out: true })], [w("longe", 500, 501)])!;
-    assert.equal(n.noise, false);
-    assert.equal(n.held, "sem-palavra-interna");
+    assert.equal(n.noise, true);
+    assert.equal(n.listen, "sem-palavra-interna");
+    assert.match(cutEdgeWordNoteText(n, clock), /OUVIR PRIMEIRO.*palavra do clipe/);
   });
 });
 
