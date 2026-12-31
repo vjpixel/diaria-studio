@@ -53,8 +53,8 @@ import { runCli } from "./lib/cli-exit.ts";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { extractDestaqueBlock, extractSection } from "./lib/extract-section.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
-import { PORTRAIT_PHOTO, portraitFromPhoto, portraitWarnings } from "./lib/retrato-publico.ts";
-import { approvedUrls, NARRATIVE_MANIFEST, parseNarrativeSpec, readNarrativeManifest, type NarrativeScene, type NarrativeSpec } from "./lib/narrative-carousel.ts";
+import { PORTRAIT_PHOTO, PORTRAIT_RECORD, portraitFromPhoto, portraitWarnings, refusedInOutput } from "./lib/retrato-publico.ts";
+import { approvedUrls, NARRATIVE_MANIFEST, NARRATIVE_MAX_SLIDES, parseNarrativeSpec, readNarrativeManifest, type NarrativeScene, type NarrativeSpec } from "./lib/narrative-carousel.ts";
 import { META_GRAPH_HOST, META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts";
 import { esc } from "./lib/social-card-4x5.ts";
 import { readSocialPublished } from "./lib/social-published-store.ts";
@@ -291,8 +291,22 @@ export async function writeSpec(dir: string, item: RotationItem, facts: string, 
   throw new Error(`o roteirista não fechou em ${tries} tentativas: ${problems.slice(0, 200)}`);
 }
 
-/** A conferência antes da spec: interrompido no meio, a retomada reescreve os dois. */
+/**
+ * O que a spec anterior deixou na pasta do item e que valeria para a nova: com `personagens.jpg`,
+ * `revisao.json` ou `roteiro-N.jpg` de antes, a produção pula passos ou para em "a spec mudou".
+ * Só nomes que o próprio carrossel grava.
+ */
+function dropDerived(dir: string): void {
+  const scenes = Array.from({ length: NARRATIVE_MAX_SLIDES }, (_, k) => [`roteiro-${k + 1}.jpg`, `revisao-${k + 1}.jpg`, join("pintura", `roteiro-${k + 1}.sha`)]).flat();
+  for (const f of ["revisao.json", "personagens.jpg", PORTRAIT_PHOTO, PORTRAIT_RECORD, ...scenes]) rmSync(join(dir, f), { force: true });
+}
+
+/**
+ * Só para história nova (sem `spec.json`): limpa os derivados da anterior. A conferência antes da
+ * spec: interrompido no meio, a retomada reescreve os dois.
+ */
 export function saveStory(dir: string, { spec, sentido }: { spec: NarrativeSpec; sentido: MeaningRecord }): void {
+  dropDerived(dir);
   writeJson(join(dir, MEANING_FILE), sentido);
   writeJson(join(dir, "spec.json"), spec);
 }
@@ -316,22 +330,27 @@ export function parseReview(reply: ReviewReply, asked: readonly number[]): Revie
 
 /** Imagens ao mesmo tempo em cada carrossel; são dois por edição, então o dobro no total. */
 const PARALLEL = "4";
-/** Passo que gera imagem: retoma uma vez o que faltou (o que ficou pronto é pulado). */
-function paint(...args: string[]): void {
+/**
+ * Passo que gera imagem: retoma uma vez o que faltou (o que ficou pronto é pulado). Com recusa na
+ * saída não retoma: repetir a cadeia na hora é outra chamada, talvez paga, para o mesmo pedido.
+ */
+export function paintStep(run: (...args: string[]) => unknown, ...args: string[]): void {
   const full = [...args, "--paralelo", PARALLEL];
   try {
-    narrativo(...full);
+    run(...full);
   } catch (e) {
+    if (refusedInOutput((e as { output?: string }).output ?? (e as Error).message)) throw e;
     console.warn(`${(e as Error).message}\nretomando o que faltou`);
-    narrativo(...full);
+    run(...full);
   }
 }
+const paint = (...args: string[]) => paintStep(narrativo, ...args);
 
 function narrativo(...args: string[]): string {
   const r = spawnSync(process.execPath, ["--import", "tsx", join(ROOT, "scripts/carrossel-narrativo.ts"), ...args], { cwd: ROOT, encoding: "utf8", windowsHide: true, maxBuffer: 32e6 });
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim();
   console.log(out);
-  if (r.status !== 0) throw new Error(`${args[0]}: ${out.slice(-400) || r.error?.message || `exit ${r.status}`}`);
+  if (r.status !== 0) throw Object.assign(new Error(`${args[0]}: ${out.slice(-400) || r.error?.message || `exit ${r.status}`}`), { output: out });
   return out;
 }
 

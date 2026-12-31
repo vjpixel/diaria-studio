@@ -74,7 +74,7 @@ import {
   type NarrativeScene,
   type NarrativeSpec,
 } from "./lib/narrative-carousel.ts";
-import { fetchFreePortrait, PORTRAIT_PHOTO, PORTRAIT_RECORD, portraitRefusal, writePortraitRecord, type PortraitArticle } from "./lib/retrato-publico.ts";
+import { fetchFreePortrait, PORTRAIT_PHOTO, PORTRAIT_RECORD, portraitRefusal, refusalDetail, writePortraitRecord, type PortraitArticle } from "./lib/retrato-publico.ts";
 import { loadR2UploadConfig, reuseOrUploadToR2 } from "./lib/r2-object-upload.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
 import { COLORS } from "./lib/shared/design-tokens.ts";
@@ -427,11 +427,13 @@ export async function generateCast(dir: string, spec: NarrativeSpec, ref: string
       const kind = portraitRefusal(e);
       if (!kind) throw e;
       console.warn(`[aviso] ${(e as Error).message}`);
-      motivo = kind === "recusa" ? "o gerador recusou o retrato" : "o gerador terminou sem imagem";
+      motivo = `${kind === "recusa" ? "o gerador recusou o retrato" : "o gerador terminou sem imagem"}; ${refusalDetail(e)}`;
     }
   } else motivo = found.motivo;
   console.warn(`[aviso] ${nome} não será retratado (${motivo}): figura anônima`);
   const anonymous = anonymizeSpec(spec);
+  // No `--refazer`, a folha antiga tem o rosto real: se a geração abaixo falhar, a retomada não a usa.
+  rmSync(ref, { force: true });
   writePortraitRecord(dir, { nome, resultado: "figura", motivo, artigo });
   writeFileSync(join(dir, "spec.json"), JSON.stringify(anonymous, null, 2) + "\n");
   await generate(buildCastPrompt(anonymous), ref, []);

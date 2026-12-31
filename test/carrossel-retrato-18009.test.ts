@@ -1,15 +1,15 @@
 /** #18009: retrato de figura pública no carrossel pintado. Rede e gerador injetados: nada sai da máquina. */
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, it } from "node:test";
 import sharp from "sharp";
 import { generateCast } from "../scripts/carrossel-narrativo.ts";
-import { reviewStoryboards } from "../scripts/carrossel-rodizio.ts";
+import { paintStep, reviewStoryboards, saveStory } from "../scripts/carrossel-rodizio.ts";
 import { runWithImageFallback } from "../scripts/lib/image-backends.ts";
 import { anonymizeSpec, buildCastPrompt, parseNarrativeSpec } from "../scripts/lib/narrative-carousel.ts";
-import { fetchFreePortrait, isFreeLicense, PORTRAIT_PHOTO, portraitRefusal, portraitWarnings, WIKIMEDIA_USER_AGENT, type PortraitResult } from "../scripts/lib/retrato-publico.ts";
+import { fetchFreePortrait, isFreeLicense, PORTRAIT_PHOTO, portraitRefusal, portraitWarnings, refusalDetail, WIKIMEDIA_USER_AGENT, type PortraitResult } from "../scripts/lib/retrato-publico.ts";
 
 const scene = { titulo: "Um título", texto: "Uma frase curta.", elenco: "the SPEAKER", cena: "The SPEAKER stands in a dark room." };
 const pessoa = { nome: "Alexandr Wang", organizacao: "Meta; Scale AI", personagem: "SPEAKER", sem_retrato: "SPEAKER: an anonymous figure seen from behind, green coat" };
@@ -148,7 +148,33 @@ describe("#18009 generateCast", () => {
     t.mock.method(console, "warn", () => {});
     const dir = temp();
     await run(dir, { portrait: found, generate: fakeGenerate(1, () => new Error("NO_IMAGE_FILE: nada")).generate });
-    assert.equal(record(dir).motivo, "o gerador terminou sem imagem");
+    assert.match(record(dir).motivo, /^o gerador terminou sem imagem; NO_IMAGE_FILE: nada$/);
+  });
+
+  it("o motivo traz o erro e a fala de cada gerador, com o segredo mascarado", () => {
+    const codex = Object.assign(new Error("NO_IMAGE_FILE: sem gravar"), { detail: "I can't paint this person" });
+    const chain = Object.assign(new Error("x"), {
+      generatorErrors: [
+        { generator: "antigravity", error: new Error("content policy Authorization: Bearer abc123segredo") },
+        { generator: "codex", error: codex },
+      ],
+    });
+    const detail = refusalDetail(chain);
+    assert.match(detail, /antigravity: content policy.*codex: NO_IMAGE_FILE: sem gravar \| I can't paint this person/);
+    assert.doesNotMatch(detail, /abc123segredo/);
+  });
+
+  it("no --refazer que cai na figura anônima, a falha da 2ª geração não deixa a folha com o rosto", async (t) => {
+    t.mock.method(console, "warn", () => {});
+    const dir = temp();
+    writeFileSync(join(dir, "personagens.jpg"), "rosto real");
+    let calls = 0;
+    const generate = async () => {
+      throw ++calls === 1 ? refusal() : new Error("CODEX_TIMEOUT após 600s");
+    };
+    await assert.rejects(run(dir, { portrait: found, generate }), /CODEX_TIMEOUT/);
+    assert.equal(existsSync(join(dir, "personagens.jpg")), false);
+    assert.equal(record(dir).resultado, "figura");
   });
 
   it("sem foto livre não descreve a pessoa: figura anônima direto", async (t) => {
@@ -170,6 +196,43 @@ describe("#18009 generateCast", () => {
     await assert.rejects(run(dir, { portrait: async () => Promise.reject(new Error("HTTP 503")), generate: g2.generate }), /503/);
     assert.equal(g2.calls.length, 0);
     assert.equal(existsSync(join(dir, "spec.json")), false);
+  });
+});
+
+describe("#18009 rótulo por palavra inteira", () => {
+  it("MAN não casa com WOMAN", () => {
+    const man = { ...pessoa, personagem: "MAN", sem_retrato: "MAN: an anonymous figure" };
+    assert.throws(() => parseNarrativeSpec({ ...raw, personagens: "WOMAN: red coat", pessoa_publica: man }), /tem de aparecer/);
+    const woman = { ...scene, elenco: "the WOMAN", cena: "The WOMAN walks." };
+    const a = anonymizeSpec(parseNarrativeSpec({ ...raw, personagens: "MAN: navy shirt. WOMAN: red coat", pessoa_publica: man, cenas: Array(5).fill(woman) }));
+    assert.deepEqual(a.cenas[0], woman);
+  });
+});
+
+describe("#18009 história nova e retomada do paint", () => {
+  it("a história nova apaga os derivados da anterior e só eles", () => {
+    const dir = temp();
+    mkdirSync(join(dir, "pintura"));
+    const derived = ["revisao.json", "personagens.jpg", PORTRAIT_PHOTO, "retrato.json", "roteiro-1.jpg", "revisao-5.jpg", join("pintura", "roteiro-1.sha")];
+    const kept = ["convite.jpg", "producao.log", "minha-foto.jpg"];
+    for (const f of [...derived, ...kept]) writeFileSync(join(dir, f), "x");
+    saveStory(dir, { spec, sentido: { divergencias: [], nao_conferido: null } });
+    for (const f of derived) assert.equal(existsSync(join(dir, f)), false, f);
+    for (const f of kept) assert.ok(existsSync(join(dir, f)), f);
+  });
+
+  it("com recusa na saída não repete a cadeia; falha técnica repete 1 vez", (t) => {
+    t.mock.method(console, "warn", () => {});
+    const calls = (output: string) => {
+      let n = 0;
+      assert.throws(() => paintStep(() => {
+        n++;
+        throw Object.assign(new Error("roteiro: falhou"), { output });
+      }, "roteiro"));
+      return n;
+    };
+    assert.equal(calls("cena 1: antigravity falhou (content policy); indo para o codex\nFALHOU 1: CODEX_TIMEOUT"), 1);
+    assert.equal(calls("FALHOU 1: CODEX_TIMEOUT após 600s"), 2);
   });
 });
 

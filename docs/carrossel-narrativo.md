@@ -19,7 +19,7 @@ O `carrossel-roteirista` marca a figura em `pessoa_publica` (`nome`, `organizaca
 
 **O post não leva crédito da foto** (decisão do editor de 31/12/2026, na #18009): "não precisamos dar crédito, pois é só inspiração e a imagem é de uma figura pública com imagem amplamente divulgada". O filtro de licença livre continua.
 
-Para tentar o retrato de novo depois de cair na figura anônima, apague `spec.json` e `personagens.jpg` do item e rode `produzir`.
+Para tentar o retrato de novo depois de cair na figura anônima, apague `spec.json` do item e rode `produzir`: a história nova sai, e o que a anterior deixou (folha de personagens, registro do retrato, roteiros e `revisao.json`) é apagado antes.
 
 ## Teste de formatos (desde a 261224)
 

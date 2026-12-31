@@ -132,7 +132,8 @@ function publicFigureProblems(p: Partial<PublicFigure>, personagens: unknown, ce
   if (!nonEmpty(p.nome) || !nonEmpty(p.organizacao) || !nonEmpty(p.personagem) || !nonEmpty(p.sem_retrato)) return ["pessoa_publica: nome, organizacao, personagem e sem_retrato"];
   const out: string[] = [];
   const tag = p.personagem;
-  if (!String(personagens).includes(tag) || !p.sem_retrato.includes(tag)) out.push(`pessoa_publica.personagem: "${tag}" tem de aparecer em personagens e em sem_retrato`);
+  const labelled = word(escaped(tag), "u");
+  if (!labelled.test(String(personagens)) || !labelled.test(p.sem_retrato)) out.push(`pessoa_publica.personagem: "${tag}" tem de aparecer em personagens e em sem_retrato`);
   const texts = [String(personagens), p.sem_retrato, ...cenas.flatMap((c) => [String(c?.cena), String(c?.elenco)])];
   if (namesPerson(p.nome, texts)) out.push("pessoa_publica.nome não pode aparecer em personagens, sem_retrato, elenco nem cena");
   return out;
@@ -142,7 +143,8 @@ function publicFigureProblems(p: Partial<PublicFigure>, personagens: unknown, ce
 export function anonymizeSpec(spec: NarrativeSpec): NarrativeSpec {
   const p = spec.pessoa_publica!;
   const hidden = `${p.personagem} is anonymous, never a portrait: face never visible, only seen from behind or as a silhouette in deep shadow`;
-  const cast = (s: string) => s.toLowerCase().includes(p.personagem.toLowerCase());
+  const label = word(escaped(p.personagem), "iu");
+  const cast = (s: string) => label.test(s);
   return {
     ...spec,
     pessoa_publica: undefined,

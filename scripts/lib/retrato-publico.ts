@@ -10,6 +10,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
+import { redactDenialSecrets } from "./redact-secrets.ts";
 import { readBytesCapped, safeFetch } from "./safe-fetch.ts";
 
 /** Foto baixada e registro de origem, na pasta do carrossel. */
@@ -218,13 +219,31 @@ function causeKind(e: unknown): CauseKind {
   return /NO_IMAGE_FILE|NO_IMAGE_IN_RESPONSE/.test(msg) ? "sem_imagem" : "falha";
 }
 
+const causesOf = (e: unknown): Array<{ generator?: string; error: unknown }> =>
+  (e as { generatorErrors?: Array<{ generator: string; error: unknown }> } | null)?.generatorErrors ?? [{ error: e }];
+
+/** Alguma linha da saída de um passo que falhou é recusa de gerador? */
+export const refusedInOutput = (out: string): boolean => out.split("\n").some((l) => causeKind(l) === "recusa");
+
+/** Trecho do erro de cada gerador, para quem aprova distinguir recusa de pane. Segredo mascarado antes do corte. */
+export function refusalDetail(e: unknown): string {
+  return causesOf(e)
+    .map(({ generator, error }) => {
+      // `detail`: a fala do gerador que ficou fora da mensagem (NO_IMAGE_FILE do Codex).
+      const extra = (error as { detail?: string } | null)?.detail;
+      const full = redactDenialSecrets(`${error instanceof Error ? error.message : String(error)}${extra ? ` | ${extra}` : ""}`).replace(/\s+/g, " ").trim();
+      const short = full.length > 240 ? `${full.slice(0, 80)} … ${full.slice(-150)}` : full;
+      return generator ? `${generator}: ${short}` : short;
+    })
+    .join("; ");
+}
+
 /**
  * O gerador se negou a retratar (`recusa`) ou terminou sem imagem? Cada gerador da cadeia é
  * classificado em separado; `null` = há falha técnica, ou nenhum chegou a rodar.
  */
 export function portraitRefusal(e: unknown): PortraitRefusal | null {
-  const causes = (e as { generatorErrors?: Array<{ error: unknown }> } | null)?.generatorErrors?.map((c) => c.error) ?? [e];
-  const ran = causes.map(causeKind).filter((k) => k !== "nao_rodou");
+  const ran = causesOf(e).map((c) => causeKind(c.error)).filter((k) => k !== "nao_rodou");
   if (!ran.length || ran.includes("falha")) return null;
   return ran.every((k) => k === "recusa") ? "recusa" : "sem_imagem";
 }
