@@ -27,7 +27,9 @@
  *    um por dia) a partir do primeiro livre depois do último vertical já
  *    autorizado. Hoje: o primeiro horário que ainda não passou; se todos os de
  *    hoje já passaram, sai na hora (o editor pediu "publica o de hoje"), com
- *    aviso; não pula para amanhã.
+ *    aviso; não pula para amanhã. #18118: sem `--date`, a escolha pula horário
+ *    ocupado e data prometida; episódio com `data` no preset fica na data dele
+ *    (enquanto não venceu) e nunca move o cursor dos demais.
  *
  * Trio incompleto (falta uma rede) ou ambíguo (dois no mesmo V) fica fora da
  * fila, em `fora`, com o motivo, para o gate mostrar. Export sem versão
@@ -294,6 +296,8 @@ export function buildVerticalQueue(input: {
   lastAuthorizedAt?: string | null;
   /** #18118: horários já autorizados (inclusive os de data prometida), só para avisar choque; `at: null` = o dia inteiro. */
   occupied?: readonly (GradeSlot & { slug: string })[];
+  /** #18118: datas prometidas sem corte autorizado (`promisedReservations`); a escolha automática as pula. */
+  reserved?: readonly (GradeSlot & { slug: string })[];
   /** Sobrescreve o horário do preset (`--at`). */
   at?: string;
   /** Sobrescreve o 1º dia da fila (`--date`). */
@@ -381,16 +385,36 @@ export function buildVerticalQueue(input: {
   let cursor: GradeSlot | null = input.startDate === undefined && lastDate ? { date: lastDate, at: lastAt } : null;
   let from = input.startDate ?? (lastDate && lastDate > today ? lastDate : today);
   const itens: FilaItem[] = [];
+  const gradeDe = (c: Candidate) => (input.at !== undefined ? [input.at] : c.tipo === "serie" ? input.series[c.fonte]!.preset.horarios : input.cfg.horarios);
+  const prometidaDe = (c: Candidate) => (c.tipo === "serie" ? episodeDate(input.series[c.fonte]!.preset, c.episodio!) : null);
+  // --date explícito vence a data prometida, como no plano de um vertical.
+  const fixaDe = (c: Candidate) => {
+    const p = prometidaDe(c);
+    return input.startDate === undefined && p !== null && p >= today ? p : null;
+  };
+  // #18118: sem --date, a escolha pula o ocupado, o reservado e os itens em data fixa da própria fila.
+  const pula = input.startDate === undefined;
+  const tomados = pula
+    ? [
+        ...(input.occupied ?? []),
+        ...(input.reserved ?? []),
+        ...ordered.flatMap((c) => {
+          const date = fixaDe(c);
+          return date ? [{ slug: c.slug!, date, at: gradeDe(c)[0]! }] : [];
+        }),
+      ]
+    : [];
   for (const c of ordered) {
-    const grade = input.at !== undefined ? [input.at] : c.tipo === "serie" ? input.series[c.fonte]!.preset.horarios : input.cfg.horarios;
+    const grade = gradeDe(c);
     // #18118: episódio com data prometida fica nela e não move o cursor dos demais.
-    const prometida = c.tipo === "serie" ? episodeDate(input.series[c.fonte]!.preset, c.episodio!) : null;
-    // --date explícito vence a data prometida, como no plano de um vertical.
-    const fixa = input.startDate === undefined && prometida !== null && prometida >= today ? prometida : null;
+    const prometida = prometidaDe(c);
+    const fixa = fixaDe(c);
     if (prometida !== null && !fixa) {
-      c.avisos = [...c.avisos, prometida < today ? `data prometida ${prometida} já passou: assumido o próximo horário livre` : `--date explícito: data prometida ${prometida} ignorada`];
+      const vencida = `data prometida ${prometida} já passou${pula ? ": assumido o próximo horário livre" : ""}`;
+      c.avisos = [...c.avisos, prometida < today ? vencida : `--date explícito: data prometida ${prometida} ignorada`];
     }
-    const { date, at, imediato } = nextQueueSlot({ grade, after: fixa ? null : cursor, from: fixa ?? from, now: input.now });
+    const taken = fixa ? [] : tomados.filter((t) => t.slug !== c.slug);
+    const { date, at, imediato } = nextQueueSlot({ grade, after: fixa ? null : cursor, from: fixa ?? from, now: input.now, taken });
     let slug = c.slug;
     if (!slug) {
       try {
@@ -416,6 +440,8 @@ export function buildVerticalQueue(input: {
       c.tipo === "serie"
         ? ["--serie", c.serie!, "--episodio", String(c.episodio), "--date", date, "--at", at]
         : ["--avulso", "--nome", c.nome, "--pasta", c.pasta, "--slug", slug, "--date", date, "--at", at];
+    // Item datado não move o cursor: sem isto, dois vencidos cairiam no mesmo horário.
+    tomados.push({ slug, date, at });
     itens.push({
       tipo: c.tipo,
       serie: c.serie,
@@ -432,7 +458,8 @@ export function buildVerticalQueue(input: {
       args,
       avisos: [...c.avisos, ...(imediato ? [`${at} de hoje já passou: sai na hora (Facebook publica direto; o resto na próxima execução do timer do 300)`] : [])],
     });
-    if (!fixa) {
+    // Episódio datado não move o cursor dos demais, mesmo fora da data prometida.
+    if (prometida === null) {
       cursor = { date, at };
       from = date;
     }

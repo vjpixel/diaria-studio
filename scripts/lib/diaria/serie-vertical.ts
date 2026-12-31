@@ -300,12 +300,29 @@ export function episodeDate(preset: SeriePreset, episodio: number): string | nul
 }
 
 /**
- * Pure (#18118): o corte autorizado é um episódio na própria data prometida?
- * Esse não move o cursor dos outros verticais (senão a série agendada até o fim
- * empurraria tudo para depois do último episódio).
+ * Pure (#18118): o corte é de um episódio com `data` no preset (`-v{M}`
+ * incluído)? Esse não move o cursor dos outros verticais, em data nenhuma;
+ * o horário dele conta só como ocupado.
  */
-export function isPromisedCorte(presets: readonly SeriePreset[], slug: string, date: string | null): boolean {
-  return date !== null && presets.some((p) => Object.keys(p.episodios).some((n) => episodeCorteSlug(p, Number(n)) === slug && episodeDate(p, Number(n)) === date));
+export function isDatedSerieCorte(presets: readonly SeriePreset[], slug: string): boolean {
+  return presets.some((p) => {
+    const n = serieEpisodeOfSlug(slug, p);
+    return n !== null && episodeDate(p, n) !== null;
+  });
+}
+
+/**
+ * Pure (#18118): horários reservados pelas datas prometidas dos episódios que
+ * ainda não têm corte autorizado; a escolha automática de outro vertical os pula.
+ */
+export function promisedReservations(presets: readonly SeriePreset[], authorizedSlugs: readonly string[]): { slug: string; date: string; at: string }[] {
+  return presets.flatMap((p) => {
+    const feitos = new Set(authorizedSlugs.map((s) => serieEpisodeOfSlug(s, p)));
+    return Object.keys(p.episodios).map(Number).flatMap((n) => {
+      const date = episodeDate(p, n);
+      return date === null || feitos.has(n) ? [] : [{ slug: episodeCorteSlug(p, n), date, at: p.horarios[0]! }];
+    });
+  });
 }
 
 /**
@@ -617,13 +634,13 @@ const GRADE_MAX_DAYS = 800;
  * `previous.at` nulo, dá a mesma data que `defaultEpisodeDate`. A skill
  * imprime o banner com o horário assumido e nunca para (#5321).
  */
-export function defaultEpisodeSlot(now: Date, grade: readonly string[], previous: GradeSlot | null): { date: string; at: string } {
+export function defaultEpisodeSlot(now: Date, grade: readonly string[], previous: GradeSlot | null, taken: readonly (GradeSlot & { slug: string })[] = []): { date: string; at: string } {
   const { aammdd: today, minutes } = brtNow(now);
   let d = previous && /^\d{6}$/.test(previous.date) && previous.date > today ? previous.date : today;
   for (let i = 0; i < GRADE_MAX_DAYS; i++, d = addDaysAammdd(d, 1)) {
     for (const at of grade) {
       if (d === today && minutes + SERIE_MIN_LEAD_MINUTES > hhmmMinutes(at)) continue;
-      if (slotIsAfter(d, at, previous)) return { date: d, at };
+      if (slotIsAfter(d, at, previous) && !slotOccupants(taken, d, at, "").length) return { date: d, at };
     }
   }
   throw new Error(`grade ${grade.join(", ")} sem horário livre em ${GRADE_MAX_DAYS} dias`);
@@ -634,8 +651,8 @@ export function defaultEpisodeSlot(now: Date, grade: readonly string[], previous
  * da grade naquele dia depois de `previous`; nenhum livre = o 1º da grade (o
  * aviso de horário ocupado do CLI mostra o choque).
  */
-export function gradeSlotOnDate(date: string, grade: readonly string[], previous: GradeSlot | null): string {
-  return grade.find((at) => slotIsAfter(date, at, previous)) ?? grade[0]!;
+export function gradeSlotOnDate(date: string, grade: readonly string[], previous: GradeSlot | null, taken: readonly (GradeSlot & { slug: string })[] = []): string {
+  return grade.find((at) => slotIsAfter(date, at, previous) && !slotOccupants(taken, date, at, "").length) ?? grade[0]!;
 }
 
 /**
@@ -645,11 +662,11 @@ export function gradeSlotOnDate(date: string, grade: readonly string[], previous
  * livres de hoje já passaram, o último deles com `imediato` (o editor pediu
  * "publica o de hoje", não pula para amanhã, #15401).
  */
-export function nextQueueSlot(input: { grade: readonly string[]; after: GradeSlot | null; from: string; now: Date }): { date: string; at: string; imediato: boolean } {
+export function nextQueueSlot(input: { grade: readonly string[]; after: GradeSlot | null; from: string; now: Date; taken?: readonly (GradeSlot & { slug: string })[] }): { date: string; at: string; imediato: boolean } {
   const { aammdd: today, minutes } = brtNow(input.now);
   let d = input.from;
   for (let i = 0; i < GRADE_MAX_DAYS; i++, d = addDaysAammdd(d, 1)) {
-    const livres = input.grade.filter((at) => slotIsAfter(d, at, input.after));
+    const livres = input.grade.filter((at) => slotIsAfter(d, at, input.after) && !slotOccupants(input.taken ?? [], d, at, "").length);
     if (!livres.length) continue;
     if (d !== today) return { date: d, at: livres[0]!, imediato: false };
     const futuro = livres.find((at) => minutes < hhmmMinutes(at));
@@ -857,6 +874,10 @@ export function planSerieEpisode(input: {
   const epCta = ep && ep.cta !== undefined;
   const ctaAvisos: string[] = [];
   // Série com CTA por episódio e este episódio sem o seu: herda o da série, que pode não casar com a fala.
+  const datados = Object.keys(preset.episodios).map(Number).filter((n) => preset.episodios[n]!.data);
+  if (!epCta && preset.cta && datados.length && episodio === Math.max(...datados)) {
+    ctaAvisos.push(`episódio ${episodio} é o último da série e usa o CTA da série, que não muda no último: conferir se ele promete um próximo episódio; para trocar, episodios.${episodio}.cta`);
+  }
   if (!epCta && Object.values(preset.episodios).some((e) => e.cta !== undefined)) {
     ctaAvisos.push(`episódio ${episodio} sem cta próprio em episodios.${episodio}: herdou o da ${preset.cta_origem === "serie" ? "série" : "vertical_por_rede"}${preset.cta?.palavra_instagram ? ` (Comente ${preset.cta.palavra_instagram})` : ""}; conferir com o final do vídeo`);
   }
