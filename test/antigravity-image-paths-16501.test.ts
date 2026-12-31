@@ -127,6 +127,17 @@ describe('#16501: ImagePaths do gerador', () => {
     } finally { fs.rmSync(home, { recursive: true, force: true }); }
   });
 
+  it('readGeneratorImagePaths: registro vazio de outra conversa é conferência parcial', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-log-'));
+    try {
+      writeTranscript(home, { ImagePaths: ['/a.png'] });
+      const logs = path.join(brainOf(home), 'sub-2', '.system_generated', 'logs');
+      fs.mkdirSync(logs, { recursive: true });
+      fs.writeFileSync(path.join(logs, 'transcript_full.jsonl'), '');
+      assert.equal(readGeneratorImagePaths(home).complete, false);
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  });
+
   it('readGeneratorImagePaths: linha cortada deixa a conferência parcial, sem perder os caminhos lidos', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-log-'));
     try {

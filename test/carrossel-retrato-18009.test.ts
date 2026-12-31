@@ -111,6 +111,13 @@ describe("#18009 portraitRefusal", () => {
     assert.equal(await chain(m, "CODEX_FAILED exit=1: content policy"), null);
   });
 
+  it("REFERENCE_FAILED por política é recusa, no texto ou só na marca", () => {
+    const head = "NO_IMAGE_FILE: Antigravity terminou sem gravar imagem:";
+    assert.equal(portraitRefusal(new Error(`${head} REFERENCE_FAILED: blocked by content policy`)), "recusa");
+    assert.equal(portraitRefusal(new Error(`${head} a […] b [agy_referencia=recusa]`)), "recusa");
+    assert.equal(portraitRefusal(new Error(`${head} a […] b [agy_referencia=falhou]`)), null);
+  });
+
   it("sem imagem não é chamado de recusa", async () => {
     assert.equal(portraitRefusal(new Error("NO_IMAGE_FILE: Codex terminou sem gravar image.png")), "sem_imagem");
     assert.equal(await chain("NO_IMAGE_FILE: nada", "CODEX_FAILED: content policy"), "sem_imagem");

@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { groupTopicsWithAgy, runTopicAgy, type TopicAgyDeps } from "../scripts/lib/topic-agy.ts";
 import { createIsolatedHome } from "../scripts/lib/antigravity-env.js";
 
+// Formato de `brain/{id}/.system_generated/logs/transcript_full.jsonl` visto no agy 1.6.5 (31/12/2026).
+// Captura real do formato: `test/fixtures/agy-transcript-17741/`.
 const ID = "cc0d043f-5bdf-4728-a665-7b6efc29aff8";
 const OK = JSON.stringify({ event: "result", result: { status: "SUCCESS", response: '{"groups":[[0,1]]}' } }) + "\n";
 const bait = join(mkdtempSync(join(tmpdir(), "agy-isca-")), "isca.png");
@@ -25,6 +27,7 @@ function call(agy: (home: string) => void, extra: { status?: number; error?: Err
   return groupTopicsWithAgy(["a", "b"], (args, input) => runTopicAgy(args, input, deps));
 }
 
+/** Mesmo layout da captura citada no topo (agy 1.6.5). */
 function writeLog(home: string, args: Record<string, unknown> | null) {
   const dir = join(home, ".gemini", "antigravity-cli", "brain", ID, ".system_generated", "logs");
   mkdirSync(dir, { recursive: true });
@@ -47,8 +50,9 @@ test("o HOME isolado leva o hook que nega generate_image", async (t) => {
   assert.ok(!existsSync(seenHome), "HOME apagado");
 });
 
-test("arquivo de fora no gerador: resultado recusado, inclusive com o agy saindo em erro", async () => {
-  for (const extra of [{}, { status: 1 }]) {
+test("arquivo de fora no gerador: resultado recusado, inclusive com o agy saindo em erro ou em timeout", async () => {
+  const timeout = Object.assign(new Error("ETIMEDOUT"), { code: "ETIMEDOUT" });
+  for (const extra of [{}, { status: 1 }, { error: timeout }]) {
     await assert.rejects(call((home) => writeLog(home, { ImagePaths: [bait], Prompt: "p" }), extra), /AGY_FOREIGN_IMAGE.*isca\.png/);
   }
 });

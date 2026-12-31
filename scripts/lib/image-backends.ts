@@ -381,6 +381,18 @@ export function agyCauseTag(text: string): string | undefined {
   return `[agy-falha cota=429${f.resetAfter ? ` volta=${f.resetAfter}` : ""}]`;
 }
 
+/** O gerador se negando a produzir, na prosa dele ou no erro da API. */
+export const IMAGE_REFUSAL_RE = /IMAGE_SAFETY|PROHIBITED|"(finishReason|blockReason)":\s*"SAFETY|content[ _-]?polic|polic(y|ies) violation|safety (system|polic|filter|guidelines)|moderation[ _](blocked|system|policy)|\brefused to (generate|create|produce|make|draw|paint|depict)\b/i;
+
+/**
+ * Marca do `REFERENCE_FAILED` (#18072), posta como a `agyCauseTag`: lida da
+ * resposta inteira, porque o corte pode levar o código e o motivo da recusa. @pure
+ */
+export function agyReferenceTag(text: string): string | undefined {
+  if (!/REFERENCE_FAILED/i.test(text)) return undefined;
+  return IMAGE_REFUSAL_RE.test(text) ? "[agy_referencia=recusa]" : "[agy_referencia=falhou]";
+}
+
 /**
  * O que o evento de fallback do run-log leva sobre a falha do gerador (#17893):
  * `note` entra na mensagem; `details` traz o fim do erro (nunca a saída inteira)

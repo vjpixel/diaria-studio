@@ -10,7 +10,7 @@ import { buildResizeOptions } from './gemini-image.js';
 import { ALLOWED_ENV_VARS, DENY_RULES, createIsolatedHome, sanitizedEnv, trackTempDir } from './lib/antigravity-env.js';
 import { checkAspect, parseCliArgs, runWithTreeKill } from './codex-image.js';
 import { exitCodeFor } from './lib/exit-code.js';
-import { agyCauseTag, classifyAgyFailure } from './lib/image-backends.ts';
+import { agyCauseTag, agyReferenceTag, classifyAgyFailure } from './lib/image-backends.ts';
 import { agyBlockReason, recordAgyFailure } from './lib/agy-quota-block.ts';
 import { agyBrainDir, isWithinDirs, KNOWN_IMAGE_ARGS, localPath, pathForms, scanGeneratorLog } from './lib/agy-generator-log.js';
 import { refuseDryRunEntrypoint } from "./lib/cli-args.ts";
@@ -161,8 +161,8 @@ export function readGeneratorImagePaths(home) {
 /** Argumentos de cada `generate_image` no registro; `logsComplete: false` = pode haver chamada que não se vê. */
 function scanGeneratorCalls(home) {
   const { args, problems } = scanGeneratorLog(home);
-  // Registro vazio não conta como parcial aqui: sem chamada visível, `complete` já sai falso.
-  return { args, logsComplete: [...problems].every((p) => p === 'empty') };
+  // Registro vazio conta: outra conversa pode ter chamada legível, e a dele não se vê.
+  return { args, logsComplete: problems.size === 0 };
 }
 
 export const IMAGE_CALLS_LEDGER = '_internal/agy-image-calls.jsonl';
@@ -238,7 +238,7 @@ function assertImagePaths(home, tmp, refPaths) {
 
 /** Nomes de arquivo que havia no `brain/`, para o erro dizer o que veio no lugar da imagem. */
 function listBrainFiles(home) {
-  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  const brain = agyBrainDir(home);
   if (!fs.existsSync(brain)) return [];
   return fs.readdirSync(brain, { recursive: true, withFileTypes: true })
     .filter((e) => !e.isDirectory() && !path.relative(brain, e.parentPath).split(path.sep).some((part) => part.startsWith('.')))
@@ -332,6 +332,8 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
       // A lista vai antes e curta: o run-log guarda só os últimos 400 caracteres.
       const others = listBrainFiles(isolated.home).join(', ').slice(0, 60);
       const failure = new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar imagem${others ? ` [brain/: ${others}]` : ''}: ${excerpt(result.response)}`);
+      const reference = agyReferenceTag(String(result.response ?? ''));
+      if (reference) failure.message += ` ${reference}`;
       throw Object.assign(withAgyCause(failure, result.response), { agyFailure: classifyAgyFailure(String(result.response ?? '')) });
     }
     assertImagePaths(isolated.home, tmp, staged);
