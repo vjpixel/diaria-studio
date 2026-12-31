@@ -298,7 +298,7 @@ npx tsx scripts/pipeline-sentinel.ts write --edition {AAMMDD} --step 1 --outputs
 
 ---
 
-**§1y repeat-judge (#18004, só `--auto`).** `post-gate` com `pendingAgentDispatch` de `dedup-judge` = Stage 1 não terminou. Aqui `manifestPath` é o próprio `pairs_path`, não um manifest "1 item por linha": disparar `Agent("dedup-judge", { pairs_path, out_path })` com os caminhos do `detail` e, depois dele (mesmo se falhar), rodar o comando do `detail` (`--phase post-judge`), que aplica os vereditos (só `repeticao` remove; saída ausente não remove nada) e grava o sentinel. Sem isso o `write --step 1` recusa e o Stage 2 para.
+**§1y repeat-judge (#18004, só `--auto`).** `post-gate` com `pendingAgentDispatch` de `dedup-judge` = Stage 1 não terminou. Aqui `manifestPath` é o próprio `pairs_path`, não um manifest "1 item por linha": disparar `Agent("dedup-judge", { pairs_path, out_path })` com os caminhos do `detail`, esperar a conclusão (pode voltar assíncrono, #11749) e só então, mesmo se falhou, rodar o comando do `detail` (`--phase post-judge`), que aplica os vereditos (só `repeticao` remove; saída ausente não remove nada) e grava o sentinel. Sem isso o `write --step 1` recusa e o Stage 2 para.
 
 ### Opcional, delegado (fail-soft): §1y pós-gate (resolve-primary-source.ts)
 

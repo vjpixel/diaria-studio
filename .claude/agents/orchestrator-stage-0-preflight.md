@@ -113,6 +113,7 @@ Antes de iniciar qualquer etapa, listar arquivos em `{EDITION_DIR}/`. **Pipeline
 - Se `04-d1-2x1.jpg` + `04-d2-2x1.jpg` + `04-d3-2x1.jpg` existem (o 1:1 deixou de ser gerado no #12226) (mas não `_internal/05-published.json`) → verificar se sentinel Step 4 (`_internal/.step-4-done.json`) existe. Se existe → Revisão (Stage 4) completa, pular para Etapa 5 (Publicação). Se não existe → pular para Etapa 4 (Revisão).
 - Se `02-reviewed.md` + `03-social.md` existem (mas não `04-d1-2x1.jpg`) → pular para Etapa 3 (Imagens).
 - Se `02-reviewed.md` existe mas **não** `03-social.md` → Etapa 2 parcial (newsletter ok, social não rodou); re-rodar Etapa 2 com `[social]`.
+- Se `_internal/01-repeat-pairs.json` tem pares, sem `01-repeat-judge-applied.json` nem `.step-1-done.json` → voltar ao "§1y repeat-judge" do Stage 1.
 - Se `_internal/01-approved.json` existe (mas não `02-reviewed.md`) → pular para Etapa 2.
 - Se `_internal/01-categorized.json` existe mas não `_internal/01-approved.json` → Etapa 1 foi interrompida no gate humano; reapresentar o gate.
 - Caso contrário → começar do Stage 0 normalmente.
