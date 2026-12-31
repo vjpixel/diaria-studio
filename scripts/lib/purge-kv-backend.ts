@@ -26,6 +26,7 @@
 
 import type { WranglerAuthResult } from "../check-wrangler-auth.ts";
 import type { KvOps } from "./cloudflare-kv-rest.ts";
+import { wranglerErrorLine } from "./poll-kv.ts";
 
 export type PurgeKvBackendName = "wrangler" | "rest";
 export type PurgeKvBackendOverride = PurgeKvBackendName | "auto";
@@ -123,7 +124,8 @@ export function resolvePurgeKvBackend(input: ResolvePurgeKvBackendInput): PurgeK
     return { backend: "wrangler", reason: "wrangler logado via OAuth (wrangler whoami ok)" };
   }
 
-  const wranglerWhy = (wr.stderr || "wrangler whoami falhou").trim().split("\n")[0];
+  const stderr = wr.stderr || "wrangler whoami falhou";
+  const wranglerWhy = wranglerErrorLine(stderr) ?? stderr.trim().split("\n")[0].trim();
   const creds = restCredentials(input.env);
   if (creds) {
     return {
