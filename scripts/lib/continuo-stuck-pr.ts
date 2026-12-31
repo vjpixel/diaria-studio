@@ -186,6 +186,12 @@ const TITLE_ISSUE_GROUP_RE = /^[a-z]+\(([^)]*)\)/i;
 const TITLE_ISSUE_NUMBER_RE = /#(\d+)/g;
 const NEGATED_CLOSE_RE = /N[ÃA]O\s+CLOSES/i;
 
+/** Issues do prefixo do título (`fix(#A, #B): ...`), sem olhar o corpo. */
+export function extractTitlePrefixIssues(title: string): number[] {
+  const group = TITLE_ISSUE_GROUP_RE.exec(title.trim());
+  return group ? [...group[1].matchAll(TITLE_ISSUE_NUMBER_RE)].map((m) => Number(m[1])) : [];
+}
+
 /**
  * Issues que a PR declara fechar: `fix(#N)`/`fix(#A, #B, ...)` no título +
  * palavras-chave de fechamento no corpo (`Closes #N`, `Fecha #N`, ...).
@@ -195,10 +201,7 @@ const NEGATED_CLOSE_RE = /N[ÃA]O\s+CLOSES/i;
 export function extractLinkedIssues(title: string, body: string): number[] {
   const found = new Set<number>();
   if (!NEGATED_CLOSE_RE.test(body)) {
-    const group = TITLE_ISSUE_GROUP_RE.exec(title.trim());
-    if (group) {
-      for (const m of group[1].matchAll(TITLE_ISSUE_NUMBER_RE)) found.add(Number(m[1]));
-    }
+    for (const n of extractTitlePrefixIssues(title)) found.add(n);
     for (const m of body.matchAll(CLOSING_KEYWORD_RE)) found.add(Number(m[1]));
   }
   return [...found].sort((a, b) => a - b);
