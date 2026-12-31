@@ -408,7 +408,11 @@ export async function realExec(args: string[], input: string, opts: { timeoutMs:
       isDone: (out: string) => findAgyResult(out) !== undefined,
     });
     // Antes do `finally`: o registro mora no HOME que ele apaga. Sem binário não há o que conferir.
-    return result.error?.code === "ENOENT" ? result : { ...result, generator: checkGeneratorCalls(isolated.home, cwd) };
+    if (result.error?.code === "ENOENT") return result;
+    const generator = checkGeneratorCalls(isolated.home, cwd);
+    // Com erro de spawn, registro ausente é consequência dele, e não um segundo problema.
+    if (result.error && generator.unverified === "registro ausente") delete generator.unverified;
+    return { ...result, generator };
   } finally {
     isolated?.cleanup();
     cleanupCwd();

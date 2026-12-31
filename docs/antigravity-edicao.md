@@ -109,7 +109,9 @@ O `generate_image` lê arquivo de imagem local apesar do `deny`
   (não há ação de permissão para isso). Medido em 31/12/2026 no Linux, agy 1.6.5:
   um subagente definido pelo agente chamou a ferramenta com um PNG-isca de fora
   da pasta e recebeu `tool call denied by pre-tool hook`. No Windows, onde o
-  agente com imagem também roda (#18006), o hook não foi medido; e hook que
+  agente com imagem também roda (#18006), o hook não foi medido (lá o comando
+  é `node` do PATH com o caminho do script, forma que o `cmd.exe` aceita; no
+  Linux é o Node atual); e hook que
   quebra no `agy` libera a ação (aí sobra a conferência abaixo, que recusa o
   resultado mas não impede a leitura);
 - depois de cada chamada, o registro de todas as conversas é conferido: caminho
