@@ -51,7 +51,7 @@ const EXT_MIME: Record<string, string> = {
   ".webp": "image/webp",
 };
 
-function mimeFor(filename: string, declared: string | undefined): string {
+export function mimeFor(filename: string, declared: string | undefined): string {
   if (declared) return declared;
   return EXT_MIME[extname(filename).toLowerCase()] ?? "application/octet-stream";
 }

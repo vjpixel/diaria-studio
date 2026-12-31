@@ -1,0 +1,54 @@
+/**
+ * carrossel-previa-embedded.ts (#18036) — módulo do `carrossel-rodizio.ts previa`:
+ * grava `previa/previa-embedded.html`, o `index.html` com as imagens em data:
+ * URI, para abrir como arquivo único por `file://` (app móvel do Antigravity).
+ * Vídeo não é embutido: vira o quadro parado com aviso. Imagem ausente e item
+ * fora da prévia aparecem como falha visível no HTML.
+ */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { mimeFor } from "./embed-images-base64.ts";
+import { esc } from "./lib/social-card-4x5.ts";
+
+export const EMBEDDED_PREVIEW = "previa-embedded.html";
+
+export interface EmbeddedPreview {
+  html: string;
+  ausentes: string[];
+  videos_fora: string[];
+}
+
+/** `dir` é a pasta da prévia: os `src`/`poster` do index.html são nomes relativos a ela. */
+export function embedPreview(html: string, dir: string): EmbeddedPreview {
+  const ausentes: string[] = [];
+  const videos_fora: string[] = [];
+  const attr = (tag: string, name: string) => tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
+
+  const image = (name: string | undefined, alt: string, style = ""): string => {
+    const path = name ? join(dir, name) : "";
+    if (!name || !existsSync(path)) {
+      ausentes.push(name ?? "(sem nome)");
+      return `<p role="alert"><strong>FALHA: imagem ${name ?? "(sem nome)"} não encontrada. Rode "previa" de novo antes de aprovar.</strong></p>`;
+    }
+    return `<img src="data:${mimeFor(name, undefined)};base64,${readFileSync(path).toString("base64")}" alt="${alt}"${style}>`;
+  };
+
+  const out = html.replace(/<video\b[^>]*>\s*<\/video>|<img\b[^>]*>/g, (tag) => {
+    if (tag.startsWith("<img")) return image(attr(tag, "src"), attr(tag, "alt") ?? "");
+    const src = attr(tag, "src") ?? "(sem nome)";
+    videos_fora.push(src);
+    const style = /\sclass="unico"/.test(tag) ? ' style="max-width:360px"' : "";
+    return `${image(attr(tag, "poster"), attr(tag, "aria-label") ?? "", style)}<p><strong>O vídeo ${src} não toca neste arquivo</strong>: aqui aparece só o quadro parado.</p>`;
+  });
+  return { html: out, ausentes, videos_fora };
+}
+
+/** `fora`: itens que o `previa` não conseguiu montar; sem o aviso eles sumiriam em silêncio. */
+export function writeEmbeddedPreview(dir: string, indexHtml: string, fora: readonly string[]) {
+  const { html, ...report } = embedPreview(indexHtml, dir);
+  const falhas = fora.map((f) => `<p role="alert"><strong>FALHA: fora da prévia: ${esc(f)}</strong></p>`).join("");
+  const arquivo = join(dir, EMBEDDED_PREVIEW);
+  writeFileSync(arquivo, html.replace("</h1>", () => `</h1>${falhas}`));
+  return { arquivo, url: pathToFileURL(arquivo).href, ...report };
+}
