@@ -71,6 +71,10 @@ export interface SerieEpisodeCfg {
   export: string | null;
   /** CTA do episódio (sobrescreve o da série; `null` = sem CTA). `undefined` = o da série. */
   cta?: SerieCta | null;
+  /** #18118: tema do episódio para o e-mail curto e o box da diária (`serieAgenda`). */
+  tema?: string;
+  /** #18118: AAAA-MM-DD prometido ao leitor; é a data padrão do plano e da fila. */
+  data?: string;
 }
 
 /** `publishing.series.{slug}` do `platform.config.json`, já com os defaults herdados. */
@@ -252,15 +256,24 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
   const episodios: Record<number, SerieEpisodeCfg> = {};
   const epRaw = r["episodios"];
   if (epRaw !== undefined) {
-    if (!epRaw || typeof epRaw !== "object" || Array.isArray(epRaw)) throw new Error(`${where}.episodios precisa ser objeto N → {export, cta}`);
+    if (!epRaw || typeof epRaw !== "object" || Array.isArray(epRaw)) throw new Error(`${where}.episodios precisa ser objeto N → {export, cta, tema, data}`);
     for (const [n, v] of Object.entries(epRaw as Record<string, unknown>)) {
       if (!/^\d+$/.test(n)) throw new Error(`${where}.episodios.${n}: chave precisa ser o número do episódio`);
-      if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`${where}.episodios.${n} precisa ser objeto {export, cta}`);
+      if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`${where}.episodios.${n} precisa ser objeto {export, cta, tema, data}`);
       const e = v as Record<string, unknown>;
-      rejectUnknownKeys(e, ["export", "cta"], `${where}.episodios.${n}`);
+      rejectUnknownKeys(e, ["export", "cta", "tema", "data"], `${where}.episodios.${n}`);
       if (e["export"] !== undefined && (typeof e["export"] !== "string" || !e["export"].trim())) throw new Error(`${where}.episodios.${n}.export precisa ser texto`);
       const cfg: SerieEpisodeCfg = { export: (e["export"] as string | undefined) ?? null };
       if ("cta" in e) cfg.cta = parseCta(e["cta"], `${where}.episodios.${n}.cta`);
+      if (e["tema"] !== undefined) {
+        if (typeof e["tema"] !== "string" || !e["tema"].trim()) throw new Error(`${where}.episodios.${n}.tema precisa ser texto`);
+        cfg.tema = e["tema"];
+      }
+      if (e["data"] !== undefined) {
+        const d = e["data"];
+        if (typeof d !== "string" || !ISO_DATE.test(d) || Number.isNaN(Date.parse(d)) || new Date(d).toISOString().slice(0, 10) !== d) throw new Error(`${where}.episodios.${n}.data precisa ser AAAA-MM-DD`);
+        cfg.data = d;
+      }
       episodios[Number(n)] = cfg;
     }
   }
@@ -275,6 +288,22 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
     episodios,
     cta_origem: "cta" in r ? "serie" : "padrao",
   };
+}
+
+/** Pure (#18118): data prometida do episódio em AAMMDD, ou `null` sem `data` no config. */
+export function episodeDate(preset: SeriePreset, episodio: number): string | null {
+  const d = preset.episodios[episodio]?.data;
+  return d ? d.slice(2).replace(/-/g, "") : null;
+}
+
+/**
+ * Pure (#18118): a lista tema/data da série, em ordem de episódio, para quem
+ * anuncia os episódios (e-mail curto, box da diária). `tema: null` = ainda não definido.
+ */
+export function serieAgenda(config: unknown, slug: string): { episodio: number; tema: string | null; data: string | null }[] {
+  return Object.entries(parseSeriePreset(config, slug).episodios)
+    .map(([n, e]) => ({ episodio: Number(n), tema: e.tema ?? null, data: e.data ?? null }))
+    .sort((a, b) => a.episodio - b.episodio);
 }
 
 /** Pure: minúsculas e sem acento, para casar "Alucinacao" (projeto) com "Alucinação" (export). */

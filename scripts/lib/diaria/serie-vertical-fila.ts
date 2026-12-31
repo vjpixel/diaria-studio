@@ -45,6 +45,7 @@ import {
   type GradeSlot,
   brtNow,
   episodeCorteSlug,
+  episodeDate,
   normalizeTema,
   parseEpisodeIndex,
   pickSerieExports,
@@ -379,7 +380,12 @@ export function buildVerticalQueue(input: {
   const itens: FilaItem[] = [];
   for (const c of ordered) {
     const grade = input.at !== undefined ? [input.at] : c.tipo === "serie" ? input.series[c.fonte]!.preset.horarios : input.cfg.horarios;
-    const { date, at, imediato } = nextQueueSlot({ grade, after: cursor, from, now: input.now });
+    // #18118: episódio com data prometida fica nela e não move o cursor dos demais.
+    const prometida = c.tipo === "serie" ? episodeDate(input.series[c.fonte]!.preset, c.episodio!) : null;
+    const fixa = prometida !== null && prometida >= today ? prometida : null;
+    if (prometida !== null && !fixa) c.avisos = [...c.avisos, `data prometida ${prometida} já passou: assumido o próximo horário livre`];
+    const { date, at, imediato } = nextQueueSlot({ grade, after: fixa ? null : cursor, from: fixa ?? from, now: input.now });
+    if (fixa && date !== fixa) c.avisos = [...c.avisos, `data prometida ${fixa} sem horário livre: assumido ${date}`];
     let slug = c.slug;
     if (!slug) {
       try {
@@ -421,8 +427,10 @@ export function buildVerticalQueue(input: {
       args,
       avisos: [...c.avisos, ...(imediato ? [`${at} de hoje já passou: sai na hora (Facebook publica direto; o resto na próxima execução do timer do 300)`] : [])],
     });
-    cursor = { date, at };
-    from = date;
+    if (!fixa) {
+      cursor = { date, at };
+      from = date;
+    }
   }
   if (!itens.length) avisos.push("nenhum vertical pronto e não publicado nas pastas varridas");
   return { itens, fora, publicados, avisos };

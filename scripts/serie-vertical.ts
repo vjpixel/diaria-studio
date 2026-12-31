@@ -58,6 +58,7 @@ import {
   defaultEpisodeDate,
   defaultEpisodeSlot,
   episodeCorteSlug,
+  episodeDate,
   gradeSlotOnDate,
   nextEpisodeNumber,
   parseAvulsosDir,
@@ -66,6 +67,7 @@ import {
   planSerieEpisode,
   planCommandOutput,
   planVerticalAvulso,
+  brtNow,
   brtSlotIso,
   serieEpisodeOfSlug,
   serieEpisodeOrderByAccount,
@@ -393,7 +395,18 @@ async function main(argv: string[]): Promise<number> {
       if (!existsSync(exportsDir)) fail(`pasta dos exports não existe: ${exportsDir} (editados_dir "${preset.editados_dir}")`);
       const names = listDir(serieDir);
       const slug = episodeCorteSlug(preset, episodio);
-      const { date, at } = resolveSlot(cfg, slug);
+      // #18118: sem --date, vale a data prometida do episódio (se não passou).
+      const prometida = dateArg === undefined ? episodeDate(preset, episodio) : null;
+      let slot: { date: string; at: string };
+      if (prometida && prometida >= brtNow(new Date()).aammdd) {
+        const last = lastAuthorized(registered, slug);
+        slot = { date: prometida, at: atArg ?? gradeSlotOnDate(prometida, cfg.horarios, last ? { date: last.date, at: last.at } : null) };
+        console.error(`Data não informada — assumindo ${slot.date} às ${slot.at} (BRT; data do episódio #${episodio} em episodios). Passe --date AAMMDD para outra.`);
+      } else {
+        if (prometida) console.error(`[aviso] a data do episódio #${episodio} (${prometida}) já passou.`);
+        slot = resolveSlot(cfg, slug);
+      }
+      const { date, at } = slot;
       corteDir = join(cortesDir, slug);
       plan = planSerieEpisode({
         preset,
