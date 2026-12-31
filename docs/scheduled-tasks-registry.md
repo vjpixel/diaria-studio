@@ -527,11 +527,14 @@ Dependência da sessão tmux: o `claude -p` headless (2.1.310 no `300` em 29/10/
 A cada hora no `300`, `scripts/data-conflict-alarm.ts` lista apenas metadados
 sob o `data/` local, incluindo edições, sem seguir links internos nem entrar
 em diretórios `_conflitos-*`. Recusa executar em outro hostname (inclusive Neo);
-`failover: skip`. Não chama rclone, não lê conteúdos e não resolve conflitos.
+`failover: skip`. Do rclone só chama `rclone version`; nunca sincroniza. Não lê
+conteúdos e não resolve conflitos.
 Agrupa `*.conflict[0-9]*` por origem, ordenando stores/controle primeiro e depois
 quantidade. Alarme ESTADO P2 via `alarm-issues.ts`, com uma issue agregada e
 assinatura do conjunto de caminhos para comentar mudanças. Fecha após duas
 varreduras completas sem cópias. Erro de leitura falha a task e preserva estado.
+
+Com cópias presentes e `rclone` abaixo da 1.76.0 (ou versão ilegível), o corpo do alarme diz isso (#14678; ver `docs/sync-conflict-restore.md`).
 
 Premissas: na primeira execução todas as cópias são novas; depois, “nova” é
 caminho ausente da última varredura entregue (não mtime, que o bisync preserva).
@@ -548,5 +551,3 @@ timer diretamente no host.
 **Resumo semanal dos apoiadores (#17315).** Três tasks, só no `300`. `Diaria-Apoio-Semanal`, sábado 07:30 BRT, roda `scripts/kit-sync.ts` e `scripts/publish-apoio-semanal-kit.ts`, que monta o rascunho e a prévia e nunca envia. O envio, domingo 09:00 BRT, só é agendado pelo gate do `/diaria-pacote-semanal` (`--send`, decisão do editor de 29/12/2026). `Diaria-Apoio-Semanal-Pendente`, sábado 18:00 BRT, manda e-mail ao editor se a semana ainda não foi aprovada. `Diaria-Apoio-Semanal-Tag`, domingo 08:20 BRT, refaz a tag `apoio-semanal`, porque a escolha do apoiador pode mudar entre a aprovação e o envio. 1º envio previsto para 03/01/2027. Para desligar: `apoio_preferencias.semanal.enabled: false`; com a chave desligada, envio, aviso e sync da tag saem sem tocar o Kit.
 
 **Página do Claude em Dia no mesmo dia (#17853).** Task `Diaria-Claude-Semanal-Paginas`, domingo 18:47 BRT, só no `300`. Roda `scripts/sync-semanais-apoio.ts --push` depois do envio das 18:00; a rodada diária das 10:17 (`Diaria-Artigos-Apoio-Kv-Sync`) continua como rede de segurança. O sync é idempotente.
-
-Com cópias presentes e `rclone` abaixo da 1.76.0 (ou versão ilegível), o corpo do alarme diz isso (#14678; ver `docs/sync-conflict-restore.md`).

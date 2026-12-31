@@ -4,9 +4,18 @@ O sync de `data/` (rclone bisync, `scripts/systemd/gdrive-data-bisync.sh`, que c
 
 ## rclone mínimo no `300`: 1.76.0 (#14678)
 
-Até a 1.75.2, quando o conflito é vencido pelo Path2 (no `300`, a pasta local), o `rclone bisync` copia o vencedor e em seguida o tira das duas listagens. Na rodada seguinte o arquivo parece novo dos dois lados e, se já foi regravado, vira conflito outra vez: um registro de sessão viva ganhou 10 cópias em 10 rodadas seguidas (30/12/2026). Corrigido na 1.76.0 ("Fix conflict winner missing from listings when Path2 wins"). O `Diaria-Data-Conflict-Alarm` avisa no corpo da issue enquanto a versão instalada for menor.
+Até a 1.75.2, quando o conflito é vencido pelo Path2 (no `300`, a pasta local), o `rclone bisync` copia o vencedor e em seguida o tira das duas listagens. Na rodada seguinte o arquivo parece novo dos dois lados e, se já foi regravado, vira conflito outra vez: um registro de sessão viva ganhou 10 cópias em 10 rodadas seguidas (30/12/2026). Corrigido na 1.76.0 ("Fix conflict winner missing from listings when Path2 wins"). Com a versão instalada menor, o corpo do `Diaria-Data-Conflict-Alarm` avisa quando o conjunto de cópias muda.
 
-Atualizar no `300`, sem rclone em execução: `~/.local/bin/rclone selfupdate` e conferir com `~/.local/bin/rclone version`. O mesmo binário serve os dois bisyncs.
+Atualizar no `300` (o mesmo binário serve os dois bisyncs):
+
+1. `systemctl --user stop diaria-gdrive-bisync.timer diaria-gdrive-data-bisync.timer`.
+2. Esperar as rodadas em curso terminarem, porque parar o timer não as encerra: `systemctl --user is-active diaria-gdrive-bisync.service diaria-gdrive-data-bisync.service` precisa dizer `inactive` ou `failed` nos dois (`activating` é rodada em andamento; a do Drive inteiro leva mais de 20 min).
+3. `~/.local/bin/rclone selfupdate`.
+4. `~/.local/bin/rclone version`: 1.76.0 ou mais.
+5. `systemctl --user start diaria-gdrive-bisync.timer diaria-gdrive-data-bisync.timer`.
+6. Conferir a primeira rodada de cada um: `journalctl --user -u diaria-gdrive-data-bisync.service` (e `-u diaria-gdrive-bisync.service`) e o `exit` em `~/.cache/diaria/gdrive-data-bisync/last-run.json` (e `~/.cache/diaria/gdrive-bisync/last-run.json`).
+
+`--resync` não é passo de rotina: ele une os dois lados e pode trazer de volta arquivo apagado (#12444). Se a primeira rodada sair 7, seguir a receita de `docs/scheduled-tasks-registry.md`, na entrada do bisync que falhou (`diaria-gdrive-data-bisync` ou `diaria-gdrive-bisync`): timer parado, `--dry-run` antes, `--resync --resync-mode newer`.
 
 ## Como o pipeline acusa
 
@@ -29,7 +38,7 @@ Nunca apague uma cópia `.conflictN`: ela pode ser a única versão de algo (#97
 
 ## Limite do diagnóstico
 
-A causa raiz (qual escritor concorrente gera o conflito: Drive/bisync no Neo, outra sessão ou o `sync-code`) não é observável a partir deste repositório: depende do log do bisync e do histórico de revisões do Drive. Fica pendente na issue.
+São duas perguntas. A repetição do conflito a cada rodada é explicada pela versão do rclone (seção acima). Já a causa do primeiro conflito continua sem confirmação: qual escritor concorrente o gera (Drive/bisync no Neo, outra sessão ou o `sync-code`) não é observável a partir deste repositório, porque depende do log do bisync e do histórico de revisões do Drive. Fica pendente na issue.
 
 ## Ajuste editorial depois do gate 4 (#14551)
 
