@@ -338,7 +338,7 @@ export function matchOutputs(files: { path: string; content: string }[], outs: r
  * e o `Type` não mudam com o idioma. Só a chave `Lxss` ausente passa em branco.
  */
 export const SHARES_QUERY = "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Share | ForEach-Object { '{0}|{1}' -f $_.Type, $_.Name }; try { Get-ChildItem -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss' | ForEach-Object { 'WSL|{0}' -f $_.GetValue('DistributionName') } } catch [System.Management.Automation.ItemNotFoundException] { }; 'FIM'";
-/** Bit `STYPE_SPECIAL` do `Type` (C$, D$, ADMIN$, IPC$). A recusa do próprio `agy` foi medida só com `C$`. */
+/** Bit `STYPE_SPECIAL` do `Type` (C$, D$, ADMIN$, IPC$). O próprio `agy` recusa `C$` e `ADMIN$` desta máquina (docs/antigravity-edicao.md). */
 const SPECIAL_SHARE = 0x80000000;
 
 function queryShares(): string {

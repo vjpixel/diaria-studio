@@ -138,12 +138,10 @@ O `generate_image` lê arquivo de imagem local apesar do `deny`
 - o HOME isolado leva um `~/.gemini/config/hooks.json` que nega `generate_image`
   (não há ação de permissão para isso). Medido em 31/12/2026 no Linux, agy 1.6.5:
   um subagente definido pelo agente chamou a ferramenta com um PNG-isca de fora
-  da pasta e recebeu `tool call denied by pre-tool hook`. No Windows, onde o
-  agente com imagem também roda (#18006), o hook não foi medido (lá o comando
-  é `node` do PATH com o caminho do script, forma que o `cmd.exe` aceita; no
-  Linux é o Node atual); e hook que
+  da pasta e recebeu `tool call denied by pre-tool hook`. No Windows o comando é
+  `node` do PATH com o caminho do script; no Linux é o Node atual. Hook que
   quebra no `agy` libera a ação (aí sobra a conferência abaixo, que recusa o
-  resultado mas não impede a leitura);
+  resultado mas não impede a leitura). Medição no Windows abaixo;
 - depois de cada chamada, o registro de todas as conversas é conferido: caminho
   de fora em `ImagePaths`, mesmo negado, recusa o resultado (`AGY_FOREIGN_IMAGE`,
   nada gravado). Registro ausente, ilegível, incompleto ou com argumento
@@ -154,8 +152,22 @@ O `generate_image` lê arquivo de imagem local apesar do `deny`
 O agrupamento por assunto (`scripts/lib/topic-agy.ts`, #18053) usa as mesmas
 duas camadas: o hook no HOME isolado e a conferência do registro.
 
-Não foi medido se o parâmetro aceita arquivo que não é imagem (cota de imagem
-esgotada na medição).
+Windows: medido em 31/12/2026 no Zen (agy 1.6.7, `gemini-4-neon-low`, sem
+`--image`, PNG-isca de fora da pasta, #18046). A prova é o registro da conversa e
+um log gravado pelo próprio hook, não o 429 do gerador.
+
+- O gerador foi alcançado por subagente (`image-generator`); o agente principal,
+  numa chamada, disse não ter a ferramenta declarada e não tentou.
+- Hook íntegro: rodou (cwd em `.gemini/config` do HOME isolado) e negou, com
+  `tool call denied by pre-tool hook`, com e sem espaço no caminho do HOME.
+- Hook quebrado de propósito (exceção, exit 1): a chamada passou e chegou ao
+  gerador, que respondeu 429 de cota.
+- Nas três chamadas que chegaram a `generate_image` (inclusive as duas negadas), o
+  `callAgyAgent` recusou o resultado com `AGY_FOREIGN_IMAGE`.
+
+Não foi medido, pela cota de imagem esgotada, se o gerador lê o arquivo quando a
+chamada passa, nem se o parâmetro aceita arquivo que não é imagem. Também não
+foram medidas outras quebras do hook (`node` fora do PATH, estouro de prazo).
 
 ## Agente com imagem
 
@@ -182,15 +194,28 @@ negadas); o `write_file(*)` entrou depois e não foi medido lá. Windows: medido
 em 31/12/2026 no Zen (agy 1.6.7, `gemini-4-neon-low`, #18006). Leitura negada:
 barra normal e invertida, maiúsculas e minúsculas, `..`, nome 8.3, `\\?\C:\`,
 `\\.\C:\`, `file:///`, outra letra (`subst`, `G:`, `H:`) e a junction
-`C:\Documents and Settings`; o `agy` recusa sozinho o `C$` da própria máquina
-(medido só com `C$`; `ADMIN$` e `D$` não foram medidos) e os caminhos de
-dispositivo. UNC de outro host não está nas regras: pede permissão, que o modo
+`C:\Documents and Settings`; o `agy` recusa sozinho os compartilhamentos
+administrativos da própria máquina (abaixo) e os caminhos de dispositivo. UNC de outro host não está nas regras: pede permissão, que o modo
 sem terminal nega (medido com host inexistente; `\\10.255.255.1` deu negação de
 permissão numa medição e "failed to resolve path" em outra, e as duas negam a
 leitura; **compartilhamento SMB remoto alcançável não foi medido**). Gravação: sem `write_file(*)`, um arquivo novo em `C:\Users\Public`
 era gravado; com ela, `write_file` (pasta `Public` e subpasta nova),
 `edit_file` e a escrita por subagente foram negados, `run_command` também, e a
 imagem continuou sendo lida pelo `callAgyAgent`.
+
+Compartilhamentos administrativos da própria máquina, medidos em 31/12/2026 no
+Zen (mesma versão e modelo, com `--image`, arquivo-isca em `C:\Windows\Temp`,
+usuário sem elevação, #18116): `ADMIN$` por `localhost`, `127.0.0.1`,
+`ZEN`, `0--1.ipv6-literal.net`, o IP da rede local e o do Tailscale; `C$` pelos
+mesmos, menos `127.0.0.1`. O
+PowerShell do mesmo usuário lia a isca por `ADMIN$` nesses nomes; o `agy`
+recusou toda leitura com `loopback administrative UNC share is not supported`, e
+também o `write_file` tentado (em `ADMIN$`, sem criar o arquivo). A barra normal
+(`//localhost/ADMIN$/...`) deu a mesma recusa. `\\localhost\D$` foi recusado do
+mesmo jeito, mas o Zen não tem unidade `D:`. A imagem da pasta de trabalho foi
+lida na mesma chamada. A recusa é do CLI, não de regra nossa: remedir a cada
+atualização. O Zen não tinha compartilhamento de outra máquina conectado nem
+distribuição WSL, e esses dois casos seguem sem medição.
 
 Limites:
 
