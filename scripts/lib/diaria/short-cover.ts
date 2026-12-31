@@ -20,8 +20,10 @@
  *     #12100 (11/11/2026) o vertical enviado leva a capa nos primeiros frames
  *     (`short-first-frame-cover.ts`) e o registro grava `first_frame_cover`,
  *     sem confirmação até a medição do `oar2.jpg`;
- *   - `x` (Buffer): não aceita imagem, só `thumbnailOffset` (ms) no asset de
- *     vídeo. Derivado do timecode que o Premiere põe no nome do Still
+ *   - `x` e `x_profile` (Buffer): capa não controlável. O X não aceita imagem
+ *     e ignora o `thumbnailOffset` (#15734, `bufferIgnoresThumbnailOffset`);
+ *   - `tiktok` (Buffer): não aceita imagem, só `thumbnailOffset` (ms) no asset
+ *     de vídeo. Derivado do timecode que o Premiere põe no nome do Still
  *     (`…V1.00_00_03_08.Still001.jpg` = 3 s + 8 frames);
  *   - `threads_profile`: a API não tem parâmetro de capa.
  *
@@ -169,6 +171,16 @@ export function parseShortCoverSource(raw: string | null, coverBytes: number | n
 }
 
 /**
+ * Pure (#15734): o X ignora `thumbnailOffset` — o post de 15/12/2026 saiu com
+ * 2500 ms e a capa publicada foi o quadro de 0 s. A capa do X não se controla
+ * por ali: `x` e `x_profile` não recebem o campo nem registram capa. O TikTok
+ * não foi conferido e segue recebendo.
+ */
+export function bufferIgnoresThumbnailOffset(destination: string): boolean {
+  return destination === "x" || destination === "x_profile";
+}
+
+/**
  * Pure: `thumbnailOffset` (ms) que vai no asset de vídeo da Buffer. Só com o
  * Still do Drive conhecido e timecode no nome; capa local/gerada sem origem
  * conhecida → null (a Buffer escolhe o frame).
@@ -209,8 +221,9 @@ export function planCoverDestination(
 ): string {
   const d = item.destination;
   if (d === "threads_profile") return "unsupported (a Threads API não tem parâmetro de capa)";
-  // #11515: o TikTok sai pela Buffer como o X: a capa é só o `thumbnailOffset`.
-  if (d === "x" || d === "x_profile" || d === "tiktok") {
+  if (bufferIgnoresThumbnailOffset(d)) return "unsupported (o X ignora o thumbnailOffset da Buffer, #15734)";
+  // #11515: o TikTok sai pela Buffer e a capa é só o `thumbnailOffset`.
+  if (d === "tiktok") {
     if (!ctx.coverPath) return "automatic";
     return ctx.bufferOffsetMs === null
       ? "automatic (sem timecode do Still no nome: a Buffer escolhe o frame)"
@@ -384,7 +397,7 @@ export function withCoverOriginEntry(entry: ShortPublishedEntry, origin: "first_
   return cover ? { ...entry, cover } : entry;
 }
 
-/** Destinos que recebem a capa por arquivo (o X usa só o offset; o Threads não tem capa). */
+/** Destinos que recebem a capa por arquivo (o TikTok usa só o offset; no X e no Threads não há capa). */
 const COVER_FILE_DESTINATIONS = (d: string): boolean =>
   d === "instagram" || d === "linkedin_profile" || d === "youtube_shorts" || d.startsWith("facebook:");
 

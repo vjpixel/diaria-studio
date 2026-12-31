@@ -510,7 +510,7 @@ export function assignShortsDestinationOwners(
 interface ShortsPlanCommonInput {
   coverPath?: string | null;
   coverUploadReady?: boolean;
-  /** #11547: `thumbnailOffset` (ms) do X/Buffer, derivado do timecode do Still; null = a Buffer escolhe. */
+  /** #11547: `thumbnailOffset` (ms) do TikTok/Buffer, derivado do timecode do Still; null = a Buffer escolhe. */
   coverBufferOffsetMs?: number | null;
   aammdd: string;
   reviewedMd: string;

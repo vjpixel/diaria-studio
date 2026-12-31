@@ -5,6 +5,7 @@
  * reexporta o que os testes e os outros scripts importam.
  */
 import { BUFFER_ID_RE, bufferReplaceNextSteps } from "../lib/diaria/short-scheduled-replace.ts";
+import { bufferIgnoresThumbnailOffset } from "../lib/diaria/short-cover.ts";
 import type { ShortPublishedEntry } from "../lib/diaria/short-video.ts";
 import { BUFFER_DESTINATIONS, type ShortsPlanItem, type TikTokBufferMetadata } from "./_shared.ts";
 import { type ShortsBufferSendContext, type ShortsFailedResult, type ShortsHandoffResult, shortsResult } from "./send-context.ts";
@@ -26,7 +27,8 @@ export type ShortsBufferStep = { kind: "settled"; result: BufferPrepResult };
  * `create_post` recebe o vídeo pelo id do asset, `{ video: { id } }` (#15520).
  * `thumbnailOffset` (#11547, ms)
  * vai em `assets[0].video.metadata.thumbnailOffset`; ausente = a Buffer
- * escolhe o frame (ela não aceita imagem de capa em vídeo).
+ * escolhe o frame (ela não aceita imagem de capa em vídeo). Nunca vai no X,
+ * que ignora o campo (#15734).
  */
 export interface BufferPostInput {
   text: string;
@@ -59,7 +61,7 @@ export async function prepareBufferItem(
         text: item.caption,
         dueAt: item.scheduledAt,
         videoUrl,
-        ...(thumbnailOffsetMs === null ? {} : { thumbnailOffset: thumbnailOffsetMs }),
+        ...(thumbnailOffsetMs === null || bufferIgnoresThumbnailOffset(item.destination) ? {} : { thumbnailOffset: thumbnailOffsetMs }),
         ...(item.channelId ? { channelId: item.channelId } : {}),
         ...(item.tiktok ? { metadata: { tiktok: item.tiktok } } : {}),
       },

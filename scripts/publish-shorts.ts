@@ -135,8 +135,8 @@
  *     com `linkedin_creds_missing` e o passo segue guiado no Chrome, com aviso.
  *   - `x` (guiado, #10772) — X @diariabr pela Buffer (MCP, só a skill alcança).
  *     O plano traz texto (≤280 ponderado) e `dueAt`; com R2 configurado o
- *     `--publish` sobe o vertical e devolve `results[].buffer.videoUrl` (e
- *     `thumbnailOffset` em ms, a capa do X, quando o Still traz timecode, #11547).
+ *     `--publish` sobe o vertical e devolve `results[].buffer.videoUrl`, sem
+ *     `thumbnailOffset`: o X ignora o campo e a capa não se controla (#15734).
  *     O R2 está habilitado desde 27/10/2026 (#10772, bucket `diaria-shorts`);
  *     só numa máquina sem os secrets dele o X é pulado com aviso e fica
  *     PENDENTE (#11478/#11498): o `-short.mp4` fica no disco e uma máquina com

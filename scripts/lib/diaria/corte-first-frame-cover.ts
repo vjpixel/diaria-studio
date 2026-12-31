@@ -18,8 +18,9 @@
  *   - capa é sempre opcional: falha do ffmpeg vira aviso e frame automático,
  *     nunca derruba a rodada (as funções daqui nunca lançam).
  *
- * X e TikTok (Buffer) não aceitam imagem: o offset 0 do `thumbnailOffset` já é
- * o 1º frame por definição (`run-plan.ts`/`run.ts`).
+ * X e TikTok (Buffer) não aceitam imagem. No TikTok o offset 0 do
+ * `thumbnailOffset` já é o 1º frame por definição (`run-plan.ts`/`run.ts`); o X
+ * ignora o campo (#15734).
  */
 
 import { spawnSync } from "node:child_process";
