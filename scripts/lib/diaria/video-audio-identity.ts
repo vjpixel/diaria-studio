@@ -71,3 +71,25 @@ export function sameAudio(cached: CachedAudioIdentity, current: AudioIdentity): 
   const same = cached.size === current.size && cached.mtimeMs === current.mtimeMs;
   return { same, legacy: same };
 }
+
+/** #13742: a prova de que um `transcript.json` saiu de um `audio.wav` (`transcript.meta.json`). */
+export interface TranscriptStamp {
+  audio: AudioIdentity;
+  transcriptSha256: string;
+}
+
+const sha256Of = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+
+export function transcriptStamp(transcript: Buffer | string, audio: AudioIdentity): TranscriptStamp {
+  return { audio, transcriptSha256: sha256Of(transcript) };
+}
+
+/**
+ * Só com hash dos dois lados: o mesmo áudio E o mesmo transcript (trocado à mão
+ * perde a prova). Sem o par tamanho + mtime do cache antigo: aqui, na dúvida, é não.
+ */
+export function stampMatches(stamp: { audio?: CachedAudioIdentity; transcriptSha256?: unknown } | null | undefined, transcript: Buffer | string, audio: AudioIdentity): boolean {
+  if (!stamp || typeof stamp !== "object") return false;
+  const m = sameAudio(stamp.audio, audio);
+  return m.same && !m.legacy && stamp.transcriptSha256 === sha256Of(transcript);
+}
