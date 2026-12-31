@@ -9,7 +9,7 @@
  *   - **Crítico (exit 1):** o que faria a edição sair QUEBRADA. Simula o
  *     render final com imagens fictícias e reprova se um label não foi
  *     reconhecido, se algum tema sairia sem imagem, se o N de temas está
- *     fora de 3–7, se uma seção proibida (Use Melhor, Radar, "É IA?")
+ *     fora de 3–7, se uma seção proibida (Use Melhor, Radar, "É IA?", "O que mudou")
  *     apareceu, ou se o bloco de aniversário está no lugar errado para o
  *     tipo de rodada.
  *

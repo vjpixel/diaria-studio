@@ -1,6 +1,6 @@
 ---
 name: diaria-anual
-description: Gera a retrospectiva ANUAL da diar.ia.br a partir das edições diárias de 12-13 meses (3 a 7 temas, o que mudou, previsões), 2x por ano — aniversário (agosto) e janeiro. Etapas 0-6, gate na Etapa 4, envio EXTRA pelo Kit (#7569). Uso — `/diaria-anual [--tipo aniversario|janeiro] [--desde YYMM] [--ate YYMM] [--no-gate]`.
+description: Gera a retrospectiva ANUAL da diar.ia.br a partir das edições diárias de 12-13 meses (3 a 7 temas e previsões), 2x por ano — aniversário (agosto) e janeiro. Etapas 0-6, gate na Etapa 4, envio EXTRA pelo Kit (#7569). Uso — `/diaria-anual [--tipo aniversario|janeiro] [--desde YYMM] [--ate YYMM] [--no-gate]`.
 ---
 
 ## Agenda de divulgação ciente da grade (#10819)
@@ -46,7 +46,7 @@ Diretório de trabalho: `data/annual/{AAAA}-{tipo}/` — o `AAAA` é o ano que a
 
 ## O que a anual NÃO tem
 
-Sem Use Melhor, sem Radar, sem "É IA?" (decisão do editor, 07/09/2026). Nenhuma etapa aqui chama `monthly-click-sections.ts`, `select-eia-edition.ts`, `eia-compose.ts` ou `close-poll.ts`. Se alguma dessas seções aparecer no draft, `lint-annual-draft.ts` reprova.
+Sem Use Melhor, sem Radar, sem "É IA?" e sem "O que mudou" (decisão do editor, 07/09/2026). Nenhuma etapa aqui chama `monthly-click-sections.ts`, `select-eia-edition.ts`, `eia-compose.ts` ou `close-poll.ts`. Se alguma dessas seções aparecer no draft, `lint-annual-draft.ts` reprova.
 
 ## Resume check
 
@@ -119,7 +119,7 @@ Disparar `analyst-anual` via `Agent`:
 - `out_path = data/annual/$SLUG/prioritized.md`
 - `tipo`, `window_label`
 
-Ele propõe **N temas (3–7) com justificativa do N**, o esboço do "o que mudou" e as previsões.
+Ele propõe **N temas (3–7) com justificativa do N** e as previsões.
 
 ### Checkpoint
 
@@ -236,7 +236,6 @@ Lint (lint-annual-draft.ts):
   Render: {N} <img> para {N} temas — OK
   Tema 1: {chars} / 1.500 {✓|⚠}
   ...
-  O que mudou: {chars} / 1.800 {✓|⚠}
   Previsões: {chars} / 2.000 {✓|⚠}
 
 Lint de densidade: {resumo}
