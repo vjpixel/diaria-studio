@@ -13,6 +13,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { agyImageCwdBase, createIsolatedHome, DENY_RULES, sanitizedEnv, trackTempDir } from "./antigravity-env.js";
+import { checkGeneratorCalls, denyImageGenerator, type GeneratorCheck } from "./agy-generator-guard.ts";
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
 import { runForwardingSignals } from "./tree-kill-signals.ts";
 import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
@@ -157,7 +158,7 @@ export interface AgyAgentCall {
 
 export interface AgyUsage { input_tokens?: number; output_tokens?: number; thinking_tokens?: number; cache_read_tokens?: number; total_tokens?: number }
 export interface AgyAgentResult { reply: string; model: string; fellBack: boolean; written: string[]; usage: AgyUsage; seconds: number; warnings: string[] }
-export type AgyRun = { status: number | null; stdout: string; stderr: string; error?: Error & { code?: string } };
+export type AgyRun = { status: number | null; stdout: string; stderr: string; error?: Error & { code?: string }; generator?: GeneratorCheck };
 export type AgyExec = (args: string[], input: string, opts: { timeoutMs: number; images: readonly string[] }) => Promise<AgyRun>;
 
 export class AgyAgentError extends Error {
@@ -400,11 +401,18 @@ export async function realExec(args: string[], input: string, opts: { timeoutMs:
   try {
     opts.images.forEach((p, n) => copyFileSync(p, join(cwd, imageName(p, n))));
     isolated = (deps.isolate ?? createIsolatedHome)(sanitizedEnv(env));
+    denyImageGenerator(isolated.home);
     const runAgy = deps.run ?? runForwardingSignals;
-    return await runAgy("agy", hasImages ? restrictReadTo(args, cwd, platform) : args, {
+    const result = await runAgy("agy", hasImages ? restrictReadTo(args, cwd, platform) : args, {
       cwd, input, timeoutMs: opts.timeoutMs + 10_000, env: isolated.env,
       isDone: (out: string) => findAgyResult(out) !== undefined,
     });
+    // Antes do `finally`: o registro mora no HOME que ele apaga. Sem binário não há o que conferir.
+    if (result.error?.code === "ENOENT") return result;
+    const generator = checkGeneratorCalls(isolated.home, cwd);
+    // Com erro de spawn, registro ausente é consequência dele, e não um segundo problema.
+    if (result.error && generator.unverified === "registro ausente") delete generator.unverified;
+    return { ...result, generator };
   } finally {
     isolated?.cleanup();
     cleanupCwd();
@@ -453,6 +461,10 @@ export async function callAgyAgent(c: AgyAgentCall, runAgent: AgyExec = realExec
   for (const [i, model] of models.entries()) {
     try {
       const run = await runAgent(buildAgyArgs(model, timeoutMs), input, { timeoutMs, images }).catch((e) => { throw asPrep(e); });
+      const { foreign = [], unverified } = run.generator ?? {};
+      if (unverified) warn(`ImagePaths do gerador não conferido por inteiro (${model}): ${unverified} (#18046)`);
+      // Antes do parse: a recusa vale também para resposta inválida e nunca vira troca de modelo.
+      if (foreign.length) throw new AgyAgentError(`AGY_FOREIGN_IMAGE: generate_image foi chamado com arquivo de fora desta execução: ${foreign.join(", ").slice(0, 120)}; resultado recusado, nada gravado`);
       // Antes do parse: a ferramenta negada pode ser a causa da resposta inválida.
       const failed = failedTools(run.stdout).map((f) => `${f.tool_name}: ${f.reason}`);
       if (failed.length) warn(`${failed.length} chamada(s) de ferramenta falharam no agy (${model}); o agente pode ter respondido sem elas: ${failed.join(" | ").slice(0, 600)}`);
