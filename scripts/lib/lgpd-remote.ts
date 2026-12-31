@@ -356,33 +356,39 @@ async function quizKeysByValue(
   return { matched, ambiguous, unreadable };
 }
 
-/** Caracteres que também valem antes do `@` (RFC 5322) e que um texto usa como
- * pontuação. Depois de letra ou número, o achado pode ser o fim de outro endereço. */
-const ANTES_PODE_SER_PARTE = /[\p{L}\p{N}\p{M}][!#$&'*/=?^`{|}~@]$/u;
+/** O que vem antes do endereço: `false` = é o fim de um endereço maior. */
+function antesDoEndereco(antes: string): Casamento {
+  const colado = /\S*$/u.exec(antes)![0];
+  // Nada colado, ou pontuação que não cabe num endereço (`mailto:`, `(`, `"`).
+  if (/(?:^|[:;,<>()[\]{}"“”«»…])$/u.test(colado)) return true;
+  // Só pontuação de frase até o espaço. `_`, `-` e `+` ficam de fora: `_ana@` é um endereço possível.
+  if (/^[.'‘’*!?¡¿]+$/u.test(colado)) return true;
+  if (/[\p{L}\p{N}\p{M}][._%+-]?$/u.test(colado)) return false;
+  return "conferir";
+}
+
+/** O que vem depois: letra ou número continua o domínio; `.palavra` e `-palavra` podem ser outro domínio. */
+function depoisDoEndereco(depois: string): Casamento {
+  if (/^[\p{L}\p{N}\p{M}]/u.test(depois)) return false;
+  return /^(?:[.-][\p{L}\p{N}]|@)/u.test(depois) ? "conferir" : true;
+}
 
 /**
- * O comentário cita um dos endereços da pessoa (#17995, #17999). Endereço
- * inteiro, para um endereço contido em outro, mais longo, não casar: letra
- * acentuada faz parte do achado (`joséjoao@` não é `joao@`). `"conferir"` =
- * parecido demais para ignorar e incerto demais para apagar.
+ * O comentário cita um dos endereços da pessoa (#17995, #17999). Só apaga
+ * (`true`) com o endereço isolado: apagar comentário de outra pessoa não tem
+ * volta. Contido em outro maior não casa; o resto é `"conferir"`.
  */
 export function citaEndereco(texto: unknown, emails: Set<string>): Casamento {
   if (typeof texto !== "string") return false;
   const lower = texto.toLowerCase();
   let conferir = false;
-  for (const m of lower.matchAll(/[\p{L}\p{N}\p{M}._%+-]+@[\p{L}\p{N}\p{M}.-]+\.\p{L}{2,}/gu)) {
-    // `...joao@` e `_joao@`: pontuação colada no começo.
-    const formas = [m[0], m[0].replace(/^[._%+-]+/, "")];
-    if (formas.some((f) => emails.has(f))) {
-      if (!ANTES_PODE_SER_PARTE.test(lower.slice(Math.max(0, m.index - 3), m.index))) return true;
-      conferir = true;
-    } else if (
-      // `{email}.palavra` (ponto e outra palavra; pode ser outro domínio) e
-      // `texto...{email}` (dois pontos seguidos não formam endereço).
-      formas.some((f) => [...emails].some((e) => f.startsWith(`${e}.`))) ||
-      emails.has(m[0].split(/\.{2,}[._%+-]*/).pop()!)
-    ) {
-      conferir = true;
+  for (const email of emails) {
+    if (email === "") continue;
+    for (let at = lower.indexOf(email); at !== -1; at = lower.indexOf(email, at + 1)) {
+      const antes = antesDoEndereco(lower.slice(0, at));
+      const depois = depoisDoEndereco(lower.slice(at + email.length));
+      if (antes === true && depois === true) return true;
+      if (antes !== false && depois !== false) conferir = true;
     }
   }
   return conferir ? "conferir" : false;
