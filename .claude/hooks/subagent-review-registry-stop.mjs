@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { registryDir, resolveRepoRoot } from "./subagent-review-registry-start.mjs";
+import { registryDir, resolveRegistryRoot, resolveRepoRoot } from "./subagent-review-registry-start.mjs";
 import { warnHookFailure } from "./lib/hook-failure-warning.mjs";
 
 function readField(payload, ...names) {
@@ -109,8 +109,8 @@ if (
   process.stdin.on("end", () => {
     try {
       const payload = JSON.parse(data || "{}");
-      const repoRoot = resolveRepoRoot(execFileSync);
-      completeStartRecord(repoRoot, payload);
+      const registryRoot = resolveRegistryRoot(resolveRepoRoot(execFileSync));
+      completeStartRecord(registryRoot, payload);
     } catch (err) {
       // Fail-open: nunca derrubar o hook do subagente ao terminar. Avisa (#17625).
       warnHookFailure("subagent-review-registry-stop", err, { effect: "o registro do revisor não foi fechado" });

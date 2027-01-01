@@ -268,14 +268,17 @@ Grava a edição completa e o trecho no KV do Worker `retrospectiva` (sem deploy
 Conferir no ar, com essa URL:
 
 ```bash
-curl -sS -A "diaria-studio/anual" "$URL_PUBLICA" | grep -c 'id="retrospectiva-signup"'
+MARCADOR=''  # copiar o id="..." da linha "trava: ... a página sem credencial traz ..." impressa pelo push
+curl -sS -A "diaria-studio/anual" "$URL_PUBLICA" | grep -c "${MARCADOR:?copie o marcador da linha trava do push}"
 ```
 
-Tem de dar `1`. **HTTP 200 sozinho não prova nada:** sem trecho no KV o Worker também responde 200, com a tela de cadastro vazia. Exit ≠ 0 no push, `AVISO: trecho NÃO publicado` ou `0` na conferência (esperar 1 minuto e repetir uma vez, o KV propaga com atraso): **parar aqui**, sem e-mail e sem posts, corrigir e repetir o 5a. Editou o `draft.md` depois? Repetir o 5a.
+Tem de dar `1`. **HTTP 200 sozinho não prova nada:** sem trecho no KV o Worker também responde 200, com a tela de apoio ou de cadastro sem trecho. Exit ≠ 0 no push, push sem a linha `trava:`, `AVISO: trecho NÃO publicado` ou `0` na conferência (esperar 1 minuto e repetir uma vez, o KV propaga com atraso): **parar aqui**, sem e-mail e sem posts, corrigir e repetir o 5a. Editou o `draft.md` depois? Repetir o 5a.
 
 Com a página no ar, acrescentar o path em `RETROSPECTIVAS_PUBLICADAS` (`scripts/lib/shared/retrospectiva-index.ts`) por PR, para ela entrar no sitemap e no índice (vale após o deploy dos Workers); isso não segura o 5b.
 
 ### 5b. E-mail
+
+**Página só para apoiadores (`trava: apoio` no 5a):** fora do `--dry-run`, `publish-annual-kit.ts` recusa com exit 4, sem tocar o Kit (#18171), e não se contorna. Em `2026-janeiro` o e-mail é o modo curto da #18120. Enquanto ele não existir, a skill **para depois do 5a** (inclusive com `--no-gate`): não rodar os comandos abaixo, não gravar o checkpoint da Etapa 5, não ir à Etapa 6, e avisar que falta a #18120. A retomada volta à Etapa 5. Só o `--dry-run` (4a) roda.
 
 ```bash
 npx tsx scripts/publish-annual-kit.ts --slug $SLUG

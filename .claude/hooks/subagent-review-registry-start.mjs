@@ -66,7 +66,7 @@
 // vem de `node:crypto` (builtin), não precisa de lib externa.
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, basename, isAbsolute, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -122,6 +122,28 @@ export function resolveRepoRoot(execFn = execFileSync) {
     // cai no fallback abaixo
   }
   return join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+}
+
+/** Raiz onde o registro é gravado e lido: a do checkout PRINCIPAL (#18113),
+ * porque num worktree vinculado `--show-toplevel` devolve o worktree e o
+ * `data/` criado ali some na limpeza dele. Só vale para o diretório do
+ * registro; o `head_sha` continua saindo de `repoRoot`. Git indisponível,
+ * fora de repo ou `.git` comum em outro formato (bare, `GIT_DIR`) → o próprio
+ * `repoRoot`. Nunca lança. `isAbsolute`: git < 2.31 ecoa `--path-format` na
+ * saída em vez de recusar. */
+export function resolveRegistryRoot(repoRoot, execFn = execFileSync) {
+  try {
+    const common = execFn("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      timeout: 10_000,
+      windowsHide: true,
+    }).trim();
+    if (isAbsolute(common) && basename(common) === ".git") return resolve(common, "..");
+  } catch {
+    // cai no fallback abaixo
+  }
+  return repoRoot;
 }
 
 /** Lê o SHA do HEAD atual — best-effort, `null` se falhar (git ausente,
@@ -226,7 +248,7 @@ if (
       const payload = JSON.parse(data || "{}");
       const repoRoot = resolveRepoRoot();
       const record = buildStartRecord(payload, { repoRoot });
-      writeStartRecord(repoRoot, record);
+      writeStartRecord(resolveRegistryRoot(repoRoot), record);
     } catch (err) {
       // Fail-open: um hook de registro nunca pode derrubar o dispatch do
       // subagente. Avisa (#17625).

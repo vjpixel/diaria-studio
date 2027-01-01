@@ -11,6 +11,30 @@ Verticais publicados fora da edição diária, **1 por horário da grade**:
 #15649; de 07/12 a 14/12/2026 era 1 por dia). Cada um tem **uma versão de vídeo por rede**, `{Nome}_{Rede}_V{n}.mp4`, com
 finais diferentes, e cada rede recebe a sua (#15310):
 
+> **Série `retrospectiva-2026` (#18118), exceções ao texto desta skill:**
+>
+> - Grade própria: 15:00, um episódio por dia a partir de 10/01/2027, nas datas
+>   de `episodios.{N}.data`.
+> - Instagram com a @diar.ia.br autora e a @vjpixel em collab
+>   (`instagram_author: null`). No Passo 2 use o `command` que o Passo 0 traz
+>   (`--instagram-author null --instagram-collab vjpixel`), nunca o par do
+>   exemplo; no Passo 5, troque para a conta diar.ia.br e adicione `vjpixel`
+>   como colaborador.
+> - Sem `--date`, plano e fila usam a data prometida, `episodios.{N}.data`.
+>   Episódio com `data` não empurra os demais verticais, e a escolha automática
+>   pula horários já autorizados e datas prometidas de outros episódios. Com
+>   `--date` e `--at` explícitos vale o pedido.
+> - Episódio que perdeu a data vai para o primeiro horário livre (15:00 de
+>   preferência no mesmo dia, senão outro horário dos verticais), e o gate avisa
+>   do atraso.
+> - Episódio cancelado sai de `episodios` em `platform.config.json`: enquanto
+>   estiver lá, segura horário.
+> - Havendo episódio atrasado, planeje os outros verticais pela fila (Passo 0a):
+>   o plano de outro vertical sem `--date` e `--at` não vê o horário reservado
+>   ao atrasado.
+> - O gate mostra os avisos, inclusive o do CTA no último episódio. Tema e data
+>   da série saem de `serieAgenda` (`scripts/lib/diaria/serie-vertical.ts`).
+
 | Versão | Final do vídeo | Destinos |
 |---|---|---|
 | `_Youtube_V{n}` | "o link tá nos comentários" | `youtube_shorts` |
