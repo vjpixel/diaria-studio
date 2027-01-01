@@ -2,7 +2,7 @@
 
 Formato exato da retrospectiva anual (#7569). Sai **duas vezes por ano**: no aniversário da diar.ia.br (agosto, cobrindo ago–jul) e em janeiro (cobrindo o ano civil). Vai para a **base própria** (Kit), como envio extra — a edição diária do dia sai normal.
 
-Cada tema é uma narrativa que atravessa vários meses, não a notícia de um mês. O número de temas é **variável (3 a 7)** — o `analyst-anual` propõe e justifica, o editor confirma no gate da Etapa 4.
+Cada tema é uma narrativa que atravessa vários meses, não a notícia de um mês. O número de temas é **variável (3 a 8)**: o `analyst-anual` propõe no máximo 7 e justifica, o editor confirma no gate da Etapa 4, e o 8º tema entra só a pedido do editor.
 
 **A anual não tem Use Melhor, não tem Radar, não tem "É IA?" e não tem "O que mudou".** Se alguma dessas seções aparecer no draft, o lint reprova.
 

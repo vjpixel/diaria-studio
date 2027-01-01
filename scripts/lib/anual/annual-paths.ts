@@ -69,6 +69,8 @@ export function annualPaths(slug: string, base: string = ANNUAL_BASE) {
     previewEmbedded: join(internal, "04-preview-embedded.html"),
     previewServerUrl: join(internal, "preview-server-url.json"),
     publicImages: join(internal, "public-images.json"),
+    /** Links do draft que o relink não troca (#18179): array de URLs. */
+    linksNaFonte: join(internal, "links-na-fonte.json"),
     factCheck: join(internal, "04-fact-check.json"),
     published: join(internal, "05-published.json"),
   };
