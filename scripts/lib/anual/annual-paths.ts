@@ -64,6 +64,8 @@ export function annualPaths(slug: string, base: string = ANNUAL_BASE) {
     draft: join(dir, "draft.md"),
     /** Subject escolhido (invariante do ASSUNTO, espelhando a mensal). */
     chosenSubject: join(internal, "02-chosen-subject.txt"),
+    /** Texto do e-mail curto (#18120), revisado e aprovado pelo editor. */
+    emailCurto: join(dir, "email-curto.json"),
     /** Pré-render pro preview local e pro envio. */
     previewHtml: join(internal, "04-preview.html"),
     previewEmbedded: join(internal, "04-preview-embedded.html"),
