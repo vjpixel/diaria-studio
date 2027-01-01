@@ -22,13 +22,15 @@ describe("#18118 série retrospectiva-2026", () => {
     assert.deepEqual(p.hashtags, ["#Retrospectiva2026", "#InteligenciaArtificial"]);
     assert.equal(p.instagram_author, null);
     assert.deepEqual(p.instagram_collab, ["vjpixel"]);
-    assert.equal(ctaExpired(p, "270117"), false);
-    assert.equal(ctaExpired(p, "270118"), true);
+    assert.equal(ctaExpired(p, "270118"), false);
+    assert.equal(ctaExpired(p, "270119"), true);
   });
 
-  it("agenda: um episódio por dia de 10 a 17/01", () => {
+  it("agenda: 9 episódios, um por dia de 10 a 18/01, e a chamada vale até o último", () => {
     const a = serieAgenda(CONFIG, SLUG);
-    assert.deepEqual(a.map((e) => e.data), [10, 11, 12, 13, 14, 15, 16, 17].map((d) => `2027-01-${d}`));
+    assert.deepEqual(a.map((e) => e.episodio), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(a.map((e) => e.data), [10, 11, 12, 13, 14, 15, 16, 17, 18].map((d) => `2027-01-${d}`));
+    assert.equal(p.cta?.valido_ate, a.at(-1)?.data);
     assert.equal(episodeDate(p, 1), "270110");
   });
 
@@ -67,7 +69,8 @@ describe("#18118 série retrospectiva-2026", () => {
   it("corte de episódio datado é reconhecido, inclusive -v{M}", () => {
     assert.equal(isDatedSerieCorte([p], "retrospectiva-2026-8"), true);
     assert.equal(isDatedSerieCorte([p], "retrospectiva-2026-8-v2"), true);
-    assert.equal(isDatedSerieCorte([p], "retrospectiva-2026-9"), false);
+    assert.equal(isDatedSerieCorte([p], "retrospectiva-2026-9"), true);
+    assert.equal(isDatedSerieCorte([p], "retrospectiva-2026-10"), false);
     assert.equal(isDatedSerieCorte([p], "ia-em-1-minuto-8"), false);
   });
 
@@ -179,7 +182,7 @@ if (process.env.FAKE_CONFIG) { const ler = fs.readFileSync; fs.readFileSync = (p
     c.cli(now, "--serie", SLUG, "--episodio", String(n), ...extra),
   ];
 
-  it("#18170: episódio 1 vencido, 2 a 8 sem corte: sai no mesmo dia do 2, na grade geral (fila e plano)", () => {
+  it("#18170: episódio 1 vencido, 2 a 9 sem corte: sai no mesmo dia do 2, na grade geral (fila e plano)", () => {
     const c = cenario();
     c.episodio(SLUG, "Agentes");
     for (const out of planoEFila(c, ATRASO)) {
@@ -203,7 +206,7 @@ if (process.env.FAKE_CONFIG) { const ler = fs.readFileSync; fs.readFileSync = (p
     c.corte("outro-270111", "270111", "12:00");
     c.corte("mais-270111", "270111", "17:30");
     for (const out of planoEFila(c, ATRASO)) {
-      // 15:00 dos dias 12 a 17 é prometido; o 1º livre é o 12:00 do dia 12.
+      // 15:00 dos dias 12 a 18 é prometido; o 1º livre é o 12:00 do dia 12.
       assert.deepEqual([out.date, out.at], ["270112", "12:00"]);
       assert.match(out.avisos.join(), /vai sair depois do\(s\) episódio\(s\) #2/);
     }
@@ -233,7 +236,7 @@ if (process.env.FAKE_CONFIG) { const ler = fs.readFileSync; fs.readFileSync = (p
   it("#18170: --at vale para o atrasado: primeiro dia livre naquele horário (fila e plano)", () => {
     const c = cenario();
     c.episodio(SLUG, "Agentes");
-    for (const out of planoEFila(c, ATRASO, 1, "--at", "15:00")) assert.deepEqual([out.date, out.at], ["270118", "15:00"]);
+    for (const out of planoEFila(c, ATRASO, 1, "--at", "15:00")) assert.deepEqual([out.date, out.at], ["270119", "15:00"]);
   });
 
   it("#18170: os args da fila reproduzem o horário e o aviso no plano", () => {
@@ -302,12 +305,12 @@ if (process.env.FAKE_CONFIG) { const ler = fs.readFileSync; fs.readFileSync = (p
     c.episodio("ia-em-1-minuto", "Agentes");
     c.corte("retrospectiva-2026-3", "270105", "12:00");
     assert.equal(c.cli(MANHA).itens[0].at, "17:30");
-    // --at 15:00 em 10/01: os dias até 17/01 são das datas prometidas.
+    // --at 15:00 em 10/01: os dias até 18/01 são das datas prometidas.
     const d = cenario();
     d.episodio("ia-em-1-minuto", "Agentes");
     const dia10 = "2027-01-10T13:00:00Z";
-    assert.equal(d.cli(dia10, "--serie", "ia-em-1-minuto", "--episodio", "1", "--at", "15:00").date, "270118");
-    assert.equal(d.cli(dia10, "--at", "15:00").itens[0].date, "270118");
+    assert.equal(d.cli(dia10, "--serie", "ia-em-1-minuto", "--episodio", "1", "--at", "15:00").date, "270119");
+    assert.equal(d.cli(dia10, "--at", "15:00").itens[0].date, "270119");
     const explicito = c.cli(MANHA, "--serie", "ia-em-1-minuto", "--episodio", "1", "--date", "270105", "--at", "12:00");
     assert.deepEqual([explicito.date, explicito.at], ["270105", "12:00"]);
     assert.match(explicito.avisos.join(), /já tem vertical autorizado/);
@@ -342,8 +345,8 @@ if (process.env.FAKE_CONFIG) { const ler = fs.readFileSync; fs.readFileSync = (p
 
   it("o último episódio datado avisa sobre o CTA da série", () => {
     const c = cenario();
-    c.episodio(SLUG, "Agentes", 8);
-    assert.match(c.cli(MANHA, "--serie", SLUG, "--episodio", "8").avisos.join(), /último da série/);
+    c.episodio(SLUG, "Agentes", 9);
+    assert.match(c.cli(MANHA, "--serie", SLUG, "--episodio", "9").avisos.join(), /último da série/);
   });
 
   it("série com erro de config vira aviso no plano das outras e falha no dela", () => {
