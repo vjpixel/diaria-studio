@@ -72,7 +72,7 @@ export interface KitSubscriberSummary {
   state: string;
   created_at: string;
   /** Custom fields do assinante (`{apoio_nivel: "mantenedor", ...}`) — ver
-   *  ressalva "não confirmado ao vivo" na docstring do módulo. */
+   *  a nota sobre `fields` na docstring do módulo. */
   fields?: Record<string, string>;
   /** Só presente quando a chamada pediu `include[]=attribution` — ver
    *  `KitSubscriberAttribution`. */
@@ -266,11 +266,16 @@ export async function getSubscriberById(id: number, config?: KitConfig): Promise
 
 /**
  * `PATCH /v4/subscribers/{id}` — grava/atualiza custom fields de um
- * assinante já existente (ver docstring do módulo). `fields` é sempre um
- * merge parcial do lado da API (mesma semântica PATCH documentada em
- * `kit-broadcasts.ts`) — passar `{apoio_nivel: ""}` para LIMPAR o valor
- * (o Kit não tem um `delete: true` equivalente ao da Beehiiv; string vazia é
- * o análogo — não confirmado ao vivo, reverificar antes do 1º `--push`).
+ * assinante já existente (ver docstring do módulo).
+ *
+ * O verbo diverge da doc oficial de propósito (#18203): ela descreve `PUT`
+ * com `email_address` obrigatório e não cita `PATCH`, mas `PATCH` só com
+ * `fields` funciona ao vivo (#6047, #18203). Se passar a falhar, migrar para
+ * `PUT` exige que os callers forneçam o e-mail.
+ *
+ * `fields` é tratado como merge parcial (a doc não especifica). Para LIMPAR
+ * um valor, passar `""` (ex.: `{apoio_nivel: ""}`) — o Kit não tem um
+ * `delete: true` como o da Beehiiv; confirmado ao vivo em 02/09/2026 (#6925).
  */
 export async function updateSubscriberFields(
   id: number,
