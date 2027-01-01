@@ -17,7 +17,11 @@ import {
   SHARED_ROUND_DIFF_STATS_DIR,
   sharedRoundDiffStatsPath,
 } from "../scripts/lib/round-diff-stats-store.ts";
-import { planCheckAlarm, readAllRoundDiffStatsRecords } from "../scripts/round-diff-stats-report.ts";
+import {
+  formatIncompleteSeriesWarning,
+  planCheckAlarm,
+  readAllRoundDiffStatsRecords,
+} from "../scripts/round-diff-stats-report.ts";
 
 const roots: string[] = [];
 after(() => {
@@ -91,6 +95,30 @@ describe("round_diff_stats entre máquinas (#18194)", () => {
 
     appendSharedRoundDiffStats(rec("develop", "eee", 1, 1, "2027-01-19T11:00:00Z"), null, root, "zen");
     assert.equal(readSharedRoundDiffStats(root).records.length, 3);
+  });
+
+  it("sem ownShas, mesma base em máquinas diferentes são duas rodadas", () => {
+    const zen = machine();
+    const server = machine();
+    const a = rec("interactive", "fff", 10, 1, "2027-01-18T10:00:00Z");
+    const b = rec("interactive", "fff", 30, 3, "2027-01-19T10:00:00Z");
+    writeRunLog(zen, [a]);
+    writeRunLog(server, [b]);
+    appendSharedRoundDiffStats(a, null, zen, "Zen");
+    appendSharedRoundDiffStats(b, null, server, "300");
+    sync(zen, server);
+
+    assert.deepEqual(readAllRoundDiffStatsRecords(zen), [a, b]);
+    assert.deepEqual(readAllRoundDiffStatsRecords(server), [a, b]);
+    assert.match(planCheckAlarm(readSharedRoundDiffStats(zen), AFTER).message, /n=2/);
+  });
+
+  it("arquivo ilegível gera aviso de série incompleta", () => {
+    const root = machine();
+    mkdirSync(join(root, SHARED_ROUND_DIFF_STATS_DIR, "x.jsonl"), { recursive: true });
+    const warning = formatIncompleteSeriesWarning(readSharedRoundDiffStats(root).errors);
+    assert.match(warning ?? "", /série incompleta.*x\.jsonl/);
+    assert.equal(formatIncompleteSeriesWarning([]), null);
   });
 
   it("na transição não abre nem fecha issue, em nenhuma máquina", () => {

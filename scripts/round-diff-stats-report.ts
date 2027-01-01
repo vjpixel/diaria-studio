@@ -46,6 +46,7 @@ import {
   mergeRoundDiffStats,
   readLocalRoundDiffStats,
   readSharedRoundDiffStats,
+  roundDiffStatsMachineKey,
   type SharedRoundDiffStats,
 } from "./lib/round-diff-stats-store.ts";
 import {
@@ -88,7 +89,15 @@ export function readRoundDiffStatsRecords(rootDir: string = ROOT): RoundDiffStat
 
 /** Como `readRoundDiffStatsRecords`, mas SEM filtrar invalidados. */
 export function readAllRoundDiffStatsRecords(rootDir: string = ROOT): RoundDiffStatsRecord[] {
-  return mergeRoundDiffStats(readSharedRoundDiffStats(rootDir).records, readLocalRoundDiffStats(rootDir));
+  const machine = roundDiffStatsMachineKey();
+  const local = readLocalRoundDiffStats(rootDir).map((r) => ({ ...r, machine }));
+  return mergeRoundDiffStats(readSharedRoundDiffStats(rootDir).records, local);
+}
+
+/** Aviso de série incompleta para a tabela, com ou sem `--check-alarm`. */
+export function formatIncompleteSeriesWarning(errors: readonly string[]): string | null {
+  if (errors.length === 0) return null;
+  return `${LOG_PREFIX} AVISO: série incompleta, não deu para ler ${errors.join("; ")} — as janelas abaixo podem estar subestimadas.`;
 }
 
 function loadAlarmState(statePath: string = ALARM_STATE_PATH): AlarmIssuesState {
@@ -253,6 +262,10 @@ async function main(): Promise<void> {
   }
   const checkAlarm = hasFlag(argv, "check-alarm");
   const dryRun = hasFlag(argv, "dry-run");
+
+  const warning = formatIncompleteSeriesWarning(readSharedRoundDiffStats(ROOT).errors);
+  // stdout: o relatório de fim de rodada cola a saída junto da tabela.
+  if (warning) console.log(warning);
 
   const { valid: records, excluded } = excludeInvalidatedRoundDiffStats(readAllRoundDiffStatsRecords());
   for (const r of excluded) {

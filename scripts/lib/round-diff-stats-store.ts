@@ -26,10 +26,17 @@ import {
 
 export const SHARED_ROUND_DIFF_STATS_DIR = "data/round-diff-stats";
 
-export function sharedRoundDiffStatsPath(rootDir: string, machineId: string = getMachineId()): string {
-  const name = machineId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || "desconhecida";
-  return resolve(rootDir, SHARED_ROUND_DIFF_STATS_DIR, `${name}.jsonl`);
+/** Nome do arquivo (sem extensão) da máquina. */
+export function roundDiffStatsMachineKey(machineId: string = getMachineId()): string {
+  return machineId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || "desconhecida";
 }
+
+export function sharedRoundDiffStatsPath(rootDir: string, machineId: string = getMachineId()): string {
+  return resolve(rootDir, SHARED_ROUND_DIFF_STATS_DIR, `${roundDiffStatsMachineKey(machineId)}.jsonl`);
+}
+
+/** Medição com a máquina de origem (só em memória, nunca gravada). */
+export type SourcedRoundDiffStats = RoundDiffStatsRecord & { machine?: string };
 
 function parseLines(text: string): unknown[] {
   const out: unknown[] = [];
@@ -56,7 +63,7 @@ export function readLocalRoundDiffStats(rootDir: string): RoundDiffStatsRecord[]
 }
 
 export interface SharedRoundDiffStats {
-  records: RoundDiffStatsRecord[];
+  records: SourcedRoundDiffStats[];
   /** Arquivos/pasta que não deu para ler: a série está incompleta. */
   errors: string[];
 }
@@ -76,7 +83,10 @@ export function readSharedRoundDiffStats(rootDir: string): SharedRoundDiffStats 
   for (const name of names) {
     if (!name.endsWith(".jsonl") && !(name.includes(".jsonl.") && isRcloneConflictName(name))) continue;
     try {
-      result.records.push(...parseRoundDiffStatsEvents(parseLines(readFileSync(join(dir, name), "utf8"))));
+      // Cópia `.conflictN` é da mesma máquina do arquivo original.
+      const machine = name.slice(0, name.indexOf(".jsonl"));
+      const parsed = parseRoundDiffStatsEvents(parseLines(readFileSync(join(dir, name), "utf8")));
+      result.records.push(...parsed.map((r) => ({ ...r, machine })));
     } catch (e) {
       result.errors.push(`${name}: ${(e as Error).message}`);
     }
@@ -85,12 +95,31 @@ export function readSharedRoundDiffStats(rootDir: string): SharedRoundDiffStats 
 }
 
 /**
- * Dedupe determinístico: ordena por `capturedAt` antes, para duas máquinas
- * com os mesmos registros chegarem ao mesmo conjunto.
+ * Dedupe determinístico, em três passos:
+ * 1. cópia exata (run-log local e arquivo compartilhado) conta uma vez; passe
+ *    as fontes compartilhadas primeiro, para a atribuição de máquina ser a do
+ *    arquivo em qualquer máquina que leia;
+ * 2. `dedupeRoundDiffStatsByRound` dentro de cada máquina;
+ * 3. entre máquinas, só se fundem medições com `ownShas`. Sem eles, `base`
+ *    igual não prova que é a mesma rodada.
  */
-export function mergeRoundDiffStats(...sources: readonly RoundDiffStatsRecord[][]): RoundDiffStatsRecord[] {
-  const all = sources.flat().sort((a, b) => a.capturedAt.localeCompare(b.capturedAt));
-  return dedupeRoundDiffStatsByRound(all);
+export function mergeRoundDiffStats(...sources: readonly SourcedRoundDiffStats[][]): RoundDiffStatsRecord[] {
+  const byTime = (a: RoundDiffStatsRecord, b: RoundDiffStatsRecord) => a.capturedAt.localeCompare(b.capturedAt);
+  const seen = new Set<string>();
+  const byMachine = new Map<string, RoundDiffStatsRecord[]>();
+  for (const { machine = "", ...record } of sources.flat().sort(byTime)) {
+    const key = JSON.stringify([record.sessionKind, record.base, record.head, record.capturedAt]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const group = byMachine.get(machine);
+    if (group) group.push(record);
+    else byMachine.set(machine, [record]);
+  }
+  const perMachine = [...byMachine.keys()].sort().flatMap((m) => dedupeRoundDiffStatsByRound(byMachine.get(m)!));
+  perMachine.sort(byTime);
+  const identified = perMachine.filter((r) => r.ownShas?.length);
+  const anonymous = perMachine.filter((r) => !r.ownShas?.length);
+  return [...dedupeRoundDiffStatsByRound(identified), ...anonymous].sort(byTime);
 }
 
 /**
