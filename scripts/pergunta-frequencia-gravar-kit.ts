@@ -105,7 +105,7 @@ export async function gravarEConferir(plano: Plano, deps: GravacaoDeps) {
   const confere =
     divergentes === 0 &&
     plano.sobras === 0 &&
-    Object.keys(plano.apurado).every((k) => conferido[k] + plano.foraDoKit[k] === plano.apurado[k]);
+    Object.keys(plano.apurado).every((k) => conferido[k] === plano.apurado[k]);
   return { conferido, divergentes, confere };
 }
 
@@ -161,7 +161,11 @@ async function main(): Promise<void> {
     },
   });
   console.log(`lido no Kit: ${JSON.stringify(r.conferido)} | divergentes: ${r.divergentes}`);
-  console.log(r.confere ? "confere com a apuração." : "NÃO confere com a apuração.");
+  console.log(
+    r.confere
+      ? "confere com a apuração."
+      : "NÃO confere com a apuração: ver divergentes, fora do Kit e campo preenchido sem voto (contagens acima).",
+  );
   if (!r.confere) process.exitCode = 1;
 }
 
