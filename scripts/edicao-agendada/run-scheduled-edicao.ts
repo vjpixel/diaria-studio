@@ -64,6 +64,7 @@ import { assertSentinel } from "../lib/pipeline-state.ts";
 import { resolveEditionDir } from "../lib/find-current-edition.ts";
 import { BACKEND_ENV, resolveEditionBackend, type EditionBackend } from "../lib/agy-stage-exec.ts";
 import { STAGE_PLAN as STAGE_PLAN_IMPL, runEditionStages } from "../lib/edition-stage-runner.ts";
+import { EDICAO_TIMEOUT_START_SEC } from "../lib/edicao-systemd-units.ts";
 import { runTsx } from "../lib/run-tsx.ts";
 import {
   EXIT_WORKSPACE_UNTRUSTED,
@@ -315,6 +316,8 @@ export function main(
   signInStderrFn?: (stderr: string, aammdd: string) => string | null,
 ): number {
   const dataDir = join(repoRootAbs, "data");
+  // #18177: a unit systemd mata o processo neste instante (TimeoutStartSec).
+  const deadlineMs = Date.now() + EDICAO_TIMEOUT_START_SEC * 1000;
   const stageStderr: string[] = [];
   const effectiveExecFn = execFn ?? createStderrCapturingExecFileSync((s) => stageStderr.push(s));
   const aammdd = aammddOverride ?? nextEditionDate();
@@ -543,6 +546,7 @@ export function main(
       env: { ...claudeCliEnv(process.env), [BACKEND_ENV]: "claude" },
       plan: STAGE_PLAN_IMPL,
       execFn: effectiveExecFn,
+      deadlineMs,
       assertSentinelFn,
       onProgress: (m) => console.log(`[${nowIso()}] ${m}`),
     });

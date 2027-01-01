@@ -68,6 +68,10 @@
  *   npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised]
  *   npx tsx scripts/run-edition-stages.ts --edition AAMMDD --check-image-generators
  *
+ * **Prazo (#18177).** `--deadline-min N` (default 120, o `timeout` de 7200000 ms
+ * do `/diaria-edicao`) é quanto tempo quem chama espera desde o início. A
+ * repetição de um stage recebe só o que resta, e não acontece com menos de 7 min.
+ *
  * **Backend (#17572).** `--backend agy` roda cada stage na skill `-agy` pelo
  * `agy -p` (assinatura do Google). Sem a flag: `DIARIA_EDITION_BACKEND`, depois
  * `platform.config.json` → `edition_backend`, depois `claude`. Depende do porte
@@ -266,6 +270,9 @@ export interface MainDeps {
   repoRootAbs: string;
 }
 
+/** #18177: igual ao `timeout` de 7200000 ms que o `/diaria-edicao` passa ao Bash. */
+export const DEFAULT_DEADLINE_MIN = 120;
+
 export function main(
   argv: string[] = process.argv.slice(2),
   deps: Partial<MainDeps> = {},
@@ -282,11 +289,12 @@ export function main(
     repoRootAbs = ROOT,
     carouselNoticeFn = (config: () => unknown, edition: string) => carouselToolsNotice(config(), edition),
   } = deps;
+  const startedMs = Date.now();
   const { values, flags } = parseArgsLib(argv);
   const aammdd = values["edition"];
   if (!aammdd || !AAMMDD_RE.test(aammdd)) {
     stderr(
-      "Uso: npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised] [--backend claude|agy (agy depende do porte das skills, #17569)]",
+      "Uso: npx tsx scripts/run-edition-stages.ts --edition AAMMDD [--through N] [--stage4-pre-gate] [--json] [--session-supervised] [--deadline-min N] [--backend claude|agy (agy depende do porte das skills, #17569)]",
     );
     return 2;
   }
@@ -339,6 +347,11 @@ export function main(
     );
   } catch (e) {
     stderr((e as Error).message);
+    return 2;
+  }
+  const deadlineMin = Number(values["deadline-min"] ?? DEFAULT_DEADLINE_MIN);
+  if (flags.has("deadline-min") || !(deadlineMin > 0 && Number.isFinite(deadlineMin))) {
+    stderr("--deadline-min exige um número de minutos maior que zero");
     return 2;
   }
   const agy = backend === "agy";
@@ -414,6 +427,7 @@ export function main(
     execFn: agy ? createAgyStageExec(deps.execFn) : execFn,
     sessionSupervised: flags.has("session-supervised"),
     stage4PreGate,
+    deadlineMs: startedMs + deadlineMin * 60_000,
     ...(assertSentinelFn ? { assertSentinelFn } : {}),
     // Progresso no stderr deixa o stdout parseável quando `--json` é usado.
     // NÃO é o que protege o contexto da sessão — o Bash tool entrega os dois
