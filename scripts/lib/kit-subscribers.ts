@@ -19,8 +19,7 @@
  * ## `updateSubscriberFields`/`getSubscriberById` (#6049)
  *
  * `PATCH /v4/subscribers/{id}` grava custom fields por ID — mecanismo
- * confirmado ao vivo no #6047 (usado pra popular `apoio_nivel` nos 22
- * apoiadores importados), agora versionado aqui como função reusável em vez
+ * do #6049, confirmado ao vivo no #6925, versionado aqui como função reusável em vez
  * de chamada ad-hoc. `getSubscriberById` é a releitura pós-escrita —
  * `sync-apoio-nivel-kit.ts` NUNCA confia só no status 2xx do PATCH pra
  * confirmar a mutação (mesma disciplina de `applyApoioTagEntry` na Beehiiv,
@@ -270,10 +269,12 @@ export async function getSubscriberById(id: number, config?: KitConfig): Promise
  *
  * O verbo diverge da doc oficial de propósito (#18203): ela descreve `PUT`
  * com `email_address` obrigatório e não cita `PATCH`, mas `PATCH` só com
- * `fields` funciona ao vivo (#6047, #18203). Se passar a falhar, migrar para
- * `PUT` exige que os callers forneçam o e-mail.
+ * `fields` funciona ao vivo (#6925, #18203). Se passar a falhar, tentar `PUT`
+ * com o mesmo corpo antes de mexer nos callers: `PUT` só com `fields` devolveu
+ * 200 em 25/08/2026 (#6047).
  *
- * `fields` é tratado como merge parcial (a doc não especifica). Para LIMPAR
+ * Os callers contam com merge parcial de `fields` (a doc não especifica, e não
+ * há teste ao vivo registrado da preservação das demais chaves). Para LIMPAR
  * um valor, passar `""` (ex.: `{apoio_nivel: ""}`) — o Kit não tem um
  * `delete: true` como o da Beehiiv; confirmado ao vivo em 02/09/2026 (#6925).
  */
