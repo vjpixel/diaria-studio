@@ -197,3 +197,42 @@ describe("#10597 main", () => {
       assert.ok(err.some((l) => /sem erro intencional declarado/.test(l)), JSON.stringify(err));
     }));
 });
+
+describe("#18177 --deadline-min", () => {
+  const run = (root: string, extra: string[], timeouts: (number | undefined)[]) =>
+    main(["--edition", "261020", "--through", "1", ...extra], {
+      execFn: asExec((...a) => {
+        timeouts.push((a[2] as { timeout?: number }).timeout);
+        return "fim";
+      }),
+      resolveClaudeBinFn: () => BIN,
+      authPreflightFn: () => ({ error: null, warning: null }),
+      assertSentinelFn: () => ({ ok: false, reason: "sentinel_missing" }) as never,
+      env: {},
+      imageCheckFn: () => ({ status: "ok" }),
+      carouselNoticeFn: () => null,
+      stdout: () => {},
+      stderr: () => {},
+      repoRootAbs: root,
+    });
+
+  it("o prazo chega à repetição: default 120 min, e a flag o encurta", () =>
+    withRoot((root) => {
+      const byDefault: (number | undefined)[] = [];
+      run(root, [], byDefault);
+      assert.equal(byDefault[0], undefined);
+      assert.ok(byDefault[1]! > 110 * 60_000 && byDefault[1]! <= 118 * 60_000, String(byDefault[1]));
+
+      const short: (number | undefined)[] = [];
+      run(root, ["--deadline-min", "30"], short);
+      assert.ok(short[1]! > 20 * 60_000 && short[1]! <= 28 * 60_000, String(short[1]));
+    }));
+
+  it("valor inválido → exit 2 sem spawn", () =>
+    withRoot((root) => {
+      const timeouts: (number | undefined)[] = [];
+      assert.equal(run(root, ["--deadline-min", "abc"], timeouts), 2);
+      assert.equal(run(root, ["--deadline-min"], timeouts), 2);
+      assert.equal(timeouts.length, 0);
+    }));
+});

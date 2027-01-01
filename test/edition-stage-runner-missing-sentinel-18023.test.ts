@@ -4,10 +4,18 @@
  */
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runEditionStages, STAGE_PLAN } from "../scripts/lib/edition-stage-runner.ts";
+import {
+  MIN_RETRY_BUDGET_MS,
+  MISSING_SENTINEL_TAIL_CHARS,
+  RETRY_DEADLINE_MARGIN_MS,
+  runEditionStages,
+  saveMissingSentinelTail,
+  STAGE_PLAN,
+} from "../scripts/lib/edition-stage-runner.ts";
+import { createAgyStageExec } from "../scripts/lib/agy-stage-exec.ts";
 
 describe("#18023 saída 0 sem sentinela", () => {
   const dirs: string[] = [];
@@ -81,4 +89,147 @@ describe("#18023 saída 0 sem sentinela", () => {
       assert.equal(existsSync(join(editionDir, "_internal", "stage-2-sem-sentinela.log")), false);
     });
   }
+
+  function tmp(): string {
+    const dir = mkdtempSync(join(tmpdir(), "stage-18023-"));
+    dirs.push(dir);
+    return dir;
+  }
+
+  it("segredo atravessando a fronteira do corte não deixa pedaço no arquivo", () => {
+    const dir = tmp();
+    // Falso e montado em partes: não é credencial de lugar nenhum.
+    const body = "FalsoNaoReal0123456789QWERTYuiop";
+    const secret = ["sk", body].join("-");
+    // O corte cru cairia a 15 caracteres do fim do segredo.
+    const text = `inicio ${secret}` + " .".repeat(MISSING_SENTINEL_TAIL_CHARS).slice(0, MISSING_SENTINEL_TAIL_CHARS - 15);
+    assert.ok(text.slice(-MISSING_SENTINEL_TAIL_CHARS).startsWith(body.slice(-15)));
+    const rel = saveMissingSentinelTail(dir, 2, 1, text);
+    const saved = readFileSync(join(dir, rel!), "utf8");
+    for (let i = 0; i + 5 <= body.length; i++) assert.ok(!saved.includes(body.slice(i, i + 5)), body.slice(i, i + 5));
+    assert.match(saved, /DACTED\]/);
+  });
+
+  it("falha de gravação devolve null", () => {
+    const file = join(tmp(), "nao-e-pasta");
+    writeFileSync(file, "x");
+    assert.equal(saveMissingSentinelTail(file, 2, 1, "fim"), null);
+  });
+
+  it("falha de gravação não impede a repetição", () => {
+    const editionDir = tmp();
+    mkdirSync(join(editionDir, "_internal", "stage-2-sem-sentinela.log"), { recursive: true });
+    let calls = 0;
+    const progress: string[] = [];
+    const result = runEditionStages({
+      aammdd: "261231",
+      repoRootAbs: editionDir,
+      editionDir,
+      env: {},
+      resolveClaudeBin: () => "/fake/bin/claude",
+      plan: STAGE_PLAN.filter((s) => s.stage === 2),
+      execFn: (() => {
+        calls++;
+        return "fim";
+      }) as unknown as typeof import("node:child_process").execFileSync,
+      assertSentinelFn: () => (calls >= 2 ? { ok: true } : { ok: false, reason: "sentinel_missing" }),
+      onProgress: (m) => progress.push(m),
+    });
+    assert.equal(calls, 2);
+    assert.equal(result.exitCode, 0);
+    assert.ok(progress.some((m) => m.includes("não consegui gravar")));
+  });
+
+  /** Relógio falso: cada tentativa consome `firstMs`/`retryMs` antes de devolver. */
+  function runWithDeadline(opts: { deadlineMin: number; firstMin: number; retry?: "timeout" | "background" }) {
+    const editionDir = tmp();
+    let now = 0;
+    const timeouts: (number | undefined)[] = [];
+    const result = runEditionStages({
+      aammdd: "261231",
+      repoRootAbs: editionDir,
+      editionDir,
+      env: {},
+      resolveClaudeBin: () => "/fake/bin/claude",
+      plan: STAGE_PLAN.filter((s) => s.stage === 2),
+      nowMs: () => now,
+      deadlineMs: opts.deadlineMin * 60_000,
+      execFn: ((_bin: string, _args: string[], o: { timeout?: number }) => {
+        timeouts.push(o.timeout);
+        if (timeouts.length === 1) {
+          now += opts.firstMin * 60_000;
+          return "fim da primeira";
+        }
+        now += o.timeout ?? 0;
+        throw Object.assign(new Error("spawnSync claude ETIMEDOUT"), { code: "ETIMEDOUT", status: null });
+      }) as unknown as typeof import("node:child_process").execFileSync,
+      assertSentinelFn: () => ({ ok: false, reason: "sentinel_missing" }),
+      onProgress: () => {},
+    });
+    const log = readFileSync(join(editionDir, "_internal", "stage-2-sem-sentinela.log"), "utf8");
+    return { result, timeouts, log, tail: result.outcomes[0].failureTail ?? "" };
+  }
+
+  it("1ª tentativa longa (5403 s) ainda repete, com o tempo que resta", () => {
+    const { timeouts, tail, result, log } = runWithDeadline({ deadlineMin: 120, firstMin: 5403 / 60 });
+    assert.equal(timeouts.length, 2);
+    assert.equal(timeouts[0], undefined);
+    assert.equal(timeouts[1], 120 * 60_000 - 5_403_000 - RETRY_DEADLINE_MARGIN_MS);
+    assert.equal(result.exitCode, 1);
+    assert.match(tail, /repetição interrompida no prazo de quem chama/);
+    assert.match(tail, /fim da saída em _internal\/stage-2-sem-sentinela\.log/);
+    assert.match(log, /tentativa 1 ===\nfim da primeira[\s\S]*tentativa 2 ===[\s\S]*ETIMEDOUT/);
+  });
+
+  it("menos de 10 min até o prazo: não repete e cita o arquivo", () => {
+    const { timeouts, tail, result } = runWithDeadline({ deadlineMin: 100, firstMin: 100 - MIN_RETRY_BUDGET_MS / 60_000 + 1 });
+    assert.equal(timeouts.length, 1);
+    assert.equal(result.exitCode, 1);
+    assert.match(tail, /sem repetição: restam 9 min/);
+    assert.match(tail, /fim da saída em _internal\/stage-2-sem-sentinela\.log/);
+  });
+
+  it("exceção background-wait com pouco prazo: não repete e grava a saída", () => {
+    const editionDir = tmp();
+    let now = 0;
+    let calls = 0;
+    const result = runEditionStages({
+      aammdd: "261231",
+      repoRootAbs: editionDir,
+      editionDir,
+      env: {},
+      resolveClaudeBin: () => "/fake/bin/claude",
+      plan: STAGE_PLAN.filter((s) => s.stage === 2),
+      nowMs: () => now,
+      deadlineMs: 60 * 60_000,
+      execFn: (() => {
+        calls++;
+        now += 55 * 60_000;
+        throw Object.assign(new Error("saiu 1"), { status: 1, stderr: "waiting for the background task" });
+      }) as unknown as typeof import("node:child_process").execFileSync,
+      assertSentinelFn: () => ({ ok: false, reason: "sentinel_missing" }),
+      onProgress: () => {},
+    });
+    assert.equal(calls, 1);
+    const tail = result.outcomes[0].failureTail ?? "";
+    assert.match(tail, /sem repetição: restam 5 min/);
+    assert.match(tail, /fim da saída em _internal/);
+    assert.match(readFileSync(join(editionDir, "_internal", "stage-2-sem-sentinela.log"), "utf8"), /background task/);
+  });
+
+  it("o backend agy respeita um prazo menor que o teto próprio", () => {
+    const seen: number[] = [];
+    const exec = createAgyStageExec(
+      ((_c: string, _a: string[], o: { timeout: number }) => {
+        seen.push(o.timeout);
+        return JSON.stringify({ event: "result", status: "SUCCESS", response: "ok" });
+      }) as unknown as typeof import("node:child_process").execFileSync,
+      () => true,
+    );
+    const call = (timeout?: number) =>
+      exec("claude", ["--print", "--", "/diaria-2-escrita 261231"], { ...(timeout ? { timeout } : {}) });
+    try { call(60_000); } catch { /* só o prazo interessa */ }
+    try { call(); } catch { /* idem */ }
+    assert.deepEqual(seen, [60_000, 92 * 60_000]);
+  });
 });
