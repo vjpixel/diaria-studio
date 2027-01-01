@@ -45,11 +45,13 @@ import { runListActiveSourcesCli } from "./list-active-sources.ts";
 import { main as lintSocialMdMain } from "./lint-social-md.ts";
 import { main as lintSocialNumbersMain } from "./lint-social-numbers.ts";
 import { runMeasureHighlightsCli } from "./measure-highlights.ts";
+import { main as mergeScoredChunksMain } from "./merge-scored-chunks.ts";
 import { main as mergeSocialMdMain } from "./merge-social-md.ts";
 import { runNormalizeNewsletterCli } from "./normalize-newsletter.ts";
 import { main as renderCategorizedMdMain } from "./render-categorized-md.ts";
 import { runResolveClariceInputCli } from "./resolve-clarice-input.ts";
 import { runSingularizeMdSectionsCli } from "./singularize-md-sections.ts";
+import { main as splitArticlesForScoringMain } from "./split-articles-for-scoring.ts";
 import { runStripEmdashesReviewedCli } from "./strip-emdashes-reviewed.ts";
 import { main as syncCoverageLineMain } from "./sync-coverage-line.ts";
 import { runSyncEiaBlockCli } from "./sync-eia-block.ts";
@@ -145,7 +147,9 @@ export const STAGE1_LOCAL_CLIS: Record<string, (argv: string[]) => unknown> = {
   "scripts/dedup-evergreen-buckets.ts": dedupEvergreenBucketsMain,
   "scripts/dedup-intra-edition.ts": dedupIntraEditionMain,
   "scripts/list-active-sources.ts": asRunMain(runListActiveSourcesCli),
+  "scripts/merge-scored-chunks.ts": mergeScoredChunksMain,
   "scripts/render-categorized-md.ts": renderCategorizedMdMain,
+  "scripts/split-articles-for-scoring.ts": splitArticlesForScoringMain,
   "scripts/validate-lancamentos.ts": validateLancamentosMain,
   "scripts/validate-stage-1-completeness.ts": validateStage1CompletenessMain,
   "scripts/validate-stage-1-injection.ts": validateStage1InjectionMain,
