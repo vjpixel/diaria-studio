@@ -20,7 +20,9 @@
  *   chamado com o mesmo argv do spawn. Só quando o `cwd` e o root do runner são
  *   o root deste checkout (os scripts resolvem path relativo por um ou outro).
  *   Cada entrada tem um teste de equivalência em
- *   `test/stage-run-inprocess-stage2-cli-14599.test.ts`.
+ *   `test/stage-run-inprocess-stage2-cli-14599.test.ts` (os dos lints, do erro
+ *   intencional, do diff da Clarice e dos pedidos do editor em
+ *   `test/stage-run-inprocess-editorial-cli-14599.test.ts`).
  * - CLIs locais da Etapa 1 (`STAGE1_LOCAL_CLIS`): mesma condição; testes em
  *   `test/stage-run-inprocess-stage1-cli-14599.test.ts`.
  * - `check-invariants --stage 1`: como o sentinel, import pesado só nas fases
@@ -37,18 +39,23 @@ import { runApplySameFactRemovalCli } from "./apply-same-fact-removal.ts";
 import { main as dedupEvergreenBucketsMain } from "./dedup-evergreen-buckets.ts";
 import { main as dedupIntraEditionMain } from "./dedup-intra-edition.ts";
 import { main as applyStage2CapsMain } from "./apply-stage2-caps.ts";
+import { main as clariceDiffMain } from "./clarice-diff.ts";
 import { main as checkHumanizerSocialMain } from "./check-humanizer-social.ts";
+import { main as deriveEditorRequestsMain } from "./derive-editor-requests.ts";
 import { runFindLastEditionWithFbCli } from "./find-last-edition-with-fb.ts";
 import { runHaltBannerSync } from "./render-halt-banner.ts";
 import { runInsertTituloSubtituloCli } from "./insert-titulo-subtitulo.ts";
 import { runListActiveSourcesCli } from "./list-active-sources.ts";
+import { main as lintNewsletterMdMain } from "./lint-newsletter-md.ts";
 import { main as lintSocialMdMain } from "./lint-social-md.ts";
 import { main as lintSocialNumbersMain } from "./lint-social-numbers.ts";
 import { runMeasureHighlightsCli } from "./measure-highlights.ts";
 import { main as mergeScoredChunksMain } from "./merge-scored-chunks.ts";
 import { main as mergeSocialMdMain } from "./merge-social-md.ts";
 import { runNormalizeNewsletterCli } from "./normalize-newsletter.ts";
+import { main as plantIntentionalErrorMain } from "./plant-intentional-error.ts";
 import { main as renderCategorizedMdMain } from "./render-categorized-md.ts";
+import { main as renderErroIntencionalMain } from "./render-erro-intencional.ts";
 import { runResolveClariceInputCli } from "./resolve-clarice-input.ts";
 import { runSingularizeMdSectionsCli } from "./singularize-md-sections.ts";
 import { main as splitArticlesForScoringMain } from "./split-articles-for-scoring.ts";
@@ -120,12 +127,18 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const STAGE2_LOCAL_CLIS: Record<string, (argv: string[]) => void> = {
   "scripts/apply-stage2-caps.ts": applyStage2CapsMain,
   "scripts/check-humanizer-social.ts": checkHumanizerSocialMain,
+  "scripts/clarice-diff.ts": clariceDiffMain,
+  "scripts/derive-editor-requests.ts": deriveEditorRequestsMain,
   "scripts/insert-titulo-subtitulo.ts": runInsertTituloSubtituloCli,
+  "scripts/lint-newsletter-md.ts": lintNewsletterMdMain,
   "scripts/lint-social-md.ts": lintSocialMdMain,
   "scripts/lint-social-numbers.ts": lintSocialNumbersMain,
   "scripts/measure-highlights.ts": runMeasureHighlightsCli,
   "scripts/merge-social-md.ts": mergeSocialMdMain,
   "scripts/normalize-newsletter.ts": runNormalizeNewsletterCli,
+  // o `main` devolve o exit code; o CLI faz `process.exit(main())`
+  "scripts/plant-intentional-error.ts": (argv) => process.exit(plantIntentionalErrorMain(argv)),
+  "scripts/render-erro-intencional.ts": renderErroIntencionalMain,
   "scripts/resolve-clarice-input.ts": runResolveClariceInputCli,
   "scripts/singularize-md-sections.ts": runSingularizeMdSectionsCli,
   "scripts/strip-emdashes-reviewed.ts": runStripEmdashesReviewedCli,
@@ -146,6 +159,7 @@ export const STAGE1_LOCAL_CLIS: Record<string, (argv: string[]) => unknown> = {
   "scripts/apply-same-fact-removal.ts": asRunMain(runApplySameFactRemovalCli),
   "scripts/dedup-evergreen-buckets.ts": dedupEvergreenBucketsMain,
   "scripts/dedup-intra-edition.ts": dedupIntraEditionMain,
+  "scripts/derive-editor-requests.ts": deriveEditorRequestsMain,
   "scripts/list-active-sources.ts": asRunMain(runListActiveSourcesCli),
   "scripts/merge-scored-chunks.ts": mergeScoredChunksMain,
   "scripts/render-categorized-md.ts": renderCategorizedMdMain,
