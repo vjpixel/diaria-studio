@@ -135,6 +135,12 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
   const dryRun = hasFlag(argv, "dry-run");
   const sendTest = hasFlag(argv, "send-test");
   const curto = hasFlag(argv, "curto");
+  // `--curto true` não conta como flag e cairia no modo completo, que leva o texto inteiro.
+  if (args.values.curto !== undefined || argv.some((a) => a.startsWith("--curto="))) {
+    log("`--curto` não recebe valor.");
+    process.exitCode = 1;
+    return;
+  }
 
   if (!slug) {
     log("uso: --slug 2026-aniversario [--curto] [--dry-run] [--send-test]");
@@ -327,7 +333,11 @@ async function publishCurto(o: {
 }): Promise<void> {
   const { slug, dryRun, sendTest, rootDir, log } = o;
   const paths = annualPaths(slug, resolve(rootDir, "data/annual"));
-  tipoFromSlug(slug); // lança em slug inválido
+  if (tipoFromSlug(slug) !== "janeiro") {
+    log("o modo curto é só da rodada de janeiro: a série de episódios é a do ano coberto.");
+    process.exitCode = 1;
+    return;
+  }
   if (!existsSync(paths.emailCurto)) {
     log(`texto do e-mail curto não encontrado: ${paths.emailCurto}`);
     process.exitCode = 1;
@@ -351,6 +361,7 @@ async function publishCurto(o: {
     writeFileSync(paths.previewHtml, html);
     log(`[dry-run] assunto: ${texto.assunto}`);
     log(`[dry-run] preview: ${texto.preview}`);
+    if (!texto.aprovado) log("aviso: texto ainda não aprovado; fora do dry-run o rascunho é recusado.");
     log(`[dry-run] temas: ${agenda.length} · html gravado em ${paths.previewHtml}`);
     return;
   }
@@ -377,9 +388,6 @@ async function publishToKit(o: {
   log: (m: string) => void;
 }): Promise<void> {
   const { slug, paths, subject, previewText, html, modo, isPublic, sendTest, log } = o;
-  mkdirSync(paths.internal, { recursive: true });
-  writeFileSync(paths.previewHtml, html);
-
   const existing = readState(paths.published);
   if (existing && (existing.modo ?? "completo") !== modo) {
     log(
@@ -389,6 +397,8 @@ async function publishToKit(o: {
     process.exitCode = 1;
     return;
   }
+  mkdirSync(paths.internal, { recursive: true });
+  writeFileSync(paths.previewHtml, html);
   let broadcastId: number;
   let publicUrl: string | undefined;
 

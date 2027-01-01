@@ -73,6 +73,7 @@ export function lintEmailCurto(texto: EmailCurtoTexto, agenda: readonly EmailCur
   if (agenda.length === 0) errors.push("a série não tem episódio");
   for (const e of agenda) {
     if (!e.tema) errors.push(`episódio ${e.episodio}: sem \`tema\` na série`);
+    if (e.tema && /[\u2192\u2190]|https?:\/\//.test(e.tema)) errors.push(`episódio ${e.episodio}: \`tema\` com seta ou URL`);
     if (!e.data) errors.push(`episódio ${e.episodio}: sem \`data\` na série`);
   }
   return errors;

@@ -46,6 +46,8 @@ async function run(slug: string, flags: string[], texto: object = TEXTO, state?:
   const realKey = process.env.KIT_API_KEY;
   const bodies: Record<string, unknown>[] = [];
   let log = "";
+  // Envelope `broadcast.id` (o único campo que o script exige):
+  // https://developers.kit.com/api-reference/broadcasts/create-a-broadcast
   globalThis.fetch = (async (_u: unknown, init?: RequestInit) => {
     if (init?.body) bodies.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify({ broadcast: { id: 7 } }), { status: 201, headers: { "content-type": "application/json" } });
@@ -100,6 +102,18 @@ describe("publish-annual-kit --curto (#18120)", () => {
     const r = await run("2026-janeiro", ["--curto"], TEXTO, { broadcast_id: 3 });
     assert.equal(r.bodies.length, 0);
     assert.equal(r.exitCode, 1);
+  });
+
+  it("recusa --curto com valor e slug de aniversário, sem chamar o Kit", async () => {
+    for (const [slug, flags] of [["2026-aniversario", ["--curto", "true"]], ["2026-aniversario", ["--curto=true"]], ["2026-aniversario", ["--curto"]]] as const) {
+      const r = await run(slug, [...flags]);
+      assert.equal(r.bodies.length, 0, r.log);
+      assert.equal(r.exitCode, 1);
+    }
+  });
+
+  it("lint: seta ou URL no tema", () => {
+    assert.equal(lintEmailCurto(TEXTO, [{ episodio: 1, tema: "IA \u2192 x", data: "2027-01-10" }]).length, 1);
   });
 
   it("lint: tema ou data faltando e abertura longa", () => {

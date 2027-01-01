@@ -182,6 +182,11 @@ function main(argv: string[] = process.argv.slice(2)): void {
   // #13105 item 3: de onde vêm as edições do período para o guard do erro intencional.
   let rawDestaquesPath: string | null = null;
 
+  if (args.values.curto !== undefined || argv.some((a) => a.startsWith("--curto="))) {
+    log("`--curto` não recebe valor.");
+    process.exitCode = 2;
+    return;
+  }
   if (hasFlag(argv, "curto")) {
     const slug = args.values.slug;
     const paths = slug ? annualPaths(slug, resolve(ROOT, "data/annual")) : null;
