@@ -200,7 +200,7 @@ const PUBLISHED_DATE = "2026-08-09";
 // Kit. Novos lançamentos (chip Jalapeño, Dots) derrubaram o hiato de 98 dias;
 // entraram os processos dos 8 estados e da Califórnia e a invasão de sites de
 // governos.
-const UPDATED_DATE = "2026-12-25";
+const UPDATED_DATE = "2027-01-01";
 
 /** `matchedHeadlines` vem em NFD (mesmo achado de `anthropic-claude.ts`) —
  * ver a nota completa em `countMatching`, agora em
