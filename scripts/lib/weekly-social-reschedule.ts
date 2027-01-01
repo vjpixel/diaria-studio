@@ -91,8 +91,8 @@ export function outOfScopeRescheduleWarning(destaqueKey: string, outOfScope: rea
 
 /**
  * #12397: status de entrada que prova (ou pode provar) que o post já saiu —
- * `verify-weekly-worker-dispatch.ts` promove `scheduled` para eles depois do
- * disparo. Reagendar por cima publicaria o carrossel de novo.
+ * `reconcile-social-permalinks.ts` (Stage 0) grava esses status no registro
+ * depois do disparo. Reagendar por cima publicaria o carrossel de novo.
  */
 export const RESCHEDULE_BLOCKING_STATUSES = ["published", "send_unknown"] as const;
 

@@ -63,8 +63,7 @@
     "scripts/lib/stage4-post-edit-checks-core.ts -> scripts/validate-lancamentos.ts",
     "scripts/lib/story-twice-in-edition.ts -> scripts/dedup-intra-edition.ts",
     "scripts/lib/titulo-provisional.ts -> scripts/insert-titulo-subtitulo.ts",
-    "scripts/lib/weekly-social-click-rank.ts -> scripts/build-link-ctr.ts",
-    "scripts/lib/weekly-worker-dispatch.ts -> scripts/verify-social-worker-dispatch.ts"
+    "scripts/lib/weekly-social-click-rank.ts -> scripts/build-link-ctr.ts"
   ],
   "crossDomainTransitive": [
     "scripts/lib/mensal/retrospectiva-schedule.ts ~> scripts/lib/diaria/vertical-social-clearance.ts"
