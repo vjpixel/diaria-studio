@@ -46,6 +46,7 @@ import {
   type FollowupRoundDeps,
   type FormSigWriteResult,
 } from "../scripts/onboarding-followup-run.ts";
+import { KitDiscardedFieldsError } from "../scripts/lib/kit-subscribers.ts";
 import { emptyStore, readStore, writeStore, type OnboardingEntry } from "../scripts/lib/onboarding-store.ts";
 import worker, { type Env } from "../workers/onboarding-form/src/index.ts";
 import { renderFormHtml, renderInvalidLinkHtml } from "../workers/onboarding-form/src/render.ts";
@@ -505,6 +506,20 @@ describe("#10657 executor: link com assinatura, envio travado sem segredo / camp
     const r = await provisionFormSigs([due(7)], new Map([[7, live()]]), SECRET, { ...noGet, setFormSig: async () => ({ kind: "absent" }) });
     assert.match(r.fieldMissing ?? "", /form_sig/);
     assert.equal(r.failed[0]?.motivo, "campo_assinatura_ausente");
+  });
+
+  it("PATCH que lança KitDiscardedFieldsError trava o formulário, sem tentar os demais (#18207)", async () => {
+    let calls = 0;
+    const r = await provisionFormSigs([due(1), due(2)], new Map([[1, live()], [2, live()]]), SECRET, {
+      ...noGet,
+      async setFormSig(id) {
+        calls++;
+        throw new KitDiscardedFieldsError(id, ["form_sig"]);
+      },
+    });
+    assert.equal(calls, 1);
+    assert.match(r.fieldMissing ?? "", /form_sig/);
+    assert.deepEqual(r.failed.map((f) => f.motivo), ["campo_assinatura_ausente", "campo_assinatura_ausente"]);
   });
 
   it("releitura com OUTRO valor: falha só daquela pessoa (assinatura_divergente_pos_escrita), sem travar o resto", async () => {
