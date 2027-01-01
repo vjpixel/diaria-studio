@@ -42,8 +42,25 @@ const zero = (): Contagem => ({
 
 const key = (email: string) => email.trim().toLowerCase();
 
-export function apurarFrequencia(broadcasts: readonly BroadcastVotos[]): Resultado {
+export type Voto = FrequenciaSlug | "indefinido";
+
+/** Voto que vale por pessoa (chave: e-mail em minúsculas); regra do cabeçalho. */
+export function votoPorPessoa(broadcasts: readonly BroadcastVotos[]): Map<string, Voto> {
   const votoDe = new Map<string, { edition: string; opcoes: Set<FrequenciaSlug> }>();
+  for (const b of broadcasts) {
+    for (const { slug } of FREQUENCIA_OPCOES) {
+      for (const email of b.votes[slug] ?? []) {
+        const k = key(email);
+        const atual = votoDe.get(k);
+        if (!atual || b.edition > atual.edition) votoDe.set(k, { edition: b.edition, opcoes: new Set([slug]) });
+        else if (b.edition === atual.edition) atual.opcoes.add(slug);
+      }
+    }
+  }
+  return new Map([...votoDe].map(([k, v]) => [k, v.opcoes.size > 1 ? "indefinido" : [...v.opcoes][0]]));
+}
+
+export function apurarFrequencia(broadcasts: readonly BroadcastVotos[]): Resultado {
   const recebidas = new Map<string, Set<string>>();
   const abertas = new Map<string, Set<string>>();
   const add = (m: Map<string, Set<string>>, email: string, edition: string) => {
@@ -53,14 +70,6 @@ export function apurarFrequencia(broadcasts: readonly BroadcastVotos[]): Resulta
   for (const b of broadcasts) {
     for (const e of b.sent) add(recebidas, e, b.edition);
     for (const e of b.opens) add(abertas, e, b.edition);
-    for (const { slug } of FREQUENCIA_OPCOES) {
-      for (const email of b.votes[slug] ?? []) {
-        const k = key(email);
-        const atual = votoDe.get(k);
-        if (!atual || b.edition > atual.edition) votoDe.set(k, { edition: b.edition, opcoes: new Set([slug]) });
-        else if (b.edition === atual.edition) atual.opcoes.add(slug);
-      }
-    }
   }
 
   const faixa = (k: string): Faixa => {
@@ -77,8 +86,7 @@ export function apurarFrequencia(broadcasts: readonly BroadcastVotos[]): Resulta
   };
   for (const k of recebidas.keys()) recorte[faixa(k)].destinatarios++;
   let votantes = 0;
-  for (const [k, voto] of votoDe) {
-    const campo = voto.opcoes.size > 1 ? "indefinido" : [...voto.opcoes][0];
+  for (const [k, campo] of votoPorPessoa(broadcasts)) {
     votos[campo]++;
     recorte[faixa(k)][campo]++;
     if (campo !== "indefinido") votantes++;

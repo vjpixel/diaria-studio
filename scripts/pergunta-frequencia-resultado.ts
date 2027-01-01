@@ -186,7 +186,7 @@ export async function coletarVotos(
   return { broadcasts, avisos };
 }
 
-function realDeps(testEmail: string | undefined): ResultadoDeps {
+export function realDeps(testEmail: string | undefined): ResultadoDeps {
   const pace = createRequestPacer(KIT_MIN_INTERVAL_MS);
   const paced = async <T>(fn: () => Promise<T>) => {
     await pace();
