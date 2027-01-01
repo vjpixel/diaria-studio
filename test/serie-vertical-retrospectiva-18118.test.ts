@@ -1,6 +1,7 @@
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -121,8 +122,14 @@ if (process.env.FAKE_CONFIG) { const ler = fs.readFileSync; fs.readFileSync = (p
       const nome = preset.export_prefix ? `${preset.export_prefix}_${rotulo}` : rotulo;
       for (const r of ["Youtube", "Instagram", "Tiktok"]) put(join(serieDir, preset.editados_dir, `${nome}_${r}_V1.mp4`), `${slug}-${r}`);
     };
-    const corte = (slug: string, date: string, hhmm?: string) => {
-      put(join("cortes", slug, "corte.json"), JSON.stringify({ publish_confirmed_at: "2027-01-01T00:00:00Z", date, hhmm }));
+    /** Troca o conteúdo dos exports de um episódio (outro sha256). */
+    const reexporta = (slug: string, tema: string, conteudo: string) => {
+      const preset = parseSeriePreset(CONFIG, slug);
+      const nome = preset.export_prefix ? `${preset.export_prefix}_${tema}` : tema;
+      for (const r of ["Youtube", "Instagram", "Tiktok"]) put(join("video", preset.pasta, preset.editados_dir, `${nome}_${r}_V1.mp4`), conteudo);
+    };
+    const corte = (slug: string, date: string, hhmm?: string, publish_confirmed_content?: unknown) => {
+      put(join("cortes", slug, "corte.json"), JSON.stringify({ publish_confirmed_at: "2027-01-01T00:00:00Z", date, hhmm, publish_confirmed_content }));
       put(join("cortes", slug, "serie-captions.json"), "{}");
     };
     const roda = (fakeConfig: string, now: string, args: string[]) => {
@@ -140,7 +147,7 @@ if (process.env.FAKE_CONFIG) { const ler = fs.readFileSync; fs.readFileSync = (p
       put("config.json", JSON.stringify(config));
       return roda(join(root, "config.json"), now, args);
     };
-    return { episodio, corte, cli, cliCom };
+    return { episodio, reexporta, corte, cli, cliCom };
   }
   const MANHA = "2027-01-05T13:00:00Z"; // 10:00 BRT
 
@@ -229,6 +236,58 @@ if (process.env.FAKE_CONFIG) { const ler = fs.readFileSync; fs.readFileSync = (p
     const plano = c.cli(ATRASO, ...item.args);
     assert.deepEqual([plano.date, plano.at], [item.date, item.at]);
     assert.match(plano.avisos.join(), /episódio #1 atrasado/);
+  });
+
+  /** Nenhum par de itens da fila no mesmo (data, horário). */
+  const semChoque = (itens: { date: string; at: string }[]) => assert.equal(new Set(itens.map((i) => `${i.date} ${i.at}`)).size, itens.length, JSON.stringify(itens));
+
+  it("#18182: com --at, o prometido com vídeo reserva o horário do --at (fila e plano)", () => {
+    const c = cenario();
+    c.episodio(SLUG, "Agentes", 1);
+    c.episodio(SLUG, "Robos", 3);
+    const tarde = "2027-01-11T20:00:00Z"; // 17:00 BRT
+    const itens = c.cli(tarde, "--at", "12:00").itens;
+    semChoque(itens);
+    assert.deepEqual(itens.map((i: { episodio: number; date: string; at: string }) => [i.episodio, i.date, i.at]).sort(), [[1, "270113", "12:00"], [3, "270112", "12:00"]]);
+    for (const out of planoEFila(c, tarde, 1, "--at", "12:00")) assert.deepEqual([out.date, out.at], ["270113", "12:00"]);
+  });
+
+  it("#18182: prometido sem vídeo não muda o horário de série sem data com --at (fila e plano)", () => {
+    const c = cenario();
+    c.episodio("ia-em-1-minuto", "Agentes");
+    const dia10 = "2027-01-10T13:00:00Z"; // 10:00 BRT
+    const plano = c.cli(dia10, "--serie", "ia-em-1-minuto", "--episodio", "1", "--at", "12:00");
+    for (const out of [plano, c.cli(dia10, "--at", "12:00").itens[0]]) assert.deepEqual([out.date, out.at], ["270110", "12:00"]);
+  });
+
+  it("#18182: vencido sem vídeo pronto não segura horário (fila e plano)", () => {
+    const c = cenario();
+    c.episodio(SLUG, "Robos", 2);
+    for (const out of planoEFila(c, "2027-01-12T13:00:00Z", 2)) assert.deepEqual([out.date, out.at], ["270112", "12:00"]);
+    const d = cenario();
+    d.episodio(SLUG, "Agentes", 8);
+    for (const out of planoEFila(d, "2027-01-20T13:00:00Z", 8)) assert.deepEqual([out.date, out.at], ["270120", "15:00"]);
+  });
+
+  it("#18182: vencido já publicado sob outro slug (sha256) não segura horário (fila e plano)", () => {
+    const c = cenario();
+    c.episodio(SLUG, "Agentes", 1);
+    c.episodio(SLUG, "Robos", 2);
+    // O conteúdo de cada export do `cenario` é `{slug}-{rede}`: o mesmo nos dois episódios, então troca o do 1.
+    c.reexporta(SLUG, "Agentes", "outro-conteudo");
+    c.corte("outro-270111", "270111", "09:00", { video_sha256: createHash("sha256").update("outro-conteudo").digest("hex") });
+    for (const out of planoEFila(c, "2027-01-12T13:00:00Z", 2)) assert.deepEqual([out.date, out.at], ["270112", "12:00"]);
+  });
+
+  it("#18182: corte -v{M} autorizado faz o episódio na fila como no plano", () => {
+    const c = cenario();
+    c.episodio(SLUG, "Agentes", 1);
+    c.episodio(SLUG, "Robos", 2);
+    c.corte("retrospectiva-2026-1-v2", "270110", "15:00");
+    const fila = c.cli("2027-01-12T13:00:00Z");
+    assert.deepEqual(fila.itens.map((i: { episodio: number }) => i.episodio), [2]);
+    assert.deepEqual(fila.publicados.map((p: { episodio: number; por: string; ref: string }) => [p.episodio, p.por, p.ref]), [[1, "slug", "retrospectiva-2026-1-v2"]]);
+    for (const out of planoEFila(c, "2027-01-12T13:00:00Z", 2)) assert.deepEqual([out.date, out.at], ["270112", "12:00"]);
   });
 
   it("horário reagendado continua ocupado; --at pula o dia; --date explícito só avisa", () => {
