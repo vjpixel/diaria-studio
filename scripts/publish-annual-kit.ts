@@ -189,7 +189,7 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
     process.exitCode = 3;
     return;
   }
-  // #18179: lista malformada recusa o broadcast, antes de qualquer chamada ao Kit.
+  // #18179/#18188: lista malformada ou com URL ausente do draft recusa o broadcast, antes de qualquer chamada ao Kit.
   let linksNaFonte: string[] = [];
   try {
     linksNaFonte = loadLinksNaFonte(paths.linksNaFonte);
@@ -201,8 +201,12 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
       return;
     }
   }
-  for (const u of linksNaFonteForaDoDraft(linksNaFonte, md)) {
-    log(`aviso: links-na-fonte.json: ${u} não aparece no draft.md`);
+  const foraDoDraft = linksNaFonteForaDoDraft(linksNaFonte, md);
+  for (const u of foraDoDraft) log(`aviso: links-na-fonte.json: ${u} não aparece no draft.md`);
+  if (foraDoDraft.length > 0 && !dryRun) {
+    log("recusando publicar, nada foi enviado ao Kit: corrija links-na-fonte.json (#18188).");
+    process.exitCode = 1;
+    return;
   }
 
   const draft = parseAnnualDraft(md);
@@ -291,6 +295,9 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
           `relink: ${relinked.mantidos.length} link(s) mantido(s) na fonte (links-na-fonte.json): ` +
             relinked.mantidos.join(" ; "),
         );
+      }
+      if (relinked.retagged > 0) {
+        log(`relink: UTM do canal aplicado a ${relinked.retagged} link(s) de edição já prontos no draft.`);
       }
       const undecided = formatUndecidedDates(relinked.undecided);
       if (undecided) log(undecided);

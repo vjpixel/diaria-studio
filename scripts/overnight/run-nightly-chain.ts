@@ -1020,6 +1020,7 @@ export function runOvernight(repoRootAbs: string, claudeBin: string, deps: Night
   }
   let trace = deps.findRoundTrace?.(repoRootAbs, startedAt) ?? null;
   // #18156: rodada concorrente grava na mesma janela; só a própria é cobrada.
+  let onlyForeignTrace = false;
   if (trace !== null && trace.length > 0) {
     let ownSessionId = parseStreamSessionId(r.stdout ?? "");
     if (!ownSessionId) {
@@ -1035,12 +1036,17 @@ export function runOvernight(repoRootAbs: string, claudeBin: string, deps: Night
       deps.log(`overnight: rodada concorrente ignorada — ${f.dir} session_id=${f.sessionId} (desta cadeia: ${ownSessionId})`);
     }
     trace = split.own;
+    onlyForeignTrace = split.foreign.length > 0;
   }
   if (trace === null) {
     if (deps.findRoundTrace) deps.log("overnight: AVISO — não deu pra verificar o rastro da rodada em data/overnight/");
   } else if (trace.length === 0) {
     deps.log(
-      "overnight: SEM RASTRO — exit 0, mas nenhum plan.json/report.md em data/overnight/ foi gravado nesta run (aborto cedo; ver .nightly-chain-last-overnight.json)",
+      "overnight: SEM RASTRO — exit 0, mas " +
+        (onlyForeignTrace
+          ? "nenhum plan.json/report.md gravado em data/overnight/ nesta run era desta cadeia"
+          : "nenhum plan.json/report.md em data/overnight/ foi gravado nesta run") +
+        " (aborto cedo; ver .nightly-chain-last-overnight.json)",
     );
     return done({ status: "no-trace", exitCode: 0 });
   } else {

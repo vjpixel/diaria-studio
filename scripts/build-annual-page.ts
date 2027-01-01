@@ -16,7 +16,8 @@
  * Sem `--out` e sem `--push`: imprime o HTML completo em stdout (dry-run puro).
  *
  * `--push` é recusado (exit 1) com lint reprovado, relink degradado ou
- * `_internal/links-na-fonte.json` malformado (#18179); sem ele, só avisa.
+ * `_internal/links-na-fonte.json` malformado (#18179) ou com URL ausente do
+ * draft (#18188); sem ele, só avisa.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -187,9 +188,10 @@ export function prepareAnnualPages(
     log(`ERRO: ${(e as Error).message}`);
     blockers.push("links-na-fonte.json malformado");
   }
-  for (const u of linksNaFonteForaDoDraft(linksNaFonte, draftMd)) {
-    log(`aviso: links-na-fonte.json: ${u} não aparece no draft.md`);
-  }
+  // #18188: URL listada errada deixaria o link certo ser trocado.
+  const foraDoDraft = linksNaFonteForaDoDraft(linksNaFonte, draftMd);
+  for (const u of foraDoDraft) log(`aviso: links-na-fonte.json: ${u} não aparece no draft.md`);
+  if (foraDoDraft.length > 0) blockers.push(`links-na-fonte.json com ${foraDoDraft.length} URL(s) ausente(s) do draft.md`);
 
   // #18127: mesmo relink do e-mail (`publish-annual-kit.ts`), com UTM de página.
   let relink = (html: string): string => html;

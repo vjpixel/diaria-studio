@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main as buildPage, prepareAnnualPages, relinkPushBlockers } from "../scripts/build-annual-page.ts";
 import { main as publishKit } from "../scripts/publish-annual-kit.ts";
+import { inlineMarkdown } from "../scripts/lib/anual/annual-render.ts";
 import { linksNaFonteForaDoDraft, loadLinksNaFonte, relinkAnnualEditionHtml } from "../scripts/lib/anual/annual-relink.ts";
 
 const FONTE = "https://www.exemplo.com/ensaio/?utm_source=x";
@@ -135,6 +136,71 @@ describe("e-mail (publish-annual-kit)", () => {
       assert.equal(calls, 0);
       assert.match(log(), /não é JSON válido/);
       assert.ok(!existsSync(join(annual, "_internal/05-published.json")));
+    });
+  });
+});
+
+describe("#18188: URL listada e ausente do draft recusa", () => {
+  it("página: vira motivo de recusa do --push; lista certa não vira", async () => {
+    await comRaiz(LISTA, async (root) => {
+      const r = prepareAnnualPages(SLUG, root, () => {});
+      assert.ok(r?.blockers.includes("links-na-fonte.json com 1 URL(s) ausente(s) do draft.md"), String(r?.blockers));
+    });
+    await comRaiz(JSON.stringify([FONTE]), async (root) => {
+      const r = prepareAnnualPages(SLUG, root, () => {});
+      assert.ok(!r?.blockers.some((b) => b.startsWith("links-na-fonte")), String(r?.blockers));
+    });
+  });
+
+  it("e-mail: recusa fora do dry-run, antes de chamar o Kit", async () => {
+    await comRaiz(null, async (root, log) => {
+      const annual = join(root, "data/annual/2026-aniversario");
+      mkdirSync(join(annual, "_internal"), { recursive: true });
+      writeFileSync(join(annual, "draft.md"), draft.replace("**TEMA 1 |", "**ANIVERSÁRIO**\n\nUm ano.\n\n**TEMA 1 |"));
+      writeFileSync(join(annual, "_internal/links-na-fonte.json"), LISTA);
+      const realFetch = globalThis.fetch;
+      let calls = 0;
+      globalThis.fetch = (async () => (calls++, new Response("{}", { status: 401 }))) as typeof fetch;
+      try {
+        await publishKit(["--slug", "2026-aniversario"], root);
+        assert.equal(process.exitCode, 1, log());
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+      assert.equal(calls, 0);
+      assert.match(log(), /nao-citada não aparece no draft\.md/);
+      assert.match(log(), /recusando publicar, nada foi enviado ao Kit/);
+      assert.ok(!existsSync(join(annual, "_internal/05-published.json")));
+    });
+  });
+
+  it("URL com parênteses no draft não é acusada e sai inteira no HTML", () => {
+    const url = "https://exemplo.com/wiki/Modelo_(IA)";
+    const md = `Ver [o verbete](${url}) (em inglês).`;
+    assert.deepEqual(linksNaFonteForaDoDraft([url], md), []);
+    assert.deepEqual(linksNaFonteForaDoDraft(["https://exemplo.com/wiki/Modelo_(IX)"], md).length, 1);
+    const html = inlineMarkdown(md, "#000");
+    assert.ok(html.includes(`href="${url}"`), html);
+    assert.ok(html.includes("</a> (em inglês)."), html);
+  });
+});
+
+describe("#18193: log do que foi mantido e retagueado", () => {
+  it("URL listada do nosso domínio entra em mantidos", () => {
+    const href = "https://diar.ia.br/p/edicao-x";
+    const r = relinkAnnualEditionHtml(`<a href="${href}">x</a>`, [], [], "anual-x", "kit", { linksNaFonte: [href] });
+    assert.deepEqual(r.mantidos, [href]);
+    assert.deepEqual(r.unmapped, []);
+  });
+
+  it("e-mail registra o UTM aplicado a link de edição pronto", async () => {
+    await comRaiz(null, async (root, log) => {
+      writeFileSync(
+        join(root, "data/annual", SLUG, "draft.md"),
+        draft.replace("Corpo.", "[edição](https://diar.ia.br/p/pronta)."),
+      );
+      await publishKit(["--slug", SLUG, "--dry-run"], root);
+      assert.match(log(), /UTM do canal aplicado a 1 link\(s\) de edição/);
     });
   });
 });

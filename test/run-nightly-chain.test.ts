@@ -892,6 +892,12 @@ describe("rodadas simultâneas: só o plano próprio é cobrado (#18156)", () =>
     }
   });
 
+  it("#18193: só rastro concorrente diz que nenhum era desta cadeia", () => {
+    const { code, logs } = run({ "261231b": { sessionId: OTHER, issue: done } });
+    assert.equal(code, EXIT_OVERNIGHT_NO_TRACE);
+    assert.ok(logs.some((l) => l.startsWith("overnight: SEM RASTRO") && l.includes("era desta cadeia")), logs.join("\n"));
+  });
+
   it("stream sem session_id cobra todo plano e avisa", () => {
     const { code, logs } = run({ "261231b": { sessionId: OTHER, issue: pending } }, [{ type: "result", is_error: false }]);
     assert.equal(code, 6);
