@@ -25,6 +25,7 @@ import { buildUrlToEdition, buildRelink, normUrl, KEEP_HOSTS, type BuildRelinkOp
 import { editorialDate, type UnifiedCachedPost } from "../shared/edition-cache-reader.ts";
 import { dedupKey, isRealEditionTitle, unixToEdition } from "./annual-collect.ts";
 import { seoSlug } from "../slug.ts";
+import { MD_LINK_PATTERN } from "./annual-render.ts";
 import { LEGACY_SLUG_CORRECTIONS } from "../shared/legacy-slug-corrections.ts";
 
 /**
@@ -167,23 +168,24 @@ export function loadLinksNaFonte(path: string): string[] {
 
 /** Listadas que não são destino de nenhum link `[texto](url)` do draft. */
 export function linksNaFonteForaDoDraft(urls: readonly string[], draftMd: string): string[] {
-  const noDraft = new Set([...draftMd.matchAll(/\]\((https?:\/\/[^\s)]+)\)/g)].map((m) => normUrl(m[1])));
+  const noDraft = new Set([...draftMd.matchAll(MD_LINK_PATTERN)].map((m) => normUrl(m[2])));
   return urls.filter((u) => !noDraft.has(normUrl(u)));
 }
 
-/** Links externos que sobraram na fonte depois do relink (mesmo recorte do `buildRelink`). */
-function externalHrefs(html: string): string[] {
-  return [...html.matchAll(/<a\s[^>]*?href="([^"]+)"/g)]
-    .map((m) => m[1].replace(/&amp;/g, "&"))
-    .filter((href) => {
-      if (href.includes("{{")) return false;
-      try {
-        const { host } = new URL(href);
-        return !KEEP_HOSTS.some((k) => host.endsWith(k) || host.includes(k));
-      } catch {
-        return false;
-      }
-    });
+/** Destino de cada `<a>` do HTML, por ocorrência. */
+function anchorHrefs(html: string): string[] {
+  return [...html.matchAll(/<a\s[^>]*?href="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, "&"));
+}
+
+/** Link fora dos nossos domínios (mesmo recorte do `buildRelink`). */
+function isExternalHref(href: string): boolean {
+  if (href.includes("{{")) return false;
+  try {
+    const { host } = new URL(href);
+    return !KEEP_HOSTS.some((k) => host.endsWith(k) || host.includes(k));
+  } catch {
+    return false;
+  }
 }
 
 const EDITION_PAGE_RE = /^https:\/\/(?:www\.)?diar\.ia\.br\/p\//i;
@@ -253,6 +255,10 @@ export function relinkAnnualEditionHtml(
     : { html: r.html, retagged: 0 };
   const mantidos: string[] = [];
   const unmapped: string[] = [];
-  for (const href of externalHrefs(tagged.html)) (servicoUrls.has(normUrl(href)) ? mantidos : unmapped).push(href);
+  // Listado do nosso domínio também conta como mantido; só o externo conta como sem mapeamento.
+  for (const href of anchorHrefs(tagged.html)) {
+    if (servicoUrls.has(normUrl(href))) mantidos.push(href);
+    else if (isExternalHref(href)) unmapped.push(href);
+  }
   return { ...r, ...tagged, ambiguous, undecided, unmapped, mantidos };
 }

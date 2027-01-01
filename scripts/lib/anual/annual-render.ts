@@ -59,6 +59,12 @@ function escapeHtml(s: string): string {
 }
 
 /**
+ * `[texto](url)` do draft, com um nível de parênteses dentro da URL (#18188):
+ * parar no 1º `)` publicava o link cortado. Compartilhado com o relink.
+ */
+export const MD_LINK_PATTERN = /\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g;
+
+/**
  * Markdown inline → HTML: links ancorados e negrito. Escapa o texto ANTES de
  * injetar as tags, pra um título com `<` ou `&` não quebrar o e-mail.
  */
@@ -66,7 +72,7 @@ export function inlineMarkdown(text: string, brand: string): string {
   const escaped = escapeHtml(text);
   const html = escaped
     .replace(
-      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      MD_LINK_PATTERN,
       (_m, label: string, url: string) =>
         // A URL vem do `[texto](url)` do draft, ou seja, de conteúdo escrito
         // por agente — escapar aspas aqui também, pelo mesmo motivo do `alt`.

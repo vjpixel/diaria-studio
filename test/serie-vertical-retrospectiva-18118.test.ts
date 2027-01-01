@@ -189,6 +189,13 @@ if (process.env.FAKE_CONFIG) { const ler = fs.readFileSync; fs.readFileSync = (p
     }
   });
 
+  it("#18193: o plano do atrasado não avisa pasta de série sem episódio datado", () => {
+    const c = cenario();
+    c.episodio(SLUG, "Agentes");
+    const plano = c.cli(ATRASO, "--serie", SLUG, "--episodio", "1");
+    assert.doesNotMatch(plano.avisos.join(), /pasta não existe/);
+  });
+
   it("#18170: horário ocupado fica fora, e o aviso diz depois de qual episódio ele sai", () => {
     const c = cenario();
     c.episodio(SLUG, "Agentes");

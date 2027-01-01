@@ -15,7 +15,7 @@ Versão de `diaria-edicao` para o Antigravity.
 
 Onde o playbook e esta lista divergirem, vale a lista:
 
-- Passo 2: rode o mesmo `run-edition-stages.ts` com `--backend agy`, em `run_command`, e espere terminar com `manage_task` (`status`). Ele leva mais de uma hora e roda cada etapa na skill `-agy`. O preflight avisa se faltar cota: repasse o aviso ao editor antes de seguir.
+- Passo 2: rode o mesmo `run-edition-stages.ts` com `--backend agy`, em `run_command`, e espere terminar com `manage_task` (`status`). Ele leva mais de uma hora e roda cada etapa na skill `-agy`. O `manage_task` não impõe o limite de 2 h do playbook: passe `--deadline-min 240`, senão o runner assume 120 minutos (#18177) e pode recusar a repetição de uma etapa sem necessidade. O preflight avisa se faltar cota: repasse o aviso ao editor antes de seguir.
 - Antes do passo 2, rode `gh run list --branch master --status failure --limit 10` e mostre as falhas ao editor: a etapa sem supervisão não pode usar `gh`.
 - Passo 1b (respostas a assinantes): siga `.claude/agents/orchestrator-stage-0-replies.md` com a troca de Gmail das regras. Só rascunho, nunca `--send`.
 - Passo 2b: o gate da Etapa 4 é nesta sessão. Aplique também a lista de `.agents/skills/diaria-4-revisao-agy/SKILL.md`.

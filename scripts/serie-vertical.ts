@@ -476,7 +476,9 @@ async function main(argv: string[]): Promise<number> {
         // #18170: data vencida não segue o cursor dos demais (mesmo cálculo da fila).
         // #18182: inclusive quais episódios datados, vencidos ou não, têm vídeo pronto.
         const { presets } = series();
-        const fontes = presets.map((p) => ({ slug: p.slug, ...serieSource(p, videoRoot) }));
+        // Só série com episódio datado entra: as outras não mudam o horário do atrasado.
+        const datados = presets.filter((p) => Object.keys(p.episodios).some((n) => episodeDate(p, Number(n)) !== null));
+        const fontes = datados.map((p) => ({ slug: p.slug, ...serieSource(p, videoRoot) }));
         avisosData = fontes.flatMap((f) => ("ausente" in f ? [avisoPastaAusente(f.slug, f.ausente)] : []));
         const prontos = readyEpisodeSlugs({
           series: fontes.flatMap((f) => ("source" in f ? [f.source] : [])),
