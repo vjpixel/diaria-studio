@@ -21,6 +21,8 @@
  * "running" no stage-status.json porque orchestrator esqueceu
  * `update-stage-status --status done`. Sentinel `.step-4-done.json`
  * estava presente.
+ *
+ * @uso-manual: destravar stage-status preso em running quando o sentinel do stage já existe
  */
 
 import { existsSync } from "node:fs";

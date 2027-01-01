@@ -19,6 +19,8 @@
  * Uso:
  *   npx tsx scripts/generate-calibration-evidence-report.ts \
  *     --input path/pra/evidence-input.json --pr-number 8010
+ *
+ * @uso-manual: renderizar e registrar o relatório de evidência de uma calibração já decidida
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";

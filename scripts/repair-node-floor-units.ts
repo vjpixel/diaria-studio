@@ -34,6 +34,8 @@
  * — diretório ausente/ilegível (normal fora do `300`, ex: worktree
  * isolado, sessão cloud) OU toda unit node-based encontrada é
  * "cannot-verify" (nenhuma below-floor nem ok pra basear um plano).
+ *
+ * @uso-manual: reapontar units systemd com node abaixo do piso quando o guard de piso acusar
  */
 import { hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { readFileSync } from "node:fs";

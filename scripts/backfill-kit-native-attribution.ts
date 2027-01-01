@@ -40,6 +40,8 @@
  *   npx tsx scripts/backfill-kit-native-attribution.ts --push --force
  *
  * Exit codes: 1 erro fatal; 2 config ausente.
+ *
+ * @uso-manual: gravar a atribuição de quem entrou pelo form nativo do Kit (dry-run; escreve só com --push)
  */
 
 import { loadProjectEnv } from "./lib/env-loader.ts";

@@ -33,6 +33,8 @@
  * Requer `ADMIN_SECRET` (ou `POLL_ADMIN_SECRET`) no ambiente — mesmo secret
  * de `close-poll.ts`. `--editions-dir <path>` só pra teste (default:
  * data/editions/ real).
+ *
+ * @uso-manual: reenviar eiameta ao Worker para edições antigas ou depois de restaurar o KV
  */
 import "dotenv/config";
 import { existsSync, readFileSync } from "node:fs";

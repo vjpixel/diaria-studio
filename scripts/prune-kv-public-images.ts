@@ -26,6 +26,8 @@
  * `--limit N` confere no máximo N keys por rodada (`deleted ≤ N`). `--out
  * arquivo.json` grava o relatório completo. Sai 1 se o canário falhar, se a
  * rodada for interrompida ou se alguma key der erro.
+ *
+ * @uso-manual: podar em lotes, do KV do poll, as imagens que já têm cópia conferida no R2
  */
 
 import { loadProjectEnv } from "./lib/env-loader.ts";

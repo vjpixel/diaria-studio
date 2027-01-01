@@ -32,6 +32,8 @@
  * Exit codes: 0 calculou (estados `sem-dados`/`em-observacao` e custo
  * indisponível são resultado, não erro); 1 uso inválido ou store ausente/
  * ilegível.
+ *
+ * @uso-manual: comparar canais de aquisição por coorte (cadastro até leitor), sob demanda
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";

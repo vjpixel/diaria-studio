@@ -58,6 +58,8 @@
  * Stderr: progresso.
  * Exit codes: 0=sucesso (mesmo com 0 rebaixamentos), 1=erro de IO,
  * 2=manifest inexistente.
+ *
+ * @uso-manual: conferir o manifest do backup de engajamento da Beehiiv contra os JSONL em disco antes de redrenar
  */
 
 import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";

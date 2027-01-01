@@ -27,6 +27,8 @@
  *   0 — sem drift OU --fix aplicado com sucesso
  *   1 — drift detectado em modo dry-run (CI gate)
  *   2 — erro de I/O
+ *
+ * @uso-manual: conferir drift entre intentional-error.json e intentional-errors.jsonl depois de editar um erro
  */
 
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
