@@ -46,6 +46,8 @@
  * aborta por causa deles — só o primeiro (por ordem de listagem) fica no
  * índice, os demais mantêm o nickname em `score:*` mas ficam "sem dono" no
  * índice até o editor decidir.
+ *
+ * @uso-manual: reconstruir o índice nickname: a partir de score: depois de restaurar o KV do poll
  */
 
 // #2130: extensão `.ts` intencional (convenção tsx do repo).

@@ -19,6 +19,8 @@
  * Importar este módulo em testes NÃO dispara main() (padrão do repo — CLAUDE.md #CLI-guard).
  *
  * @module
+ *
+ * @uso-manual: conferir à mão se o corpo lido do e-mail de teste veio truncado
  */
 
 import { statSync } from "node:fs";

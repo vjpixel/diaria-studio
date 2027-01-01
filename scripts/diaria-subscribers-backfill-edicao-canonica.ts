@@ -46,6 +46,8 @@
  * distinct_edicao_before, distinct_edicao_canonica_would_be }`. Apply:
  * `{ mode: "apply", backup, groups_resolved, rows_updated, events_before,
  * events_after, conservation, distinct_edicao_before, distinct_edicao_canonica_after }`.
+ *
+ * @uso-manual: repor edicao_canonica no store se o passo automático da ingestão falhar
  */
 
 import { existsSync } from "node:fs";

@@ -22,6 +22,8 @@
  * Stdout: JSON summary. Exit 1 com mensagem clara se `data/` (a junction do
  * Google Drive) não existir — mesmo padrão de `clarice-build-db.ts` — em vez do
  * erro nativo opaco de `new DatabaseSync()` num diretório inexistente.
+ *
+ * @uso-manual: criar ou migrar o schema do store de assinantes e conferir as contagens
  */
 
 import { existsSync, mkdirSync } from "node:fs";

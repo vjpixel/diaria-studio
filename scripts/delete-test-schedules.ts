@@ -23,6 +23,8 @@
  * cleanup era manual (Node ad-hoc + 9× wrangler kv key delete).
  *
  * Origem: run /diaria-test 260510 (2026-05-10) — 12 posts cleanup manual.
+ *
+ * @uso-manual: cancelar os posts de Facebook e LinkedIn agendados por uma edição de teste
  */
 
 import { loadProjectEnv } from "./lib/env-loader.ts";

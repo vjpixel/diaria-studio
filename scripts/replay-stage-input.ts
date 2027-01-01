@@ -80,6 +80,8 @@
  * Lógica pura + orquestração de I/O em `scripts/lib/replay-stage-input.ts`
  * (mesmo padrão de `edition-cost.ts` + `record-agent-costs.ts`) — este
  * arquivo é só o wrapper de CLI.
+ *
+ * @uso-manual: montar input congelado para comparação A/B de mecanismo dentro de um stage
  */
 
 import { resolve } from "node:path";

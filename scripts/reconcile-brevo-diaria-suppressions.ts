@@ -60,6 +60,8 @@
  * rodou `--push` ao vivo — só testes com fetch mockado. A correção pontual
  * de `pessoa.orfa918@…` e a auditoria de outros casos do mesmo
  * padrão ficam pendentes pro editor rodar manualmente (ver corpo do PR).
+ *
+ * @uso-manual: corrigir o motivo de quem foi suprimido e depois confirmou por clique tardio
  */
 
 import { resolve, dirname } from "node:path";

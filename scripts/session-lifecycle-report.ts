@@ -15,6 +15,8 @@
  * **Vazio nos primeiros dias após o merge é esperado**, não é falha — a
  * instrumentação só grava dali pra frente, não há como reconstruir histórico
  * (ver docstring de `scripts/lib/session-lifecycle-report.ts`).
+ *
+ * @uso-manual: ver com que frequência sessões coordenadoras terminam sem chamar end
  */
 import { readSessionLifecycleLog } from "./lib/session-lifecycle-io.ts";
 import { resolve, dirname, join } from "node:path";
