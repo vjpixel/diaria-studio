@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { writeSentinel, checkSentinel } from "../scripts/check-humanizer-social.ts";
-import { readStage4Playbook, readStage4FallbackViaPointer } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, readStage4FallbackViaPointer } from "./_helpers/stage4-playbook.ts";
 
 function mkSocialMd(d1Body: string, postPixelBody = "Comentário pessoal limpo, sem tique."): string {
   return [

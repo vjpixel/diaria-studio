@@ -17,9 +17,11 @@
  * Em código TS/JS só LITERAL de string conta (import é um literal), via AST:
  * comentário e docstring não armam ninguém (mesma razão do #7137).
  *
- * Exceções declaradas no cabeçalho do script: `@uso-manual: <motivo>` e
+ * Exceções declaradas no cabeçalho do script: `@uso-manual: <motivo>`,
  * `@one-off-validity` permanente ou ainda no prazo (#17321; vencido volta a
- * ser candidato, em qualquer prefixo de nome).
+ * ser candidato, em qualquer prefixo de nome) e `@guard-de-teste: <motivo>`
+ * (#18209: guard que só a suíte roda; vale apenas se um `test/**\/*.test.ts`
+ * importa o arquivo, senão segue candidato).
  *
  * Nome montado em runtime (`publish-${canal}.ts`, `$canal.sh`, `{canal}` em
  * doc): o script que só casa com o molde sai em `dinamicos` (chamador dinâmico
@@ -53,6 +55,8 @@ const HISTORICAL_DOC = /^docs\/(archive\/|.*historic)|^docs\/README\.md$/;
  * (como a deste arquivo) não declara nada. */
 const USO_MANUAL = /^[ \t]*(?:\/\*\*?|\*|\/\/|#)?[ \t]*@uso-manual:[ \t]*(?!\*\/)\S/m;
 
+const GUARD_DE_TESTE = /^[ \t]*(?:\/\*\*?|\*|\/\/|#)?[ \t]*@guard-de-teste:[ \t]*(?!\*\/)\S/m;
+
 /** No máximo 1 espaço depois do `*`/`//`/`#`: exemplo indentado no cabeçalho
  * não é declaração (#17336). */
 const VALIDITY_LINE = /^[ \t]*(?:(?:\/\*\*?|\*|\/\/|#)[ \t]?)?@one-off-validity:.*$/m;
@@ -83,6 +87,26 @@ export function headerOf(relPath: string, source: string): string {
 
 export function hasUsoManual(relPath: string, source: string): boolean {
   return USO_MANUAL.test(headerOf(relPath, source));
+}
+
+export function hasGuardDeTeste(relPath: string, source: string): boolean {
+  return GUARD_DE_TESTE.test(headerOf(relPath, source));
+}
+
+/** Alvos dos imports relativos de todos os `test/**\/*.test.ts`. */
+function testImports(root: string): Set<string> {
+  const dir = join(root, "test");
+  const out = new Set<string>();
+  if (!existsSync(dir)) return out;
+  for (const e of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+    if (!e.endsWith(".test.ts")) continue;
+    const file = posix.join("test", e.replace(/\\/g, "/"));
+    const source = readFileSync(join(root, file), "utf8");
+    for (const text of referenceTexts(file, source)) {
+      if (text.startsWith(".") && !/\s/.test(text)) out.add(posix.join(posix.dirname(file), text));
+    }
+  }
+  return out;
 }
 
 export function hasValidOneOffMarker(relPath: string, source: string, now: Date = new Date()): boolean {
@@ -147,6 +171,8 @@ export interface ScriptsSemChamadorReport {
   usoManual: string[];
   /** Isentos por `@one-off-validity` em vigor (sem `@uso-manual`). */
   oneOffValidity: string[];
+  /** Isentos por `@guard-de-teste` com teste que os importa. */
+  guardDeTeste: string[];
 }
 
 export function findScriptsSemChamador(root: string, now: Date = new Date()): ScriptsSemChamadorReport {
@@ -207,6 +233,8 @@ export function findScriptsSemChamador(root: string, now: Date = new Date()): Sc
 
   const usoManual: string[] = [];
   const oneOffValidity: string[] = [];
+  const guardDeTeste: string[] = [];
+  let importedByTests: Set<string> | undefined;
   const reached = new Set<string>();
   const queue: string[] = [];
   const reach = (s: string): void => {
@@ -222,6 +250,9 @@ export function findScriptsSemChamador(root: string, now: Date = new Date()): Sc
       reach(s);
     } else if (hasValidOneOffMarker(s, source, now)) {
       oneOffValidity.push(s);
+      reach(s);
+    } else if (hasGuardDeTeste(s, source) && (importedByTests ??= testImports(root)).has(s)) {
+      guardDeTeste.push(s);
       reach(s);
     } else if (KNOWN_INDIRECT_INVOCATIONS[posix.basename(s).replace(SCRIPT_EXT, "")]) {
       reach(s);
@@ -271,5 +302,6 @@ export function findScriptsSemChamador(root: string, now: Date = new Date()): Sc
     dinamicos: dinamicos.sort(),
     usoManual: usoManual.sort(),
     oneOffValidity: oneOffValidity.sort(),
+    guardDeTeste: guardDeTeste.sort(),
   };
 }

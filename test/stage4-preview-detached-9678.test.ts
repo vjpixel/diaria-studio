@@ -17,7 +17,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readStage4Playbook, readStage4PlaybookWithFallback } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, readStage4PlaybookWithFallback } from "./_helpers/stage4-playbook.ts";
 import { resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");

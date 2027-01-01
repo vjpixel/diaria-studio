@@ -25,7 +25,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readStage2Playbook } from "../scripts/lib/stage2-playbook.ts";
+import { readStage2Playbook } from "./_helpers/stage2-playbook.ts";
 import { DESTAQUE_MIN_CHARS, DESTAQUE_MAX_CHARS } from "../scripts/lib/lint-checks/destaque-chars.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

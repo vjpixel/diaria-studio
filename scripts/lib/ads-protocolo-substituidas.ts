@@ -18,6 +18,8 @@
  * o lê precisa degradar para skip — e sem uma função pura o CI não exercitaria
  * a lógica de detecção em NENHUM cenário. Com ela, o CI roda contra fixtures e
  * a máquina do editor roda também contra o arquivo real.
+ *
+ * @guard-de-teste: acha regra substituída ainda legível como vigente no protocolo do teste 2608.
  */
 
 /** Uma seção que declara substituição mas mantém corpo de prosa abaixo. */

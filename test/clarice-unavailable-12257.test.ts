@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { readStage2Playbook } from "../scripts/lib/stage2-playbook.ts";
+import { readStage2Playbook } from "./_helpers/stage2-playbook.ts";
 
 import {
   main,
@@ -55,7 +55,7 @@ import { signalsFromClaricePendingAtPublish, signalsFromClariceSkips } from "../
 import { checkClaricePending, STAGE_4_RULES } from "../scripts/lib/invariant-checks/stage-4.ts";
 import { checkClaricePendingAtPublish, STAGE_5_RULES } from "../scripts/lib/invariant-checks/stage-5.ts";
 import { checkClariceRan } from "../scripts/check-stage2-invariants.ts";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook } from "./_helpers/stage4-playbook.ts";
 
 /** fetch que nunca responde, mas respeita o AbortSignal (como a rede real com timeout). */
 const hangingFetch: typeof fetch = (_url, init) =>

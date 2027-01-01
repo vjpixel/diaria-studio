@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readStage1Playbook } from "../scripts/lib/stage01-playbook.ts";
-import { readStage4TurnPlaybook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage1Playbook } from "./_helpers/stage01-playbook.ts";
+import { readStage4TurnPlaybook } from "./_helpers/stage4-playbook.ts";
 
 // #14929: só os arquivos de turno; o fallback cita o aviso no catálogo de checks.
 const md = readStage4TurnPlaybook();

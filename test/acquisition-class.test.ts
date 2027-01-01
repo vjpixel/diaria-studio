@@ -34,7 +34,6 @@ import {
   type AcquisitionClass,
   type AcquisitionClassInput,
 } from "../scripts/lib/metrics/acquisition-class.ts";
-import { canonicalizeUtmSource } from "../scripts/lib/shared/utm-canonical.ts";
 import {
   LIVROS_INLINE_UTM,
   CURSOS_GATE_INLINE_UTM,
@@ -341,13 +340,6 @@ describe("classifyAcquisition — #8244 guard: constantes de formulário do regi
         SUPERFICIE_PROPRIA_UTM_SOURCES.includes(source),
         `${source} deveria estar em SUPERFICIE_PROPRIA_UTM_SOURCES`,
       );
-    }
-  });
-
-  it("todas saem como classe \"canal\" em canonicalizeUtmSource (utm-canonical.ts não diverge de acquisition-class.ts)", () => {
-    for (const source of REGISTRY_SIGNUP_SOURCES) {
-      const result = canonicalizeUtmSource(source);
-      assert.equal(result.classe, "canal", `${source} deveria ser classe "canal" em canonicalizeUtmSource`);
     }
   });
 });

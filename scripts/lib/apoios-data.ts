@@ -530,7 +530,7 @@ export function computeCampaignSummary(entries: ContactWithStatus[]): CampaignSu
 /**
  * Id interno do nível (#11205: alias de `ApoioNivel`, a união única em
  * `lib/shared/apoio-nivel-types.ts`). O nome público de cada nível sai de
- * `NIVEL_LABEL` (`lib/shared/apoio-nivel-label.ts`, #11203).
+ * `APOIADOR_NIVEL_LABEL` (`lib/shared/apoiador-beneficios.ts`, #11203).
  */
 export type RewardGroup = ApoioNivel;
 

@@ -22,7 +22,7 @@ import {
   planEstiloRegenerationForEdition,
 } from "../scripts/run-image-crop-reviewer.ts";
 import { checkStarryNightDetected } from "../scripts/lib/invariant-checks/stage-4.ts";
-import { readStage4Playbook, readStage4FallbackViaPointer } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, readStage4FallbackViaPointer } from "./_helpers/stage4-playbook.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const STAGE4 = readStage4Playbook();

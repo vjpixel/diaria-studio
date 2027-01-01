@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "fs";
 import { join } from "path";
-import { readStage1Playbook } from "../scripts/lib/stage01-playbook.ts";
+import { readStage1Playbook } from "./_helpers/stage01-playbook.ts";
 
 // #8682: o pedido da issue é um teste que valide que scripts citados no
 // playbook existem. O primeiro rascunho varria TODO o `.claude/agents/*.md`

@@ -6,7 +6,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readStage2Playbook } from "../scripts/lib/stage2-playbook.ts";
+import { readStage2Playbook } from "./_helpers/stage2-playbook.ts";
 
 const md = readStage2Playbook(); // #14113: principal + fallback
 

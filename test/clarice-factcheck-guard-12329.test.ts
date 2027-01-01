@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { filterClariceSuggestions } from "../scripts/lib/diaria/clarice-suggestion-guard.ts";
-import { readStage4Playbook, readStage4FallbackViaPointer } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, readStage4FallbackViaPointer } from "./_helpers/stage4-playbook.ts";
 
 const conditional = { from: "seria", to: "é" };
 const real = { from: "as empresa", to: "as empresas" };

@@ -21,7 +21,7 @@ import {
   readEditionLock,
   releaseEditionLock,
 } from "../scripts/lib/edition-lock.ts";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook } from "./_helpers/stage4-playbook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const T0 = Date.parse("2026-10-15T12:00:00Z");

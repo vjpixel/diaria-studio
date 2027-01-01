@@ -25,7 +25,7 @@ import { refreshDestaqueSources } from "../scripts/refresh-destaque-sources.ts";
 import { buildSwapDestaqueSteps } from "../scripts/swap-destaque.ts";
 import { buildSwapNextSteps } from "../scripts/swap-destaques.ts";
 import type { Article } from "../scripts/lib/types/article.ts";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook } from "./_helpers/stage4-playbook.ts";
 
 const LONG = "Um resumo de verdade, com o fato, quem fez, quanto e por que importa para o leitor.";
 const MS = "https://microsoft.ai/news/seven-new-world-class-models-at-scalable-price-performance/";

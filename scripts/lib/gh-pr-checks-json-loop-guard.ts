@@ -38,6 +38,8 @@
  * texto EXECUTÁVEL, de uma palavra de laço (`until`/`while`) com `gh pr
  * checks ... --json` — isso não acontece em nenhuma citação documental
  * hoje no repo (só em código real, que é exatamente o caso a barrar).
+ *
+ * @guard-de-teste: varredura do repo que reprova o laço de espera com `gh pr checks --json`.
  */
 
 /**

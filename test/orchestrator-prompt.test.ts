@@ -20,7 +20,7 @@ import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ORCHESTRATOR_FILES, orchestratorFileRepoPath } from "../scripts/lib/orchestrator-files.ts";
-import { readStage0Playbook, readStage1Playbook } from "../scripts/lib/stage01-playbook.ts";
+import { readStage0Playbook, readStage1Playbook } from "./_helpers/stage01-playbook.ts";
 import {
   buildSnapshot,
   diffSnapshot,
@@ -29,7 +29,7 @@ import {
   parseSnapshot,
   serializeSnapshot,
 } from "../scripts/lib/orchestrator-snapshot.ts";
-import { readStage4Playbook, readStage4FallbackViaPointer } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, readStage4FallbackViaPointer } from "./_helpers/stage4-playbook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const AGENTS_DIR = resolve(ROOT, ".claude/agents");

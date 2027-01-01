@@ -10,8 +10,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readStage4Playbook, STAGE4_FALLBACK_FILE } from "../scripts/lib/stage4-playbook.ts";
-import { readStage2Playbook } from "../scripts/lib/stage2-playbook.ts";
+import { readStage4Playbook, STAGE4_FALLBACK_FILE } from "./_helpers/stage4-playbook.ts";
+import { readStage2Playbook } from "./_helpers/stage2-playbook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");

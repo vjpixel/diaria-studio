@@ -24,7 +24,7 @@ import { feedbackPath, recordGenericStudyFeedback } from "../scripts/generic-stu
 import { collectShadowFeedback } from "../scripts/generic-study-shadow-report.ts";
 import { buildGenericStudyQuestions, recordGenericStudyAnswerFromPanel } from "../scripts/studio-ui/studio-gate.ts";
 import { startStudioServer } from "../scripts/studio-ui/server.ts";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook } from "./_helpers/stage4-playbook.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 

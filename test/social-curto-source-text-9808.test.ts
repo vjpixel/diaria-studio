@@ -11,8 +11,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
-import { readStage2Playbook } from "../scripts/lib/stage2-playbook.ts";
+import { readStage4Playbook } from "./_helpers/stage4-playbook.ts";
+import { readStage2Playbook } from "./_helpers/stage2-playbook.ts";
 
 const root = join(import.meta.dirname, "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");

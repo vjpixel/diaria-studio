@@ -15,6 +15,8 @@
  * escapada com `\` não fecha; em aspa simples `\` é literal.
  *
  * Pura: recebe o texto, devolve as linhas (1-based) onde a forma aparece.
+ *
+ * @guard-de-teste: varredura de playbooks atrás de `tsx -e` de várias linhas.
  */
 
 const TSX_EVAL_OPEN_RE = /\btsx\s+(?:-e|--eval)\s+(["'`])/g;

@@ -14,7 +14,7 @@ import { runStaleEditionGuard } from "../scripts/stale-edition-guard.ts";
 import {
   acquireEditionLock, decideEditionLock, EDITION_LOCK_TTL_MS, formatLockAge, readEditionLock, releaseEditionLock,
 } from "../scripts/lib/edition-lock.ts";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook } from "./_helpers/stage4-playbook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const lock = (host: string, stage = 4) => ({

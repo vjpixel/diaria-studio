@@ -42,6 +42,8 @@
  * negação; as formas que seguem negadas estão em
  * `OVERNIGHT_PROBED_DENIED_FORMS`. A confirmação final é o `report.md` da
  * próxima rodada agendada.
+ *
+ * @guard-de-teste: confere o allow list do harness contra o fluxo do overnight.
  */
 
 export type RequiredCommandSource =

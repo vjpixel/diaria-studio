@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { assessVideoBeforePublish, BLOCKING_STATUSES } from "../scripts/lib/diaria/video-before-publish.ts";
 import { readD1VideoUrlForPosts } from "../scripts/lib/diaria/d1-video-link-file.ts";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook } from "./_helpers/stage4-playbook.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
