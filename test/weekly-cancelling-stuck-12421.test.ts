@@ -3,7 +3,7 @@
  * `--reschedule` de `publish-weekly-social.ts`, #12417/#12419) era cega para o
  * conciliador e não tinha alarme.
  *
- *   1. Conciliador (`reconcileWorkerEntry`/`verifyWeeklyWorkerDispatch`): a
+ *   1. Conciliador (`reconcileWorkerEntry`/`verifyWorkerDispatch`): a
  *      ida da entrada `cancelling` para a DLQ do Worker vira `failed` (ou
  *      `send_unknown`), como a `scheduled`. Ausente da fila e da DLQ continua
  *      `cancelling`: pode ter disparado ou o DELETE pode ter apagado, e o
@@ -21,11 +21,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  verifyWeeklyWorkerDispatch,
+  verifyWorkerDispatch,
   reconcileWorkerEntry,
   type PostEntry,
   type FetchJsonFn,
-} from "../scripts/lib/weekly-worker-dispatch.ts";
+} from "../scripts/verify-social-worker-dispatch.ts";
 import {
   findStuckCancellingEntries,
   toStuckCancellingFinding,
@@ -89,7 +89,7 @@ describe("conciliador: entrada cancelling (#12421 item 1)", () => {
     assert.equal(r.updated.status, "published");
   });
 
-  it("verifyWeeklyWorkerDispatch: cancelling na DLQ é contada como mudança e o registro ganha failed", async () => {
+  it("verifyWorkerDispatch: cancelling na DLQ é contada como mudança e o registro ganha failed", async () => {
     const published = {
       posts: [
         entry({ platform: "threads", worker_queue_key: "queue:a:k1" }), // DLQ -> failed
@@ -101,7 +101,7 @@ describe("conciliador: entrada cancelling (#12421 item 1)", () => {
       if (url.endsWith("/dlq")) return { count: 1, items: [{ key: "dlq:a:k1" }] };
       throw new Error(`url inesperada ${url}`);
     };
-    const { updated, changes } = await verifyWeeklyWorkerDispatch(published, "https://worker.example", "tok", fetchJson, NOW, {
+    const { updated, changes } = await verifyWorkerDispatch(published, "https://worker.example", "tok", fetchJson, NOW, {
       maxAttempts: 1,
     });
     assert.equal(changes, 1);

@@ -438,9 +438,9 @@ function resolveReportUrl(entry: ReportEntry): string {
  * fica `true` mesmo que o log não tenha sido gravado. Comportamento
  * PRÉ-EXISTENTE do portão `notifyEditor` (já documentado em
  * `worker-drift-check.ts` como trade-off aceito ao trocar o Gmail — que
- * lançava — por este portão), não introduzido por esta migração — os
- * outros 2 callers atuais (`weekly-worker-dlq-alarm.ts`,
- * `kit-subscriber-limit-alarm.ts`) já convivem com o mesmo gap. Risco
+ * lançava — por este portão), não introduzido por esta migração — o
+ * outro caller atual (`kit-subscriber-limit-alarm.ts`) já convive com o mesmo
+ * gap. Risco
  * atual zero: todo caller de produção de `registerReport` fixa
  * `notify: false`. Consertar exige mexer em `logEvent`/`editor-notify.ts`
  * (afeta todos os callers do portão) — ver #8453 antes de ligar

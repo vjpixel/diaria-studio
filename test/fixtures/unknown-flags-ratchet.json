@@ -440,7 +440,6 @@
  "verify-scheduled-post.ts",
  "verify-stage-4-dispatch.ts",
  "verify-twitter-posts.ts",
- "verify-weekly-worker-dispatch.ts",
  "video-audio-denoise-ab.ts",
  "video-d1-link-watch.ts",
  "video-medicoes.ts",

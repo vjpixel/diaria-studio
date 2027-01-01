@@ -13,9 +13,9 @@
  * (#12419). Enquanto o horário antigo não passa, a próxima rodada com
  * `--schedule` retoma o cancelamento sozinha. Depois que passa, ninguém sabe
  * mais se o post saiu: o DELETE pode ter apagado a chave, ou o Worker/Facebook
- * pode ter disparado. O conciliador (`reconcileWorkerEntry`) só resolve o caso
- * da DLQ (vira `failed`); ausente da fila é ambíguo, porque o Worker não guarda
- * histórico de disparo. Toda rodada seguinte aborta na checagem de margem e
+ * pode ter disparado. Nenhum conciliador resolve `cancelling` no registro
+ * semanal: a DLQ é avisada à parte (`worker-dlq-alarm.ts`), e ausente da fila é
+ * ambíguo, porque o Worker não guarda histórico de disparo. Toda rodada seguinte aborta na checagem de margem e
  * nada avisava. Este alarme é o aviso: conferir o perfil e corrigir o registro.
  *
  * ## Prazo
