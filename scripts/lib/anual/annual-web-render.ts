@@ -30,7 +30,7 @@ import {
   renderCuradoriaRootStyles,
 } from "../shared/curadoria-page.ts";
 import type { AnnualDraft, AnnualTheme } from "./annual-parse.ts";
-import type { AnnualRenderOptions, AnnualRenderResult } from "./annual-render.ts";
+import { MD_LINK_PATTERN, type AnnualRenderOptions, type AnnualRenderResult } from "./annual-render.ts";
 
 export interface AnnualWebRenderOptions extends AnnualRenderOptions {
   /**
@@ -55,7 +55,7 @@ function escapeHtml(s: string): string {
 function inline(text: string): string {
   const html = escapeHtml(text)
     .replace(
-      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      MD_LINK_PATTERN,
       (_m, label: string, url: string) => `<a href="${url.replace(/"/g, "&quot;")}">${label}</a>`,
     )
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");

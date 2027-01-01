@@ -174,6 +174,15 @@ describe("#18188: URL listada e ausente do draft recusa", () => {
     });
   });
 
+  it("URL com parênteses sai inteira também na página", async () => {
+    const url = "https://exemplo.com/wiki/Modelo_(IA)";
+    await comRaiz(JSON.stringify([url]), async (root) => {
+      writeFileSync(join(root, "data/annual", SLUG, "draft.md"), draft.replace("Corpo.", `[verbete](${url}).`));
+      const r = prepareAnnualPages(SLUG, root, () => {});
+      assert.ok(r?.pages.completo.includes(`href="${url}"`), r?.pages.completo);
+    });
+  });
+
   it("URL com parênteses no draft não é acusada e sai inteira no HTML", () => {
     const url = "https://exemplo.com/wiki/Modelo_(IA)";
     const md = `Ver [o verbete](${url}) (em inglês).`;
