@@ -979,9 +979,10 @@ export function resolvePreviousError(
   return { prev: null, source: null, gap: false };
 }
 
-function main(): void {
+/** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
+export function main(argv: string[] = process.argv.slice(2)): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseArgs(argv);
   if (!args.md || !args.edition) {
     console.error(
       "Uso: render-erro-intencional.ts --edition AAMMDD --md <md-path> [--errors data/intentional-errors.jsonl]",
@@ -1052,7 +1053,7 @@ function main(): void {
 
   // #1279: --preserve-existing-reveal opt-in; default = fresh reveal sobrescreve
   // existente pra evitar bug de stale text herdado de edições anteriores.
-  const preserveExistingReveal = process.argv.includes("--preserve-existing-reveal");
+  const preserveExistingReveal = argv.includes("--preserve-existing-reveal");
   const { md: updated, action } = insertOrUpdateSection(md, reveal, {
     preserveExistingReveal,
   });
