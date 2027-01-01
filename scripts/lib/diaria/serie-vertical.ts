@@ -312,17 +312,24 @@ export function isDatedSerieCorte(presets: readonly SeriePreset[], slug: string)
 }
 
 /**
+ * Pure (#18182): o corte autorizado que já fez o episódio (`{serie}-{N}` ou
+ * `-v{M}`), ou `undefined`. Único critério de "episódio já feito" por slug.
+ */
+export function episodeAuthorizedSlug(authorizedSlugs: Iterable<string>, preset: Pick<SeriePreset, "slug">, episodio: number): string | undefined {
+  return [...authorizedSlugs].find((s) => serieEpisodeOfSlug(s, preset) === episodio);
+}
+
+/**
  * Pure (#18118): horários reservados pelas datas prometidas dos episódios que
  * ainda não têm corte autorizado; a escolha automática de outro vertical os pula.
  */
 export function promisedReservations(presets: readonly SeriePreset[], authorizedSlugs: readonly string[]): { slug: string; date: string; at: string }[] {
-  return presets.flatMap((p) => {
-    const feitos = new Set(authorizedSlugs.map((s) => serieEpisodeOfSlug(s, p)));
-    return Object.keys(p.episodios).map(Number).flatMap((n) => {
+  return presets.flatMap((p) =>
+    Object.keys(p.episodios).map(Number).flatMap((n) => {
       const date = episodeDate(p, n);
-      return date === null || feitos.has(n) ? [] : [{ slug: episodeCorteSlug(p, n), date, at: p.horarios[0]! }];
-    });
-  });
+      return date === null || episodeAuthorizedSlug(authorizedSlugs, p, n) ? [] : [{ slug: episodeCorteSlug(p, n), date, at: p.horarios[0]! }];
+    }),
+  );
 }
 
 /**
@@ -343,7 +350,8 @@ export function generalGrade(defaults: readonly string[], presets: readonly Seri
 
 /**
  * Pure (#18170): horário de cada episódio atrasado (data prometida anterior a
- * hoje, sem corte autorizado), por slug do corte. Do mais antigo ao mais novo,
+ * hoje) com vídeo pronto (`prontos`, de `readyEpisodeSlugs`, #18182: trio
+ * completo e ainda não publicado), por slug do corte. Do mais antigo ao mais novo,
  * cada um no primeiro dia com horário livre: primeiro a grade da série, depois a
  * grade geral. Não usa o cursor dos outros verticais; a ordem dentro da série é
  * mantida. Plano e fila chamam esta mesma função, por isso propõem o mesmo
@@ -355,20 +363,23 @@ export function lateEpisodeSlots(input: {
   presets: readonly SeriePreset[];
   geral: readonly string[];
   authorizedSlugs: readonly string[];
+  /** Slugs dos episódios com vídeo pronto: só esses seguram horário. */
+  prontos: ReadonlySet<string>;
   occupied: readonly (GradeSlot & { slug: string })[];
   at?: string;
   replanejar?: { serie: string; episodio: number };
 }): Map<string, { date: string; at: string }> {
   const { aammdd: today, minutes } = brtNow(input.now);
-  const taken = [...input.occupied, ...promisedReservations(input.presets, input.authorizedSlugs)];
-  const pendentes = input.presets.flatMap((p, ordem) => {
-    const feitos = new Set(input.authorizedSlugs.map((s) => serieEpisodeOfSlug(s, p)));
-    return Object.keys(p.episodios).map(Number).flatMap((n) => {
+  // #18182: com `--at`, o prometido que já tem vídeo sai no `--at`, e é lá que a reserva dele fica.
+  const reservas = promisedReservations(input.presets, input.authorizedSlugs).map((r) => (input.at !== undefined && input.prontos.has(r.slug) ? { ...r, at: input.at } : r));
+  const taken = [...input.occupied, ...reservas];
+  const pendentes = input.presets.flatMap((p, ordem) =>
+    Object.keys(p.episodios).map(Number).flatMap((n) => {
       const prometida = episodeDate(p, n);
       const replan = input.replanejar?.serie === p.slug && input.replanejar.episodio === n;
-      return prometida !== null && prometida < today && (replan || !feitos.has(n)) ? [{ p, ordem, n, prometida }] : [];
-    });
-  });
+      return prometida !== null && prometida < today && (replan || input.prontos.has(episodeCorteSlug(p, n))) ? [{ p, ordem, n, prometida }] : [];
+    }),
+  );
   pendentes.sort((a, b) => a.prometida.localeCompare(b.prometida) || a.ordem - b.ordem || a.n - b.n);
   const out = new Map<string, { date: string; at: string }>();
   const ultimoDaSerie = new Map<string, GradeSlot>();
