@@ -362,8 +362,8 @@ export function mergeChunks(
   };
 }
 
-export function main(): void {
-  const parsed = parseCliArgs(process.argv.slice(2));
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const parsed = parseCliArgs(argv);
   const args = parsed.values;
   const categorizedPath = args.categorized;
   const chunkScoresArg = args["chunk-scores"];

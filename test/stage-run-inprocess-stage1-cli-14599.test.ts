@@ -401,3 +401,65 @@ test("importar os CLIs da Etapa 1 dos handlers não carrega o .env no processo d
   assert.equal(probe("dotenv/config"), "carregado", "controle: a sonda enxerga o carregamento");
   assert.equal(probe(...Object.keys(STAGE1_LOCAL_CLIS).map((s) => `./${s}`), "./scripts/inject-inbox-urls.ts"), "ausente");
 });
+
+const scoringPool = JSON.stringify({
+  categorized: {
+    lancamento: [article("https://openai.com/index/a")],
+    radar: [article("https://example.com/r"), article("https://example.org/s")],
+    use_melhor: [article("https://example.net/u")],
+    video: [],
+  },
+});
+
+test("split-articles-for-scoring: in-process == spawn (grava, re-split, JSON inválido e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/split-articles-for-scoring.ts";
+  const internal = join(dir, "_internal");
+  const args = [
+    "--categorized", join(internal, "tmp-dates-reviewed.json"),
+    "--out-dir", join(internal, "scoring-chunks"),
+    "--chunk-size", "2",
+    "--pool-out", join(internal, "tmp-scoring-pool.json"),
+  ];
+  const files = { "_internal/tmp-dates-reviewed.json": scoringPool };
+  const ok = equivalent(script, args, dir, files);
+  assert.equal(ok.result.code, 0);
+  assert.ok(ok.files["_internal/tmp-scoring-pool.json"], "a fixture precisa exercitar a escrita");
+  const again = equivalent(script, args, dir, {
+    ...files,
+    "_internal/tmp-allscored.json": "{}",
+    "_internal/scoring-chunks/scored-chunk-0.json": "{}",
+  });
+  assert.match(again.result.stderr, /removido/);
+  assert.equal(equivalentCrash(script, args, dir, { "_internal/tmp-dates-reviewed.json": "{" }, /SyntaxError/).code, 1);
+  assert.equal(equivalent(script, [], dir, {}).result.code, 1);
+});
+
+test("merge-scored-chunks: in-process == spawn (grava, chunk pendente, JSON inválido e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/merge-scored-chunks.ts";
+  const chunk = join(dir, "scored-chunk-0.json");
+  const args = [
+    "--categorized", join(dir, "pool.json"),
+    "--chunk-scores", chunk,
+    "--allscored-out", join(dir, "tmp-allscored.json"),
+    "--finalists-out", join(dir, "tmp-finalists.json"),
+  ];
+  const urls = ["https://openai.com/index/a", "https://example.com/r", "https://example.org/s", "https://example.net/u"];
+  const files = {
+    "pool.json": scoringPool,
+    "scored-chunk-0.json": JSON.stringify({ all_scored: urls.map((url, i) => ({ url, score: 80 - i })) }),
+  };
+  const ok = equivalent(script, args, dir, files);
+  assert.equal(ok.result.code, 0);
+  assert.ok(ok.files["tmp-finalists.json"], "a fixture precisa exercitar a escrita");
+  const pending = equivalent(script, [...args, "--require-done"], dir, files);
+  assert.equal(pending.result.code, 3);
+  assert.equal(pending.files["tmp-allscored.json"], undefined);
+  // como o runner chama: --require-done com o marcador presente
+  const done = equivalent(script, [...args, "--require-done", "--top", "15"], dir, { ...files, "scored-chunk-0.json.done": "" });
+  assert.equal(done.result.code, 0);
+  assert.equal(equivalent(script, args, dir, { ...files, "scored-chunk-0.json": "{" }).result.code, 2);
+  assert.equal(equivalentCrash(script, args, dir, { ...files, "pool.json": "{" }, /SyntaxError/).code, 1);
+  assert.equal(equivalent(script, [], dir, {}).result.code, 1);
+});
