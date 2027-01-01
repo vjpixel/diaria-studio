@@ -173,7 +173,7 @@ export function lintAnnualDraft(
   };
 }
 
-function main(argv: string[] = process.argv.slice(2)): void {
+export function main(argv: string[] = process.argv.slice(2), rootDir: string = ROOT): void {
   const args = parseCliArgs(argv);
   const log = (m: string) => process.stderr.write(`[lint-annual-draft] ${m}\n`);
 
@@ -189,13 +189,13 @@ function main(argv: string[] = process.argv.slice(2)): void {
   }
   if (hasFlag(argv, "curto")) {
     const slug = args.values.slug;
-    const paths = slug ? annualPaths(slug, resolve(ROOT, "data/annual")) : null;
+    const paths = slug ? annualPaths(slug, resolve(rootDir, "data/annual")) : null;
     if (!slug || !paths || !existsSync(paths.emailCurto)) {
       log("uso: --curto --slug 2026-janeiro, com email-curto.json na pasta da edição");
       process.exitCode = 2;
       return;
     }
-    const config = JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8"));
+    const config = JSON.parse(readFileSync(resolve(rootDir, "platform.config.json"), "utf8"));
     const errors = lintEmailCurto(
       parseEmailCurtoTexto(readFileSync(paths.emailCurto, "utf8")),
       serieAgenda(config, `retrospectiva-${slug.slice(0, 4)}`),
@@ -208,7 +208,7 @@ function main(argv: string[] = process.argv.slice(2)): void {
 
   if (args.values.slug) {
     const slug = args.values.slug;
-    const paths = annualPaths(slug, resolve(ROOT, "data/annual"));
+    const paths = annualPaths(slug, resolve(rootDir, "data/annual"));
     draftPath = paths.draft;
     rawDestaquesPath = paths.rawDestaques;
     tipo = tipoFromSlug(slug);
@@ -233,7 +233,7 @@ function main(argv: string[] = process.argv.slice(2)): void {
     log("aviso: guard do erro intencional sem insumo (raw-destaques.json ausente ou sem edições, #13105).");
   }
   const intentionalErrors =
-    editions.length > 0 ? loadWindowIntentionalErrors(resolve(ROOT, "data/editions"), editions) : [];
+    editions.length > 0 ? loadWindowIntentionalErrors(resolve(rootDir, "data/editions"), editions) : [];
   const result = lintAnnualDraft(readFileSync(draftPath, "utf8"), tipo, { intentionalErrors });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
 

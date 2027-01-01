@@ -60,6 +60,15 @@ export function parseEmailCurtoTexto(raw: string): EmailCurtoTexto {
   };
 }
 
+/** Ponto que não encerra frase (título ou inicial). Sem `etc`, que costuma fechá-la. */
+const ABREVIACAO = /(?:^|[\s(])(?:Drs?|Dras?|Srs?|Sras?|Srta|Profa?|Eng|Av|Sta|Sto|St|vs|[Ee]x|[A-Z])\.$/;
+
+/** Só há fim de frase quando o que segue não começa em minúscula (a marca "diar.ia.br" pode abrir frase). */
+export function contarFrases(s: string): number {
+  const partes = s.trim().split(/(?<=[.!?…])\s+(?=[^\p{Ll}\s]|diar\.ia)/u);
+  return partes.filter((p, i) => p && (i === partes.length - 1 || !ABREVIACAO.test(p))).length;
+}
+
 /** Falhas que impedem o e-mail curto (lista vazia = íntegro). */
 export function lintEmailCurto(texto: EmailCurtoTexto, agenda: readonly EmailCurtoEpisodio[]): string[] {
   const errors: string[] = [];
@@ -68,7 +77,7 @@ export function lintEmailCurto(texto: EmailCurtoTexto, agenda: readonly EmailCur
     if (/[\u2192\u2190]/.test(texto[k])) errors.push(`email-curto.json: \`${k}\` tem seta`);
     if (/https?:\/\//.test(texto[k])) errors.push(`email-curto.json: \`${k}\` tem URL; os links são do template`);
   }
-  const frases = texto.abertura.split(/(?<=[.!?…])\s+/).filter(Boolean).length;
+  const frases = contarFrases(texto.abertura);
   if (frases > 2) errors.push(`abertura com ${frases} frases (máximo 2)`);
   if (agenda.length === 0) errors.push("a série não tem episódio");
   for (const e of agenda) {
