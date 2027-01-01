@@ -31,6 +31,8 @@
  * produção) não é erro — reporta explicitamente "instrumentação pronta,
  * sem uso real acumulado ainda" em vez de uma tabela vazia/zerada
  * ambígua (mesmo princípio de #6634: ausência de evento não é "0 gasto").
+ *
+ * @uso-manual: medir quantos runs de CI o merge train poupou
  */
 
 import { resolveRunLogPath } from "./lib/run-log.ts";

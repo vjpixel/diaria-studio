@@ -33,7 +33,7 @@ const serie = {
 
 /** Resposta do GET: https://developers.kit.com/api-reference/broadcasts/get-a-broadcast
  *  (`send_at` obrigatório e anulável; `status` opcional, sem enum). */
-async function run(flags: string[], live: object | 404, slug = "2026-aniversario", seed?: string) {
+async function run(flags: string[], live: object | 404, slug = "2026-aniversario", seed?: string, patchThrows = false) {
   const curto = flags.includes("--curto");
   const root = mkdtempSync(join(tmpdir(), "anual-agendado-18197-"));
   const internal = join(root, "data/annual", slug, "_internal");
@@ -56,6 +56,7 @@ async function run(flags: string[], live: object | 404, slug = "2026-aniversario
     calls.push(`${method} ${pathname}`);
     // https://developers.kit.com/api-reference/tags/list-tags
     if (pathname.endsWith("/tags")) return json({ tags: [{ id: 99, name: "diaria-test-email" }], pagination: { has_next_page: false } });
+    if (method === "PATCH" && patchThrows) throw new Error("timeout simulado");
     if (method !== "GET") return json({ broadcast: { id: method === "POST" ? 8 : 3 } }, 201);
     if (live === 404) return json({ errors: ["Not Found"] }, 404);
     return json({ broadcast: { id: 3, ...live } });
@@ -63,10 +64,11 @@ async function run(flags: string[], live: object | 404, slug = "2026-aniversario
   process.env.KIT_API_KEY = "chave-falsa";
   process.stderr.write = ((c: string) => ((log += c), true)) as typeof process.stderr.write;
   try {
-    await main(["--slug", slug, ...flags], root);
+    let erro = "";
+    await main(["--slug", slug, ...flags], root).catch((e: Error) => { erro = e.message; });
     const read = (f: string) => (existsSync(join(internal, f)) ? readFileSync(join(internal, f), "utf8") : null);
     return {
-      calls, log, exitCode: process.exitCode,
+      calls, log, erro, exitCode: process.exitCode,
       state: JSON.parse(read("05-published.json")!),
       preview: read("04-preview.html"), previewCurto: read("04-preview-curto.html"),
     };
@@ -115,6 +117,27 @@ describe("broadcast agendado ou enviado (#18197)", () => {
       assert.equal(r.state.subject, "Assunto antigo");
     });
   }
+
+  it("abortado: a recusa diz como recomeçar; enviado e em envio não (#18204)", async () => {
+    const a = await run(["--atualizar-agendado"], { send_at: null, status: "aborted" });
+    assert.deepEqual(a.calls, [GET], a.log);
+    assert.equal(a.exitCode, 5);
+    assert.match(a.log, /apague .*05-published\.json e rode de novo/);
+    for (const status of ["completed", "sending"]) {
+      const r = await run([], { send_at: null, status });
+      assert.equal(r.exitCode, 5);
+      assert.doesNotMatch(r.log, /apague/);
+    }
+  });
+
+  it("--atualizar-agendado com PATCH que lança ainda manda reagendar (#18204)", async () => {
+    const r = await run(["--atualizar-agendado"], { send_at: FUTURO }, "2026-aniversario", undefined, true);
+    assert.match(r.erro, /timeout simulado/);
+    assert.match(r.log, new RegExp(`ATENÇÃO: REAGENDE o broadcast 3 .*estava em ${FUTURO}`));
+    const draft = await run([], { send_at: null, status: "draft" }, "2026-aniversario", undefined, true);
+    assert.match(draft.erro, /timeout simulado/);
+    assert.doesNotMatch(draft.log, /REAGENDE/);
+  });
 
   it("leitura que falha recusa (fail-closed), mesmo com a flag", async () => {
     for (const live of [404, {}] as const) {

@@ -12,6 +12,8 @@
  * (~90 dias); saída mais antiga que isso pode não aparecer.
  *
  * Uso: npx tsx scripts/list-brevo-saida-criada-no-kit.ts [--out data/…json]
+ *
+ * @uso-manual: listar, para decisão do editor, quem saiu na Brevo e foi criado no Kit pelo beehiiv-sync
  */
 
 import { readFileSync } from "node:fs";

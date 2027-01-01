@@ -58,6 +58,8 @@
  *   npx tsx scripts/dump-worker-logs.ts --dry-run
  *   npx tsx scripts/dump-worker-logs.ts
  *   npx tsx scripts/dump-worker-logs.ts --days 7 --include-assets
+ *
+ * @uso-manual: congelar os Workers Logs de cadastro antes de a retenção expirar
  */
 
 import { writeFileSync, mkdirSync } from "node:fs";

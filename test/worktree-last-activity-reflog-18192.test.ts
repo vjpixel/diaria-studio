@@ -82,10 +82,12 @@ describe("getWorktreeLastActivityMsSafe (#18192)", () => {
     ["vazio", ""],
     ["sem timestamp", "lixo\n"],
   ]) {
-    it(`logs/HEAD ${caso}: idade indeterminada, preserva`, () => {
+    it(`logs/HEAD ${caso}: idade indeterminada, preserva`, (t) => {
+      const warn = t.mock.method(console, "warn", () => {});
       withIdleWorktree((wt, reflog) => {
         writeFileSync(reflog, content);
         assert.equal(getWorktreeLastActivityMsSafe(wt), null);
+        assert.match(String(warn.mock.calls[0]?.arguments[0]), new RegExp(`logs/HEAD ${caso}`)); // #18204
         assert.equal(selected(wt), 0);
       });
     });

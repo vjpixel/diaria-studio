@@ -54,6 +54,8 @@
  *   GOOGLE_ADS_CLIENT_ID, GOOGLE_ADS_CLIENT_SECRET, GOOGLE_ADS_REFRESH_TOKEN,
  *   GOOGLE_ADS_DEVELOPER_TOKEN, GOOGLE_ADS_LOGIN_CUSTOMER_ID,
  *   GOOGLE_ADS_CUSTOMER_ID (ou `--customer-id`)
+ *
+ * @uso-manual: rebaixar ou promover primary_for_goal de uma conversion action (dry-run por padrão)
  */
 
 import { getStringArg, hasFlag, isMainModule, refuseDryRun } from "./lib/cli-args.ts";

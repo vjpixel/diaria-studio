@@ -12,6 +12,7 @@ import {
   createOrUpdateSubscriber,
   getSubscriberById,
   updateSubscriberFields,
+  KitDiscardedFieldsError,
   listFormSubscribersPage,
   listAllFormSubscribers,
   getKitSubscriberByEmail,
@@ -277,6 +278,57 @@ describe("updateSubscriberFields (#6049)", () => {
       ),
       /updateSubscriberFields\(42\).*sem o envelope/,
     );
+  });
+});
+
+// Formato de `warnings` (string[]): developers.kit.com/api-reference/subscribers/
+// update-a-subscriber e create-a-subscriber (01/01/2027). O texto de cada
+// entrada não é fixado pela doc; os dois formatos abaixo são hipotéticos.
+describe("warnings de custom field descartado (#18207)", () => {
+  const sub = { id: 42, email_address: "segredo@x.com", state: "active", created_at: "x", fields: {} };
+  const reply = (status: number, warnings: unknown) =>
+    (async () => jsonResponse(status, { subscriber: sub, warnings })) as typeof fetch;
+
+  for (const warning of ["nao_existe", "Unknown custom field key 'nao_existe' was ignored"]) {
+    it(`update lança nomeando só o campo: ${warning}`, async () => {
+      await assert.rejects(
+        withMockFetch(reply(200, [warning]), () =>
+          updateSubscriberFields(42, { apoio_nivel: "amigo", nao_existe: "valor-secreto" }, TEST_CONFIG),
+        ),
+        (e: unknown) => {
+          assert.ok(e instanceof KitDiscardedFieldsError);
+          assert.deepEqual(e.fields, ["nao_existe"]);
+          assert.doesNotMatch(e.message, /segredo@|valor-secreto|amigo|apoio_nivel/);
+          return true;
+        },
+      );
+    });
+  }
+
+  it("texto sem chave reconhecível ainda lança, citando as enviadas", async () => {
+    await assert.rejects(
+      withMockFetch(reply(200, ["ignorado: a@b.com"]), () => updateSubscriberFields(42, { apoio_nivel: "amigo" }, TEST_CONFIG)),
+      (e: unknown) => e instanceof KitDiscardedFieldsError && e.fields.join() === "apoio_nivel" && !e.message.includes("a@b.com"),
+    );
+  });
+
+  for (const [nome, warnings] of [["ausente", undefined], ["vazio", []], ["null", null], ["string", "x"], ["objeto", { a: 1 }], ["sem strings", [1, null, ""]]] as const) {
+    it(`warnings ${nome} não vira falha`, async () => {
+      const r = await withMockFetch(reply(200, warnings), () => updateSubscriberFields(42, { apoio_nivel: "a" }, TEST_CONFIG));
+      assert.equal(r.id, 42);
+    });
+  }
+
+  it("createOrUpdateSubscriber não lança: avisa o nome do campo, sem e-mail nem valor", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const r = await withMockFetch(reply(201, ["nao_existe"]), () =>
+      createOrUpdateSubscriber({ email_address: "segredo@x.com", fields: { nao_existe: "valor-secreto" } }, TEST_CONFIG),
+    );
+    assert.equal(r.id, 42);
+    assert.equal(warn.mock.callCount(), 1);
+    const msg = String(warn.mock.calls[0].arguments[0]);
+    assert.match(msg, /nao_existe/);
+    assert.doesNotMatch(msg, /segredo@|valor-secreto/);
   });
 });
 

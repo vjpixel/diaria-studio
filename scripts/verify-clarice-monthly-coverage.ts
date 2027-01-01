@@ -30,6 +30,8 @@
  *
  * Saída: 0 = todo mês bate; 1 = divergência; 2 = não deu pra verificar
  * (credencial ausente, cota baixa, erro de rede) — nunca vira "ok".
+ *
+ * @uso-manual: conferir na Brevo se Totais por mês do painel Clarice cobre toda campanha enviada
  */
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();

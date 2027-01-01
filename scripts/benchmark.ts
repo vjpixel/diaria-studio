@@ -27,6 +27,8 @@
  *   - Facebook/LinkedIn publishing
  *
  * Output: per-script timing table + averages across runs.
+ *
+ * @uso-manual: medir o tempo dos scripts determinísticos sobre uma edição de fixture
  */
 
 import { execFileSync } from "node:child_process";

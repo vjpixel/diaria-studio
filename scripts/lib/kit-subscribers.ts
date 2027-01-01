@@ -224,6 +224,39 @@ export async function listAllKitSubscribers(
   }
 }
 
+/**
+ * #18207 — chaves de custom field que o Kit avisou ter descartado num 2xx.
+ * `warnings` é `string[]`, presente só quando o request citou chave que não
+ * existe na conta; cada entrada nomeia a chave ignorada e o resto é gravado
+ * (https://developers.kit.com/api-reference/subscribers/update-a-subscriber e
+ * `.../create-a-subscriber`, conferidas em 01/01/2027). A doc não fixa o texto
+ * da entrada: só nomes de chaves ENVIADAS saem daqui, nunca a string crua.
+ * `null` = nada descartado (`warnings` ausente, vazio ou de outro formato).
+ */
+function discardedFieldKeys(warnings: unknown, sent: readonly string[]): string[] | null {
+  if (!Array.isArray(warnings)) return null;
+  const texts = warnings.filter((w): w is string => typeof w === "string" && w.trim() !== "");
+  if (texts.length === 0) return null;
+  const tokens = new Set(texts.flatMap((w) => w.split(/[^A-Za-z0-9_]+/)));
+  const named = sent.filter((k) => tokens.has(k));
+  // Nenhuma chave reconhecida no texto: o aviso ainda vale, citam-se as enviadas.
+  return named.length > 0 ? named : [...sent];
+}
+
+/** Escrita aceita (2xx) com custom field descartado. Os demais campos do mesmo
+ *  request FORAM gravados. A mensagem leva só o id e os nomes dos campos. */
+export class KitDiscardedFieldsError extends Error {
+  readonly fields: string[];
+  constructor(id: number, fields: string[]) {
+    super(
+      `[kit-subscribers] updateSubscriberFields(${id}): Kit respondeu 2xx mas avisou campo(s) ignorado(s) ` +
+        `(warnings): ${fields.join(", ")} — criar o custom field no Kit.`,
+    );
+    this.name = "KitDiscardedFieldsError";
+    this.fields = fields;
+  }
+}
+
 export interface CreateOrUpdateSubscriberInput {
   email_address: string;
   state?: "active" | "cancelled" | "bounced" | "complained" | "inactive";
@@ -235,19 +268,30 @@ export interface CreateOrUpdateSubscriberInput {
  * `POST /v4/subscribers` — cria ou atualiza (idempotente por e-mail, ver
  * docstring do módulo). `state: "active"` bypassa qualquer confirmação
  * (achado do #6048).
+ *
+ * Campo descartado (#18207) aqui só gera `console.warn`, sem lançar: o
+ * assinante já foi criado/atualizado, e um erro faria o caller tratar a
+ * promoção como não feita com a pessoa já `active` no Kit.
  */
 export async function createOrUpdateSubscriber(
   input: CreateOrUpdateSubscriberInput,
   config?: KitConfig,
 ): Promise<KitSubscriberSummary> {
   assertNotForgotten(input.email_address, "createOrUpdateSubscriber"); // #16384
-  const data = await kitFetch<{ subscriber: KitSubscriberSummary } | undefined>("/subscribers", {
+  const data = await kitFetch<{ subscriber: KitSubscriberSummary; warnings?: unknown } | undefined>("/subscribers", {
     method: "POST",
     body: input,
     config,
   });
   if (!data?.subscriber) {
     throw new Error("[kit-subscribers] createOrUpdateSubscriber: resposta 2xx sem o envelope \"subscriber\" esperado");
+  }
+  const discarded = discardedFieldKeys(data.warnings, Object.keys(input.fields ?? {}));
+  if (discarded) {
+    console.warn(
+      `[kit-subscribers] createOrUpdateSubscriber(id=${data.subscriber.id}): campo(s) ignorado(s) pelo Kit ` +
+        `(warnings): ${discarded.join(", ")} — criar o custom field no Kit.`,
+    );
   }
   return data.subscriber;
 }
@@ -277,13 +321,17 @@ export async function getSubscriberById(id: number, config?: KitConfig): Promise
  * há teste ao vivo registrado da preservação das demais chaves). Para LIMPAR
  * um valor, passar `""` (ex.: `{apoio_nivel: ""}`) — o Kit não tem um
  * `delete: true` como o da Beehiiv; confirmado ao vivo em 02/09/2026 (#6925).
+ *
+ * Lança `KitDiscardedFieldsError` quando a resposta traz `warnings` (#18207;
+ * ver `discardedFieldKeys`). A doc descreve `warnings` no `PUT`; que o `PATCH`
+ * também os devolva não foi conferido ao vivo.
  */
 export async function updateSubscriberFields(
   id: number,
   fields: Record<string, string>,
   config?: KitConfig,
 ): Promise<KitSubscriberSummary> {
-  const data = await kitFetch<{ subscriber: KitSubscriberSummary } | undefined>(`/subscribers/${id}`, {
+  const data = await kitFetch<{ subscriber: KitSubscriberSummary; warnings?: unknown } | undefined>(`/subscribers/${id}`, {
     method: "PATCH",
     body: { fields },
     config,
@@ -291,6 +339,8 @@ export async function updateSubscriberFields(
   if (!data?.subscriber) {
     throw new Error(`[kit-subscribers] updateSubscriberFields(${id}): resposta 2xx sem o envelope "subscriber" esperado`);
   }
+  const discarded = discardedFieldKeys(data.warnings, Object.keys(fields));
+  if (discarded) throw new KitDiscardedFieldsError(id, discarded);
   return data.subscriber;
 }
 

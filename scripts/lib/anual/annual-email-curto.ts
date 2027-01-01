@@ -60,13 +60,36 @@ export function parseEmailCurtoTexto(raw: string): EmailCurtoTexto {
   };
 }
 
-/** Ponto que não encerra frase (título ou inicial). Sem `etc`, que costuma fechá-la. */
-const ABREVIACAO = /(?:^|[\s(])(?:Drs?|Dras?|Srs?|Sras?|Srta|Profa?|Eng|Av|Sta|Sto|St|vs|[Ee]x|[A-Z])\.$/;
+/** Ponto de título ou abreviação, que não encerra frase. Sem `etc`, que costuma fechá-la. */
+const ABREVIACAO = /(?:^|[\s(])(?:Drs?|Dras?|Srs?|Sras?|Srta|Profa?|Eng|Av|Sta|Sto|St|vs|[Ee]x)\.$/;
+
+const LETRA_ISOLADA = /(?:^|[\s(])\p{Lu}\.$/u;
+
+/** Capitalizadas que não são nome próprio antes de uma letra ("Depois C."). */
+const NAO_E_NOME = /^(?:Depois|Antes|Agora|Ent\u00e3o|J\u00e1|Mas|Ou|Plano|Op\u00e7\u00e3o|Letra|Tipo|Gera\u00e7\u00e3o)$/;
+
+/**
+ * `true` se a maiúscula isolada no fim de `antes` é inicial de nome ("J. K.", "George W.", "de J."),
+ * e não o fim da frase ("o plano B."). Nos casos ambíguos vale o que vem antes da letra.
+ */
+function ehInicial(antes: string, depois: string): boolean {
+  if (/^\p{Lu}\./u.test(depois)) return true;
+  const anterior = antes.split(/\s+/).at(-2)?.replace(/^\(/, "") ?? "";
+  if (anterior === "" || /[.!?\u2026]$/.test(anterior) || /\(\p{Lu}\.$/u.test(antes)) return true;
+  if (/^(?:de|com|por|segundo)$/.test(anterior)) return true;
+  return /^\p{Lu}\p{Ll}+$/u.test(anterior) && !NAO_E_NOME.test(anterior);
+}
 
 /** Só há fim de frase quando o que segue não começa em minúscula (a marca "diar.ia.br" pode abrir frase). */
 export function contarFrases(s: string): number {
   const partes = s.trim().split(/(?<=[.!?…])\s+(?=[^\p{Ll}\s]|diar\.ia)/u);
-  return partes.filter((p, i) => p && (i === partes.length - 1 || !ABREVIACAO.test(p))).length;
+  const encerra = (i: number) => {
+    if (i === partes.length - 1) return true;
+    const antes = partes.slice(0, i + 1).join(" ");
+    if (ABREVIACAO.test(antes)) return false;
+    return !(LETRA_ISOLADA.test(antes) && ehInicial(antes, partes[i + 1]));
+  };
+  return partes.filter((p, i) => p && encerra(i)).length;
 }
 
 /** Falhas que impedem o e-mail curto (lista vazia = íntegro). */

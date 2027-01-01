@@ -16,6 +16,8 @@
  * `--alpha` default 0,05 (bicaudal). `--power` default 0,8.
  *
  * Puramente cálculo local — nenhuma chamada de rede/API.
+ *
+ * @uso-manual: calcular a menor razão detectável ao dimensionar um teste de canais
  */
 
 import { isMainModule, getStringArg } from "./lib/cli-args.ts";

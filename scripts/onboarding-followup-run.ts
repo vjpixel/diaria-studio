@@ -63,7 +63,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
-import { listAllKitSubscribers, getSubscriberById, updateSubscriberFields, getKitSubscriberByEmail } from "./lib/kit-subscribers.ts";
+import { listAllKitSubscribers, getSubscriberById, updateSubscriberFields, getKitSubscriberByEmail, KitDiscardedFieldsError } from "./lib/kit-subscribers.ts";
 import { DEFAULT_DB_PATH } from "./lib/diaria-subscribers-db.ts";
 import { KIT_APOIO_NIVEL_FIELD_KEY } from "./lib/apoio-segments-canonical-kit.ts";
 import { splitForgotten, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts";
@@ -614,7 +614,7 @@ export async function provisionFormSigs(
     return out;
   }
 
-  const missingMsg = `releitura do ${FORM_SIG_KIT_FIELD} sem o campo depois do PATCH 2xx — criar o custom field "${FORM_SIG_KIT_FIELD}" no Kit (#10657)`;
+  const missingMsg = `${FORM_SIG_KIT_FIELD} não foi gravado apesar do PATCH 2xx — criar o custom field "${FORM_SIG_KIT_FIELD}" no Kit (#10657)`;
   const skippedMsg = `não tentado: ${FORM_SIG_KIT_FIELD} ausente no Kit`;
   for (let pass = 0; pass <= retryPasses && pending.length > 0; pass++) {
     if (pass > 0) await sleep(retryDelayMs);
@@ -653,7 +653,12 @@ export async function provisionFormSigs(
         reject(id, "campo_assinatura_ausente", missingMsg);
       } catch (e) {
         const msg = redactEmails((e as Error)?.message ?? String(e));
-        if (isTransient(e) && pass < retryPasses) {
+        // #18207: o PATCH só leva `form_sig`; descarte = campo ausente, trava o
+        // formulário inteiro em vez de falhar pessoa a pessoa.
+        if (e instanceof KitDiscardedFieldsError) {
+          out.fieldMissing = missingMsg;
+          reject(id, "campo_assinatura_ausente", msg);
+        } else if (isTransient(e) && pass < retryPasses) {
           retry.push(id);
         } else {
           reject(id, "assinatura_falhou", msg);

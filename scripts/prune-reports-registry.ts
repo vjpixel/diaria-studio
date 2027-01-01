@@ -15,6 +15,8 @@
  * ausente é tratado como no-op, `ok: true` com tudo zerado, nunca erro).
  *
  * Uso: npx tsx scripts/prune-reports-registry.ts
+ *
+ * @uso-manual: limpar duplicatas ou linhas corrompidas do índice de relatórios deste host
  */
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";

@@ -29,6 +29,8 @@
  * exit code — exatamente o cenário que um canário OBRIGATÓRIO não pode
  * deixar passar batido). `trigger-track-a-calibration.ts` usa o mesmo
  * campo `assessable` pra gate, não só o exit code deste CLI.
+ *
+ * @uso-manual: conferir o canário de impacto negativo do Track A sem disparar calibração
  */
 import { resolve } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
