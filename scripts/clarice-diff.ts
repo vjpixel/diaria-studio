@@ -223,8 +223,9 @@ function formatDiff(changes: DiffEntry[], origPath: string, reviewedPath: string
   return lines.join("\n");
 }
 
-function main() {
-  const [origPath, reviewedPath, outPath, preHumanizerPath] = process.argv.slice(2);
+/** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const [origPath, reviewedPath, outPath, preHumanizerPath] = argv;
 
   if (!origPath || !reviewedPath || !outPath) {
     console.error("Uso: clarice-diff.ts <original.md> <reviewed.md> <diff.md> [pre-humanizer.md]");
