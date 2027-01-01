@@ -21,13 +21,11 @@
  *
  * ─── Onde a série mora ─────────────────────────────────────────────────────
  *
- * Não é um arquivo novo — reusa `data/run-log.jsonl` (via
- * `scripts/lib/run-log.ts`), o mesmo canal append-only já usado pra
- * instrumentação de custo (`subagent_metrics`/`coordinator_tokens_estimate`/
- * `review_metrics`, ver `check-overnight-token-instrumentation.ts`). Um novo
- * tipo de evento (`message: "round_diff_stats"`) evita inventar um 2º
- * mecanismo de persistência pra um dado da MESMA família (métrica
- * operacional por rodada).
+ * Evento `message: "round_diff_stats"`, no formato do run-log, gravado em
+ * dois lugares: `data/run-log.jsonl` (local da máquina: `run-log*.jsonl` não
+ * sincroniza, ver `data-sync-exclusions.ts`) e
+ * `data/round-diff-stats/{máquina}.jsonl`, que sincroniza e é a série que o
+ * alarme avalia (#18194, `round-diff-stats-store.ts`).
  *
  * ─── Design: tudo puro, I/O só no CLI (`measure-round-diff-stats.ts` /
  * `round-diff-stats-report.ts`) ────────────────────────────────────────────
@@ -180,8 +178,8 @@ export function parseRoundDiffStatsEvents(entries: readonly unknown[]): RoundDif
 }
 
 /**
- * #15940: medição repetida da mesma rodada SUBSTITUI a anterior. O run-log é
- * append-only e replicado entre máquinas (mesma razão do #10422), então a
+ * #15940: medição repetida da mesma rodada SUBSTITUI a anterior. As séries
+ * são append-only (mesma razão do #10422), então a
  * linha velha não é apagada: o leitor fica só com a mais recente por rodada
  * (`sessionKind` + `base`; base curta ou completa casam por prefixo). Ordem
  * de saída = ordem do 1º aparecimento da rodada.
@@ -232,9 +230,9 @@ export function dedupeRoundDiffStatsByRound(records: readonly RoundDiffStatsReco
 
 /**
  * Eventos `round_diff_stats` já persistidos e sabidamente inválidos (#10422).
- * `data/run-log.jsonl` é append-only e vive replicado entre máquinas via
- * Google Drive — editar à mão uma linha numa máquina não corrige as outras e
- * apaga o registro do incidente. Em vez disso, o report ignora o evento
+ * As séries são append-only. `data/run-log.jsonl` é local de cada máquina e
+ * `data/round-diff-stats/` replica com um escritor por arquivo: editar linha à
+ * mão não corrige as demais cópias e apaga o registro do incidente. Em vez disso, o report ignora o evento
  * aqui, com o motivo versionado.
  *
  * Casa por `sessionKind` + prefixo de `base` (o CLI grava o `--base` como
