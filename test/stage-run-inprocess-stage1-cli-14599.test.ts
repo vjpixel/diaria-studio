@@ -456,6 +456,10 @@ test("merge-scored-chunks: in-process == spawn (grava, chunk pendente, JSON inv√
   const pending = equivalent(script, [...args, "--require-done"], dir, files);
   assert.equal(pending.result.code, 3);
   assert.equal(pending.files["tmp-allscored.json"], undefined);
+  // como o runner chama: --require-done com o marcador presente
+  const done = equivalent(script, [...args, "--require-done", "--top", "15"], dir, { ...files, "scored-chunk-0.json.done": "" });
+  assert.equal(done.result.code, 0);
+  assert.equal(equivalent(script, args, dir, { ...files, "scored-chunk-0.json": "{" }).result.code, 2);
   assert.equal(equivalentCrash(script, args, dir, { ...files, "pool.json": "{" }, /SyntaxError/).code, 1);
   assert.equal(equivalent(script, [], dir, {}).result.code, 1);
 });
