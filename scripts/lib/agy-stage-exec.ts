@@ -201,7 +201,8 @@ export function createAgyStageExec(run: Exec = execWithTreeKill(), exists: (p: s
     try {
       stdout = String(run("agy", args, {
         ...opts, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024,
-        timeout: (STAGE_TIMEOUT_MIN + 2) * 60_000,
+        // #18177: o runner pode pedir menos (repetição limitada ao prazo de quem chama).
+        timeout: Math.min((STAGE_TIMEOUT_MIN + 2) * 60_000, typeof opts.timeout === "number" ? opts.timeout : Infinity),
         input: JSON.stringify({ event: "user", message: { role: "user", content: prompt } }) + "\n",
       }));
     } catch (e) {

@@ -36,7 +36,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync, renameSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, realpathSync, renameSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { assertSentinel as assertSentinelImpl, type AssertResult } from "./pipeline-state.ts";
 import { logEvent, resolveRunLogPath } from "./run-log.ts";
@@ -48,7 +48,7 @@ import {
   type CliRunMeta,
 } from "./cli-usage-json.ts";
 import { mergeModelUsage } from "./usage-breakdown.ts";
-import { BACKEND_ENV } from "./agy-stage-exec.ts";
+import { BACKEND_ENV, execWithTreeKill } from "./agy-stage-exec.ts";
 import { redactDenialSecrets } from "./redact-secrets.ts";
 import { loadDoc, saveDoc, applyUpdate, type CliRunLogEntry, type StageRow, type UpdateOpts } from "./stage-status.ts";
 import { checkStage4Pregate } from "./stage4-pregate.ts";
@@ -431,6 +431,11 @@ function lastNonEmptyLines(text: string, n: number): string {
     .join("\n");
 }
 
+function hitMaxTurns(rawStdout: string | undefined): boolean {
+  if (!rawStdout) return false;
+  return /max_turns/i.test(parseCliRunMeta(rawStdout)?.terminalReason ?? "");
+}
+
 /**
  * Decide o retry único do #6045/#9597. Nunca re-roda um stage que terminou por
  * estouro de turnos (`terminal_reason` com `max_turns`, lido do envelope JSON
@@ -439,15 +444,38 @@ function lastNonEmptyLines(text: string, n: number): string {
  * do self-review da PR #9605.
  */
 export function shouldRetryBackgroundWait(diagnosticText: string, rawStdout: string | undefined): boolean {
-  if (rawStdout) {
-    const reason = parseCliRunMeta(rawStdout)?.terminalReason ?? "";
-    if (/max_turns/i.test(reason)) return false;
-  }
+  if (hitMaxTurns(rawStdout)) return false;
   return looksLikeBackgroundWaitExit(diagnosticText);
 }
 
-/** Tentativas por stage quando o sintoma do #6045 é detectado (1 original + 1 retry). */
+/** Tentativas por stage (1 original + 1 retry): background-wait (#6045) ou saída 0 sem sentinela (#18023). */
 export const BACKGROUND_WAIT_MAX_ATTEMPTS = 2;
+
+/** Abaixo deste tempo até o prazo de quem chama, o stage não é repetido (#18177). */
+export const MIN_RETRY_BUDGET_MS = 7 * 60_000;
+
+/** Folga entre o fim do prazo da repetição e o de quem chama, para a linha de falha sair antes do kill (#18177). */
+export const RETRY_DEADLINE_MARGIN_MS = 2 * 60_000;
+
+/** Quanto do fim da saída fica em disco quando o stage sai 0 sem sentinela (#18023). */
+export const MISSING_SENTINEL_TAIL_CHARS = 8000;
+
+/**
+ * Anexa o fim da saída a `_internal/stage-{N}-sem-sentinela.log` e devolve o
+ * caminho relativo, ou `null` se não gravou (nunca derruba o stage).
+ */
+export function saveMissingSentinelTail(editionDir: string, stage: number, attempt: number, text: string): string | null {
+  const rel = `_internal/stage-${stage}-sem-sentinela.log`;
+  try {
+    mkdirSync(join(editionDir, "_internal"), { recursive: true });
+    // Tarjar ANTES do corte, que partiria o segredo (#17809).
+    const tail = redactDenialSecrets(text).slice(-MISSING_SENTINEL_TAIL_CHARS);
+    appendFileSync(join(editionDir, rel), `=== ${new Date().toISOString()} tentativa ${attempt} ===\n${tail}\n`, "utf8");
+    return rel;
+  } catch {
+    return null;
+  }
+}
 
 /** Resultado de um stage individual — nunca inclui o stdout de sucesso. */
 export interface StageOutcome {
@@ -962,6 +990,13 @@ export interface RunEditionStagesOptions {
    *   - **confirmar**: ver abaixo, é o que fecha o buraco do `--max-turns`.
    */
   assertSentinelFn?: typeof assertSentinelImpl;
+  /**
+   * #18177: instante (epoch ms, mesma base de `nowMs`) em que quem chama mata o
+   * processo. A repetição recebe como `timeout` o que resta menos
+   * `RETRY_DEADLINE_MARGIN_MS`, e não acontece com menos de
+   * `MIN_RETRY_BUDGET_MS`. A 1ª tentativa não é limitada. Default: sem prazo.
+   */
+  deadlineMs?: number;
   /** Callback de progresso — o chamador decide se imprime e como. */
   onProgress?: (message: string) => void;
   nowMs?: () => number;
@@ -1062,7 +1097,18 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
     nowMs = () => Date.now(),
     realpathFn = realpathSync,
     syncedPlugins = listSyncedPluginNames(),
+    deadlineMs,
   } = opts;
+  /** #18177: motivo para não repetir por falta de prazo, ou `null`. */
+  const noRetryForDeadline = (): string | null => {
+    if (deadlineMs === undefined) return null;
+    const left = deadlineMs - nowMs();
+    if (left >= MIN_RETRY_BUDGET_MS) return null;
+    return (
+      `sem repetição: restam ${Math.max(0, Math.floor(left / 60_000))} min até o prazo de quem chama ` +
+      `(mínimo ${MIN_RETRY_BUDGET_MS / 60_000})`
+    );
+  };
   const addDirArgs = dataAddDirArgs(repoRootAbs, realpathFn);
   // #14930: corte do contexto fixo só neste spawn. Conectores claude.ai ficam
   // (o Stage 0 usa o Gmail); saem só os que o editor apontou e os plugins
@@ -1137,18 +1183,28 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
     const dotenvFailures: DotenvFailure[] = [];
     // #14034: ids de sessão dados aos spawns do pré-gate (1 por tentativa).
     const pregateSessionIds: string[] = [];
-    // Defesa em profundidade (#6045): se MESMO com a diretiva a sub-sessão
-    // sair com a assinatura "despachei background e estou esperando", repete
-    // o stage UMA vez antes de declarar falha. A resumabilidade por sentinela
+    // Repete o stage UMA vez antes de declarar falha quando a sub-sessão sai 0
+    // sem sentinela (#18023) ou com a assinatura "despachei background e estou
+    // esperando" (#6045, também no caminho de exceção). A resumabilidade por sentinela
     // torna o retry barato: trabalho já gravado em disco não é refeito pelo
     // orquestrador da skill.
+    let retryReason = "";
+    // #18177: arquivo com o fim da saída de alguma tentativa, citado na falha.
+    let savedTail: string | null = null;
     for (let attempt = 1; attempt <= BACKGROUND_WAIT_MAX_ATTEMPTS; attempt++) {
       if (attempt > 1) {
-        onProgress(
-          `Stage ${stage}: retry (tentativa ${attempt}/${BACKGROUND_WAIT_MAX_ATTEMPTS}) — saída anterior com sintoma background-wait (#6045)`,
-        );
+        onProgress(`Stage ${stage}: retry (tentativa ${attempt}/${BACKGROUND_WAIT_MAX_ATTEMPTS}) — ${retryReason}`);
       }
       const startedAt = nowMs();
+      // #18177: só a repetição é limitada ao que resta do prazo de quem chama.
+      const retryTimeoutMs =
+        attempt > 1 && deadlineMs !== undefined
+          ? Math.max(1, Math.floor(deadlineMs - startedAt - RETRY_DEADLINE_MARGIN_MS))
+          : undefined;
+      // #18177: o `timeout` do `execFileSync` só encerra o filho direto; na
+      // repetição do `claude` o supervisor encerra o grupo. O `agy` já faz isso.
+      const stageExec =
+        retryTimeoutMs !== undefined && env[BACKEND_ENV] !== "agy" ? execWithTreeKill(execFn) : execFn;
       const sessionIdArgs: string[] = [];
       if (preGate) {
         const id = randomUuidFn();
@@ -1170,7 +1226,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
       // populado em `err.stderr` quando o processo lança) — a captura aqui é
       // parcial por essa limitação da API, não por escolha; `stdio: "pipe"`
       // já custava o mesmo antes, o que muda é só usar ou não o buffer.
-      const stdout = execFn(
+      const stdout = stageExec(
         resolveClaudeBin(),
         [
           "--print",
@@ -1206,6 +1262,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
           cwd: repoRootAbs,
           encoding: "utf8",
           stdio: ["ignore", "pipe", "pipe"],
+          ...(retryTimeoutMs !== undefined ? { timeout: retryTimeoutMs } : {}),
           // #16224: subagente em primeiro plano; vence valor herdado.
           // #16362: sem chaves de publicação no ambiente do modelo.
           env: {
@@ -1234,7 +1291,9 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
       // exatamente o pior desfecho possível deste mecanismo. A verificação é
       // barata e não depende de adivinhar a semântica de exit code do harness.
       let postDetail: string | null = null;
+      let sentinelMissing = false;
       if (preGate) {
+        // #18023 não se aplica aqui: o pré-gate não grava sentinela.
         // #14034: o pré-gate tem de deixar o marcador e NUNCA o sentinel do
         // Stage 4 (que só o `sim` do editor escreve, §4e).
         const st = stage4PregateState(editionDir, assertSentinelFn, checkPregateFn);
@@ -1246,6 +1305,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
       } else {
         const after = assertSentinelFn(editionDir, stage);
         if (!after.ok) {
+          sentinelMissing = after.reason === "sentinel_missing";
           postDetail =
             after.reason === "outputs_missing"
               ? `outputs declarados ausentes: ${after.missingOutputs.join(", ")}`
@@ -1266,7 +1326,30 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
         // #9222/#9312: persiste num_turns/terminal_reason/custo da tentativa
         // ANTES do `continue` do retry — senão a tentativa 1 nem era gravada.
         recordStageRun(editionDir, aammdd, stage, stdoutText, onProgress, repoRootAbs);
-        if (shouldRetryBackgroundWait(diagnosticText, stdoutText) && attempt < BACKGROUND_WAIT_MAX_ATTEMPTS) {
+        const tailFile = sentinelMissing ? saveMissingSentinelTail(editionDir, stage, attempt, diagnosticText) : null;
+        if (tailFile) onProgress(`⚠ Stage ${stage}: saída 0 sem sentinela — fim da saída em ${tailFile}`);
+        else if (sentinelMissing) onProgress(`⚠ Stage ${stage}: saída 0 sem sentinela — não consegui gravar o fim da saída`);
+        if (sentinelMissing) {
+          // Run-log: sem ele, um retry que dá certo não deixa rastro da reincidência.
+          try {
+            const message = `stage ${stage} saiu 0 sem sentinela (tentativa ${attempt})${tailFile ? ` — ${tailFile}` : ""}`;
+            logEvent({ edition: aammdd, stage, agent: "edition-stage-runner", level: "warn", message }, repoRootAbs);
+          } catch {
+            // o aviso no progresso já saiu
+          }
+        }
+        const backgroundWait = shouldRetryBackgroundWait(diagnosticText, stdoutText);
+        // #18023: estouro de turnos também não repete aqui (mesmo teto, mesmo custo).
+        const retryMissing = sentinelMissing && !hitMaxTurns(stdoutText);
+        const wantsRetry = (retryMissing || backgroundWait) && attempt < BACKGROUND_WAIT_MAX_ATTEMPTS;
+        const blocked = wantsRetry ? noRetryForDeadline() : null;
+        if (blocked) onProgress(`⚠ Stage ${stage}: ${blocked}`);
+        savedTail =
+          tailFile ?? (blocked ? saveMissingSentinelTail(editionDir, stage, attempt, diagnosticText) : null) ?? savedTail;
+        if (wantsRetry && !blocked) {
+          retryReason = backgroundWait
+            ? "saída anterior com sintoma background-wait (#6045)"
+            : "saída anterior com código 0 sem sentinela (#18023)";
           continue;
         }
         const denials = summarizePermissionDenials(stdoutText);
@@ -1287,7 +1370,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
           exitCode: 1,
           durationMs: nowMs() - startedAt,
           authFailure: AUTH_FAILURE_RE.test(failureSignal(diagnosticText)),
-          failureTail: `stage ${stage} saiu com código 0 mas não completou — ${detail}${runMeta ? ` | ${runMeta}` : ""}${denials ? ` | ${denials}` : ""}${pollingPart} | últimas linhas de stdout: ${tail}`,
+          failureTail: `stage ${stage} saiu com código 0 mas não completou — ${detail}${runMeta ? ` | ${runMeta}` : ""}${denials ? ` | ${denials}` : ""}${pollingPart}${blocked ? ` | ${blocked}` : ""}${savedTail ? ` | fim da saída em ${savedTail}` : ""} | últimas linhas de stdout: ${tail}`,
         };
         break;
       }
@@ -1317,12 +1400,24 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
       }
       // #6045: mesmo tratamento no caminho de exceção — retry único quando a
       // assinatura background-wait está presente.
-      if (
+      const wantsRetry =
         shouldRetryBackgroundWait(combined, typeof err.stdout === "string" ? err.stdout : undefined) &&
-        attempt < BACKGROUND_WAIT_MAX_ATTEMPTS
-      ) {
+        attempt < BACKGROUND_WAIT_MAX_ATTEMPTS;
+      const blocked = wantsRetry ? noRetryForDeadline() : null;
+      if (wantsRetry && !blocked) {
+        retryReason = "saída anterior com sintoma background-wait (#6045)";
         continue;
       }
+      // #18177: repetição encerrada pelo `timeout` que o runner deu a ela.
+      const timedOut = retryTimeoutMs !== undefined && (e as NodeJS.ErrnoException).code === "ETIMEDOUT";
+      const deadlineNote = timedOut
+        ? `repetição interrompida no prazo de quem chama (limite de ${Math.floor(retryTimeoutMs / 60_000)} min)`
+        : blocked;
+      if (deadlineNote) {
+        onProgress(`⚠ Stage ${stage}: ${deadlineNote}`);
+        savedTail = saveMissingSentinelTail(editionDir, stage, attempt, combined) ?? savedTail;
+      }
+      const deadlinePart = `${deadlineNote ? `${deadlineNote} | ` : ""}${savedTail ? `fim da saída em ${savedTail} | ` : ""}`;
       exitCode = err.status ?? 1;
       failedStage = stage;
       // #9597: idem caminho de sucesso-sem-sentinela — error_max_turns com
@@ -1336,7 +1431,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
         exitCode,
         durationMs: nowMs() - startedAt,
         authFailure: AUTH_FAILURE_RE.test(failureSignal(combined)),
-        failureTail: `${runMeta ? `${runMeta} | ` : ""}${denials ? `${denials} | ` : ""}${summarizeFailure(combined)}`,
+        failureTail: `${deadlinePart}${runMeta ? `${runMeta} | ` : ""}${denials ? `${denials} | ` : ""}${summarizeFailure(combined)}`,
       };
       break;
     } finally {
