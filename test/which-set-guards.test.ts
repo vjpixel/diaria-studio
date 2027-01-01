@@ -150,7 +150,7 @@ describe("regressão do #7277 — orchestrator-stage-*.md dispara o guard de sna
  */
 describe("#15679 — playbook de stage dispara os testes que o leem por helper", () => {
   const RULE = "stage-playbook-readers-15679";
-  const IMPORT_RE = /(?:from|import\()\s*["'][^"']*\/lib\/stage(?:01|2|4)-playbook(?:\.ts)?["']/;
+  const IMPORT_RE = /(?:from|import\()\s*["'][^"']*\/_helpers\/stage(?:01|2|4)-playbook(?:\.ts)?["']/;
 
   function scanReaders(dir: string): string[] {
     const out: string[] = [];
@@ -188,7 +188,17 @@ describe("#15679 — playbook de stage dispara os testes que o leem por helper",
   it("a lista de testFiles é exatamente o conjunto de testes que importam stage{01,2,4}-playbook", () => {
     const rule = SET_GUARDS.find((r) => r.id === RULE);
     assert.ok(rule);
-    assert.deepEqual([...rule.testFiles].sort(), scanReaders("test").sort());
+    const readers = scanReaders("test");
+    assert.ok(readers.length > 0, "a varredura não achou importador nenhum — o caminho do IMPORT_RE envelheceu");
+    assert.deepEqual([...rule.testFiles].sort(), readers.sort());
+  });
+
+  it("editar um helper de playbook em test/_helpers/ dispara a regra (#18209)", () => {
+    for (const n of ["stage01", "stage2", "stage4"]) {
+      const file = `test/_helpers/${n}-playbook.ts`;
+      assert.ok(existsSync(resolve(ROOT, file)), `${file} não existe`);
+      assert.ok(matchingSetGuards([file]).hits.some((h) => h.ruleId === RULE), `${file} devia disparar ${RULE}`);
+    }
   });
 });
 
