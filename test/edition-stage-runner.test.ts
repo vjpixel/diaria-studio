@@ -363,7 +363,8 @@ describe("edition-stage-runner — laço", () => {
     assert.equal(result.failedStage, 2);
     const failed = result.outcomes.find((o) => o.status === "failed");
     assert.match(failed?.failureTail ?? "", /saiu com código 0 mas não completou/);
-    assert.equal(prompts.length, 2, "o stage 3 não pode rodar sobre o trabalho ausente do 2");
+    assert.equal(prompts.length, 3, "stage 1, stage 2 e o retry do 2 (#18023) — o 3 não roda sobre trabalho ausente");
+    assert.ok(prompts.every((p) => !p.includes("diaria-3-")));
   });
 
   it("stage sai 0 sem sentinela: as últimas linhas do stdout do filho aparecem no failureTail (#5791)", () => {

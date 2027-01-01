@@ -32,6 +32,9 @@ import type { SystemdUnitFiles } from "./systemd-units.ts";
  * `test/edicao-systemd-units.test.ts` trava a igualdade. */
 export const EDICAO_UNIT_NAME = "diaria-edicao-diaria";
 
+/** `TimeoutStartSec=` da unit; o runner agendado usa o mesmo valor como prazo (#18177). */
+export const EDICAO_TIMEOUT_START_SEC = 10_800;
+
 /**
  * `OnCalendar=` de domingo a quinta às 16:00 BRT (decisão do editor 260811 —
  * horário mudou de 14:00 pra 16:00 na reativação). Dias parametrizados como
@@ -89,7 +92,7 @@ export function buildEdicaoSystemdUnitFiles(
     // turnos e pode levar horas — mesmo racional do --max-turns 120 do
     // runner (safety net, não expectativa normal). RuntimeMaxSec generoso
     // evita o systemd matar uma run legítima ainda em andamento.
-    "TimeoutStartSec=10800",
+    `TimeoutStartSec=${EDICAO_TIMEOUT_START_SEC}`,
     "",
   ].join("\n");
 
