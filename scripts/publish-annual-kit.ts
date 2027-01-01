@@ -48,7 +48,12 @@ import {
 import { annualPaths, themeIndexFromImageFilename } from "./lib/anual/annual-paths.ts";
 import { parseAnnualDraft } from "./lib/anual/annual-parse.ts";
 import { renderAnnualEmail } from "./lib/anual/annual-render.ts";
-import { formatUndecidedDates, relinkAnnualEditionHtml } from "./lib/anual/annual-relink.ts";
+import {
+  formatUndecidedDates,
+  linksNaFonteForaDoDraft,
+  loadLinksNaFonte,
+  relinkAnnualEditionHtml,
+} from "./lib/anual/annual-relink.ts";
 import { filterPublicEditionsWithWarning, loadUnifiedEditionCache } from "./lib/shared/edition-cache-reader.ts";
 import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts";
 import { lintAnnualDraft } from "./lint-annual-draft.ts";
@@ -162,6 +167,22 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
     process.exitCode = 3;
     return;
   }
+  // #18179: lista malformada recusa o broadcast, antes de qualquer chamada ao Kit.
+  let linksNaFonte: string[] = [];
+  try {
+    linksNaFonte = loadLinksNaFonte(paths.linksNaFonte);
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message}`);
+    if (!dryRun) {
+      log("recusando publicar, nada foi enviado ao Kit.");
+      process.exitCode = 1;
+      return;
+    }
+  }
+  for (const u of linksNaFonteForaDoDraft(linksNaFonte, md)) {
+    log(`aviso: links-na-fonte.json: ${u} não aparece no draft.md`);
+  }
+
   const draft = parseAnnualDraft(md);
   const subject = normalizeChosenSubject(
     existsSync(paths.chosenSubject) ? readFileSync(paths.chosenSubject, "utf8") : (draft.subjects[0] ?? ""),
@@ -213,7 +234,13 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
       // Kit). `*-patronos` também nunca deveria ganhar aqui mesmo sem
       // colisão de data: é a mesma matéria já representada pelo slug
       // canônico, então o link correto é sempre o canônico.
-      const posts = filterPublicEditionsWithWarning(loadUnifiedEditionCache(), "publish-annual-kit");
+      const posts = filterPublicEditionsWithWarning(
+        loadUnifiedEditionCache({
+          beehiivPostsDir: resolve(rootDir, "data/beehiiv-cache/posts"),
+          kitBroadcastsDir: resolve(rootDir, "data/kit-cache/broadcasts"),
+        }),
+        "publish-annual-kit",
+      );
       // #7613 (achado do self-review da #7587 item 2): sem sourceOverride,
       // buildRelink cai no default "clarice" — errado aqui, o canal da anual
       // é Kit (único backend de envio desde o #11225), não Clarice.
@@ -223,7 +250,7 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
         posts,
         `anual-${slug}`,
         "kit",
-        undefined,
+        { linksNaFonte },
         makeSitePageUrlResolver(rootDir, (m) => log(`aviso: registro da página ${m}`)), // 2ª fonte
       );
       html = relinked.html;
@@ -231,6 +258,12 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
         `relink: ${relinked.relinked} link(s) reescrito(s) pra edição diária, ` +
           `${relinked.naoMapeado} sem mapeamento.`,
       );
+      if (relinked.mantidos.length > 0) {
+        log(
+          `relink: ${relinked.mantidos.length} link(s) mantido(s) na fonte (links-na-fonte.json): ` +
+            relinked.mantidos.join(" ; "),
+        );
+      }
       const undecided = formatUndecidedDates(relinked.undecided);
       if (undecided) log(undecided);
       if (relinked.ambiguous.length > 0) {

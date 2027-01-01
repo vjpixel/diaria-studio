@@ -3,7 +3,7 @@
  * upload-annual-images-public.ts (#7587 item 4) — Etapa 3 da `/diaria-anual`.
  *
  * Equivalente de `upload-images-public.ts` (diária) para a edição ANUAL:
- * sobe as N imagens 2:1 de tema (`04-d{N}-2x1.jpg`, N variável 3-7 — nunca
+ * sobe as N imagens 2:1 de tema (`04-d{N}-2x1.jpg`, N variável 3-8 — nunca
  * fixo em 3, ver `context/templates/newsletter-anual.md`) pro Cloudflare KV
  * do Worker `poll` e grava `_internal/public-images.json` no formato que
  * `scripts/publish-annual-kit.ts` já lê: **URL pública → nome do arquivo

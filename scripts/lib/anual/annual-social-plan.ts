@@ -1,7 +1,7 @@
 /**
  * annual-social-plan.ts — Etapa 6 da `/diaria-anual` (posts em mídias sociais).
  *
- * Cada tema da retrospectiva (N variável, 3–7) e as previsões viram um post
+ * Cada tema da retrospectiva (N variável, 3–8) e as previsões viram um post
  * nas mesmas redes da diária. Os publicadores da diária (`publish-linkedin.ts`,
  * `publish-facebook.ts`, `publish-instagram.ts`, `publish-threads.ts`,
  * `prep-twitter-posts.ts`) trabalham sobre um diretório de EDIÇÃO com 2–3
