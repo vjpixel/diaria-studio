@@ -4,7 +4,7 @@
  * Canal e-mail do post semanal da Stack: o mesmo post do Radar de Notícias
  * Stack (`publish-circle-stack.ts`) enviado pelo Kit a quem apoia a partir do
  * Clube (ids internos `apoiador`/`mantenedor`/`patrono`,
- * `shared/apoiador-beneficios.ts`; até 30/11/2026 era só o Núcleo, #12613).
+ * `shared/apoio-nivel-label.ts`; até 30/11/2026 era só o Núcleo, #12613).
  *
  * Audiência é uma TAG projetada de `apoio_nivel` (`platform.config.json` →
  * `kit_stack.audience_tag`), nunca segmento — racional completo em

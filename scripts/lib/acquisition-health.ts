@@ -327,8 +327,9 @@ export interface AcquisitionHealthState {
  *   encaminhável da edição (`WHATSAPP_SHARE_UTM`, medium `share`) e o botão
  *   "Convide um amigo a assinar" (`CONVITE_AMIGO_UTM`, medium `referral`), as
  *   duas em `scripts/lib/shared/utm-registry.ts`. É boca a boca de leitor,
- *   canal orgânico: `classifyAcquisition` já o devolve `organico`. O
- *   valor sai do registry (nunca literal) para seguir o emissor se ele mudar.
+ *   canal orgânico: `classifyAcquisition` já o devolve `organico`, e
+ *   `canonicalizeUtmSource` o resolve `whatsapp`. O valor sai do registry
+ *   (nunca literal) para seguir o emissor se ele mudar.
  *
  * Os outros sinais (sobrevivência, CTR, `canal_parou`) seguem valendo para
  * estes canais: só a novidade deixa de ser achado.

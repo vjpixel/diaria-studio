@@ -29,6 +29,7 @@ import {
 import { evaluateRobotsDrift, robotsDriftClosesWithCode } from "../scripts/lib/robots-txt-drift-check.ts";
 import { toAlarmFinding, toAiCrawlerAlarmFindings, toZone403BlindFinding } from "../scripts/robots-txt-drift-check.ts";
 import { buildEntityStalenessNotifyFinding } from "../scripts/regenerate-entity-pages.ts";
+import { canonicalizeUtmSource } from "../scripts/lib/shared/utm-canonical.ts";
 import { planRouteLabels, applyRouteLabelPlan } from "../scripts/lib/issue-route.ts";
 import { classifyAcquisition } from "../scripts/lib/metrics/acquisition-class.ts";
 import type { AiCrawlerProbeResult } from "../scripts/lib/ai-crawler-access-check.ts";
@@ -264,7 +265,10 @@ describe("canal whatsapp (#16009)", () => {
     assert.ok(!findings.some((f) => f.type === "canal_desconhecido"));
   });
 
-  it("a classe de aquisição do canal whatsapp é orgânica", () => {
+  it("mapas de canal vizinhos concordam: utm-canonical resolve canal whatsapp e a classe é orgânica", () => {
+    const c = canonicalizeUtmSource("WhatsApp");
+    assert.equal(c.classe, "canal");
+    assert.equal(c.canal, "whatsapp");
     assert.equal(
       classifyAcquisition({ utm_source: "whatsapp", utm_medium: "share", created: 1_700_000_000 }),
       "organico",

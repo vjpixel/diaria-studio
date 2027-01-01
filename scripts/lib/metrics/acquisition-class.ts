@@ -174,7 +174,8 @@ export const NAO_AQUISICAO_UTM_CHANNELS: readonly string[] = ["api"];
  *   editor. O import EM MASSA da migração Beehiiv→Kit já sai antes, por dia
  *   (`KIT_IMPORT_DAY` em `registry.ts`), não por esta regra;
  * - `utm_source = direct` (`REDE_UTM_SOURCES`) — o literal que a plataforma
- *   grava pra quem digitou/colou o link. Direct PURO (sem `utm_source` nem `referring_site`) NÃO é
+ *   grava pra quem digitou/colou o link (`utm-canonical.ts`, classe
+ *   `"direct"`). Direct PURO (sem `utm_source` nem `referring_site`) NÃO é
  *   rede: sem sinal nenhum, segue `indeterminado`;
  * - `utm_source`/grupo com prefixo `linkedin` — os posts do editor. Enquanto
  *   a spec "LinkedIn" de `CHANNEL_KEY_SPECS` não tiver gasto (armadilha 1),
