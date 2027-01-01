@@ -2,6 +2,8 @@
 /**
  * scripts/trigger-track-a-calibration.ts (#7980, Fase 6 da #7972)
  *
+ * @uso-manual: consulta de elegibilidade rodada à mão (thread do #7980); o gatilho automático nunca foi ligado (#18209).
+ *
  * Análogo de `trigger-track-b-calibration.ts` (#7979) pro Track A — decide,
  * sem intervenção manual, se algum bônus determinístico de seleção de
  * destaque (`scripts/lib/track-a-features.ts`) já tem evidência suficiente

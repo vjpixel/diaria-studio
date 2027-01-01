@@ -1034,6 +1034,22 @@ function socialHeadersOk(text: string, destaqueCount: number): boolean {
   return true;
 }
 
+function warnHumanizerStructure(ctx: Ctx): void {
+  const r = ctx.run("lint-humanized-output", "scripts/lint-humanized-output.ts", [
+    "--pre",
+    ctx.e("_internal/02-normalized.md"),
+    "--post",
+    ctx.e("_internal/02-humanized.md"),
+  ]);
+  if (r.code === 0) return;
+  const violations = parseStepJson<{ violations?: string[] }>(r.stdout)?.violations;
+  ctx.gateNotes.push(
+    r.code === 1 && violations?.length
+      ? `⚠️  humanizador mexeu na estrutura da newsletter (#1439), confira o 02-reviewed.md: ${violations.join(" | ").slice(0, 600)}`
+      : `⚠️  checagem de estrutura pós-humanizador não rodou (exit ${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 300)}`,
+  );
+}
+
 function phasePostHumanize(ctx: Ctx): Stage2RunResult {
   const st = loadState(ctx);
   const deadline = clariceDeadline(ctx);
@@ -1074,6 +1090,9 @@ function phasePostHumanize(ctx: Ctx): Stage2RunResult {
     }
   }
   if (ctx.fixes.length > 0) return fixNeeded(ctx, "post-humanize", { clarice });
+
+  // Estrutura que o humanizador deveria preservar (#1439): só aviso no gate.
+  if (ctx.newsletter && !socialOnly) warnHumanizerStructure(ctx);
 
   // 2. Clarice da newsletter (antes do social, em série — #4952).
   let newsletterElapsed = 0;
@@ -1291,8 +1310,8 @@ function phasePostHumanize(ctx: Ctx): Stage2RunResult {
       newsletter: ctx.newsletter ? (clarice.newsletter ?? prev.newsletter) : prev.newsletter,
       social: ctx.social ? (clarice.social ?? prev.social) : prev.social,
     },
-    // Os avisos desta fase são todos da Clarice; somados aos de uma rodada
-    // anterior (a retomada `--social-clarice-only` não refaz a newsletter).
+    // Avisos desta fase (Clarice e estrutura pós-humanizador), somados aos de
+    // uma rodada anterior (`--social-clarice-only` não refaz a newsletter).
     // A pendência do social de uma rodada anterior sai quando a Clarice dele
     // rodou agora (#15017): o gate não pode mostrar pendência já resolvida.
     clariceWarns: [

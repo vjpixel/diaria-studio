@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readStage0Playbook } from "../scripts/lib/stage01-playbook.ts";
+import { readStage0Playbook } from "./_helpers/stage01-playbook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const agent = (f: string) => readFileSync(resolve(ROOT, ".claude/agents", f), "utf8");

@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { WRITER_INPUTS_LOG_PREFIX, refreshDestaqueSources } from "../scripts/refresh-destaque-sources.ts";
-import { readStage2Playbook } from "../scripts/lib/stage2-playbook.ts";
+import { readStage2Playbook } from "./_helpers/stage2-playbook.ts";
 import {
   MIN_SOURCE_TEXT_BYTES,
   WRITER_INPUTS_CUTOVER_EDITION,

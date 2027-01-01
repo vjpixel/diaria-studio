@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseEiaMeta, EiaMetaSchema } from "../scripts/lib/schemas/eia-meta.ts";
-import { parsePublicImages, PublicImagesSchema } from "../scripts/lib/schemas/public-images.ts";
+import { parsePublicImages, PublicImagesSchema } from "./_helpers/public-images-schema.ts";
 import { parseClariceSuggestions, ClariceSuggestionsSchema } from "../scripts/lib/schemas/clarice-suggestions.ts";
 
 /**

@@ -1,5 +1,5 @@
 /**
- * scripts/lib/stage4-playbook.ts (#14033)
+ * test/_helpers/stage4-playbook.ts (#14033)
  *
  * O playbook da Etapa 4 virou dois arquivos: `orchestrator-stage-4.md`
  * (pré-condição e §4a–§4c, pré-gate) e `orchestrator-stage-4-gate.md`

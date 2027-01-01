@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DELEGATED_STEPS } from "../scripts/stage-2-run.ts";
-import { STAGE2_PLAYBOOK_FILES } from "../scripts/lib/stage2-playbook.ts";
+import { STAGE2_PLAYBOOK_FILES } from "./_helpers/stage2-playbook.ts";
 
 const ROOT = join(import.meta.dirname ?? new URL(".", import.meta.url).pathname, "..");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");

@@ -10,6 +10,8 @@
  * redundant" e "rule is a duplicate": `redundantPatterns` e `duplicatePatterns`
  * replicam esses erros (fonte da regra no doc de `redundantPatterns`) para o
  * CI pegá-los antes do deploy automático.
+ *
+ * @guard-de-teste: reproduz no CI a recusa de deploy do wrangler para `run_worker_first`.
  */
 
 export function globToRegExp(glob: string): RegExp {

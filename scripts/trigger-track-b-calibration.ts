@@ -2,6 +2,8 @@
 /**
  * scripts/trigger-track-b-calibration.ts (#7979, Camada 5 da #7972 — Fase 5)
  *
+ * @uso-manual: consulta de elegibilidade rodada à mão; o gatilho automático do #7979 nunca foi ligado (#18209).
+ *
  * Esteira overnight/develop chama isto (ainda não wireada em nenhuma
  * skill — ver PENDÊNCIA no rodapé) pra decidir, sem intervenção manual,
  * se algum candidato de Track B já tem evidência suficiente e cadência

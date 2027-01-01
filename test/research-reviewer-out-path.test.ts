@@ -14,7 +14,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { resolve, dirname } from "node:path";
-import { readStage1Playbook } from "../scripts/lib/stage01-playbook.ts";
+import { readStage1Playbook } from "./_helpers/stage01-playbook.ts";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);

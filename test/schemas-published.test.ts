@@ -14,7 +14,7 @@ import {
 import {
   PublicImagesSchema,
   parsePublicImages,
-} from "../scripts/lib/schemas/public-images.ts";
+} from "./_helpers/public-images-schema.ts";
 
 describe("PublishedNewsletterSchema (#1132 P2.5)", () => {
   it("aceita shape mínimo válido", () => {

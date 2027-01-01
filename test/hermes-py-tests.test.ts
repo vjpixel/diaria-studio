@@ -2,7 +2,7 @@
  * test/hermes-py-tests.test.ts (#6968)
  *
  * O wrapper que DESCOBRE (opção 2 da #6968) — varre `hermes/scripts/**`
- * recursivamente (`findHermesPyTestFiles`, `scripts/lib/hermes-py-test-discovery.ts`)
+ * recursivamente (`findHermesPyTestFiles`, `test/_helpers/hermes-py-test-discovery.ts`)
  * e executa CADA `.test.py` achado via `node --test`, falhando por arquivo.
  * Fecha a classe inteira de "teste `.test.py` que só roda se alguém
  * invocar à mão" de uma vez, em vez de exigir um wrapper manual novo a
@@ -29,7 +29,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { findHermesPyTestFiles } from "../scripts/lib/hermes-py-test-discovery.ts";
+import { findHermesPyTestFiles } from "./_helpers/hermes-py-test-discovery.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HERMES_SCRIPTS_DIR = join(ROOT, "hermes", "scripts");

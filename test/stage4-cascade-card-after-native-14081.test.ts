@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { STAGE4_PLAYBOOK_FILES, STAGE4_GATE_RECIPES_FILE } from "../scripts/lib/stage4-playbook.ts";
+import { STAGE4_PLAYBOOK_FILES, STAGE4_GATE_RECIPES_FILE } from "./_helpers/stage4-playbook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p: string) => readFileSync(resolve(ROOT, p), "utf8");

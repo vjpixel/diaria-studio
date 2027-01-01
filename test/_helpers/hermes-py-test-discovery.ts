@@ -1,5 +1,5 @@
 /**
- * scripts/lib/hermes-py-test-discovery.ts (#6968)
+ * test/_helpers/hermes-py-test-discovery.ts (#6968)
  *
  * Varredura PURA (recebe já as entradas do filesystem, ou expõe uma versão
  * de I/O fina — ver `findHermesPyTestFiles` abaixo) que localiza todo

@@ -29,7 +29,7 @@ import {
   partialCropReviewOutPath,
 } from "../scripts/run-image-crop-reviewer.ts";
 import { md5OfFile } from "../scripts/lib/shared/file-md5.ts";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook } from "./_helpers/stage4-playbook.ts";
 
 const projectRoot = join(import.meta.dirname, "..");
 

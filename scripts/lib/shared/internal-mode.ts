@@ -22,6 +22,8 @@
  * `window.__DIA_INTERNO__`. As páginas são estáticas: o HTML leva o texto
  * literal destas funções, e os testes comparam byte a byte com o helper (mesmo
  * padrão de `visitorIdBootstrapJs`, #8978).
+ *
+ * @guard-de-teste: fonte do JS inline das páginas estáticas, comparada byte a byte.
  */
 
 export const INTERNAL_MODE_STORAGE_KEY = "diaria_interno";

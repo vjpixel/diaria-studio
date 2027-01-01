@@ -1,5 +1,5 @@
 /**
- * scripts/lib/hermes-compression-threshold.ts (#7527)
+ * test/_helpers/hermes-compression-threshold.ts (#7527)
  *
  * Reimplementação PURA, do lado do `diaria-studio`, da fórmula que o Hermes
  * core (`acp_adapter/server.py:2413-2414`, fora deste repo) usa pra derivar

@@ -19,7 +19,7 @@ import {
   workerImageUrl,
 } from "../scripts/lib/public-images-r2.ts";
 import { shouldUploadToR2, uploadPublicImages } from "../scripts/upload-images-public.ts";
-import { parsePublicImages } from "../scripts/lib/schemas/public-images.ts";
+import { parsePublicImages } from "./_helpers/public-images-schema.ts";
 import { handleImage, type Env } from "../workers/poll/src/index.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

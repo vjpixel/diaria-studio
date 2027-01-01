@@ -1,5 +1,5 @@
 /**
- * scripts/lib/stage2-playbook.ts (#14113)
+ * test/_helpers/stage2-playbook.ts (#14113)
  *
  * O playbook da Etapa 2 virou caminho principal + fallback, como os das
  * Etapas 0 e 1 no #14030 (`stage01-playbook.ts`):

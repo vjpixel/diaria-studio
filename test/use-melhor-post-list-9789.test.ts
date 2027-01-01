@@ -16,7 +16,7 @@ import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { readStage2Playbook } from "../scripts/lib/stage2-playbook.ts";
+import { readStage2Playbook } from "./_helpers/stage2-playbook.ts";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {

@@ -8,7 +8,7 @@
  *
  * Não depende de GPU, Ollama ou do Hermes core (Python, fora deste repo) —
  * exercita só a reimplementação pura da fórmula de derivação
- * (`scripts/lib/hermes-compression-threshold.ts`).
+ * (`test/_helpers/hermes-compression-threshold.ts`).
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -16,7 +16,7 @@ import {
   DEFAULT_THRESHOLD_FRACTION,
   deriveCompressionThreshold,
   isThresholdSafeAgainstRealWindow,
-} from "../scripts/lib/hermes-compression-threshold.ts";
+} from "./_helpers/hermes-compression-threshold.ts";
 
 describe("deriveCompressionThreshold", () => {
   it("sem threshold_tokens explícito, deriva 80% do context_length (mesma fórmula de acp_adapter/server.py:2413-2414)", () => {

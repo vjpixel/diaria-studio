@@ -22,7 +22,7 @@ import {
   runKnipSemTestes,
   type DeadCodeData,
 } from "../scripts/dead-code-report.ts";
-import { findScriptsSemChamador, hasUsoManual, hasValidOneOffMarker } from "../scripts/lib/scripts-sem-chamador.ts";
+import { findScriptsSemChamador, hasGuardDeTeste, hasUsoManual, hasValidOneOffMarker } from "../scripts/lib/scripts-sem-chamador.ts";
 import { isOneOffScriptFilename, isReportedOneOffFilename } from "../scripts/lib/one-off-script-validity.ts";
 import { findExpiredOneOffScripts } from "../scripts/list-expired-one-off-scripts.ts";
 
@@ -59,6 +59,25 @@ describe("findScriptsSemChamador", () => {
     const r = findScriptsSemChamador(root);
     assert.deepEqual(r.semChamador, []);
     assert.equal(r.usoManual.length, 2);
+  });
+
+  // #18209: guard que só a suíte roda.
+  it("@guard-de-teste só vale com teste que importa o arquivo", () => {
+    const marked = "/**\n * @guard-de-teste: varre o repo\n */\nexport const a = 1;\n";
+    const root = fixture({
+      "scripts/lib/guard.ts": marked,
+      "scripts/lib/shared/fundo.ts": marked,
+      "scripts/lib/sem-teste.ts": marked,
+      "scripts/lib/so-citado.ts": marked,
+      "scripts/lib/sem-marcador.ts": "export const a = 1;\n",
+      "test/guard.test.ts":
+        'import "../scripts/lib/guard.ts";\nimport "../scripts/lib/sem-marcador.ts";\n// so-citado.ts\nconst s = "scripts/lib/so-citado.ts";\n',
+      "test/lib/fundo.test.ts": 'import "../../scripts/lib/shared/fundo.ts";\n',
+    });
+    const r = findScriptsSemChamador(root);
+    assert.deepEqual(r.guardDeTeste, ["scripts/lib/guard.ts", "scripts/lib/shared/fundo.ts"]);
+    assert.deepEqual(r.semChamador, ["scripts/lib/sem-marcador.ts", "scripts/lib/sem-teste.ts", "scripts/lib/so-citado.ts"]);
+    assert.equal(hasGuardDeTeste("a.ts", "/** @guard-de-teste: */\n"), false);
   });
 
   it("não vale marcador sem motivo, fora do cabeçalho ou citado em prosa", () => {
@@ -257,6 +276,7 @@ const data = (over: Partial<DeadCodeData> = {}): DeadCodeData => ({
   dinamicos: [],
   usoManual: 0,
   oneOffValidity: 0,
+  guardDeTeste: 0,
   knip: { files: [], exports: [] },
   expired: [],
   semValidade: [],

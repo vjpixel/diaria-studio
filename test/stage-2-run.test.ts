@@ -528,6 +528,30 @@ describe("#16225: mesma história ao fim da Etapa 2", () => {
 });
 
 describe("--phase post-humanize", () => {
+  // #1439/#18209: a estrutura pós-humanizador é só aviso, nunca fix.
+  for (const [nome, result, nota] of [
+    ["regressão", fail(1, JSON.stringify({ ok: false, violations: ["main-section-header-loss: pre=2 post=1"] })), /#1439.*main-section-header-loss/],
+    ["lint quebrado", fail(2, "", "Arquivo post não existe"), /não rodou \(exit 2\)/],
+  ] as const) {
+    it(`lint-humanized-output com ${nome} → aviso no gate, a fase segue`, async () => {
+      await upToHumanize();
+      humanizeDone();
+      const { deps, calls } = makeDeps({
+        ...happyChecks,
+        "lint-humanized-output.ts": () => result,
+        "clarice-correct.ts": writeCorrected,
+      });
+      const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
+      const lint = calls.find((c) => c.script.includes("lint-humanized-output"));
+      assert.ok(argOf(lint, "--pre")?.endsWith("_internal/02-normalized.md"));
+      assert.ok(argOf(lint, "--post")?.endsWith("_internal/02-humanized.md"));
+      assert.equal(r.code, 0);
+      assert.equal(r.fixes.length, 0);
+      assert.ok(r.gateNotes.some((n) => nota.test(n)), r.gateNotes.join("\n"));
+      assert.ok(readRunState(dir)?.clariceWarns?.some((n) => nota.test(n)), "o post-checks repete no gate");
+    });
+  }
+
   it("humanizador no-op na newsletter → code 3, sem chamar a Clarice", async () => {
     await upToHumanize();
     write("_internal/02-humanized.md", "normalized\n");

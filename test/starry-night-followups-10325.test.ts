@@ -31,7 +31,7 @@ import {
 import { checkCropReviewWarnings, checkStarryNightDetected } from "../scripts/lib/invariant-checks/stage-4.ts";
 import { md5OfFile } from "../scripts/lib/shared/file-md5.ts";
 import { estiloFalsePositivesPath } from "../scripts/lib/estilo-false-positives.ts";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook } from "./_helpers/stage4-playbook.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 let dir: string;

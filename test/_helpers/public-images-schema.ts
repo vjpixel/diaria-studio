@@ -1,5 +1,7 @@
 /**
- * public-images.ts — Schema Zod para 06-public-images.json (Stage 4 cache)
+ * test/_helpers/public-images-schema.ts — contrato Zod do 06-public-images.json
+ *
+ * Só a suíte usa: confere a saída do `upload-images-public.ts` (#18209).
  *
  * Bug-driver histórico (#1012):
  *   Cache de URLs públicas das imagens (Drive) consumido pelo LinkedIn payload

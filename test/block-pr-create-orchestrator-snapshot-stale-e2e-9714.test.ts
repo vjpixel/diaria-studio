@@ -47,8 +47,8 @@ const COPY = [
   "scripts/lib/orchestrator-files.ts",
   "scripts/lib/orchestrator-snapshot.ts",
   // #14030: orchestrator-prompt.test.ts lê os playbooks 0/1 por este helper.
-  "scripts/lib/stage01-playbook.ts",
-  "scripts/lib/stage4-playbook.ts",
+  "test/_helpers/stage01-playbook.ts",
+  "test/_helpers/stage4-playbook.ts",
   // #14929/#14944: o fallback do Stage 4 (context/) entra em ORCHESTRATOR_FILES
   // e no hash do snapshot, e os testes o leem por ponteiro.
   "context/orchestrator-stage-4-fallback.md",

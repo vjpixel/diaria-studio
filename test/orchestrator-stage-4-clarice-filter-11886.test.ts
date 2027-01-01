@@ -10,7 +10,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { readStage4FallbackViaPointer } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4FallbackViaPointer } from "./_helpers/stage4-playbook.ts";
 
 // #14929/#14944: os dois fluxos comando a comando moram no fallback, na seção
 // que o turno aponta (ponteiro conferido pelo helper).

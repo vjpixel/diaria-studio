@@ -86,7 +86,7 @@ function tsAnyDepth(dir: string): readonly string[] {
 }
 
 /**
- * #15679: testes que importam `scripts/lib/stage{01,2,4}-playbook.ts` e leem o
+ * #15679: testes que importam `test/_helpers/stage{01,2,4}-playbook.ts` e leem o
  * playbook por helper, sem citar o caminho. Gerada por varredura de imports; o
  * teste `which-set-guards.test.ts` reprova a lista defasada do disco.
  */
@@ -267,10 +267,15 @@ export const SET_GUARDS: readonly SetGuardRule[] = [
   {
     id: "stage-playbook-readers-15679",
     description:
-      "testes que leem os playbooks de stage por helper (scripts/lib/stage{01,2,4}-playbook.ts) e o teto de " +
+      "testes que leem os playbooks de stage por helper (test/_helpers/stage{01,2,4}-playbook.ts) e o teto de " +
       "bytes por playbook (#9216, #14033)",
     testFiles: PLAYBOOK_READER_TESTS,
-    triggerPatterns: ORCHESTRATOR_FILES.map((f) => orchestratorFileRepoPath(f)),
+    triggerPatterns: [
+      ...ORCHESTRATOR_FILES.map((f) => orchestratorFileRepoPath(f)),
+      "test/_helpers/stage01-playbook.ts",
+      "test/_helpers/stage2-playbook.ts",
+      "test/_helpers/stage4-playbook.ts",
+    ],
     reason:
       "a PR #15670 (#14599) editou orchestrator-stage-4.md, rodou os testes que CITAM o caminho e caiu em 2 " +
       "shards do CI: os testes leem o playbook por readStage4TurnPlaybook (e afins), sem citar o path, e o " +
