@@ -13,6 +13,8 @@
  * de 3 a 8 temas (o analista propõe até 7; o 8º é do editor). Nada aqui pode assumir 3.
  */
 
+import { MD_LINK_PATTERN } from "./annual-render.ts";
+
 /** Um tema da retrospectiva. */
 export interface AnnualTheme {
   /** 1-based, na ordem do draft. */
@@ -184,7 +186,7 @@ export function parseAnnualDraft(md: string): AnnualDraft {
  * markdown cru.
  */
 export function textCharCount(text: string): number {
-  return text.replace(/\[([^\]]*)\]\((?:[^)]*)\)/g, "$1").length;
+  return text.replace(MD_LINK_PATTERN, "$1").length;
 }
 
 /** Conta caracteres de um tema, descontando as URLs dos links ancorados. */

@@ -64,7 +64,7 @@ function inline(text: string): string {
 
 /** Texto puro (sem markdown) — para `<title>` e `alt`. */
 function plain(text: string): string {
-  return text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").trim();
+  return text.replace(MD_LINK_PATTERN, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").trim();
 }
 
 function paragraphs(text: string): string {

@@ -25,6 +25,13 @@
  *   npx tsx scripts/publish-annual-kit.ts --slug 2026-aniversario --dry-run
  *   npx tsx scripts/publish-annual-kit.ts --slug 2026-aniversario
  *   npx tsx scripts/publish-annual-kit.ts --slug 2026-aniversario --send-test
+ *   npx tsx scripts/publish-annual-kit.ts --slug 2026-aniversario --atualizar-agendado
+ *
+ * Broadcast já existente (#18197): o script lê o estado no Kit antes de
+ * escrever, porque o PATCH zera o agendamento (#6181). Agendado: recusa, salvo
+ * `--atualizar-agendado` (reagendar depois, no Kit); com `--send-test` só o
+ * teste sai, sem tocar o agendado. Já enviado, em envio, abortado ou estado
+ * ilegível: recusa sempre.
  *
  * Modo curto (#18120): `--curto` manda abertura, temas com a data de cada
  * episódio (série `retrospectiva-{ano}`), redes e a linha de apoio, sem o corpo
@@ -35,7 +42,7 @@
  * só o `--dry-run` roda, com aviso.
  *
  * Exit codes: 0 ok · 1 uso/erro · 3 lint crítico · 4 página só para apoiadores ·
- * 7 assunto vazio.
+ * 5 broadcast agendado, enviado ou estado ilegível no Kit · 7 assunto vazio.
  */
 
 import "dotenv/config";
@@ -50,6 +57,7 @@ import {
   buildTestSendFilter,
   resolveTestSendTagId,
 } from "./lib/kit-broadcasts.ts";
+import { getBroadcast } from "./lib/kit-client.ts";
 import { annualPaths, themeIndexFromImageFilename } from "./lib/anual/annual-paths.ts";
 import { parseAnnualDraft } from "./lib/anual/annual-parse.ts";
 import { renderAnnualEmail } from "./lib/anual/annual-render.ts";
@@ -127,6 +135,39 @@ export function readState(path: string): AnnualPublishedState | null {
   }
 }
 
+export type BroadcastParaEscrita =
+  | { estado: "rascunho" }
+  | { estado: "agendado"; quando: string }
+  | { estado: "fechado"; motivo: string }
+  | { estado: "ilegivel"; motivo: string };
+
+/**
+ * #18197: o que o broadcast lido no Kit permite. O horário de envio decide; o
+ * `status` é opcional e sem enum na resposta de GET /v4/broadcasts/{id}
+ * (https://developers.kit.com/api-reference/broadcasts/get-a-broadcast), então
+ * só reforça. Campo de horário ausente ou inválido não é rascunho (fail-closed).
+ */
+export function classificarBroadcast(
+  b: { status?: unknown; send_at?: unknown },
+  agora: Date = new Date(),
+): BroadcastParaEscrita {
+  const status = b.status;
+  const quando = b.send_at;
+  if (status === "completed" || status === "sending" || status === "aborted") {
+    return { estado: "fechado", motivo: `status ${status}` };
+  }
+  if (quando === null) {
+    return status === "scheduled" ? { estado: "agendado", quando: "horário não informado" } : { estado: "rascunho" };
+  }
+  const instante = typeof quando === "string" ? Date.parse(quando) : NaN;
+  if (Number.isNaN(instante)) {
+    return { estado: "ilegivel", motivo: `horário de envio ausente ou inválido (${JSON.stringify(quando)})` };
+  }
+  return instante > agora.getTime()
+    ? { estado: "agendado", quando: quando as string }
+    : { estado: "fechado", motivo: `horário de envio ${quando} já passou` };
+}
+
 export async function main(argv: string[] = process.argv.slice(2), rootDir: string = ROOT): Promise<void> {
   if (refuseDryRunValue(argv, "publish-annual-kit")) { process.exitCode = 1; return; }
   const args = parseCliArgs(argv);
@@ -135,6 +176,7 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
   const dryRun = hasFlag(argv, "dry-run");
   const sendTest = hasFlag(argv, "send-test");
   const curto = hasFlag(argv, "curto");
+  const updateScheduled = hasFlag(argv, "atualizar-agendado");
   // `--curto true` não conta como flag e cairia no modo completo, que leva o texto inteiro.
   if (args.values.curto !== undefined || argv.some((a) => a.startsWith("--curto="))) {
     log("`--curto` não recebe valor.");
@@ -143,13 +185,13 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
   }
 
   if (!slug) {
-    log("uso: --slug 2026-aniversario [--curto] [--dry-run] [--send-test]");
+    log("uso: --slug 2026-aniversario [--curto] [--dry-run] [--send-test] [--atualizar-agendado]");
     process.exitCode = 1;
     return;
   }
 
   if (curto) {
-    await publishCurto({ slug, dryRun, sendTest, rootDir, log });
+    await publishCurto({ slug, dryRun, sendTest, updateScheduled, rootDir, log });
     return;
   }
 
@@ -326,7 +368,7 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
 
   await publishToKit({
     slug, paths, subject, previewText: draft.preview, html: rendered.html,
-    modo: "completo", isPublic: true, sendTest, log,
+    modo: "completo", isPublic: true, sendTest, updateScheduled, log,
   });
 }
 
@@ -335,10 +377,11 @@ async function publishCurto(o: {
   slug: string;
   dryRun: boolean;
   sendTest: boolean;
+  updateScheduled: boolean;
   rootDir: string;
   log: (m: string) => void;
 }): Promise<void> {
-  const { slug, dryRun, sendTest, rootDir, log } = o;
+  const { slug, dryRun, sendTest, updateScheduled, rootDir, log } = o;
   const paths = annualPaths(slug, resolve(rootDir, "data/annual"));
   if (tipoFromSlug(slug) !== "janeiro") {
     log("o modo curto é só da rodada de janeiro: a série de episódios é a do ano coberto.");
@@ -365,11 +408,11 @@ async function publishCurto(o: {
 
   if (dryRun) {
     mkdirSync(paths.internal, { recursive: true });
-    writeFileSync(paths.previewHtml, html);
+    writeFileSync(paths.previewCurtoHtml, html);
     log(`[dry-run] assunto: ${texto.assunto}`);
     log(`[dry-run] preview: ${texto.preview}`);
     if (!texto.aprovado) log("aviso: texto ainda não aprovado; fora do dry-run o rascunho é recusado.");
-    log(`[dry-run] temas: ${agenda.length} · html gravado em ${paths.previewHtml}`);
+    log(`[dry-run] temas: ${agenda.length} · html gravado em ${paths.previewCurtoHtml}`);
     return;
   }
   if (!texto.aprovado) {
@@ -379,7 +422,7 @@ async function publishCurto(o: {
   }
   await publishToKit({
     slug, paths, subject: texto.assunto, previewText: texto.preview, html,
-    modo: "curto", isPublic: false, sendTest, log,
+    modo: "curto", isPublic: false, sendTest, updateScheduled, log,
   });
 }
 
@@ -392,9 +435,10 @@ async function publishToKit(o: {
   modo: "completo" | "curto";
   isPublic: boolean;
   sendTest: boolean;
+  updateScheduled: boolean;
   log: (m: string) => void;
 }): Promise<void> {
-  const { slug, paths, subject, previewText, html, modo, isPublic, sendTest, log } = o;
+  const { slug, paths, subject, previewText, html, modo, isPublic, sendTest, updateScheduled, log } = o;
   const existing = readState(paths.published);
   if (existing && (existing.modo ?? "completo") !== modo) {
     log(
@@ -404,12 +448,60 @@ async function publishToKit(o: {
     process.exitCode = 1;
     return;
   }
+  // #18197: lê o Kit antes de qualquer escrita, porque o PATCH desagenda (#6181).
+  let keepScheduled = false;
+  let previousSchedule: string | undefined;
+  if (existing) {
+    const id = existing.broadcast_id;
+    let live: BroadcastParaEscrita;
+    try {
+      live = classificarBroadcast(await getBroadcast(id));
+    } catch (e) {
+      live = { estado: "ilegivel", motivo: (e as Error).message };
+    }
+    const refuse = (m: string) => {
+      log(`recusado, nada foi escrito no Kit: ${m}`);
+      process.exitCode = 5;
+    };
+    if (live.estado === "ilegivel") {
+      refuse(
+        `não deu para ler o estado do broadcast ${id} (${live.motivo}). Confira no Kit; ` +
+          `se o broadcast foi apagado lá, apague ${paths.published} e rode de novo.`,
+      );
+      return;
+    }
+    if (live.estado === "fechado") {
+      refuse(`o broadcast ${id} já foi enviado, está em envio ou foi abortado (${live.motivo}).`);
+      return;
+    }
+    if (live.estado === "agendado") {
+      if (updateScheduled) {
+        previousSchedule = live.quando;
+        log(`aviso: o broadcast ${id} está agendado (${live.quando}); atualizando por --atualizar-agendado.`);
+      } else if (sendTest) {
+        keepScheduled = true;
+        log(
+          `aviso: o broadcast ${id} está agendado (${live.quando}) e NÃO foi atualizado. ` +
+            "O teste leva o conteúdo local, que pode diferir do agendado.",
+        );
+      } else {
+        refuse(
+          `o broadcast ${id} está agendado (${live.quando}) e atualizar apaga o agendamento. ` +
+            "Para atualizar mesmo assim, use --atualizar-agendado e reagende no Kit.",
+        );
+        return;
+      }
+    }
+  }
   mkdirSync(paths.internal, { recursive: true });
-  writeFileSync(paths.previewHtml, html);
+  writeFileSync(modo === "curto" ? paths.previewCurtoHtml : paths.previewHtml, html);
   let broadcastId: number;
   let publicUrl: string | undefined;
 
-  if (existing) {
+  if (existing && keepScheduled) {
+    broadcastId = existing.broadcast_id;
+    publicUrl = existing.public_url;
+  } else if (existing) {
     log(`broadcast já existe (id=${existing.broadcast_id}) — atualizando em vez de criar um 2º.`);
     const updated = await updateBroadcast(existing.broadcast_id, {
       subject,
@@ -419,6 +511,9 @@ async function publishToKit(o: {
     });
     broadcastId = updated.id;
     publicUrl = updated.public_url;
+    if (previousSchedule) {
+      log(`ATENÇÃO: REAGENDE o broadcast ${broadcastId} no Kit (estava em ${previousSchedule}); o PATCH zera o agendamento.`);
+    }
   } else {
     const created = await createBroadcast({
       subject,
@@ -438,7 +533,7 @@ async function publishToKit(o: {
     slug,
     broadcast_id: broadcastId,
     public_url: publicUrl,
-    subject,
+    subject: existing && keepScheduled ? existing.subject : subject,
     modo,
     status: existing?.status ?? "draft",
     test_broadcast_ids: existing?.test_broadcast_ids ?? [],

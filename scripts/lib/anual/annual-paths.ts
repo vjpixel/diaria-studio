@@ -68,6 +68,8 @@ export function annualPaths(slug: string, base: string = ANNUAL_BASE) {
     emailCurto: join(dir, "email-curto.json"),
     /** Pré-render pro preview local e pro envio. */
     previewHtml: join(internal, "04-preview.html"),
+    /** E-mail curto (#18200): nome próprio, para não trocar o preview do gate da Etapa 4. */
+    previewCurtoHtml: join(internal, "04-preview-curto.html"),
     previewEmbedded: join(internal, "04-preview-embedded.html"),
     previewServerUrl: join(internal, "preview-server-url.json"),
     publicImages: join(internal, "public-images.json"),

@@ -69,13 +69,16 @@ async function run(slug: string, flags: string[], texto: object = TEXTO, state?:
       const tags = { tags: [{ id: 99, name: "diaria-test-email" }], pagination: { has_next_page: false } };
       return new Response(JSON.stringify(tags), { status: 200, headers: { "content-type": "application/json" } });
     }
-    return new Response(JSON.stringify({ broadcast: { id: 7 } }), { status: 201, headers: { "content-type": "application/json" } });
+    // `send_at` nulo = rascunho:
+    // https://developers.kit.com/api-reference/broadcasts/get-a-broadcast
+    const broadcast = (init?.method ?? "GET") !== "GET" ? { id: 7 } : { id: 3, send_at: null, status: "draft" };
+    return new Response(JSON.stringify({ broadcast }), { status: 201, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
   process.env.KIT_API_KEY = "chave-falsa";
   process.stderr.write = ((c: string) => ((log += c), true)) as typeof process.stderr.write;
   try {
     await main(["--slug", slug, ...flags], root);
-    const preview = join(dir, "_internal/04-preview.html");
+    const preview = join(dir, "_internal", flags.includes("--curto") ? "04-preview-curto.html" : "04-preview.html");
     return { bodies, calls, log, exitCode: process.exitCode, html: existsSync(preview) ? readFileSync(preview, "utf8") : "" };
   } finally {
     process.exitCode = 0;
@@ -133,7 +136,7 @@ describe("publish-annual-kit --curto (#18120)", () => {
 
   it("atualiza o rascunho curto existente sem criar página pública", async () => {
     const r = await run("2026-janeiro", ["--curto"], TEXTO, { broadcast_id: 3, modo: "curto" });
-    assert.deepEqual(r.calls, ["PATCH /v4/broadcasts/3"], r.log);
+    assert.deepEqual(r.calls, ["GET /v4/broadcasts/3", "PATCH /v4/broadcasts/3"], r.log);
     assert.equal(r.bodies[0]!.public, false);
     assert.match(String(r.bodies[0]!.content), /Dano/);
   });
