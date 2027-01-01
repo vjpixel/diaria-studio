@@ -10,7 +10,7 @@
  * e sem estrutura (#2794, causa raiz do ciclo 2606-07 no mensal).
  *
  * A diferença estrutural em relação ao mensal é o **N variável**: a anual tem
- * de 3 a 7 temas, decididos pelo analista. Nada aqui pode assumir 3.
+ * de 3 a 8 temas (o analista propõe até 7; o 8º é do editor). Nada aqui pode assumir 3.
  */
 
 /** Um tema da retrospectiva. */

@@ -9,7 +9,7 @@
  *   - **Crítico (exit 1):** o que faria a edição sair QUEBRADA. Simula o
  *     render final com imagens fictícias e reprova se um label não foi
  *     reconhecido, se algum tema sairia sem imagem, se o N de temas está
- *     fora de 3–7, se uma seção proibida (Use Melhor, Radar, "É IA?", "O que mudou")
+ *     fora de 3–8, se uma seção proibida (Use Melhor, Radar, "É IA?", "O que mudou")
  *     apareceu, ou se o bloco de aniversário está no lugar errado para o
  *     tipo de rodada.
  *
@@ -54,7 +54,8 @@ export const LIMITS = {
 } as const;
 
 export const MIN_THEMES = 3;
-export const MAX_THEMES = 7;
+/** 8 desde o #18179. O `analyst-anual` propõe até 7; o 8º entra só a pedido do editor. */
+export const MAX_THEMES = 8;
 
 export interface LintAnnualResult {
   ok: boolean;

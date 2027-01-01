@@ -6,7 +6,7 @@
  *
  *   1. label sem negrito → o render não separa as seções e o e-mail sai como
  *      um bloco só de prosa, sem imagem (mesma causa raiz do #2794 no mensal);
- *   2. N de temas fora de 3–7, ou numeração fora de sequência;
+ *   2. N de temas fora de 3–8, ou numeração fora de sequência;
  *   3. o bloco de aniversário no tipo errado de rodada.
  *
  * E a diferença que mais convida a bug: **o número de temas é variável**.
@@ -73,7 +73,8 @@ function draft(opts: { themes?: number; tipo?: "aniversario" | "janeiro"; extra?
 }
 
 describe("N de temas é variável", () => {
-  it("aceita qualquer N entre 3 e 7", () => {
+  it("aceita qualquer N entre 3 e 8", () => {
+    assert.equal(MAX_THEMES, 8); // #18179: a Retrospectiva 2026 tem 8
     for (let n = MIN_THEMES; n <= MAX_THEMES; n++) {
       const r = lintAnnualDraft(draft({ themes: n }), "aniversario");
       assert.equal(r.ok, true, `N=${n} devia passar: ${r.errors.join("; ")}`);
@@ -83,11 +84,11 @@ describe("N de temas é variável", () => {
 
   it("reprova abaixo do piso e acima do teto", () => {
     assert.equal(lintAnnualDraft(draft({ themes: 2 }), "aniversario").ok, false);
-    assert.equal(lintAnnualDraft(draft({ themes: 8 }), "aniversario").ok, false);
+    assert.equal(lintAnnualDraft(draft({ themes: 9 }), "aniversario").ok, false);
   });
 
   it("o render emite uma imagem por tema, seja qual for o N", () => {
-    for (const n of [3, 5, 7]) {
+    for (const n of [3, 5, 8]) {
       const parsed = parseAnnualDraft(draft({ themes: n }));
       const images = Object.fromEntries(parsed.themes.map((t) => [t.index, `https://x.invalid/${t.index}.jpg`]));
       const r = renderAnnualEmail(parsed, { windowLabel: "x", tipo: "aniversario", images });
