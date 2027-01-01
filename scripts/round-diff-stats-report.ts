@@ -2,8 +2,9 @@
 /**
  * scripts/round-diff-stats-report.ts (#7113)
  *
- * Lê a série `round_diff_stats` persistida em `data/run-log.jsonl` (por
- * `measure-round-diff-stats.ts`), agrega nas janelas 7d/30d/90d e imprime a
+ * Lê a série `round_diff_stats` gravada por `measure-round-diff-stats.ts`
+ * (união de `data/round-diff-stats/*.jsonl`, de todas as máquinas, com o
+ * `data/run-log.jsonl` local), agrega nas janelas 7d/30d/90d e imprime a
  * tabela markdown pronta pra colar no relatório de fim de rodada — mesma
  * proeminência que a seção de issues fechadas (#7113 escopo item 3), mesmo
  * padrão de `check-overnight-token-instrumentation.ts` (output colado
@@ -16,7 +17,12 @@
  * (`home-meta-check.ts` e afins), não um banner solto (#7113 escopo item
  * 4). `--dry-run` planeja e imprime sem chamar `gh`.
  *
- * Fail-soft (#738): `data/run-log.jsonl` ausente (sessão nova, clone
+ * O alarme avalia SÓ a série compartilhada (#18194): o run-log difere por
+ * máquina e o estado do alarme é um só, então uma máquina abria a issue e a
+ * outra fechava. Enquanto a janela de 7 dias começar antes de
+ * `SHARED_SERIES_SINCE`, não abre nem fecha nada.
+ *
+ * Fail-soft (#738): séries ausentes (sessão nova, clone
  * fresco, ainda nenhuma rodada mediu) não é erro — imprime "sem dados
  * suficientes" e sai 0. Dado do repo local (não depende de rede/API
  * externa), então uma leitura malformada é tratada como "0 eventos", nunca
@@ -36,15 +42,20 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { applyCliAction, type CliSpec, hasFlag, isMainModule } from "./lib/cli-args.ts";
-import { resolveRunLogPath } from "./lib/run-log.ts";
+import {
+  mergeRoundDiffStats,
+  readLocalRoundDiffStats,
+  readSharedRoundDiffStats,
+  roundDiffStatsMachineKey,
+  type SharedRoundDiffStats,
+} from "./lib/round-diff-stats-store.ts";
 import {
   computeAllRoundDiffStatsWindows,
-  dedupeRoundDiffStatsByRound,
+  computeWindowedRoundDiffStats,
   evaluateRoundDiffAlarm,
   excludeInvalidatedRoundDiffStats,
   findRoundDiffStatsInvalidation,
   formatRoundDiffStatsReport,
-  parseRoundDiffStatsEvents,
   ROUND_DIFF_RATIO_ALARM_THRESHOLD,
   type RoundDiffStatsRecord,
   type WindowedRoundDiffStats,
@@ -57,7 +68,6 @@ import {
   type AlarmIssuesState,
 } from "./lib/alarm-issues.ts";
 import { formatRatio } from "./lib/diff-line-stats.ts";
-import { readRunLogText, runLogExists } from "./lib/run-log-segments.ts";
 import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 
 const LOG_PREFIX = "[round-diff-stats-report]";
@@ -70,34 +80,24 @@ const ALARM_FINGERPRINT = "round-diff-ratio-7d-threshold";
  * execuções limpas seguidas antes de fechar a issue sozinho. */
 const CLOSE_ALARM_ISSUE_AFTER_RUNS = 2;
 
-/** Lê e parseia `data/run-log.jsonl`, já sem os eventos sabidamente
- * inválidos (`INVALIDATED_ROUND_DIFF_STATS`, #10422) — fail-soft: arquivo
- * ausente ou ilegível vira lista vazia, nunca lança. */
+/** Lê a união das séries, já sem os eventos sabidamente inválidos
+ * (`INVALIDATED_ROUND_DIFF_STATS`, #10422). Fail-soft: arquivo ausente ou
+ * ilegível vira lista vazia, nunca lança. */
 export function readRoundDiffStatsRecords(rootDir: string = ROOT): RoundDiffStatsRecord[] {
   return excludeInvalidatedRoundDiffStats(readAllRoundDiffStatsRecords(rootDir)).valid;
 }
 
 /** Como `readRoundDiffStatsRecords`, mas SEM filtrar invalidados. */
 export function readAllRoundDiffStatsRecords(rootDir: string = ROOT): RoundDiffStatsRecord[] {
-  const logPath = resolveRunLogPath(rootDir);
-  if (!runLogExists(logPath)) return [];
-  let raw: string;
-  try {
-    raw = readRunLogText(logPath);
-  } catch {
-    return [];
-  }
-  const entries: unknown[] = [];
-  for (const line of raw.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      entries.push(JSON.parse(trimmed));
-    } catch {
-      continue;
-    }
-  }
-  return dedupeRoundDiffStatsByRound(parseRoundDiffStatsEvents(entries));
+  const machine = roundDiffStatsMachineKey();
+  const local = readLocalRoundDiffStats(rootDir).map((r) => ({ ...r, machine }));
+  return mergeRoundDiffStats(readSharedRoundDiffStats(rootDir).records, local);
+}
+
+/** Aviso de série incompleta para a tabela, com ou sem `--check-alarm`. */
+export function formatIncompleteSeriesWarning(errors: readonly string[]): string | null {
+  if (errors.length === 0) return null;
+  return `${LOG_PREFIX} AVISO: série incompleta, não deu para ler ${errors.join("; ")} — as janelas abaixo podem estar subestimadas.`;
 }
 
 function loadAlarmState(statePath: string = ALARM_STATE_PATH): AlarmIssuesState {
@@ -141,7 +141,7 @@ export function buildRoundDiffRatioFinding(
     title: `razão adição:remoção ${rounds < 2 ? "de uma rodada" : "da janela de 7 dias"} cruzou o limiar (${ratioLabel})`,
     body:
       `A razão adição:remoção medida ${periodLabel} (\`round_diff_stats\`, ` +
-      `\`data/run-log.jsonl\`) é **${ratioLabel}** — igual ou acima do limiar de ` +
+      `\`data/round-diff-stats/\`, todas as máquinas) é **${ratioLabel}** — igual ou acima do limiar de ` +
       `${ROUND_DIFF_RATIO_ALARM_THRESHOLD}:1 (líquido ~${Math.round(netPerDay).toLocaleString("pt-BR")} linhas/dia).\n\n` +
       `Fora de escopo desta issue (#7113): recusar PR, impor cota de remoção, bloquear rodada. ` +
       `Rodar \`npx tsx scripts/round-diff-stats-report.ts\` pra ver a série completa (7d/30d/90d) ` +
@@ -203,6 +203,50 @@ export function pendingFindingsForCheckAlarm(
   return [buildRoundDiffRatioFinding(window7d.ratio, window7d.added, window7d.netPerDay, window7d.rounds)];
 }
 
+/**
+ * #18194: início da série compartilhada. Antes disso as medições das outras
+ * máquinas estão só no run-log local de cada uma.
+ */
+export const SHARED_SERIES_SINCE = "2027-01-02T00:00:00.000Z";
+
+export interface CheckAlarmPlan {
+  /** `null` = não reconciliar. */
+  pending: AlarmFinding[] | null;
+  message: string;
+}
+
+/**
+ * #18194: pura. O veredito sai só da série compartilhada, então é o mesmo em
+ * qualquer máquina. Série incompleta (transição ou arquivo ilegível) não
+ * reconcilia.
+ */
+export function planCheckAlarm(shared: SharedRoundDiffStats, now: Date = new Date()): CheckAlarmPlan {
+  if (shared.errors.length > 0) {
+    return {
+      pending: null,
+      message: `${LOG_PREFIX} série compartilhada ilegível (${shared.errors.join("; ")}) — alarme não avaliado.`,
+    };
+  }
+  const resumesAt = Date.parse(SHARED_SERIES_SINCE) + 7 * 24 * 60 * 60 * 1000;
+  if (now.getTime() < resumesAt) {
+    return {
+      pending: null,
+      message:
+        `${LOG_PREFIX} alarme suspenso até ${new Date(resumesAt).toISOString()}: a janela de 7 dias ainda ` +
+        `não está inteira na série compartilhada (#18194). Nenhuma issue é aberta ou fechada.`,
+    };
+  }
+  const { valid } = excludeInvalidatedRoundDiffStats(mergeRoundDiffStats(shared.records));
+  const window7d = computeWindowedRoundDiffStats(valid, 7, now);
+  const classification = classifyCheckAlarmState(window7d);
+  const pending = pendingFindingsForCheckAlarm(classification, window7d);
+  const message =
+    classification.state === "alarming"
+      ? `${LOG_PREFIX} ALARME: razão de 7d cruzou o limiar (${formatRatio(window7d.ratio, window7d.added)}, n=${window7d.rounds}).`
+      : classification.message;
+  return { pending, message };
+}
+
 /** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12528). */
 export const CLI_SPEC: CliSpec = {
   script: "scripts/round-diff-stats-report.ts",
@@ -219,13 +263,17 @@ async function main(): Promise<void> {
   const checkAlarm = hasFlag(argv, "check-alarm");
   const dryRun = hasFlag(argv, "dry-run");
 
+  const warning = formatIncompleteSeriesWarning(readSharedRoundDiffStats(ROOT).errors);
+  // stdout: o relatório de fim de rodada cola a saída junto da tabela.
+  if (warning) console.log(warning);
+
   const { valid: records, excluded } = excludeInvalidatedRoundDiffStats(readAllRoundDiffStatsRecords());
   for (const r of excluded) {
     const inv = findRoundDiffStatsInvalidation(r);
     console.log(`${LOG_PREFIX} ignorado (${r.sessionKind} base ${r.base}, ${r.capturedAt}): ${inv?.reason ?? "invalidado"}`);
   }
   if (records.length === 0) {
-    console.log(`${LOG_PREFIX} sem dados suficientes — nenhum evento round_diff_stats em data/run-log.jsonl ainda.`);
+    console.log(`${LOG_PREFIX} sem dados suficientes — nenhum evento round_diff_stats ainda.`);
     return;
   }
 
@@ -234,25 +282,16 @@ async function main(): Promise<void> {
 
   if (!checkAlarm) return;
 
-  const window7d = windows.find((w) => w.windowDays === 7)!;
-  // #7292: achado ao vivo rodando isto na máquina errada (run-log.jsonl não
-  // é o mesmo arquivo em todo ambiente que escreve nele, ver docstring do
-  // módulo) — "sem dado" (`rounds === 0`) e "razão saudável" terminavam na
-  // MESMA frase de saída, silêncio verde nos dois casos que escondia
-  // justamente a diferença que importa pra confiar (ou não) no "sem alarme".
-  const classification = classifyCheckAlarmState(window7d);
-  const pending = pendingFindingsForCheckAlarm(classification, window7d);
+  // #7292: "sem dado" e "razão saudável" têm mensagens distintas.
+  const { pending, message } = planCheckAlarm(readSharedRoundDiffStats(ROOT));
   if (pending === null) {
-    console.log(classification.message);
+    console.log(message);
     return;
   }
-  if (pending.length === 0) {
-    // #10062 item 1: saudável segue para a reconciliação com `[]` — é o que
-    // avança o streak de ausência e fecha a issue de alarme já aberta.
-    console.log(classification.message);
-  } else {
-    console.warn(`${LOG_PREFIX} ALARME: razão de 7d cruzou o limiar (${formatRatio(window7d.ratio, window7d.added)}).`);
-  }
+  // #10062 item 1: saudável segue para a reconciliação com `[]` — é o que
+  // avança o streak de ausência e fecha a issue de alarme já aberta.
+  if (pending.length === 0) console.log(message);
+  else console.warn(message);
 
   const state = loadAlarmState();
   if (dryRun) {

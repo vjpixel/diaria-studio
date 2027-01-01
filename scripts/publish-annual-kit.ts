@@ -26,8 +26,13 @@
  *   npx tsx scripts/publish-annual-kit.ts --slug 2026-aniversario
  *   npx tsx scripts/publish-annual-kit.ts --slug 2026-aniversario --send-test
  *
- * Página que exige apoio (#18171): o e-mail completo é recusado; só
- * `--dry-run` roda, com aviso.
+ * Modo curto (#18120): `--curto` manda abertura, temas com a data de cada
+ * episódio (série `retrospectiva-{ano}`), redes e a linha de apoio, sem o corpo
+ * do `draft.md` e com `public: false`. O texto vem de `email-curto.json`; sem
+ * `"aprovado": true` só o `--dry-run` roda.
+ *
+ * Página que exige apoio (#18171): o e-mail completo é recusado (use `--curto`);
+ * só o `--dry-run` roda, com aviso.
  *
  * Exit codes: 0 ok · 1 uso/erro · 3 lint crítico · 4 página só para apoiadores ·
  * 7 assunto vazio.
@@ -57,6 +62,9 @@ import {
 import { filterPublicEditionsWithWarning, loadUnifiedEditionCache } from "./lib/shared/edition-cache-reader.ts";
 import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts";
 import { lintAnnualDraft } from "./lint-annual-draft.ts";
+import { lintEmailCurto, parseEmailCurtoTexto, renderEmailCurto } from "./lib/anual/annual-email-curto.ts";
+import { serieAgenda } from "./lib/diaria/serie-vertical.ts";
+import { buildRetrospectivaAnualCampaign } from "./lib/shared/utm-registry.ts";
 import { tipoFromSlug, type AnnualTipo } from "./lib/anual/annual-window.ts";
 import { anualPathFromSlug, classifyRetrospectivaPath } from "./lib/shared/retrospectiva-path.ts";
 
@@ -80,6 +88,8 @@ export interface AnnualPublishedState {
   public_url?: string;
   subject: string;
   status: "draft" | "test_sent";
+  /** #18120: ausente em estado antigo = "completo". */
+  modo?: "completo" | "curto";
   test_broadcast_ids: number[];
   created_at: string;
   updated_at: string;
@@ -124,10 +134,22 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
   const slug = args.values.slug;
   const dryRun = hasFlag(argv, "dry-run");
   const sendTest = hasFlag(argv, "send-test");
+  const curto = hasFlag(argv, "curto");
+  // `--curto true` não conta como flag e cairia no modo completo, que leva o texto inteiro.
+  if (args.values.curto !== undefined || argv.some((a) => a.startsWith("--curto="))) {
+    log("`--curto` não recebe valor.");
+    process.exitCode = 1;
+    return;
+  }
 
   if (!slug) {
-    log("uso: --slug 2026-aniversario [--dry-run] [--send-test]");
+    log("uso: --slug 2026-aniversario [--curto] [--dry-run] [--send-test]");
     process.exitCode = 1;
+    return;
+  }
+
+  if (curto) {
+    await publishCurto({ slug, dryRun, sendTest, rootDir, log });
     return;
   }
 
@@ -136,7 +158,7 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
   if (classifyRetrospectivaPath(`/${anualPathFromSlug(slug)}`)?.gate === "apoio-mantenedor") {
     const motivo =
       `a página de ${slug} é só para apoiadores, e o e-mail completo entregaria o texto a toda a base ` +
-      "(o modo curto é a #18120)";
+      "(use --curto, #18120)";
     if (!dryRun) {
       log(`recusado, nada foi enviado ao Kit: ${motivo}.`);
       process.exitCode = 4;
@@ -254,6 +276,12 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
         makeSitePageUrlResolver(rootDir, (m) => log(`aviso: registro da página ${m}`)), // 2ª fonte
       );
       html = relinked.html;
+      if (relinked.semUrlEdicao > 0) {
+        log(
+          `aviso: ${relinked.semUrlEdicao} link(s) de destaque ficam na fonte, edição sem URL pública ` +
+            `(${relinked.edicoesSemUrl.join(", ")}).`,
+        );
+      }
       log(
         `relink: ${relinked.relinked} link(s) reescrito(s) pra edição diária, ` +
           `${relinked.naoMapeado} sem mapeamento.`,
@@ -289,10 +317,88 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
     return;
   }
 
-  mkdirSync(paths.internal, { recursive: true });
-  writeFileSync(paths.previewHtml, rendered.html);
+  await publishToKit({
+    slug, paths, subject, previewText: draft.preview, html: rendered.html,
+    modo: "completo", isPublic: true, sendTest, log,
+  });
+}
 
+/** #18120: e-mail curto. Não lê o draft e nunca cria página pública no Kit. */
+async function publishCurto(o: {
+  slug: string;
+  dryRun: boolean;
+  sendTest: boolean;
+  rootDir: string;
+  log: (m: string) => void;
+}): Promise<void> {
+  const { slug, dryRun, sendTest, rootDir, log } = o;
+  const paths = annualPaths(slug, resolve(rootDir, "data/annual"));
+  if (tipoFromSlug(slug) !== "janeiro") {
+    log("o modo curto é só da rodada de janeiro: a série de episódios é a do ano coberto.");
+    process.exitCode = 1;
+    return;
+  }
+  if (!existsSync(paths.emailCurto)) {
+    log(`texto do e-mail curto não encontrado: ${paths.emailCurto}`);
+    process.exitCode = 1;
+    return;
+  }
+  const texto = parseEmailCurtoTexto(readFileSync(paths.emailCurto, "utf8"));
+  const config = JSON.parse(readFileSync(resolve(rootDir, "platform.config.json"), "utf8"));
+  const agenda = serieAgenda(config, `retrospectiva-${slug.slice(0, 4)}`);
+  const errors = lintEmailCurto(texto, agenda);
+  if (errors.length > 0) {
+    for (const e of errors) log(`ERRO de lint: ${e}`);
+    process.exitCode = 3;
+    return;
+  }
+  const html = renderEmailCurto(texto, agenda, {
+    apoioCampaign: buildRetrospectivaAnualCampaign(anualPathFromSlug(slug)!),
+  });
+
+  if (dryRun) {
+    mkdirSync(paths.internal, { recursive: true });
+    writeFileSync(paths.previewHtml, html);
+    log(`[dry-run] assunto: ${texto.assunto}`);
+    log(`[dry-run] preview: ${texto.preview}`);
+    if (!texto.aprovado) log("aviso: texto ainda não aprovado; fora do dry-run o rascunho é recusado.");
+    log(`[dry-run] temas: ${agenda.length} · html gravado em ${paths.previewHtml}`);
+    return;
+  }
+  if (!texto.aprovado) {
+    log(`recusado, nada foi enviado ao Kit: o texto não está aprovado ("aprovado": true em ${paths.emailCurto}).`);
+    process.exitCode = 1;
+    return;
+  }
+  await publishToKit({
+    slug, paths, subject: texto.assunto, previewText: texto.preview, html,
+    modo: "curto", isPublic: false, sendTest, log,
+  });
+}
+
+async function publishToKit(o: {
+  slug: string;
+  paths: ReturnType<typeof annualPaths>;
+  subject: string;
+  previewText: string;
+  html: string;
+  modo: "completo" | "curto";
+  isPublic: boolean;
+  sendTest: boolean;
+  log: (m: string) => void;
+}): Promise<void> {
+  const { slug, paths, subject, previewText, html, modo, isPublic, sendTest, log } = o;
   const existing = readState(paths.published);
+  if (existing && (existing.modo ?? "completo") !== modo) {
+    log(
+      `recusado: o rascunho ${existing.broadcast_id} é do modo ${existing.modo ?? "completo"}, não ${modo}. ` +
+        `Apague-o no Kit e apague ${paths.published} antes de rodar de novo.`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  mkdirSync(paths.internal, { recursive: true });
+  writeFileSync(paths.previewHtml, html);
   let broadcastId: number;
   let publicUrl: string | undefined;
 
@@ -300,20 +406,20 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
     log(`broadcast já existe (id=${existing.broadcast_id}) — atualizando em vez de criar um 2º.`);
     const updated = await updateBroadcast(existing.broadcast_id, {
       subject,
-      preview_text: draft.preview,
-      content: rendered.html,
-      public: true,
+      preview_text: previewText,
+      content: html,
+      public: isPublic,
     });
     broadcastId = updated.id;
     publicUrl = updated.public_url;
   } else {
     const created = await createBroadcast({
       subject,
-      content: rendered.html,
-      preview_text: draft.preview,
+      content: html,
+      preview_text: previewText,
       send_at: null, // rascunho — o disparo é sempre ação humana
       subscriber_filter: buildAllSubscribersFilter(),
-      public: true, // sem isso o Kit não gera public_url com slug (#6323)
+      public: isPublic, // completo: sem `true` o Kit não gera public_url (#6323)
     });
     broadcastId = created.id;
     publicUrl = created.public_url;
@@ -326,6 +432,7 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
     broadcast_id: broadcastId,
     public_url: publicUrl,
     subject,
+    modo,
     status: existing?.status ?? "draft",
     test_broadcast_ids: existing?.test_broadcast_ids ?? [],
     created_at: existing?.created_at ?? now,
@@ -340,8 +447,8 @@ export async function main(argv: string[] = process.argv.slice(2), rootDir: stri
     const tagId = await resolveTestSendTagId();
     const testBroadcast = await createBroadcast({
       subject: `[TESTE] ${subject}`,
-      content: rendered.html,
-      preview_text: draft.preview,
+      content: html,
+      preview_text: previewText,
       send_at: new Date().toISOString(),
       subscriber_filter: buildTestSendFilter(tagId),
       public: false,

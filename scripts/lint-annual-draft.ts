@@ -22,16 +22,21 @@
  * `raw-destaques.json`; com `--draft` sem `--raw-destaques` o guard fica sem
  * insumo e só avisa).
  *
+ * Modo curto (#18120): `--curto --slug 2026-janeiro` confere só o e-mail curto
+ * (`email-curto.json` + temas e datas da série), sem ler o `draft.md`.
+ *
  * Exit codes: 0 íntegro · 1 falha crítica · 2 draft não encontrado.
  */
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { annualPaths } from "./lib/anual/annual-paths.ts";
 import { parseAnnualDraft, themeCharCount, textCharCount, FORBIDDEN_LABELS, type AnnualDraft } from "./lib/anual/annual-parse.ts";
 import { renderAnnualEmail } from "./lib/anual/annual-render.ts";
+import { lintEmailCurto, parseEmailCurtoTexto } from "./lib/anual/annual-email-curto.ts";
+import { serieAgenda } from "./lib/diaria/serie-vertical.ts";
 import { tipoFromSlug, type AnnualTipo } from "./lib/anual/annual-window.ts";
 import {
   editionsFromRawDestaques,
@@ -168,7 +173,7 @@ export function lintAnnualDraft(
   };
 }
 
-function main(argv: string[] = process.argv.slice(2)): void {
+export function main(argv: string[] = process.argv.slice(2), rootDir: string = ROOT): void {
   const args = parseCliArgs(argv);
   const log = (m: string) => process.stderr.write(`[lint-annual-draft] ${m}\n`);
 
@@ -177,9 +182,33 @@ function main(argv: string[] = process.argv.slice(2)): void {
   // #13105 item 3: de onde vêm as edições do período para o guard do erro intencional.
   let rawDestaquesPath: string | null = null;
 
+  if (args.values.curto !== undefined || argv.some((a) => a.startsWith("--curto="))) {
+    log("`--curto` não recebe valor.");
+    process.exitCode = 2;
+    return;
+  }
+  if (hasFlag(argv, "curto")) {
+    const slug = args.values.slug;
+    const paths = slug ? annualPaths(slug, resolve(rootDir, "data/annual")) : null;
+    if (!slug || !paths || !existsSync(paths.emailCurto)) {
+      log("uso: --curto --slug 2026-janeiro, com email-curto.json na pasta da edição");
+      process.exitCode = 2;
+      return;
+    }
+    const config = JSON.parse(readFileSync(resolve(rootDir, "platform.config.json"), "utf8"));
+    const errors = lintEmailCurto(
+      parseEmailCurtoTexto(readFileSync(paths.emailCurto, "utf8")),
+      serieAgenda(config, `retrospectiva-${slug.slice(0, 4)}`),
+    );
+    process.stdout.write(JSON.stringify({ ok: errors.length === 0, errors }, null, 2) + "\n");
+    for (const e of errors) log(`ERRO: ${e}`);
+    if (errors.length > 0) process.exitCode = 1;
+    return;
+  }
+
   if (args.values.slug) {
     const slug = args.values.slug;
-    const paths = annualPaths(slug, resolve(ROOT, "data/annual"));
+    const paths = annualPaths(slug, resolve(rootDir, "data/annual"));
     draftPath = paths.draft;
     rawDestaquesPath = paths.rawDestaques;
     tipo = tipoFromSlug(slug);
@@ -204,7 +233,7 @@ function main(argv: string[] = process.argv.slice(2)): void {
     log("aviso: guard do erro intencional sem insumo (raw-destaques.json ausente ou sem edições, #13105).");
   }
   const intentionalErrors =
-    editions.length > 0 ? loadWindowIntentionalErrors(resolve(ROOT, "data/editions"), editions) : [];
+    editions.length > 0 ? loadWindowIntentionalErrors(resolve(rootDir, "data/editions"), editions) : [];
   const result = lintAnnualDraft(readFileSync(draftPath, "utf8"), tipo, { intentionalErrors });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
 

@@ -204,7 +204,7 @@
  *     descartável", e a remoção é `--force`.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "./lib/git-env.ts";
@@ -741,14 +741,30 @@ export function isHeadOnRemoteSafe(path: string): boolean {
 }
 
 /**
+ * #18192 — timestamp (ms) da última entrada de um reflog, lido do CONTEÚDO.
+ * Formato da linha: `<old> <new> <nome> <email> <epoch-s> <tz>\t<msg>`.
+ * `null` quando o conteúdo está vazio ou a última linha não tem o timestamp.
+ */
+export function parseLastReflogEntryMs(content: string): number | null {
+  const last = content.trimEnd().split("\n").pop() ?? "";
+  const match = /> (\d+) [+-]\d{4}$/.exec(last.split("\t")[0].trimEnd());
+  return match ? Number(match[1]) * 1000 : null;
+}
+
+/**
  * #11446 — última atividade conhecida do worktree, em ms: o maior entre o
- * mtime do diretório, o mtime de `HEAD` e de `logs/HEAD` no gitdir do
- * worktree (mudam a cada commit/checkout) e a data do commit do HEAD. Pegar o
- * MAIOR deixa o worktree mais jovem, o lado seguro. `null` quando nenhum dos
- * sinais pôde ser lido.
+ * mtime do diretório, o mtime de `HEAD` no gitdir do worktree, a última
+ * entrada do reflog (`logs/HEAD`) e a data do commit do HEAD. Pegar o MAIOR
+ * deixa o worktree mais jovem, o lado seguro.
  *
- * O `index` fica de fora de propósito: o `git status` do guard de sujeira
- * reescreve o index e faria todo worktree parecer recém-usado.
+ * Do `logs/HEAD` vale o conteúdo, nunca o mtime (#18192): a manutenção do git
+ * (provável `reflog expire --all` do `git gc`) regrava o reflog de todos os
+ * worktrees de uma vez. Pelo mesmo tipo de motivo o `index` fica de fora: o
+ * `git status` do guard de sujeira o reescreve.
+ *
+ * `null` (idade indeterminada, quem chama preserva) quando nenhum sinal pôde
+ * ser lido, quando o gitdir não resolve, ou quando o `logs/HEAD` existe mas
+ * está ilegível, vazio ou sem timestamp. Ausente não conta como sinal.
  */
 export function getWorktreeLastActivityMsSafe(path: string): number | null {
   const samples: number[] = [];
@@ -762,12 +778,20 @@ export function getWorktreeLastActivityMsSafe(path: string): number | null {
         env: gitEnv(),
         timeout: GH_TIMEOUT_MS,
       });
-      if (gitDir.status === 0) {
-        const dir = (gitDir.stdout ?? "").trim();
-        for (const f of [join(dir, "HEAD"), join(dir, "logs", "HEAD")]) {
-          const m = getWorktreeMtimeMsSafe(f);
-          if (m !== null) samples.push(m);
-        }
+      if (gitDir.status !== 0) return null;
+      const dir = (gitDir.stdout ?? "").trim();
+      const headMtime = getWorktreeMtimeMsSafe(join(dir, "HEAD"));
+      if (headMtime !== null) samples.push(headMtime);
+      let reflog: string | null = null;
+      try {
+        reflog = readFileSync(join(dir, "logs", "HEAD"), "utf8");
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") return null;
+      }
+      if (reflog !== null) {
+        const entryMs = parseLastReflogEntryMs(reflog);
+        if (entryMs === null) return null;
+        samples.push(entryMs);
       }
       const commit = spawnSync("git", ["log", "-1", "--format=%ct", "HEAD"], {
         cwd: path,
@@ -781,7 +805,7 @@ export function getWorktreeLastActivityMsSafe(path: string): number | null {
       }
     }
   } catch {
-    // fail-soft: fica com o que já foi lido
+    return null;
   }
   return samples.length > 0 ? Math.max(...samples) : null;
 }

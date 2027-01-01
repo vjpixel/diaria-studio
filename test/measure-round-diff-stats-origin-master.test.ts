@@ -12,6 +12,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { sharedRoundDiffStatsPath } from "../scripts/lib/round-diff-stats-store.ts";
 
 const CLI = fileURLToPath(new URL("../scripts/measure-round-diff-stats.ts", import.meta.url));
 const TSX_LOADER = pathToFileURL(
@@ -71,6 +72,10 @@ describe("measure-round-diff-stats mede contra origin/master (#13425)", () => {
     assert.equal(ev.details.added, 2);
     assert.equal(ev.details.removed, 0);
     assert.equal(ev.details.head, "origin/master");
+    // #18194: o CLI também grava na série compartilhada (data/round-diff-stats/).
+    const shared = JSON.parse(readFileSync(sharedRoundDiffStatsPath(clone), "utf8").trim());
+    assert.equal(shared.details.added, 2);
+    assert.equal(shared.details.base, base);
   });
 
   it("fetch falha e origin/master local está à frente → recusa, nada persistido", () => {
