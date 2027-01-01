@@ -138,7 +138,7 @@ export function readState(path: string): AnnualPublishedState | null {
 export type BroadcastParaEscrita =
   | { estado: "rascunho" }
   | { estado: "agendado"; quando: string }
-  | { estado: "fechado"; motivo: string }
+  | { estado: "fechado"; motivo: string; abortado?: true }
   | { estado: "ilegivel"; motivo: string };
 
 /**
@@ -154,7 +154,7 @@ export function classificarBroadcast(
   const status = b.status;
   const quando = b.send_at;
   if (status === "completed" || status === "sending" || status === "aborted") {
-    return { estado: "fechado", motivo: `status ${status}` };
+    return { estado: "fechado", motivo: `status ${status}`, ...(status === "aborted" ? { abortado: true as const } : {}) };
   }
   if (quando === null) {
     return status === "scheduled" ? { estado: "agendado", quando: "horário não informado" } : { estado: "rascunho" };
@@ -471,7 +471,13 @@ async function publishToKit(o: {
       return;
     }
     if (live.estado === "fechado") {
-      refuse(`o broadcast ${id} já foi enviado, está em envio ou foi abortado (${live.motivo}).`);
+      // Envio abortado pode ter saído em parte: recomeçar é decisão de quem confere no Kit.
+      refuse(
+        live.abortado
+          ? `o broadcast ${id} foi abortado (${live.motivo}). Confira no Kit se parte da base já recebeu; ` +
+              `para recomeçar, apague ${paths.published} e rode de novo.`
+          : `o broadcast ${id} já foi enviado ou está em envio (${live.motivo}).`,
+      );
       return;
     }
     if (live.estado === "agendado") {
@@ -503,12 +509,24 @@ async function publishToKit(o: {
     publicUrl = existing.public_url;
   } else if (existing) {
     log(`broadcast já existe (id=${existing.broadcast_id}) — atualizando em vez de criar um 2º.`);
-    const updated = await updateBroadcast(existing.broadcast_id, {
-      subject,
-      preview_text: previewText,
-      content: html,
-      public: isPublic,
-    });
+    let updated: Awaited<ReturnType<typeof updateBroadcast>>;
+    try {
+      updated = await updateBroadcast(existing.broadcast_id, {
+        subject,
+        preview_text: previewText,
+        content: html,
+        public: isPublic,
+      });
+    } catch (e) {
+      // Erro (timeout, por ex.) não prova que o PATCH ficou de fora.
+      if (previousSchedule) {
+        log(
+          `ATENÇÃO: REAGENDE o broadcast ${existing.broadcast_id} no Kit (estava em ${previousSchedule}); ` +
+            "o PATCH falhou, mas pode ter sido aplicado e zerado o agendamento. Confira no Kit.",
+        );
+      }
+      throw e;
+    }
     broadcastId = updated.id;
     publicUrl = updated.public_url;
     if (previousSchedule) {

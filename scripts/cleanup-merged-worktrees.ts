@@ -790,7 +790,11 @@ export function getWorktreeLastActivityMsSafe(path: string): number | null {
       }
       if (reflog !== null) {
         const entryMs = parseLastReflogEntryMs(reflog);
-        if (entryMs === null) return null;
+        if (entryMs === null) {
+          const motivo = reflog.trim() === "" ? "vazio (reflog expirado?)" : "sem timestamp na última linha";
+          console.warn(`[cleanup-merged-worktrees] idade indeterminada, ${path} preservado: logs/HEAD ${motivo} (#18204).`);
+          return null;
+        }
         samples.push(entryMs);
       }
       const commit = spawnSync("git", ["log", "-1", "--format=%ct", "HEAD"], {

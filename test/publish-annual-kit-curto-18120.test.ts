@@ -164,6 +164,10 @@ describe("publish-annual-kit --curto (#18120)", () => {
     assert.equal(contarFrases("A Profa. Ana e J. K. Rowling falaram. Veja."), 2);
     assert.equal(contarFrases("Temas, p. ex. trabalho. diar.ia.br conta.  Veja."), 3);
     assert.equal(contarFrases("Um. Dois. 2027 começa!"), 3);
+    // #18204: maiúscula isolada que fecha a frase não é inicial.
+    assert.equal(contarFrases("O plano B. Depois C. Fim aqui."), 3);
+    assert.equal(contarFrases("Falamos da rede X. Veja os temas. Boa leitura."), 3);
+    assert.equal(contarFrases("J. Biden falou de J. Lo. George W. Bush (J. K.) ouviu."), 2);
     assert.deepEqual(lintEmailCurto({ ...TEXTO, abertura: "O Dr. Silva abriu o ano. Veja os temas." }, [{ episodio: 1, tema: "x", data: "2027-01-10" }]), []);
   });
 
