@@ -106,7 +106,7 @@ const PUBLISHED_DATE = "2026-08-09";
 // `validateHubContent`, sem seção nova.
 // #13773: revisão dos arcos recentes, com fontes públicas conferidas em 23/12.
 // #17124: ajustes de precisão conferidos nas fontes em 26/12.
-const UPDATED_DATE = "2026-12-26";
+const UPDATED_DATE = "2027-01-01";
 
 /** `matchedHeadlines` vem em NFD (mesmo achado de `anthropic-claude.ts`) —
  * ver a nota completa em `countMatching`/`matchingDates`, agora em

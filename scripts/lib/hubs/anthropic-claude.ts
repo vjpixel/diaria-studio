@@ -225,7 +225,7 @@ const PUBLISHED_DATE = "2026-08-04";
 // extorsão e trava de pré-treino em `sections[4]`, estudo de contratação em
 // `sections[5]`. "Install as app" não entra em `LAUNCH_PATTERN` (recurso em
 // beta, não modelo).
-const UPDATED_DATE = "2026-12-25";
+const UPDATED_DATE = "2027-01-01";
 
 /** `matchedHeadlines` vem em NFD (achado original ao vivo: `/anthropic
  * lanç/i` batia 0 das 12 manchetes reais antes da normalização NFC) — ver a

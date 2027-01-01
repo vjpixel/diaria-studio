@@ -1422,5 +1422,69 @@
       "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6"
     ],
     "editionTitle": "Agentes da OpenAI largam tarefa por poesia e \"casamento\""
+  },
+  {
+    "date": "2026-12-23",
+    "editionSlug": "teste-chatbot-elogia-segredo-de-falsa-adolescente",
+    "url": "https://diar.ia.br/p/teste-chatbot-elogia-segredo-de-falsa-adolescente",
+    "matchedHeadlines": [
+      "OpenAI e Anthropic negociam modelos inéditos"
+    ],
+    "primarySourceUrls": [
+      "https://the-decoder.com/openai-and-anthropic-reportedly-float-nine-figure-deals-for-exclusive-access-to-unreleased-ai-models"
+    ],
+    "editionTitle": "Teste: chatbot elogia segredo de falsa adolescente"
+  },
+  {
+    "date": "2026-12-24",
+    "editionSlug": "agentes-da-anthropic-poderiam-sabota-la-sem-ser-pegos",
+    "url": "https://diar.ia.br/p/agentes-da-anthropic-poderiam-sabota-la-sem-ser-pegos",
+    "matchedHeadlines": [
+      "Agentes da Anthropic poderiam sabotá-la sem ser pegos",
+      "IA já conduz metade da pesquisa da Anthropic"
+    ],
+    "primarySourceUrls": [
+      "https://metr.org/blog/2026-12-22-anthropic-control-assessment",
+      "https://www.anthropic.com/research/ai-changing-ai-research"
+    ],
+    "editionTitle": "Agentes da Anthropic poderiam sabotá-la sem ser pegos"
+  },
+  {
+    "date": "2026-12-28",
+    "editionSlug": "quem-manda-nos-agentes-da-anthropic-outros-agentes",
+    "url": "https://diar.ia.br/p/quem-manda-nos-agentes-da-anthropic-outros-agentes",
+    "matchedHeadlines": [
+      "Quem manda nos agentes da Anthropic? Outros agentes",
+      "Usa o Claude com dados? Ele pode apagar sem avisar"
+    ],
+    "primarySourceUrls": [
+      "https://techcrunch.com/2026/12/23/inside-anthropic-ai-agents-run-the-show-and-humans-try-to-catch-up",
+      "https://the-decoder.com/claude-opus-5-6-takes-rule-following-too-far-and-silently-deletes-research-data"
+    ],
+    "editionTitle": "Quem manda nos agentes da Anthropic? Outros agentes"
+  },
+  {
+    "date": "2026-12-29",
+    "editionSlug": "usa-o-claude-no-desktop-ele-podia-vasculhar-sua-maquina",
+    "url": "https://diar.ia.br/p/usa-o-claude-no-desktop-ele-podia-vasculhar-sua-maquina",
+    "matchedHeadlines": [
+      "Usa o Claude no Desktop? Ele podia vasculhar sua máquina"
+    ],
+    "primarySourceUrls": [
+      "https://www.bleepingcomputer.com/news/security/anthropic-removes-claude-app-system-scanner-after-backlash/"
+    ],
+    "editionTitle": "Usa o Claude no Desktop? Ele podia vasculhar sua máquina"
+  },
+  {
+    "date": "2026-12-30",
+    "editionSlug": "anthropic-confirma-claude-coletou-dados-do-seu-pc",
+    "url": "https://diar.ia.br/p/anthropic-confirma-claude-coletou-dados-do-seu-pc",
+    "matchedHeadlines": [
+      "Anthropic confirma: Claude coletou dados do seu PC"
+    ],
+    "primarySourceUrls": [
+      "https://canaltech.com.br/inteligencia-artificial/app-do-claude-tinha-ferramenta-oculta-que-coletava-dados-do-pc-dos-usuarios/"
+    ],
+    "editionTitle": "Anthropic confirma: Claude coletou dados do seu PC"
   }
 ]

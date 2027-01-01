@@ -310,5 +310,17 @@
       "https://about.fb.com/br/news/2026/12/muse-chega-ao-brasil-conectado-as-marcas-que-fazem-parte-do-dia-a-dia-dos-brasileiros/"
     ],
     "editionTitle": "NSA e big techs alertam: a criptografia atual está em risco"
+  },
+  {
+    "date": "2026-12-31",
+    "editionSlug": "invasao-ao-google-rouba-codigo-do-gemini-4",
+    "url": "https://diar.ia.br/p/invasao-ao-google-rouba-codigo-do-gemini-4",
+    "matchedHeadlines": [
+      "Chefe da Meta chama humanos de \"estúpidos\" em áudio"
+    ],
+    "primarySourceUrls": [
+      "https://www.cnnbrasil.com.br/internacional/chefe-de-ia-da-meta-pede-desculpas-apos-descrever-humanos-como-estupidos/"
+    ],
+    "editionTitle": "Invasão ao Google rouba código do Gemini 4"
   }
 ]

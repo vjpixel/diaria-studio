@@ -267,5 +267,17 @@
       "https://oglobo.globo.com/brasil/noticia/2026/12/03/justica-condena-google-a-pagar-r-2-milhoes-por-videos-de-falsos-medicos-feitos-com-inteligencia-artificial.ghtml"
     ],
     "editionTitle": "Google é condenado por médicos falsos no YouTube"
+  },
+  {
+    "date": "2026-12-30",
+    "editionSlug": "anthropic-confirma-claude-coletou-dados-do-seu-pc",
+    "url": "https://diar.ia.br/p/anthropic-confirma-claude-coletou-dados-do-seu-pc",
+    "matchedHeadlines": [
+      "Insistiu? Chatbots largam o conselho médico seguro"
+    ],
+    "primarySourceUrls": [
+      "https://news.weill.cornell.edu/news/2026/12/ai-chatbots-abandon-safe-medical-advice-when-facing-patient-resistance"
+    ],
+    "editionTitle": "Anthropic confirma: Claude coletou dados do seu PC"
   }
 ]
