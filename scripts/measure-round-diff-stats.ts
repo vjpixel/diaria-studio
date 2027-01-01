@@ -9,7 +9,9 @@
  * `check-overnight-token-instrumentation.ts` já roda): calcula o diff
  * `git diff --numstat {base}..{head}` da rodada inteira e persiste o
  * resultado em `data/run-log.jsonl` (evento `round_diff_stats`, ver
- * `scripts/lib/round-diff-stats.ts`).
+ * `scripts/lib/round-diff-stats.ts`) e em
+ * `data/round-diff-stats/{máquina}.jsonl`, que sincroniza entre máquinas
+ * (o run-log não sincroniza, #18194).
  *
  * `{base}` é o commit-base da rodada — o coordenador grava isso no início
  * da Fase 0/1 (ex: `git rev-parse HEAD` antes do 1º dispatch); `{head}` é o
@@ -41,10 +43,10 @@
  * recusa (exit 1, nada persistido). Soma-se a `--own-shas` explícito.
  *
  * Medição repetida da mesma rodada (mesmo `--session-kind` + `--base`) substitui
- * a anterior: o run-log segue append-only, o `round-diff-stats-report` fica com
+ * a anterior: as séries seguem append-only, o `round-diff-stats-report` fica com
  * a mais recente por rodada (#15940).
  *
- * `--dry-run` calcula e imprime, mas NÃO grava no run-log.
+ * `--dry-run` calcula e imprime, mas NÃO grava nada.
  *
  * Falha ALTA (exit 1) se `--base`/`--session-kind` faltarem ou o `git diff`
  * falhar — refs de rodada são sempre locais (nunca dependem de rede/API
@@ -65,6 +67,7 @@ import { getArg, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args
 import { runCli } from "./lib/cli-exit.ts";
 import { checkIsAncestor, getDiffLineStats, getOwnCommitsDiffStats } from "./lib/diff-line-stats.ts";
 import { logEvent } from "./lib/run-log.ts";
+import { appendSharedRoundDiffStats } from "./lib/round-diff-stats-store.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import { deriveOwnShas, mergedStudioPrsFromPlan, parsePrList } from "./lib/round-own-shas.ts";
 import {
@@ -258,8 +261,20 @@ async function main(): Promise<number | void> {
   }
 
   // #17819: o git mede o checkout do cwd; o evento vai pro run-log do principal.
-  logEvent(buildRoundDiffStatsRunLogEvent(record, edition), resolveMainCheckoutRoot(cwd));
-  console.log(`${LOG_PREFIX} evento round_diff_stats persistido em data/run-log.jsonl.`);
+  const root = resolveMainCheckoutRoot(cwd);
+  if (logEvent(buildRoundDiffStatsRunLogEvent(record, edition), root)) {
+    console.log(`${LOG_PREFIX} evento round_diff_stats persistido em data/run-log.jsonl.`);
+  }
+  // #18194: o run-log não sincroniza; as outras máquinas leem deste arquivo.
+  try {
+    const path = appendSharedRoundDiffStats(record, edition, root);
+    console.log(`${LOG_PREFIX} medição gravada na série compartilhada: ${path}`);
+  } catch (e) {
+    console.warn(
+      `${LOG_PREFIX} AVISO: não gravei na série compartilhada (${(e as Error).message}); ` +
+        `o alarme e as outras máquinas não veem esta rodada.`,
+    );
+  }
 }
 
 if (isMainModule(import.meta.url)) {

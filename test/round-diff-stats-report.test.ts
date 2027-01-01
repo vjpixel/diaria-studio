@@ -118,7 +118,7 @@ describe("pendingFindingsForCheckAlarm (#10062 item 1 — execução saudável c
   it("main() não retorna antes da reconciliação no caminho saudável (guard de fonte)", () => {
     const src = readFileSync(new URL("../scripts/round-diff-stats-report.ts", import.meta.url), "utf8");
     const main = src.slice(src.indexOf("async function main"));
-    assert.match(main, /pendingFindingsForCheckAlarm\(/);
-    assert.doesNotMatch(main, /classification\.state !== "alarming"\)\s*\{[^}]*return;/);
+    assert.match(main, /planCheckAlarm\(/);
+    assert.doesNotMatch(main, /pending\.length === 0\)\s*\{[^}]*return;/);
   });
 });
