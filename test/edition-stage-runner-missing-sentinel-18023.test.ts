@@ -154,13 +154,15 @@ describe("#18023 saída 0 sem sentinela", () => {
       plan: STAGE_PLAN.filter((s) => s.stage === 2),
       nowMs: () => now,
       deadlineMs: opts.deadlineMin * 60_000,
-      execFn: ((_bin: string, _args: string[], o: { timeout?: number }) => {
-        timeouts.push(o.timeout);
+      execFn: ((_bin: string, args: string[]) => {
+        // Na repetição o comando passa pelo supervisor, e o prazo é o 2º argumento dele.
+        const limit = args[0]?.endsWith("tree-kill-exec.mjs") ? Number(args[1]) : undefined;
+        timeouts.push(limit);
         if (timeouts.length === 1) {
           now += opts.firstMin * 60_000;
           return "fim da primeira";
         }
-        now += o.timeout ?? 0;
+        now += limit ?? 0;
         throw Object.assign(new Error("spawnSync claude ETIMEDOUT"), { code: "ETIMEDOUT", status: null });
       }) as unknown as typeof import("node:child_process").execFileSync,
       assertSentinelFn: () => ({ ok: false, reason: "sentinel_missing" }),
@@ -181,11 +183,11 @@ describe("#18023 saída 0 sem sentinela", () => {
     assert.match(log, /tentativa 1 ===\nfim da primeira[\s\S]*tentativa 2 ===[\s\S]*ETIMEDOUT/);
   });
 
-  it("menos de 10 min até o prazo: não repete e cita o arquivo", () => {
+  it("abaixo do mínimo até o prazo: não repete e cita o arquivo", () => {
     const { timeouts, tail, result } = runWithDeadline({ deadlineMin: 100, firstMin: 100 - MIN_RETRY_BUDGET_MS / 60_000 + 1 });
     assert.equal(timeouts.length, 1);
     assert.equal(result.exitCode, 1);
-    assert.match(tail, /sem repetição: restam 9 min/);
+    assert.match(tail, /sem repetição: restam 6 min/);
     assert.match(tail, /fim da saída em _internal\/stage-2-sem-sentinela\.log/);
   });
 
@@ -217,19 +219,87 @@ describe("#18023 saída 0 sem sentinela", () => {
     assert.match(readFileSync(join(editionDir, "_internal", "stage-2-sem-sentinela.log"), "utf8"), /background task/);
   });
 
+  it("caso da #18023: Etapa 1 antes na mesma chamada e 5403 s na Etapa 2 ainda repete", () => {
+    // 261231: runner por volta de 15:41:40 UTC, fim da Etapa 1 às 16:02:18 (stage-status.json).
+    const stage1Ms = 1_238_000;
+    const editionDir = tmp();
+    let now = 0;
+    const calls: string[] = [];
+    let stage1Done = false;
+    const result = runEditionStages({
+      aammdd: "261231",
+      repoRootAbs: editionDir,
+      editionDir,
+      env: {},
+      resolveClaudeBin: () => "/fake/bin/claude",
+      plan: STAGE_PLAN.filter((s) => s.stage <= 2),
+      nowMs: () => now,
+      deadlineMs: 120 * 60_000,
+      execFn: ((_bin: string, args: string[]) => {
+        const prompt = args[args.length - 1];
+        calls.push(prompt.split(" ")[0]);
+        if (prompt.startsWith("/diaria-1-pesquisa")) {
+          now += stage1Ms;
+          stage1Done = true;
+        } else {
+          now += calls.length === 2 ? 5_403_000 : 279_000;
+        }
+        return "fim";
+      }) as unknown as typeof import("node:child_process").execFileSync,
+      assertSentinelFn: (_dir, stage) =>
+        (stage === 1 ? stage1Done : calls.length >= 3) ? { ok: true } : { ok: false, reason: "sentinel_missing" },
+      onProgress: () => {},
+    });
+    assert.deepEqual(calls, ["/diaria-1-pesquisa", "/diaria-2-escrita", "/diaria-2-escrita"]);
+    assert.equal(result.exitCode, 0);
+  });
+
+  it("repetição com claude: o prazo encerra também o neto do processo", { skip: process.platform === "win32" }, async () => {
+    const editionDir = tmp();
+    const first = join(editionDir, "primeira");
+    const orphan = join(editionDir, "neto-sobreviveu");
+    const bin = join(editionDir, "claude-falso.sh");
+    writeFileSync(
+      bin,
+      `#!/bin/sh\n[ -f '${first}' ] || { : > '${first}'; exit 0; }\n( /bin/sleep 4; : > '${orphan}' ) &\nwait\n`,
+      { mode: 0o755 },
+    );
+    let now = 0;
+    const deadlineMs = 60 * 60_000;
+    const result = runEditionStages({
+      aammdd: "261231",
+      repoRootAbs: editionDir,
+      editionDir,
+      env: {},
+      resolveClaudeBin: () => bin,
+      plan: STAGE_PLAN.filter((s) => s.stage === 2),
+      nowMs: () => now,
+      deadlineMs,
+      assertSentinelFn: () => ({ ok: false, reason: "sentinel_missing" }),
+      // O relógio avança depois da decisão de repetir: sobra 1,5 s de prazo real.
+      onProgress: (m) => {
+        if (m.includes("retry")) now = deadlineMs - RETRY_DEADLINE_MARGIN_MS - 1_500;
+      },
+    });
+    assert.match(result.outcomes[0].failureTail ?? "", /repetição interrompida no prazo de quem chama/);
+    await new Promise((done) => setTimeout(done, 4_000));
+    assert.equal(existsSync(orphan), false);
+  });
+
   it("o backend agy respeita um prazo menor que o teto próprio", () => {
     const seen: number[] = [];
     const exec = createAgyStageExec(
       ((_c: string, _a: string[], o: { timeout: number }) => {
         seen.push(o.timeout);
-        return JSON.stringify({ event: "result", status: "SUCCESS", response: "ok" });
+        // Forma `stream-json` que `findAgyResult` lê, como na captura real do agy (#17652).
+        return JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "ok" } });
       }) as unknown as typeof import("node:child_process").execFileSync,
       () => true,
     );
     const call = (timeout?: number) =>
       exec("claude", ["--print", "--", "/diaria-2-escrita 261231"], { ...(timeout ? { timeout } : {}) });
-    try { call(60_000); } catch { /* só o prazo interessa */ }
-    try { call(); } catch { /* idem */ }
+    call(60_000);
+    call();
     assert.deepEqual(seen, [60_000, 92 * 60_000]);
   });
 });

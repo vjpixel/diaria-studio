@@ -70,7 +70,7 @@
  *
  * **Prazo (#18177).** `--deadline-min N` (default 120, o `timeout` de 7200000 ms
  * do `/diaria-edicao`) é quanto tempo quem chama espera desde o início. A
- * repetição de um stage recebe só o que resta, e não acontece com menos de 10 min.
+ * repetição de um stage recebe só o que resta, e não acontece com menos de 7 min.
  *
  * **Backend (#17572).** `--backend agy` roda cada stage na skill `-agy` pelo
  * `agy -p` (assinatura do Google). Sem a flag: `DIARIA_EDITION_BACKEND`, depois

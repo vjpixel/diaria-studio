@@ -48,7 +48,7 @@ import {
   type CliRunMeta,
 } from "./cli-usage-json.ts";
 import { mergeModelUsage } from "./usage-breakdown.ts";
-import { BACKEND_ENV } from "./agy-stage-exec.ts";
+import { BACKEND_ENV, execWithTreeKill } from "./agy-stage-exec.ts";
 import { redactDenialSecrets } from "./redact-secrets.ts";
 import { loadDoc, saveDoc, applyUpdate, type CliRunLogEntry, type StageRow, type UpdateOpts } from "./stage-status.ts";
 import { checkStage4Pregate } from "./stage4-pregate.ts";
@@ -452,7 +452,7 @@ export function shouldRetryBackgroundWait(diagnosticText: string, rawStdout: str
 export const BACKGROUND_WAIT_MAX_ATTEMPTS = 2;
 
 /** Abaixo deste tempo até o prazo de quem chama, o stage não é repetido (#18177). */
-export const MIN_RETRY_BUDGET_MS = 10 * 60_000;
+export const MIN_RETRY_BUDGET_MS = 7 * 60_000;
 
 /** Folga entre o fim do prazo da repetição e o de quem chama, para a linha de falha sair antes do kill (#18177). */
 export const RETRY_DEADLINE_MARGIN_MS = 2 * 60_000;
@@ -1201,6 +1201,10 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
         attempt > 1 && deadlineMs !== undefined
           ? Math.max(1, Math.floor(deadlineMs - startedAt - RETRY_DEADLINE_MARGIN_MS))
           : undefined;
+      // #18177: o `timeout` do `execFileSync` só encerra o filho direto; na
+      // repetição do `claude` o supervisor encerra o grupo. O `agy` já faz isso.
+      const stageExec =
+        retryTimeoutMs !== undefined && env[BACKEND_ENV] !== "agy" ? execWithTreeKill(execFn) : execFn;
       const sessionIdArgs: string[] = [];
       if (preGate) {
         const id = randomUuidFn();
@@ -1222,7 +1226,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
       // populado em `err.stderr` quando o processo lança) — a captura aqui é
       // parcial por essa limitação da API, não por escolha; `stdio: "pipe"`
       // já custava o mesmo antes, o que muda é só usar ou não o buffer.
-      const stdout = execFn(
+      const stdout = stageExec(
         resolveClaudeBin(),
         [
           "--print",

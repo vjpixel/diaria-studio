@@ -202,7 +202,9 @@ describe("#18177 --deadline-min", () => {
   const run = (root: string, extra: string[], timeouts: (number | undefined)[]) =>
     main(["--edition", "261020", "--through", "1", ...extra], {
       execFn: asExec((...a) => {
-        timeouts.push((a[2] as { timeout?: number }).timeout);
+        // Na repetição o prazo é o 2º argumento do supervisor `tree-kill-exec.mjs`.
+        const args = a[1] as string[];
+        timeouts.push(args[0]?.endsWith("tree-kill-exec.mjs") ? Number(args[1]) : (a[2] as { timeout?: number }).timeout);
         return "fim";
       }),
       resolveClaudeBinFn: () => BIN,
