@@ -61,7 +61,7 @@ export interface ClariceSuggestion {
 }
 
 export interface SkippedSuggestion extends ClariceSuggestion {
-  reason: "ambiguous" | "not_found" | "empty_from" | "duplicate" | "invalid_shape" | ClariceNoiseReason | ClariceMarkupReason | "markup_removal_ambiguous";
+  reason: "ambiguous" | "not_found" | "empty_from" | "duplicate" | "invalid_shape" | ClariceNoiseReason | ClariceMarkupReason | "markup_removal_ambiguous" | "word-merge";
   count: number;
 }
 
@@ -143,6 +143,17 @@ export function applyClariceSuggestions(
 
     const count = countOccurrences(patched, s.from);
     if (count === 1) {
+      // Guard #18242: recusar sugestão que junta palavras separadas por espaço/pontuação.
+      // Se `from` termina com separador (espaço, vírgula, ponto, etc.) e `to` não
+      // termina com separador, o caracter que vinha depois de `from` no texto original
+      // fica colado ao final de `to`, fundindo duas palavras (ex: "funcionário, num"
+      // vira "funcionárioem"). Pular e enviar para review humano no gate.
+      const endsSep = /[ ,\.;:!?]/.test(s.from[s.from.length - 1] ?? "");
+      const toEndsSep = /[ ,\.;:!?]/.test(s.to[s.to.length - 1] ?? "");
+      if (endsSep && !toEndsSep) {
+        skipped.push({ ...s, reason: "word-merge", count });
+        continue;
+      }
       // Function-form replacement evita interpretação de $ patterns ($&, $1,
       // $`, $') no `to` — relevante se Clarice algum dia retornar correções
       // que incluam esses caracteres literais.

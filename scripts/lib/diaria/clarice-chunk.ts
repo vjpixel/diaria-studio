@@ -327,6 +327,13 @@ export function applyChunkSuggestions(
 
     // Exatamente 1 ocorrência — substituição segura. Forma-função evita interpretação
     // de $ patterns em `to`.
+    // Guard #18242: recusar sugestão que junta palavras separadas por espaço/pontuação.
+    if (/[ ,\.;:!?]/.test(from[from.length - 1] ?? "") && !/[ ,\.;:!?]/.test(to[to.length - 1] ?? "")) {
+      const reason = `sugestão funde palavras separadas por separador (${JSON.stringify(from)} → ${JSON.stringify(to)})`;
+      log(`[clarice-chunk] SKIP: ${reason}`);
+      skipped.push({ ...suggestion, reason });
+      continue;
+    }
     recordEdit(edits, currentToOriginal(text.indexOf(from), edits), from.length, to.length);
     text = text.replace(from, () => to);
     applied.push(suggestion);
