@@ -62,6 +62,8 @@ export interface WeeklySummaryPasses {
   clarice_error?: string;
   /** Sugestões da Clarice que não puderam ser aplicadas (âncora ambígua/ausente). */
   clarice_skipped?: number;
+  /** #18243: URLs cujos resumos contêm referências relativas (ontem/hoje/etc.). */
+  clarice_relative_refs?: string[];
 }
 
 export interface WeeklySummariesFile {

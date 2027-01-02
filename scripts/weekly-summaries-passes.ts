@@ -229,6 +229,8 @@ export function applyClarice(
   requireHumanized(data);
   let applied = 0;
   let skipped = 0;
+  const relativeRefs: string[] = [];
+  const relativeRefPattern = /(?:ontem|hoje|amanhã|trouxemos|na edição anterior|no passado|no próximo)/i;
   for (const it of data.items) {
     if (isFinalized(it)) continue; // #11110: já corrigido numa rodada anterior
     const base = it.summary_humanized as string;
@@ -236,11 +238,17 @@ export function applyClarice(
     const r = applyClariceSuggestions(base, suggestions);
     it.summary = r.patched.trim();
     it.summary_clarice = it.summary;
+    // Guard #18243: detectar referências relativas ao texto gerado
+    if (relativeRefPattern.test(it.summary)) {
+      relativeRefs.push(it.url);
+    }
     applied += r.applied.length;
     skipped += r.skipped.length;
   }
   data.passes = { ...data.passes, humanizador: "ok", clarice: "ok", clarice_via: via, clarice_skipped: skipped };
   delete data.passes.clarice_error;
+  // Registrar URLs com referências relativas para o gate reportar
+  data.passes.clarice_relative_refs = relativeRefs;
   return { applied, skipped };
 }
 
