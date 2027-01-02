@@ -145,6 +145,7 @@ import { verifyReativarToken } from "../../../scripts/lib/shared/reativar-token.
 import { REATIVAR_CONFIRMOU_VIA_VALUE } from "../../../scripts/lib/shared/reativar-confirmou-via.ts"; // #8438
 import { PAGE_URL as CONFIRMADO_PAGE_URL, VIA_BREVO } from "../../../scripts/lib/shared/confirmado-page.ts"; // #8539
 import { checkKvRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts"; // #16372
+import { logKitDiscardedFields } from "../../../scripts/lib/shared/kit-warnings.ts"; // #18232
 
 export interface Env {
   /** #16372: contadores de pedidos SEM token (por IP e por hora). Declarado no
@@ -896,6 +897,7 @@ export async function activateSubscriptionKit(
     );
     return { ok: false, status: res.status, reason: "beehiiv_error" };
   }
+  await logKitDiscardedFields(res, fields, "[reativar]");
 
   // #7723: vincula ao designer form — é o vínculo que dispara o e-mail de
   // confirmação. Só quando o assinante nasceu `inactive` por este caminho.
