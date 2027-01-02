@@ -21,7 +21,7 @@ const assinantes = [
 describe("gravação do voto de frequência no Kit (#16510)", () => {
   it("vale a edição mais recente, indefinido é limpo e apagado do Kit é contado", () => {
     const p = planejarGravacao(votos, assinantes, semEsquecidos);
-    assert.deepEqual(p.votantes, [{ id: 1, valor: "uma-vez-por-semana", gravar: true }]);
+    assert.deepEqual(p.votantes, [{ id: 1, valor: "uma-vez-por-semana" }]);
     assert.deepEqual(p.limpar, [3]);
     assert.equal(p.foraDoKit["todo-dia"], 1);
     assert.equal(p.sobras, 0);
@@ -50,7 +50,7 @@ describe("gravação do voto de frequência no Kit (#16510)", () => {
       ],
       semEsquecidos,
     );
-    assert.deepEqual(plano.votantes, [{ id: 1, valor: "uma-vez-por-semana", gravar: false }]);
+    assert.deepEqual(plano.votantes, [{ id: 1, valor: "uma-vez-por-semana" }]);
     assert.equal(plano.sobras, 1);
     const r = await gravarEConferir(plano, {
       patch: async () => assert.fail("não devia gravar"),
@@ -74,6 +74,18 @@ describe("gravação do voto de frequência no Kit (#16510)", () => {
     const falha = await gravarEConferir(plano, { patch: async () => {}, ler });
     assert.equal(falha.divergentes, 1);
     assert.equal(falha.confere, false);
+  });
+
+  it("votante com a listagem defasada e outro valor na leitura por ID recebe PATCH (#18233)", async () => {
+    const plano = planejarGravacao(votos, [{ id: 1, email_address: "a@x.com", fields: { [F]: "uma-vez-por-semana" } }], semEsquecidos);
+    const kit = new Map<number, string>([[1, "todo-dia"]]);
+    const r = await gravarEConferir(plano, {
+      patch: async (id, v) => void kit.set(id, v),
+      ler: async (id) => kit.get(id) ?? "",
+    });
+    assert.equal(kit.get(1), "uma-vez-por-semana");
+    assert.equal(r.gravados, 1);
+    assert.equal(r.divergentes, 0);
   });
 
   it("indefinido já vazio na leitura por ID não recebe PATCH (#18224)", async () => {

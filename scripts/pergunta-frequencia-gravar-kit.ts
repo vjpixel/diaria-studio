@@ -6,8 +6,8 @@
  *
  * Sem `--push` é ensaio (só leitura). Os votos vêm da mesma coleta de
  * `pergunta-frequencia-resultado.ts`; indefinido fica com o campo vazio. A
- * listagem do Kit serve `fields` defasado, então todo indefinido é lido por ID
- * antes de limpar (#18224). Depois de gravar, relê cada votante por ID e compara
+ * listagem do Kit serve `fields` defasado, então votante e indefinido são lidos
+ * por ID antes de gravar ou limpar (#18224, #18233). Depois relê cada um e compara
  * o total por opção com a apuração: diferença sai com exit 1. A saída tem só
  * contagens.
  */
@@ -49,8 +49,8 @@ export interface AssinanteKit {
 export interface Plano {
   /** Apurados com opção (inclui quem não está mais no Kit). */
   apurado: Record<string, number>;
-  /** Um por assinante com opção; `gravar` falso = o campo já confere. */
-  votantes: { id: number; valor: string; gravar: boolean }[];
+  /** Um por assinante com opção; a leitura por ID decide se há o que gravar (#18233). */
+  votantes: { id: number; valor: string }[];
   /** Todos os indefinidos que o Kit lista; a leitura por ID decide se há o que esvaziar (#18224). */
   limpar: number[];
   /** Votantes com opção que o Kit não lista (apagados) ou que pediram exclusão. */
@@ -73,11 +73,10 @@ export function planejarGravacao(
   for (const [email, voto] of votos) {
     if (voto !== "indefinido") plano.apurado[voto]++;
     const a = porEmail.get(email);
-    const atual = (a?.fields?.[FREQUENCIA_KIT_FIELD] ?? "").trim();
     if (voto === "indefinido") {
       if (a) plano.limpar.push(a.id);
     } else if (!a) plano.foraDoKit[voto]++;
-    else plano.votantes.push({ id: a.id, valor: voto, gravar: atual !== voto });
+    else plano.votantes.push({ id: a.id, valor: voto });
   }
   for (const [email, a] of porEmail) {
     if (!votos.has(email) && (a.fields?.[FREQUENCIA_KIT_FIELD] ?? "").trim()) plano.sobras++;
@@ -93,7 +92,12 @@ export interface GravacaoDeps {
 
 /** Grava o plano e relê; `conferido` conta o que o Kit devolveu por opção. */
 export async function gravarEConferir(plano: Plano, deps: GravacaoDeps) {
-  for (const v of plano.votantes) if (v.gravar) await deps.patch(v.id, v.valor);
+  let gravados = 0;
+  for (const v of plano.votantes) {
+    if ((await deps.ler(v.id)) === v.valor) continue;
+    await deps.patch(v.id, v.valor);
+    gravados++;
+  }
   const limpos: number[] = [];
   for (const id of plano.limpar) {
     if (!(await deps.ler(id))) continue;
@@ -112,7 +116,7 @@ export async function gravarEConferir(plano: Plano, deps: GravacaoDeps) {
     divergentes === 0 &&
     plano.sobras === 0 &&
     Object.keys(plano.apurado).every((k) => conferido[k] === plano.apurado[k]);
-  return { conferido, divergentes, limpos: limpos.length, confere };
+  return { conferido, divergentes, gravados, limpos: limpos.length, confere };
 }
 
 async function main(): Promise<void> {
@@ -140,7 +144,7 @@ async function main(): Promise<void> {
   const plano = planejarGravacao(votoPorPessoa(broadcasts), await listAllKitSubscribers(kit.config, { status: "all" }));
   console.log(`apurado: ${JSON.stringify(plano.apurado)}`);
   console.log(
-    `a gravar: ${plano.votantes.filter((v) => v.gravar).length} | indefinidos no Kit (--push lê por ID e limpa): ${plano.limpar.length} | ` +
+    `votantes no Kit (--push lê por ID e grava): ${plano.votantes.length} | indefinidos no Kit (--push lê por ID e limpa): ${plano.limpar.length} | ` +
       `fora do Kit: ${JSON.stringify(plano.foraDoKit)} | campo preenchido sem voto: ${plano.sobras}`,
   );
 
@@ -166,7 +170,7 @@ async function main(): Promise<void> {
       return ((await getSubscriberById(id, kit.config)).fields?.[FREQUENCIA_KIT_FIELD] ?? "").trim();
     },
   });
-  console.log(`lido no Kit: ${JSON.stringify(r.conferido)} | limpos: ${r.limpos} | divergentes: ${r.divergentes}`);
+  console.log(`lido no Kit: ${JSON.stringify(r.conferido)} | gravados: ${r.gravados} | limpos: ${r.limpos} | divergentes: ${r.divergentes}`);
   console.log(
     r.confere
       ? "confere com a apuração."
