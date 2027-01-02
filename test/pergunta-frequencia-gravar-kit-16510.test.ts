@@ -59,4 +59,27 @@ describe("gravação do voto de frequência no Kit (#16510)", () => {
     assert.equal(r.divergentes, 0);
     assert.equal(r.confere, false);
   });
+
+  // `fields` defasado na listagem: #6425, docstring de listAllKitSubscribers (scripts/lib/kit-subscribers.ts).
+  it("indefinido vazio na listagem e preenchido na leitura por ID é limpo (#18224)", async () => {
+    const plano = planejarGravacao(votos, [{ id: 3, email_address: "c@x.com", fields: { [F]: null } }], semEsquecidos);
+    assert.deepEqual(plano.limpar, [3]);
+    const kit = new Map<number, string>([[3, "todo-dia"]]);
+    const ler = async (id: number) => kit.get(id) ?? "";
+    const r = await gravarEConferir(plano, { patch: async (id, v) => void kit.set(id, v), ler });
+    assert.equal(kit.get(3), "");
+    assert.equal(r.limpos, 1);
+    assert.equal(r.divergentes, 0);
+    kit.set(3, "todo-dia");
+    const falha = await gravarEConferir(plano, { patch: async () => {}, ler });
+    assert.equal(falha.divergentes, 1);
+    assert.equal(falha.confere, false);
+  });
+
+  it("indefinido já vazio na leitura por ID não recebe PATCH (#18224)", async () => {
+    const plano = planejarGravacao(votos, [{ id: 3, email_address: "c@x.com", fields: { [F]: "os-dois" } }], semEsquecidos);
+    const r = await gravarEConferir(plano, { patch: async () => assert.fail("não devia gravar"), ler: async () => "" });
+    assert.equal(r.limpos, 0);
+    assert.equal(r.divergentes, 0);
+  });
 });
