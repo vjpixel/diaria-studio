@@ -18,7 +18,7 @@ import {
   verificarDoiForm,
   mensagemDoiFormInvalido,
   KIT_SYSTEM_FORM_IDS,
-} from "../workers/poll/src/doi-form-guard-7723.ts";
+} from "../scripts/lib/shared/kit-doi.ts";
 
 test("id ausente ou vazio: veredito 'ausente' (comportamento do #6565, preservado)", () => {
   for (const v of [undefined, "", "   "]) {

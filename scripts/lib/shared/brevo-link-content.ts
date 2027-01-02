@@ -1,6 +1,6 @@
 // #4053: classificador de URL→conteúdo, puro e sem I/O.
-// #13994: movido de `workers/brevo-dashboard/src/link-content.ts` (que agora
-// só reexporta) para `scripts/lib/shared/`, onde a mensal também o consome.
+// #13994: veio do Worker `brevo-dashboard` para `scripts/lib/shared/`, onde a
+// mensal também o consome.
 //
 // Motivação: as tabelas "Links mais clicados" (drill-down por campanha e
 // agregado do período) indexavam por URL completa ou por origin — nenhuma

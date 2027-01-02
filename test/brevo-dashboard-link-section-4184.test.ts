@@ -58,7 +58,7 @@ import {
   parsePrioritizedUrlTitles,
   buildLinkTitleMap,
 } from "../scripts/lib/mensal/monthly-link-sections.ts";
-import { classifyLinkContent } from "../workers/brevo-dashboard/src/link-content.ts";
+import { classifyLinkContent } from "../scripts/lib/shared/brevo-link-content.ts";
 import { discoverCyclesWithPrioritized } from "../scripts/push-link-sections-kv.ts";
 import { makeTrackedKvNamespace } from "./_helpers/make-tracked-kv.ts";
 

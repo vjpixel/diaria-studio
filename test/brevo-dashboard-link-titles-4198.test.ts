@@ -66,7 +66,7 @@ import {
   type BrevoLinksStats,
 } from "../workers/brevo-dashboard/src/index.ts";
 import { loadLinkTitleMapForCycle } from "../scripts/lib/mensal/monthly-link-sections.ts";
-import { classifyLinkContent } from "../workers/brevo-dashboard/src/link-content.ts";
+import { classifyLinkContent } from "../scripts/lib/shared/brevo-link-content.ts";
 import { makeTrackedKvNamespace } from "./_helpers/make-tracked-kv.ts";
 
 // ─── loadLinkTitleMapForCycle (fail-soft I/O wrapper) ──────────────────────

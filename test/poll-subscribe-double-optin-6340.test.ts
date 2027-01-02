@@ -130,15 +130,9 @@ describe("optin-flag-6340.ts — flag de rollout (#6340)", () => {
   // caminho de confirmação — deixá-lo como estava faria o teste proibir
   // justamente a conclusão do rollout que ele existia para acompanhar.
   it("enabledForWorkers cobre os 3 workers que criam assinante (#7723)", async () => {
-    const { DOUBLE_OPT_IN_FLAG } = await import("../workers/poll/src/optin-flag-6340.ts");
+    const { DOUBLE_OPT_IN_FLAG } = await import("../scripts/lib/shared/kit-doi.ts");
     assert.deepEqual([...DOUBLE_OPT_IN_FLAG.enabledForWorkers].sort(), ["cursos", "poll", "reativar"]);
     assert.equal(DOUBLE_OPT_IN_FLAG.createState, "inactive");
     assert.equal(DOUBLE_OPT_IN_FLAG.scopeExcludesLegacyBase, true, "base já ativa nunca é reconfirmada retroativamente");
-  });
-
-  it("a flag vive num lugar só — os 3 workers leem a MESMA fonte (#7723)", async () => {
-    const viaPoll = (await import("../workers/poll/src/optin-flag-6340.ts")).DOUBLE_OPT_IN_FLAG;
-    const viaShared = (await import("../scripts/lib/shared/kit-doi.ts")).DOUBLE_OPT_IN_FLAG;
-    assert.equal(viaPoll, viaShared, "o shim do poll tem que re-exportar, não copiar — cópia é como um worker fica para trás em silêncio");
   });
 });

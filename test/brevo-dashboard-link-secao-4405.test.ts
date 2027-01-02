@@ -60,7 +60,7 @@ import {
   type LinkSectionMap,
   type AggregatedLinkRow,
 } from "../workers/brevo-dashboard/src/index.ts";
-import { classifyNonEditorialLinkSection, classifyLinkContent } from "../workers/brevo-dashboard/src/link-content.ts";
+import { classifyNonEditorialLinkSection, classifyLinkContent } from "../scripts/lib/shared/brevo-link-content.ts";
 import {
   applyRelinkedContentAliases,
   applyRelinkedTitleAliases,

@@ -192,7 +192,7 @@ function splitRecognizedSectionBodies(markdown: string): Array<{ section: LinkSe
  * arquivo. Uma mesma URL pode aparecer em mais de uma seção (ex: mesmo link
  * citado no Radar E num destaque, #4184) — merge/precedência ficam a cargo
  * do caller (`buildLinkSectionMap` abaixo, ou a resolução de exibição em
- * `workers/brevo-dashboard/src/link-section.ts`).
+ * `scripts/lib/shared/brevo-link-section.ts`).
  *
  * Pura, nunca lança — markdown malformado/seção ausente só resulta em menos
  * entradas (array vazio para a seção não encontrada).

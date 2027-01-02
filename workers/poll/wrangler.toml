@@ -196,7 +196,7 @@ KIT_ORIGEM_FBP_FIELD = "origem_fbp"
 # (`format: null`), sem página de edição e sem o toggle "Send confirmation
 # email" — apontar pra ele deixou o DOI mudo de 26/08 a 09/09/2026, porque o
 # vínculo responde 201 do mesmo jeito. `verificarDoiForm`
-# (workers/poll/src/doi-form-guard-7723.ts) recusa ids de sistema e faz o
+# (scripts/lib/shared/kit-doi.ts) recusa ids de sistema e faz o
 # cadastro nascer "active", de propósito (#6565): "inactive" sem caminho de
 # confirmação prende o assinante pra sempre.
 #
