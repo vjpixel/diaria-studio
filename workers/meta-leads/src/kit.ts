@@ -26,6 +26,7 @@
  */
 import { applyKitSignupOriginField } from "../../../scripts/lib/shared/kit-signup-origin.ts";
 import { redactPii } from "../../../scripts/lib/shared/redact-pii.ts";
+import { logKitDiscardedFields } from "../../../scripts/lib/shared/kit-warnings.ts"; // #18227
 
 export interface Env {
   KIT_API_KEY?: string;
@@ -96,7 +97,10 @@ export async function createKitSubscriberFromLead(
   }
   // 200 (upsert de e-mail já existente) e 201 (criação) são ambos sucesso —
   // mesma idempotência documentada em `subscribeToKit` (workers/poll).
-  if (res.ok) return { ok: true, status: res.status };
+  if (res.ok) {
+    await logKitDiscardedFields(res, fields, "[meta-leads]");
+    return { ok: true, status: res.status };
+  }
   const bodyText = await res.text().catch(() => "<unreadable>");
   return {
     ok: false,

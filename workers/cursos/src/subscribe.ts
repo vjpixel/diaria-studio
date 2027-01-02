@@ -34,6 +34,7 @@ import {
 } from "../../../scripts/lib/shared/meta-capi.ts"; // #5504, #7776, #8388, #8572, #10230, #8543, #10393
 import { resolveVisitorId, warnExternalIdFieldMissingOnce } from "../../../scripts/lib/shared/visitor-id.ts"; // #8978
 import { applyKitSignupOriginField } from "../../../scripts/lib/shared/kit-signup-origin.ts"; // #6048
+import { logKitDiscardedFields } from "../../../scripts/lib/shared/kit-warnings.ts"; // #18227
 import { isAllowedClientUtmSource, resolveOrigemPagaWithClickIdFallback } from "../../../scripts/lib/shared/client-utm-allowlist.ts"; // #7535 (Camada 1), #8553
 import { isNewKitSubscriber, resolveKitCreateState, vincularKitDoiForm, extrairSubscriberId, mensagemSubscriberIdAusente } from "../../../scripts/lib/shared/kit-doi.ts"; // #7723
 import { isBotSignup, isDirectSignupCountry, signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548/#16560
@@ -407,6 +408,7 @@ async function subscribeToKit(
   // 200 (upsert de e-mail já existente) e 201 (criação) são ambos sucesso —
   // mesma idempotência documentada em subscribeToKit do worker poll.
   if (res.ok) {
+    await logKitDiscardedFields(res, fields, "[cursos]");
     // #7723: só vincula quando o assinante de fato nasceu `inactive` por este
     // caminho — nunca quando `createState === "active"` (worker fora do
     // rollout, ou form inutilizável), mesmo com KIT_DOI_FORM_ID configurado
