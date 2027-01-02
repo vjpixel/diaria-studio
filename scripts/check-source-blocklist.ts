@@ -29,8 +29,8 @@ import { filterSources, type Source } from "./lib/aggregator-blocklist.ts";
 import { parseArgs, isMainModule, refuseDryRunEntrypoint } from "./lib/cli-args.ts";
 refuseDryRunEntrypoint(import.meta.url, "check-source-blocklist.ts"); // #17821
 
-function main(): void {
-  const { values } = parseArgs(process.argv.slice(2));
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const { values } = parseArgs(argv);
   const inPath = values["in"];
   const outPath = values["out"];
 

@@ -31,6 +31,7 @@
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseArgs } from "./lib/cli-args.ts";
 import { asRunMain, fatalAsExit2, runCliInProcess } from "./lib/cli-in-process.ts";
 import { recordScriptUsage } from "./lib/script-usage.ts";
 import { registerInProcessHandler } from "./lib/stage-run-inprocess.ts";
@@ -39,6 +40,12 @@ import { runApplySameFactRemovalCli } from "./apply-same-fact-removal.ts";
 import { main as dedupEvergreenBucketsMain } from "./dedup-evergreen-buckets.ts";
 import { main as dedupIntraEditionMain } from "./dedup-intra-edition.ts";
 import { main as applyStage2CapsMain } from "./apply-stage2-caps.ts";
+import { main as assembleResearchPoolMain } from "./assemble-research-pool.ts";
+import { main as checkPromotedDedupMain } from "./check-promoted-dedup.ts";
+import { main as checkSourceBlocklistMain } from "./check-source-blocklist.ts";
+import { main as enrichPrimarySourceMain } from "./enrich-primary-source.ts";
+import { main as filterDateWindowMain } from "./filter-date-window.ts";
+import { main as reviewHighlightSourceMain } from "./review-highlight-source.ts";
 import { main as clariceDiffMain } from "./clarice-diff.ts";
 import { main as checkHumanizerSocialMain } from "./check-humanizer-social.ts";
 import { main as deriveEditorRequestsMain } from "./derive-editor-requests.ts";
@@ -157,6 +164,12 @@ export const STAGE2_LOCAL_CLIS: Record<string, (argv: string[]) => void> = {
 export const STAGE1_LOCAL_CLIS: Record<string, (argv: string[]) => unknown> = {
   "scripts/apply-gate-edits.ts": applyGateEditsMain,
   "scripts/apply-same-fact-removal.ts": asRunMain(runApplySameFactRemovalCli),
+  "scripts/assemble-research-pool.ts": assembleResearchPoolMain,
+  "scripts/check-promoted-dedup.ts": checkPromotedDedupMain,
+  "scripts/check-source-blocklist.ts": checkSourceBlocklistMain,
+  "scripts/enrich-primary-source.ts": enrichPrimarySourceMain,
+  "scripts/filter-date-window.ts": filterDateWindowMain,
+  "scripts/review-highlight-source.ts": reviewHighlightSourceMain,
   "scripts/dedup-evergreen-buckets.ts": dedupEvergreenBucketsMain,
   "scripts/dedup-intra-edition.ts": dedupIntraEditionMain,
   "scripts/derive-editor-requests.ts": deriveEditorRequestsMain,
@@ -188,7 +201,11 @@ export function registerStage2LocalClisInProcess(record: (moduleUrl: string) => 
 
 export function registerStage1LocalClisInProcess(record: (moduleUrl: string) => void = recordScriptUsage): void {
   for (const [script, cli] of Object.entries(STAGE1_LOCAL_CLIS)) {
-    registerInProcessHandler(script, localCliHandler(script, cli, record));
+    const handler = localCliHandler(script, cli, record);
+    // sem `--in` o blocklist lê o stdin, que in-process é o do runner
+    registerInProcessHandler(script, script === "scripts/check-source-blocklist.ts"
+      ? (argv, rootDir) => (parseArgs(argv).values["in"] ? handler(argv, rootDir) : undefined)
+      : handler);
   }
 }
 

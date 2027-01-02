@@ -84,8 +84,8 @@ function parseCliArgs(argv: string[]) {
   return { inputPath, outputPath: outputPath || inputPath };
 }
 
-function main() {
-  const { inputPath, outputPath } = parseCliArgs(process.argv.slice(2));
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const { inputPath, outputPath } = parseCliArgs(argv);
   const input: Categorized = JSON.parse(readFileSync(inputPath, "utf8"));
   const { output, flagged } = enrichPrimarySource(input);
   writeFileSync(outputPath, JSON.stringify(output, null, 2), "utf8");

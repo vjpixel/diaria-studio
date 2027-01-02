@@ -113,9 +113,9 @@ interface ApprovedShape {
   [k: string]: unknown;
 }
 
-function main(): void {
+export function main(argv: string[] = process.argv.slice(2)): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const { values } = parseCliArgs(process.argv.slice(2));
+  const { values } = parseCliArgs(argv);
   const approvedArg = values["approved"];
   if (!approvedArg) {
     console.error("Uso: review-highlight-source.ts --approved <01-approved.json>");
