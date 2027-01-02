@@ -522,3 +522,22 @@ describe("applyChunkSuggestions: offset deslocado por apply anterior (#15810)", 
   });
 });
 
+
+describe("applyChunkSuggestions — guard word-merge (#18242)", () => {
+  const text = "A brecha veio da credencial de um funcionário, num ambiente de testes.";
+  const chunk: TextChunk = { text, startOffset: 0 };
+
+  it("from termina em separador e to não: pula", () => {
+    const result = applyChunkSuggestions(chunk, [{ from: "funcionário, ", to: "funcionárioem" }], () => {});
+    assert.equal(result.text, text);
+    assert.equal(result.applied.length, 0);
+    assert.equal(result.skipped.length, 1);
+    assert.match(result.skipped[0].reason, /funde palavras/);
+  });
+
+  it("controle: from e to terminam em separador: aplica", () => {
+    const result = applyChunkSuggestions(chunk, [{ from: "funcionário, ", to: "funcionário em " }], () => {});
+    assert.equal(result.text, "A brecha veio da credencial de um funcionário em num ambiente de testes.");
+    assert.equal(result.skipped.length, 0);
+  });
+});
