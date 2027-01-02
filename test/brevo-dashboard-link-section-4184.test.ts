@@ -11,7 +11,7 @@
  *    (não lê data/ em tempo de teste) — inclusive o cabeçalho com sufixo
  *    parentético do 2604-05 (`## Outras Notícias (8 destaques standalone)`).
  *  - resolveLinkSection / formatLinkSectionCell / mergeLinkSectionMaps /
- *    normalizeLinkSectionMap (workers/brevo-dashboard/src/link-section.ts).
+ *    normalizeLinkSectionMap (scripts/lib/shared/brevo-link-section.ts).
  *  - collectMonthlyLinkCycles (sections-core.ts).
  *  - Integração: renderLinksSection / renderAggregatedLinksSection exibem a
  *    seção correta; fallback para conteúdo sem seção mapeada; precedência

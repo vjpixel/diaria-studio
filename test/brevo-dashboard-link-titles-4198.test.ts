@@ -34,7 +34,7 @@
  *    #4184/#4218), já que `loadLinkTitleMapForCycle` é só
  *    `buildLinkTitleMap(parsePrioritizedUrlTitles(fs.readFileSync(...)))` com
  *    1 try/catch em volta.
- *  - normalizeLinkTitleMap / mergeLinkTitleMaps (workers/brevo-dashboard/src/link-section.ts).
+ *  - normalizeLinkTitleMap / mergeLinkTitleMaps (scripts/lib/shared/brevo-link-section.ts).
  *  - linkTitlesKvKey (workers/brevo-dashboard/src/types.ts).
  *  - readLinkTitlesByCycle (workers/brevo-dashboard/src/brevo-api.ts) — KV mock,
  *    mesmo padrão de teste que cobre readLinkSectionsByCycle indiretamente.
