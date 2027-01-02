@@ -320,8 +320,8 @@ function parseArgs(argv: string[]): {
   return { categorized, pastEditions, urlWindowDays };
 }
 
-if (isMainModule(import.meta.url)) {
-  const args = parseArgs(process.argv.slice(2));
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgs(argv);
 
   if (!existsSync(args.categorized)) {
     console.error(
@@ -368,4 +368,8 @@ if (isMainModule(import.meta.url)) {
       checked: result.checked,
     }) + "\n",
   );
+}
+
+if (isMainModule(import.meta.url)) {
+  main();
 }

@@ -326,7 +326,7 @@ function parseArgs(argv: string[]) {
   let windowDays = DEFAULT_WINDOW_DAYS;
   let out = "";
 
-  for (let i = 2; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
       case "--articles":
         articles = argv[++i];
@@ -356,14 +356,14 @@ function parseArgs(argv: string[]) {
   return { articles, editionDate, anchorDate, windowDays, out };
 }
 
-function main() {
+export function main(argv: string[] = process.argv.slice(2)): void {
   const {
     articles: articlesPath,
     editionDate,
     anchorDate: anchorArg,
     windowDays,
     out,
-  } = parseArgs(process.argv);
+  } = parseArgs(argv);
 
   const anchorDate = anchorArg || todayUtcIso();
   const input: CategorizedInput = JSON.parse(readFileSync(articlesPath, "utf8"));

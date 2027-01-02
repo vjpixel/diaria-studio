@@ -239,7 +239,11 @@ test("handlers em sequência não deixam estado global para o próximo", (t) => 
   const before = snapshot();
   // cada um falha (uso/arquivo ausente), o pior caso para process.exit/exitCode
   for (const script of Object.keys(STAGE1_LOCAL_CLIS)) {
-    const args = script.endsWith("list-active-sources.ts") ? ["--sources", join(dir, "nada.md")] : [];
+    const args = script.endsWith("list-active-sources.ts")
+      ? ["--sources", join(dir, "nada.md")]
+      : script.endsWith("check-source-blocklist.ts")
+        ? ["--in", join(dir, "nada.json")]
+        : [];
     assert.ok(tryStageRunInProcess(script, args, REPO), `${script} deveria rodar in-process`);
   }
   assert.ok(tryStageRunInProcess(INVARIANTS_SCRIPT, ["--stage", "1"], REPO));
@@ -462,4 +466,127 @@ test("merge-scored-chunks: in-process == spawn (grava, chunk pendente, JSON inv�
   assert.equal(equivalent(script, args, dir, { ...files, "scored-chunk-0.json": "{" }).result.code, 2);
   assert.equal(equivalentCrash(script, args, dir, { ...files, "pool.json": "{" }, /SyntaxError/).code, 1);
   assert.equal(equivalent(script, [], dir, {}).result.code, 1);
+});
+
+test("check-source-blocklist: in-process == spawn (--out, stdout, formato inválido e ausente)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/check-source-blocklist.ts";
+  const input = join(dir, "all-sources.json");
+  const files = {
+    "all-sources.json": JSON.stringify([
+      { name: "Alfa", url: "https://example.com/a" },
+      { name: "Agregador", url: "https://flipboard.com/x" },
+    ]),
+  };
+  const ok = equivalent(script, ["--in", input, "--out", join(dir, "sources-kept-skipped.json")], dir, files);
+  assert.equal(ok.result.code, 0);
+  assert.match(ok.result.stderr, /1 kept, 1 skipped/, "a fixture precisa exercitar o filtro");
+  assert.ok(ok.files["sources-kept-skipped.json"]);
+  assert.match(equivalent(script, ["--in", input], dir, files).result.stdout, /Agregador/);
+  assert.equal(equivalent(script, ["--in", input], dir, { "all-sources.json": "{}" }).result.code, 2);
+  assert.equal(equivalentCrash(script, ["--in", input], dir, {}, /ENOENT/).code, 1);
+});
+
+test("check-source-blocklist sem --in segue por spawn (lê stdin)", () => {
+  for (const args of [[], ["--in"], ["--out", "x.json"]]) {
+    assert.equal(tryStageRunInProcess("scripts/check-source-blocklist.ts", args, REPO), undefined, args.join(" "));
+  }
+});
+
+test("assemble-research-pool: in-process == spawn (grava, merge no resume, inválido, ausente e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/assemble-research-pool.ts";
+  const args = ["--runs", join(dir, "researcher-results.json"), "--out", join(dir, "tmp-articles-raw.json")];
+  const files = {
+    "researcher-results.json": JSON.stringify([
+      { source: "f1", outcome: "ok", articles: [article("https://example.com/a"), article("https://example.com/b")] },
+      { source: "f2", outcome: "fail", articles: [article("https://example.com/c")] },
+    ]),
+  };
+  const ok = equivalent(script, args, dir, files);
+  assert.equal(ok.result.code, 0);
+  assert.match(ok.result.stdout, /"injected":2/, "a fixture precisa exercitar a escrita");
+  const resume = equivalent(script, args, dir, {
+    ...files,
+    "tmp-articles-raw.json": JSON.stringify([article("https://example.com/a")]),
+  });
+  assert.match(resume.result.stdout, /"already_in_pool":1/);
+  assert.equal(equivalent(script, args, dir, { "researcher-results.json": "{}" }).result.code, 1);
+  assert.equal(equivalent(script, args, dir, { "researcher-results.json": "{" }).result.code, 1);
+  assert.equal(equivalent(script, args, dir, {}).result.code, 1);
+  assert.equal(equivalent(script, [], dir, {}).result.code, 1);
+});
+
+test("enrich-primary-source: in-process == spawn (sinaliza, sem radar, JSON inválido e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/enrich-primary-source.ts";
+  const file = join(dir, "tmp-categorized.json");
+  const launch = article("https://example.com/n", { title: "OpenAI lança o GPT-9", category: "noticias" });
+  const ok = equivalent(script, ["--in", file], dir, { "tmp-categorized.json": JSON.stringify({ radar: [launch] }) });
+  assert.equal(ok.result.code, 0);
+  assert.match(ok.result.stderr, /1\/1/, "a fixture precisa exercitar a sinalização");
+  assert.match(ok.files["tmp-categorized.json"], /launch_candidate/);
+  assert.equal(equivalent(script, ["--in", file], dir, { "tmp-categorized.json": "{}" }).result.code, 0);
+  assert.equal(equivalentCrash(script, ["--in", file], dir, { "tmp-categorized.json": "{" }, /SyntaxError/).code, 1);
+  assert.equal(equivalent(script, [], dir, {}).result.code, 1);
+});
+
+test("check-promoted-dedup: in-process == spawn (rebaixa, sem repetição, sem histórico, ausente e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/check-promoted-dedup.ts";
+  const rel = "editions/261231/_internal/tmp-categorized.json";
+  const args = ["--categorized", join(dir, rel), "--past-editions", join(dir, "past-editions.md")];
+  const official = "https://openai.com/index/a";
+  const promoted = JSON.stringify({
+    lancamento: [article(official, { primary_source_substituted: { from: "https://example.com/n", to: official } })],
+    radar: [],
+  });
+  const past = (url: string) => `## 2026-12-30\n\nLinks usados:\n- ${url}\n`;
+  const demoted = equivalent(script, args, dir, { [rel]: promoted, "past-editions.md": past(official) });
+  assert.equal(demoted.result.code, 0);
+  assert.match(demoted.result.stdout, /"url_to"/, "a fixture precisa exercitar o rebaixamento");
+  const kept = equivalent(script, args, dir, { [rel]: promoted, "past-editions.md": past("https://example.org/z") });
+  assert.match(kept.result.stdout, /"demoted":\[\]/);
+  assert.equal(equivalentCrash(script, args, dir, { [rel]: promoted }, /past-editions/).code, 1);
+  assert.equal(equivalent(script, args, dir, {}).result.code, 1);
+  assert.equal(equivalent(script, [...args, "--url-window-days", "0"], dir, {}).result.code, 1);
+  assert.equal(equivalent(script, [], dir, {}).result.code, 1);
+});
+
+test("filter-date-window: in-process == spawn (--out, stdout, JSON inválido e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/filter-date-window.ts";
+  const input = join(dir, "tmp-clustered.json");
+  const args = ["--articles", input, "--anchor-date", "2026-12-31", "--edition-date", "2026-12-31", "--window-days", "4"];
+  const files = {
+    "tmp-clustered.json": JSON.stringify({
+      lancamento: [],
+      radar: [article("https://example.com/novo", { date: "2026-12-30" }), article("https://example.com/velho", { date: "2026-11-01" })],
+      use_melhor: [],
+      video: [],
+    }),
+  };
+  const ok = equivalent(script, [...args, "--out", join(dir, "tmp-filtered.json")], dir, files);
+  assert.equal(ok.result.code, 0);
+  assert.match(ok.result.stderr, /1 kept, 1 removed/, "a fixture precisa exercitar a remoção");
+  assert.ok(ok.files["tmp-filtered.json"]);
+  assert.match(equivalent(script, args, dir, files).result.stdout, /"cutoff"/);
+  assert.equal(equivalentCrash(script, args, dir, { "tmp-clustered.json": "{" }, /SyntaxError/).code, 1);
+  assert.equal(equivalent(script, [], dir, {}).result.code, 1);
+});
+
+test("review-highlight-source: in-process == spawn (flag, limpo, JSON inválido, ausente e uso)", (t) => {
+  const dir = tmp(t);
+  const script = "scripts/review-highlight-source.ts";
+  const args = ["--approved", join(dir, "01-categorized.json")];
+  const data = (url: string) => ({
+    "01-categorized.json": JSON.stringify({ highlights: [{ article: article(url, { title: "OpenAI lança o GPT-9" }) }] }),
+  });
+  const flagged = equivalent(script, args, dir, data("https://example.com/n"));
+  assert.equal(flagged.result.code, 0);
+  assert.match(flagged.result.stderr, /fonte primária/, "a fixture precisa exercitar o flag");
+  assert.equal(equivalent(script, args, dir, data("https://openai.com/index/gpt-9")).result.stderr, "");
+  assert.equal(equivalent(script, args, dir, { "01-categorized.json": "{" }).result.code, 2);
+  assert.equal(equivalent(script, args, dir, {}).result.code, 2);
+  assert.equal(equivalent(script, [], dir, {}).result.code, 2);
 });
