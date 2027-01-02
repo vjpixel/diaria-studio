@@ -11,7 +11,7 @@
  *    (não lê data/ em tempo de teste) — inclusive o cabeçalho com sufixo
  *    parentético do 2604-05 (`## Outras Notícias (8 destaques standalone)`).
  *  - resolveLinkSection / formatLinkSectionCell / mergeLinkSectionMaps /
- *    normalizeLinkSectionMap (workers/brevo-dashboard/src/link-section.ts).
+ *    normalizeLinkSectionMap (scripts/lib/shared/brevo-link-section.ts).
  *  - collectMonthlyLinkCycles (sections-core.ts).
  *  - Integração: renderLinksSection / renderAggregatedLinksSection exibem a
  *    seção correta; fallback para conteúdo sem seção mapeada; precedência
@@ -58,7 +58,7 @@ import {
   parsePrioritizedUrlTitles,
   buildLinkTitleMap,
 } from "../scripts/lib/mensal/monthly-link-sections.ts";
-import { classifyLinkContent } from "../workers/brevo-dashboard/src/link-content.ts";
+import { classifyLinkContent } from "../scripts/lib/shared/brevo-link-content.ts";
 import { discoverCyclesWithPrioritized } from "../scripts/push-link-sections-kv.ts";
 import { makeTrackedKvNamespace } from "./_helpers/make-tracked-kv.ts";
 

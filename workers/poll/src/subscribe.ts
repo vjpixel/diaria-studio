@@ -784,7 +784,7 @@ async function subscribeToBeehiiv(
  *
  * `resolveKitCreateState` decide `state: "inactive"` em vez de `"active"`
  * quando este worker está em `DOUBLE_OPT_IN_FLAG.enabledForWorkers` **E**
- * `env.KIT_DOI_FORM_ID` está configurado (`optin-flag-6340.ts` — rollout
+ * `env.KIT_DOI_FORM_ID` está configurado (`scripts/lib/shared/kit-doi.ts` — rollout
  * worker-a-worker, `poll` primeiro por ter o menor volume, mesmo padrão do
  * #6048). **Base já importada (589 `active`) NÃO é afetada** — isto só muda
  * o `state` na CRIAÇÃO de um subscriber novo por este endpoint; nenhum

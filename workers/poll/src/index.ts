@@ -243,7 +243,7 @@ export interface Env {
    * OPERACIONAL, fora do alcance deste repo — mesmo form usado pela
    * atribuição do #6318, ver rationale completo na docstring de
    * `subscribeToKit`). Só consultado quando `DOUBLE_OPT_IN_FLAG` está
-   * ativo pra este worker (`optin-flag-6340.ts`). Ausente → subscriber
+   * ativo pra este worker (`scripts/lib/shared/kit-doi.ts`). Ausente → subscriber
    * ainda é criado `inactive`, mas nenhum e-mail de confirmação é
    * disparado por este caminho — fail-soft, nunca bloqueia a criação. */
   KIT_DOI_FORM_ID?: string;

@@ -18,7 +18,7 @@ import {
   renderOpenRateChartSvg,
   fmtDayLabelLong,
   X_LABEL_STEP_DAYS,
-} from "../workers/brevo-dashboard/src/chart-svg.ts";
+} from "../scripts/lib/shared/brevo-dashboard-chart-svg.ts";
 import type { DayOpenRateSummary } from "../workers/brevo-dashboard/src/sections-core.ts";
 
 function row(day: string, opts: Partial<DayOpenRateSummary> = {}): DayOpenRateSummary {

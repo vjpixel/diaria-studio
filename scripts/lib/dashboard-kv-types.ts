@@ -410,7 +410,7 @@ export function additionalPostmasterSpamKvKey(domain: string): string {
  * ver `scripts/lib/mensal/monthly-link-sections.ts` pro parser. Não cobre a
  * diária (sem `prioritized.md` equivalente) nem CTA/rodapé/links de sistema
  * — esses casos caem no fallback "sem seção conhecida" no render
- * (`workers/brevo-dashboard/src/link-section.ts`).
+ * (`scripts/lib/shared/brevo-link-section.ts`).
  */
 export type LinkSectionName =
   | "destaques"
@@ -435,7 +435,7 @@ export type LinkSectionName =
  * conteúdo apareceu no `prioritized.md` do ciclo — mais de uma quando o mesmo
  * conteúdo é citado em 2 seções na mesma edição (ex: um link do Radar também
  * citado num destaque); a precedência de exibição é resolvida por
- * `resolveLinkSection` (workers/brevo-dashboard/src/link-section.ts).
+ * `resolveLinkSection` (scripts/lib/shared/brevo-link-section.ts).
  */
 export type LinkSectionMap = Record<string, LinkSectionName[]>;
 

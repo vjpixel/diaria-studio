@@ -20,8 +20,6 @@ import * as sharedApi from "../scripts/lib/shared/brevo-dashboard-api.ts";
 import * as workerApi from "../workers/brevo-dashboard/src/brevo-api.ts";
 import * as sharedCycles from "../scripts/lib/shared/brevo-dashboard-cycles.ts";
 import * as sectionsCore from "../workers/brevo-dashboard/src/sections-core.ts";
-import * as sharedLinkSection from "../scripts/lib/shared/brevo-link-section.ts";
-import * as workerLinkSection from "../workers/brevo-dashboard/src/link-section.ts";
 import type { DashboardFallbackRenderer } from "../scripts/lib/shared/brevo-dashboard-api.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -65,7 +63,6 @@ describe("#13994 núcleo do brevo-api em shared/", () => {
     assert.equal(sectionsCore.collectMonthlyLinkCycles, sharedCycles.collectMonthlyLinkCycles);
     assert.equal(sectionsCore.calcCumulativeSentInBillingWindow, sharedCycles.calcCumulativeSentInBillingWindow);
     assert.equal(sectionsCore.extractMonthlyCycleCandidate, sharedCycles.extractMonthlyCycleCandidate);
-    assert.equal(workerLinkSection.normalizeLinkSectionMap, sharedLinkSection.normalizeLinkSectionMap);
   });
 
   it("o renderDashboardHtml do Worker cabe no tipo do render injetado", () => {

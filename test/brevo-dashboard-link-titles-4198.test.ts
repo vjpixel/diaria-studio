@@ -34,7 +34,7 @@
  *    #4184/#4218), já que `loadLinkTitleMapForCycle` é só
  *    `buildLinkTitleMap(parsePrioritizedUrlTitles(fs.readFileSync(...)))` com
  *    1 try/catch em volta.
- *  - normalizeLinkTitleMap / mergeLinkTitleMaps (workers/brevo-dashboard/src/link-section.ts).
+ *  - normalizeLinkTitleMap / mergeLinkTitleMaps (scripts/lib/shared/brevo-link-section.ts).
  *  - linkTitlesKvKey (workers/brevo-dashboard/src/types.ts).
  *  - readLinkTitlesByCycle (workers/brevo-dashboard/src/brevo-api.ts) — KV mock,
  *    mesmo padrão de teste que cobre readLinkSectionsByCycle indiretamente.
@@ -66,7 +66,7 @@ import {
   type BrevoLinksStats,
 } from "../workers/brevo-dashboard/src/index.ts";
 import { loadLinkTitleMapForCycle } from "../scripts/lib/mensal/monthly-link-sections.ts";
-import { classifyLinkContent } from "../workers/brevo-dashboard/src/link-content.ts";
+import { classifyLinkContent } from "../scripts/lib/shared/brevo-link-content.ts";
 import { makeTrackedKvNamespace } from "./_helpers/make-tracked-kv.ts";
 
 // ─── loadLinkTitleMapForCycle (fail-soft I/O wrapper) ──────────────────────

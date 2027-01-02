@@ -10,7 +10,7 @@
  *
  * `state: "active"` — decisão de design documentada (não código-morto nem
  * esquecimento): diferente do funil `/jogar` (double opt-in gerido por
- * `optin-flag-6340.ts`, específico do Worker `poll`), o consentimento aqui
+ * `scripts/lib/shared/kit-doi.ts`, específico do Worker `poll`), o consentimento aqui
  * já foi capturado PELO PRÓPRIO formulário instantâneo da Meta — o
  * visitante preencheu o form dentro do Facebook/Instagram e (dependendo da
  * config do form no Ads Manager) já viu o texto de consentimento da Meta.
@@ -20,7 +20,7 @@
  * redundante". Se o editor decidir depois que o form da Meta não é
  * suficiente (ex: form sem checkbox de opt-in explícito), o ajuste é trocar
  * este literal por `"inactive"` + vincular a um form DOI do Kit — mesmo
- * mecanismo que `subscribe.ts` já tem pronto (`doi-form-guard-7723.ts`), não
+ * mecanismo que `subscribe.ts` já tem pronto (`scripts/lib/shared/kit-doi.ts`), não
  * portado aqui de propósito até essa decisão ser tomada (fora do escopo
  * desta issue — ver corpo da #7769, "Pendências operacionais").
  */

@@ -8,7 +8,7 @@
  * cliques cada, afundando o item no ranking.
  *
  * Cobre:
- *  - classifyLinkContent (módulo puro novo, workers/brevo-dashboard/src/link-content.ts)
+ *  - classifyLinkContent (módulo puro novo, scripts/lib/shared/brevo-link-content.ts)
  *  - parseLinksStats (drill-down por campanha) agrupando por conteúdo
  *  - aggregateLinksAcrossCampaigns (agregado do período) agrupando por conteúdo
  */
@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import {
   classifyLinkContent,
   normalizeUrlForContent,
-} from "../workers/brevo-dashboard/src/link-content.ts";
+} from "../scripts/lib/shared/brevo-link-content.ts";
 import {
   parseLinksStats,
   aggregateLinksAcrossCampaigns,
