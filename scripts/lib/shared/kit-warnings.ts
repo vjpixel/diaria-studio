@@ -9,6 +9,18 @@
  * de criação diz que a requisição "returns an error", o que o schema
  * contradiz). A doc não fixa o texto da entrada: só nomes de chaves ENVIADAS
  * saem daqui, nunca a string crua.
+ *
+ * ## 200 e 202 não são cobertos (#18234)
+ *
+ * Em create-a-subscriber, só o schema do 201 tem `warnings`. O 200 (e-mail que
+ * já existia) e o 202 (mais de 10 custom fields, gravação assíncrona) trazem só
+ * `subscriber`: ali a ausência de aviso NÃO prova que o campo foi gravado (não
+ * medido se o Kit manda `warnings` neles apesar da doc). A cobertura desses
+ * casos é a conferência dos `KIT_*_FIELD` de `workers/*\/wrangler.toml` contra
+ * `GET /custom_fields` (`scripts/lib/kit-worker-custom-fields-guard.ts`), que
+ * roda a cada 4h na task `Diaria-Brevo-Diaria-Guardrail`
+ * (`scripts/check-brevo-diaria-guardrail.ts`). Ela não enxerga chave fixa no
+ * código nem var configurada como secret.
  */
 
 /** `null` = nada descartado (`warnings` ausente, vazio ou de outro formato). */
