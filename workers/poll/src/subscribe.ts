@@ -71,6 +71,7 @@ import {
 import { clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts"; // #17248
 import { resolveVisitorId, warnExternalIdFieldMissingOnce } from "../../../scripts/lib/shared/visitor-id.ts"; // #8978
 import { applyKitSignupOriginField } from "../../../scripts/lib/shared/kit-signup-origin.ts"; // #6048
+import { logKitDiscardedFields } from "../../../scripts/lib/shared/kit-warnings.ts"; // #18227
 import { isBotSignup, isDirectSignupCountry, signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548/#16560
 // #7723: consome a maquinaria COMPARTILHADA (scripts/lib/shared/kit-doi.ts),
 // a mesma de `cursos` e `reativar`. Antes o poll tinha copias locais de
@@ -936,6 +937,7 @@ async function subscribeToKit(
   // 200 (upsert de e-mail já existente) e 201 (criação) são ambos sucesso —
   // ver docstring acima sobre a idempotência do Kit.
   if (res.ok) {
+    await logKitDiscardedFields(res, fields, "[subscribeToKit]");
     // #6340: dispara o vínculo de form (e-mail de confirmação) só quando o
     // subscriber foi de fato criado `inactive` por este caminho — nunca
     // quando `createState === "active"` (worker fora do rollout), mesmo com

@@ -32,6 +32,7 @@
  */
 
 import { kitFetch } from "./kit-client.ts";
+import { discardedFieldKeys } from "./shared/kit-warnings.ts"; // #18207/#18227
 import { assertNotForgotten } from "./lgpd-forget-ledger.ts";
 import type { KitConfig } from "./kit-config.ts";
 import type { KitPagination } from "./kit-client.ts";
@@ -222,25 +223,6 @@ export async function listAllKitSubscribers(
     }
     after = pagination.end_cursor;
   }
-}
-
-/**
- * #18207 — chaves de custom field que o Kit avisou ter descartado num 2xx.
- * `warnings` é `string[]`, presente só quando o request citou chave que não
- * existe na conta; cada entrada nomeia a chave ignorada e o resto é gravado
- * (https://developers.kit.com/api-reference/subscribers/update-a-subscriber e
- * `.../create-a-subscriber`, conferidas em 01/01/2027). A doc não fixa o texto
- * da entrada: só nomes de chaves ENVIADAS saem daqui, nunca a string crua.
- * `null` = nada descartado (`warnings` ausente, vazio ou de outro formato).
- */
-function discardedFieldKeys(warnings: unknown, sent: readonly string[]): string[] | null {
-  if (!Array.isArray(warnings)) return null;
-  const texts = warnings.filter((w): w is string => typeof w === "string" && w.trim() !== "");
-  if (texts.length === 0) return null;
-  const tokens = new Set(texts.flatMap((w) => w.split(/[^A-Za-z0-9_]+/)));
-  const named = sent.filter((k) => tokens.has(k));
-  // Nenhuma chave reconhecida no texto: o aviso ainda vale, citam-se as enviadas.
-  return named.length > 0 ? named : [...sent];
 }
 
 /** Escrita aceita (2xx) com custom field descartado. Os demais campos do mesmo
